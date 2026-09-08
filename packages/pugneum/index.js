@@ -233,3 +233,6 @@ exports.createWarningCollector = createWarningCollector;
 exports.emitWarnings = emitWarnings;
 exports.createCompilationContext = error.createCompilationContext;
 exports.DEFAULT_COMPILATION_LIMITS = error.DEFAULT_COMPILATION_LIMITS;
+exports.build = function (configuration, options) {
+  return require('./lib/build')(configuration, options);
+};

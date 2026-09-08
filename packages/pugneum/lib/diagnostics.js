@@ -1,0 +1,67 @@
+'use strict';
+
+function diagnostic(error, severity = 'error') {
+  if (error && typeof error.toJSON === 'function') return error.toJSON();
+  const code =
+    error && typeof error.code === 'string'
+      ? error.code
+      : 'PUGNEUM:BUILD_FAILED';
+  let displayMessage =
+    error && typeof error.message === 'string' ? error.message : String(error);
+  const messages = {
+    ENOENT: 'Path not found',
+    ENOTDIR: 'Expected directory',
+    EISDIR: 'Expected file',
+    EACCES: 'Permission denied',
+  };
+  if (messages[code]) displayMessage = `${messages[code]}: '${error.path}'`;
+  return {
+    schemaVersion: 1,
+    code,
+    severity: (error && error.severity) || severity,
+    message: (error && error.msg) || displayMessage,
+    displayMessage,
+    location: {
+      ...(error && error.filename !== undefined
+        ? {filename: error.filename}
+        : {}),
+      ...(error && error.line !== undefined ? {line: error.line} : {}),
+      ...(error && error.column !== undefined ? {column: error.column} : {}),
+    },
+  };
+}
+
+function exitCode(diagnostics) {
+  const error = diagnostics.find((entry) => entry.severity === 'error');
+  if (!error) return 0;
+  return (
+    {
+      'PUGNEUM:CLI_INPUT_ERROR': 1,
+      'PUGNEUM:CLI_OUTPUT_ERROR': 1,
+      ENOENT: 2,
+      EACCES: 3,
+      ENOTDIR: 4,
+      EISDIR: 5,
+      'PUGNEUM:CLI_FEED_ERROR': 7,
+    }[error.code] || 6
+  );
+}
+
+function printDiagnostics(diagnostics, stream = process.stderr) {
+  for (const entry of diagnostics) {
+    if (
+      entry.severity === 'warning' &&
+      entry.code !== 'PUGNEUM:FEED_NOT_INSTALLED'
+    ) {
+      stream.write('warning ' + entry.code.replace(/^PUGNEUM:/, '') + '\n');
+    }
+    stream.write(entry.displayMessage + '\n');
+    if (
+      entry.severity === 'warning' &&
+      entry.code !== 'PUGNEUM:FEED_NOT_INSTALLED'
+    )
+      stream.write('\n');
+  }
+}
+
+module.exports = {diagnostic, exitCode, printDiagnostics};

@@ -122,7 +122,7 @@ const expectedReleaseManifests = Object.freeze({
   'packages/pugneum': {
     name: 'pugneum',
     version: '2.0.0',
-    files: ['index.js', 'cli.js'],
+    files: ['index.js', 'cli.js', 'lib/'],
     dependencies: {
       'pugneum-error': '^2.0.0',
       'pugneum-filterer': '^1.2.0',

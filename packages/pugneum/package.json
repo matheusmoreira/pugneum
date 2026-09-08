@@ -9,7 +9,8 @@
   ],
   "files": [
     "index.js",
-    "cli.js"
+    "cli.js",
+    "lib/"
   ],
   "dependencies": {
     "pugneum-error": "^2.0.0",

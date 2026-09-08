@@ -1080,6 +1080,23 @@ entry-file read retains its Node.js filesystem error.
 
 ### Options
 
+`build(configuration, options)` synchronously builds a directory using the same
+operation as the CLI. `configuration` may be a configuration object or a JSON
+filename (default `pugneum.json`). `options.cwd` sets the directory against which
+the configuration filename and configured paths resolve, defaulting to the
+process working directory. The function never changes the process directory or
+prints diagnostics. Each call creates fresh dependency caches, warnings, and
+compilation limits.
+
+Its result contains `schemaVersion: 1`, `ok`, `published`, `exitCode`, `files`,
+and `diagnostics`; successful results also contain the canonical
+`outputDirectory`. `files` lists generated paths relative to that directory,
+excluding the ownership manifest. Diagnostics use the versioned JSON records
+described below. Expected configuration, compilation, and publication failures
+are returned in this result; an invalid build options argument throws `TypeError`.
+
+The following options apply to `render` and `renderFile`:
+
 | Option | Default | Description |
 | --- | --- | --- |
 | `filename` | | Entry source path, used for diagnostics and required by the default resolver for relative includes and extends; `renderFile` sets it automatically |

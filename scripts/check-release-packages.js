@@ -76,7 +76,16 @@ const packages = Object.freeze([
     'packages/pugneum',
     'pugneum',
     '2.0.0',
-    ['LICENSE.MIT', 'README.md', 'cli.js', 'index.js', 'package.json'],
+    [
+      'LICENSE.MIT',
+      'README.md',
+      'cli.js',
+      'index.js',
+      'lib/build.js',
+      'lib/config.js',
+      'lib/diagnostics.js',
+      'package.json',
+    ],
     {'cli.js': 0o755},
   ),
   packagePolicy(

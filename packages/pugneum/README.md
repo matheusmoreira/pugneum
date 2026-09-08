@@ -772,7 +772,7 @@ Apply a filter with `:filtername`:
   }
 ```
 
-Only `:verbatim` is bundled with Pugneum. The other filters in this table are
+`:text` and `:verbatim` are bundled with Pugneum. The other filters in this table are
 optional packages:
 
 | Filter | Availability | Description |
@@ -781,6 +781,21 @@ optional packages:
 | `:prismjs` | `pugneum-filter-prismjs` | Syntax highlighting via Prism |
 | `:table` | `pugneum-filter-table` | Pipe-delimited table syntax |
 | `:verbatim` | bundled | Pass-through, no transformation |
+| `:text` | bundled | Literal text with automatic HTML escaping |
+
+Use `:text` for literal HTML, shell, or template examples:
+
+```pugneum
+pre
+  code
+    :text
+      <div> & *(literal) #{name}
+```
+
+This displays the authored characters as text. Inline shorthands and mixin
+interpolation remain literal. `include:text example.html` displays the contents
+of a file through the same escaping boundary. Text is escaped once when it
+reaches HTML output; `:verbatim` continues to emit raw HTML.
 
 Install the optional filter packages you use, for example:
 

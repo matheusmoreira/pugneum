@@ -148,7 +148,7 @@ describe('README examples', () => {
   });
 
   test('every Pugneum fence compiles', () => {
-    assert.strictEqual(pugneumExamples.length, 42);
+    assert.strictEqual(pugneumExamples.length, 43);
     for (const example of pugneumExamples) {
       assert.doesNotThrow(
         () => renderExample(example),

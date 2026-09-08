@@ -1259,6 +1259,7 @@ function invalidFilterOptions(node, options, message, cause) {
 
 const builtinFilters = Object.create(null);
 builtinFilters.verbatim = {type: 'html', filter: (text) => text};
+builtinFilters.text = {type: 'text', filter: (text) => text};
 
 function resolveFilter(name, filters, node, options) {
   let candidate;

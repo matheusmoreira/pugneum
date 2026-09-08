@@ -125,6 +125,12 @@ Every filter must declare a `type` property:
 - `pugneum` — Pugneum source output, re-lexed/re-parsed into AST nodes
 - `syntax` — direct AST node array, inserted into the tree
 
+Two identity filters are bundled: `:text` declares plain text, and `:verbatim`
+declares HTML. Both work with block and include syntax. Use `:text` to display
+literal examples: HTML characters are escaped at the output boundary, and
+Pugneum shorthands inside its body are not interpreted. A caller-supplied filter
+with either name overrides the bundled descriptor.
+
 The filterer retains that type at every nested or include-filter edge. A
 `text` result remains unescaped across a following `text` filter and is escaped
 exactly once when it crosses into `html`/structured output or reaches the final

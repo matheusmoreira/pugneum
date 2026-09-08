@@ -580,6 +580,7 @@ function smokeFilterer() {
 }
 
 function smokePlugins() {
+  smokeCode(true);
   const highlight = require('pugneum-filter-highlight.js');
   const prism = require('pugneum-filter-prismjs');
   assert.strictEqual(highlight.type, 'html');
@@ -1060,6 +1061,31 @@ function smokeMixins() {
   }
 }
 
+function smokeCode(highlighters) {
+  const code = require('pugneum-filter-code');
+  assert.strictEqual(
+    code.filter('<source>', {title: 'source.txt'}),
+    '<figure class="code-example"><div class="code-title">source.txt</div><pre><code>&lt;source&gt;</code></pre></figure>',
+  );
+  for (const engine of ['prismjs', 'highlight.js']) {
+    if (highlighters) {
+      assert.match(
+        code.filter('const value = 1;', {
+          engine,
+          language: 'javascript',
+          highlight: '1',
+        }),
+        /code-line is-highlighted/,
+      );
+    } else {
+      assert.throws(
+        () => code.filter('x', {engine, language: 'javascript'}),
+        (failure) => failure.code === 'PUGNEUM:CODE_HIGHLIGHTER_MISSING',
+      );
+    }
+  }
+}
+
 function smokeCohort() {
   smokeLeaves();
   smokeLexer();
@@ -1078,6 +1104,7 @@ function smokeCohort() {
 const scenario = process.env.PUGNEUM_RELEASE_SCENARIO;
 const smoke = {
   cohort: smokeCohort,
+  'code-plain': () => smokeCode(false),
   'facade-absent': () => smokeFacade(false),
   'facade-present': () => smokeFacade(true),
   feed: smokeFeed,

@@ -1,0 +1,48 @@
+{
+  "name": "pugneum-filter-code",
+  "version": "1.0.0",
+  "description": "Complete static code examples and source excerpts for Pugneum",
+  "keywords": [
+    "pugneum",
+    "filter",
+    "code",
+    "syntax",
+    "highlight"
+  ],
+  "files": [
+    "index.js"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/matheusmoreira/pugneum.git",
+    "directory": "packages/filter/code"
+  },
+  "author": "Matheus Afonso Martins Moreira <pugneum@matheusmoreira.com> (https://www.matheusmoreira.com/)",
+  "license": "MIT",
+  "dependencies": {
+    "pugneum-error": "^2.0.0",
+    "pugneum-filterer": "^1.2.0"
+  },
+  "peerDependencies": {
+    "pugneum-filter-highlight.js": "^1.1.1",
+    "pugneum-filter-prismjs": "^1.1.1"
+  },
+  "peerDependenciesMeta": {
+    "pugneum-filter-highlight.js": {
+      "optional": true
+    },
+    "pugneum-filter-prismjs": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "htmlparser2": "^9.0.0",
+    "pugneum": "^2.0.0",
+    "pugneum-filter-highlight.js": "^1.1.1",
+    "pugneum-filter-prismjs": "^1.1.1"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "funding": "https://github.com/sponsors/matheusmoreira"
+}

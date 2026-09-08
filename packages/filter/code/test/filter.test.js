@@ -1,0 +1,324 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {describe, test} = require('node:test');
+const {Parser} = require('htmlparser2');
+const pg = require('pugneum');
+const code = require('../');
+
+function parseCode(html) {
+  const stack = [];
+  const lines = [];
+  let text = '';
+  const parser = new Parser(
+    {
+      onopentag(name, attributes) {
+        stack.push(name);
+        if (name === 'span' && attributes['data-line']) {
+          assert.deepStrictEqual(stack.slice(-3), ['pre', 'code', 'span']);
+          lines.push({
+            number: Number(attributes['data-line']),
+            text: '',
+            attributes,
+          });
+        }
+      },
+      ontext(value) {
+        if (stack.includes('code')) text += value;
+        if (stack.includes('span') && lines.length)
+          lines[lines.length - 1].text += value;
+      },
+      onclosetag(name, implied) {
+        assert.strictEqual(implied, false, 'all tags are explicitly balanced');
+        assert.strictEqual(stack.pop(), name);
+      },
+    },
+    {xmlMode: true},
+  );
+  parser.end(html);
+  return {text, lines};
+}
+
+function temporary(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-code-'));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  return directory;
+}
+
+describe('complete code examples', () => {
+  test('plain code loads no highlighter and escapes exactly once', () => {
+    assert.strictEqual(code.type, 'html');
+    const prism = require.resolve('prism-minmaxed');
+    const hljs = require.resolve('highlight.js');
+    assert.strictEqual(require.cache[prism], undefined);
+    assert.strictEqual(require.cache[hljs], undefined);
+    assert.strictEqual(
+      code.filter('  <b>& "quoted" #{literal}\r\n'),
+      '<pre><code>&lt;b&gt;&amp; &quot;quoted&quot; #{literal}\n</code></pre>',
+    );
+    assert.strictEqual(require.cache[prism], undefined);
+    assert.strictEqual(require.cache[hljs], undefined);
+  });
+
+  test('common indentation is removed without changing tabs or line endings', () => {
+    const source = '\t  one\n\t    two\n\t\n\t  three';
+    assert.strictEqual(
+      parseCode(code.filter(source)).text,
+      'one\n  two\n\nthree',
+    );
+    assert.strictEqual(
+      parseCode(code.filter(source, {dedent: 'false'})).text,
+      source,
+    );
+    assert.strictEqual(
+      parseCode(code.filter('\tfirst\n  second')).text,
+      '\tfirst\n  second',
+    );
+  });
+
+  test('line selection uses source order and preserves the last selected terminator', () => {
+    const html = code.filter('zero\n  one\n  two\n  three\nlast', {
+      lines: '4,2-3,3',
+      highlight: '3',
+    });
+    const result = parseCode(html);
+    assert.strictEqual(result.text, 'one\ntwo\nthree\n');
+    assert.deepStrictEqual(
+      result.lines.map((line) => line.number),
+      [2, 3, 4],
+    );
+    assert.deepStrictEqual(
+      result.lines.map((line) => line.attributes.class),
+      ['code-line', 'code-line is-highlighted', 'code-line'],
+    );
+    assert.strictEqual(parseCode(code.filter('a\nb', {lines: '2'})).text, 'b');
+  });
+
+  for (const engine of ['prismjs', 'highlight.js']) {
+    test(
+      engine +
+        ' has theme classes and preserves multiline syntax and copyable text',
+      () => {
+        const source = '/* first\nsecond */\nconst text = `one\ntwo`;\n';
+        const html = code.filter(source, {
+          language: 'JavaScript',
+          engine,
+          highlight: '2,4',
+        });
+        const {text, lines} = parseCode(html);
+        assert.strictEqual(text, source);
+        assert.strictEqual(lines.length, 4);
+        assert.match(lines[1].text, /second/);
+        assert.match(
+          html,
+          engine === 'prismjs'
+            ? /<pre class="language-javascript"><code class="language-javascript">/
+            : /<pre><code class="hljs language-javascript">/,
+        );
+        assert.match(
+          html,
+          engine === 'prismjs'
+            ? /class="token comment"/
+            : /class="hljs-comment"/,
+        );
+        assert.match(
+          html,
+          /data-line="2"><span class="(?:token comment|hljs-comment)">second/,
+        );
+      },
+    );
+  }
+
+  test('title and caption are plain escaped text with optional figure structure', () => {
+    assert.strictEqual(
+      code.filter('x', {title: '<file.js>', caption: '*(literal) & "caption"'}),
+      '<figure class="code-example"><div class="code-title">&lt;file.js&gt;</div><pre><code>x</code></pre><figcaption>*(literal) &amp; &quot;caption&quot;</figcaption></figure>',
+    );
+    assert.doesNotMatch(code.filter('x', {caption: ''}), /code-title/);
+    assert.doesNotMatch(code.filter('x', {title: ''}), /figcaption/);
+  });
+
+  test('regions support nested comment markers and original highlighted line numbers', () => {
+    const source = [
+      'ignored',
+      '// region example',
+      '  one',
+      '# region inner',
+      '    two',
+      '# endregion inner',
+      '  three',
+      '// endregion example',
+      'ignored',
+    ].join('\n');
+    const result = parseCode(
+      code.filter(source, {region: 'example', highlight: '5'}),
+    );
+    assert.strictEqual(result.text, 'one\n  two\nthree\n');
+    assert.deepStrictEqual(
+      result.lines.map((line) => line.number),
+      [3, 5, 7],
+    );
+    assert.match(result.lines[1].attributes.class, /is-highlighted/);
+    for (const [opening, closing] of [
+      ['<!-- region x -->', '<!-- endregion x -->'],
+      ['/* region x */', '/* endregion x */'],
+      ['//- region x', '//- endregion x'],
+    ]) {
+      assert.strictEqual(
+        parseCode(code.filter(opening + '\nhello\n' + closing, {region: 'x'}))
+          .text,
+        'hello\n',
+      );
+    }
+    assert.strictEqual(
+      code.filter('// region x\n// endregion x', {region: 'x'}),
+      '<pre><code></code></pre>',
+    );
+  });
+
+  test('invalid ranges, options, and language names fail at the invocation', () => {
+    for (const attributes of [
+      null,
+      [],
+      {unknown: ''},
+      {lines: ''},
+      {lines: '2-1'},
+      {lines: '0'},
+      {lines: '2'},
+      {lines: '1-'},
+      {lines: '1,9007199254740992'},
+      {highlight: '1,2'},
+      {lines: '1', region: 'x'},
+      {dedent: 'no'},
+      {language: true},
+      {language: '__proto__'},
+      {language: 'javascript"'},
+      {language: 'javascript', engine: 'other'},
+      {engine: 'highlight.js'},
+      {caption: true},
+    ]) {
+      assert.throws(
+        () =>
+          code.filter('a', attributes, {
+            invocation: {filename: 'page.pg', line: 2, column: 3},
+          }),
+        (failure) => {
+          assert.match(
+            failure.code,
+            /^PUGNEUM:INVALID_(CODE|HIGHLIGHT)_OPTION$/,
+          );
+          assert.strictEqual(failure.filename, 'page.pg');
+          assert.strictEqual(failure.line, 2);
+          return true;
+        },
+      );
+    }
+    assert.strictEqual(
+      code.filter('x', Object.create({language: 'unknown'})),
+      '<pre><code>x</code></pre>',
+    );
+  });
+
+  test('region errors identify malformed, duplicate, and missing source regions', () => {
+    for (const [source, line, message] of [
+      ['// region x\na', 1, /unclosed/],
+      ['// region x\na\n// endregion other', 3, /unmatched/],
+      [
+        '// region x\n// endregion x\n// region x\n// endregion x',
+        3,
+        /ambiguous/,
+      ],
+      ['no markers', 1, /not found/],
+    ]) {
+      assert.throws(
+        () => code.filter(source, {region: 'x', filename: 'source.js'}),
+        (failure) => {
+          assert.strictEqual(failure.code, 'PUGNEUM:INVALID_CODE_REGION');
+          assert.strictEqual(failure.filename, 'source.js');
+          assert.strictEqual(failure.line, line);
+          assert.match(failure.msg, message);
+          return true;
+        },
+      );
+    }
+  });
+
+  test('include:code reads source edits and locates region errors in the included file', (t) => {
+    const directory = temporary(t);
+    const filename = path.join(directory, 'source.js');
+    fs.writeFileSync(
+      filename,
+      '// region example\n  <original>\n// endregion example\n',
+    );
+    const source = 'include:code(region=example) source.js';
+    const options = {
+      filename: path.join(directory, 'page.pg'),
+      filters: {code},
+      warnings: [],
+    };
+    assert.strictEqual(
+      parseCode(pg.render(source, options)).text,
+      '<original>\n',
+    );
+    fs.writeFileSync(
+      filename,
+      '// region example\n  <edited>\n// endregion example\n',
+    );
+    assert.strictEqual(
+      parseCode(pg.render(source, options)).text,
+      '<edited>\n',
+    );
+    fs.writeFileSync(
+      filename,
+      '// region example\n  <edited>\n// endregion other\n',
+    );
+    assert.throws(
+      () => pg.render(source, options),
+      (failure) =>
+        failure.filename === filename &&
+        failure.line === 3 &&
+        /3\| \/\/ endregion other/.test(failure.message),
+    );
+  });
+
+  test('block filter errors retain source body coordinates and literals stay literal', () => {
+    assert.strictEqual(
+      parseCode(
+        pg.render(':code\n  *(text) #{name} <b>', {
+          filters: {code},
+          warnings: [],
+        }),
+      ).text,
+      '*(text) #{name} <b>',
+    );
+    assert.throws(
+      () =>
+        pg.render(
+          'div\n  :code(region=x)\n    // region x\n    hello\n    // endregion other',
+          {filename: 'page.pg', filters: {code}, warnings: []},
+        ),
+      (failure) =>
+        failure.filename === 'page.pg' &&
+        failure.line === 5 &&
+        failure.column === 5,
+    );
+  });
+
+  test('resource bounds fail before highlighting', () => {
+    assert.throws(
+      () => code.filter('x'.repeat(4 * 1024 * 1024 + 1)),
+      /exceeds 4 MiB/,
+    );
+    assert.throws(
+      () => code.filter('x\n'.repeat(100001)),
+      /exceeds 100000 lines/,
+    );
+    assert.throws(
+      () => code.filter('x', {lines: '1,'.repeat(2049)}),
+      /4096 characters/,
+    );
+  });
+});

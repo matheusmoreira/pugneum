@@ -868,6 +868,7 @@ optional packages:
 |---|---|---|
 | `:highlight.js` | `pugneum-filter-highlight.js` | Syntax highlighting via highlight.js |
 | `:prismjs` | `pugneum-filter-prismjs` | Syntax highlighting via Prism |
+| `:code` | `pugneum-filter-code` | Complete code blocks, source excerpts, captions, and highlighted lines |
 | `:table` | `pugneum-filter-table` | Pipe-delimited table syntax |
 | `:verbatim` | bundled | Pass-through, no transformation |
 | `:text` | bundled | Literal text with automatic HTML escaping |
@@ -894,6 +895,13 @@ npm install pugneum-filter-highlight.js pugneum-filter-prismjs pugneum-filter-ta
 
 Custom filters can be registered via the `filters` option
 in the programming interface.
+
+The [code filter](https://github.com/matheusmoreira/pugneum/tree/master/packages/filter/code) adds complete `pre`/`code` wrappers
+and theme classes, with optional `title`, `caption`, `lines`, `region`,
+`dedent`, and `highlight` options. `include:code` keeps examples synchronized
+with source files. Install `pugneum-filter-code`; also install the Prism or
+Highlight.js adapter if you specify a language. With no language, code is
+escaped as plain text. It requires no browser script.
 
 ## Mixins
 

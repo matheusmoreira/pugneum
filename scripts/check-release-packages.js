@@ -92,6 +92,12 @@ const packages = Object.freeze([
     ],
     {'cli.js': 0o755},
   ),
+  packagePolicy('packages/filter/code', 'pugneum-filter-code', '1.0.0', [
+    'LICENSE.MIT',
+    'README.md',
+    'index.js',
+    'package.json',
+  ]),
   packagePolicy(
     'packages/filter/highlight.js',
     'pugneum-filter-highlight.js',
@@ -478,12 +484,26 @@ function scenarios(tarballs) {
       ],
     },
     {
+      name: 'code-without-highlighters',
+      smoke: 'code-plain',
+      dependencies: {
+        ...pluginRuntime,
+        'pugneum-filter-code': localSpec(tarballs, 'pugneum-filter-code'),
+      },
+      absent: ['pugneum-filter-prismjs', 'pugneum-filter-highlight.js'],
+      resolutions: [
+        localResolution('pugneum-filter-code', 'pugneum-error'),
+        localResolution('pugneum-filter-code', 'pugneum-filterer'),
+      ],
+    },
+    {
       name: 'plugins-current-peer',
       smoke: 'plugins',
       dependencies: {
         'highlight.js': '11.8.0',
         'prism-minmaxed': '1.0.0',
         ...pluginRuntime,
+        'pugneum-filter-code': localSpec(tarballs, 'pugneum-filter-code'),
         'pugneum-filter-highlight.js': localSpec(
           tarballs,
           'pugneum-filter-highlight.js',
@@ -497,6 +517,8 @@ function scenarios(tarballs) {
         ),
         localResolution('pugneum-filter-highlight.js', 'pugneum-filterer'),
         localResolution('pugneum-filter-prismjs', 'pugneum-filterer'),
+        localResolution('pugneum-filter-code', 'pugneum-filter-prismjs'),
+        localResolution('pugneum-filter-code', 'pugneum-filter-highlight.js'),
         resolution('pugneum-filter-highlight.js', 'highlight.js', '11.8.0'),
         resolution('pugneum-filter-prismjs', 'prism-minmaxed', '1.0.0'),
       ],

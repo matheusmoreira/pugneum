@@ -31,6 +31,7 @@
     "packages/walker",
     "packages/filesystem",
     "packages/pugneum",
+    "packages/filter/code",
     "packages/filter/highlight.js",
     "packages/filter/prismjs",
     "packages/filter/table",

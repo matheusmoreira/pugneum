@@ -22,6 +22,7 @@ const expectedWorkspaces = Object.freeze([
   'packages/walker',
   'packages/filesystem',
   'packages/pugneum',
+  'packages/filter/code',
   'packages/filter/highlight.js',
   'packages/filter/prismjs',
   'packages/filter/table',
@@ -141,6 +142,33 @@ const expectedReleaseManifests = Object.freeze({
     peerDependenciesMeta: {'pugneum-feed': {optional: true}},
     bin: {pugneum: 'cli.js'},
   },
+  'packages/filter/code': {
+    name: 'pugneum-filter-code',
+    version: '1.0.0',
+    files: ['index.js'],
+    dependencies: {
+      'pugneum-error': '^2.0.0',
+      'pugneum-filterer': '^1.2.0',
+    },
+    devDependencies: {
+      htmlparser2: '^9.0.0',
+      pugneum: '^2.0.0',
+      'pugneum-filter-highlight.js': '^1.1.1',
+      'pugneum-filter-prismjs': '^1.1.1',
+    },
+    peerDependencies: {
+      'pugneum-filter-highlight.js': '^1.1.1',
+      'pugneum-filter-prismjs': '^1.1.1',
+    },
+    peerDependenciesMeta: {
+      'pugneum-filter-highlight.js': {
+        optional: true,
+      },
+      'pugneum-filter-prismjs': {
+        optional: true,
+      },
+    },
+  },
   'packages/filter/highlight.js': {
     name: 'pugneum-filter-highlight.js',
     version: '1.1.1',
@@ -255,7 +283,7 @@ function javascriptFiles(directory) {
 }
 
 describe('release metadata', () => {
-  test('declares the exact 15-package release cohort', () => {
+  test('declares the exact 16-package release cohort', () => {
     assert.strictEqual(rootManifest.packageManager, 'npm@10.9.9');
     assert.deepStrictEqual(rootManifest.engines, {
       node: '>=22.5.0',

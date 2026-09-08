@@ -84,6 +84,7 @@ const packages = Object.freeze([
       'lib/build.js',
       'lib/config.js',
       'lib/diagnostics.js',
+      'lib/inventory.js',
       'package.json',
     ],
     {'cli.js': 0o755},

@@ -40,11 +40,60 @@ function readConfiguration(configuration, cwd) {
   if (baseDirectory != null && typeof baseDirectory !== 'string') {
     throw inputError('"baseDirectory" must be a string');
   }
+  const exclude =
+    configuration.exclude === undefined ? [] : configuration.exclude;
+  if (
+    !Array.isArray(exclude) ||
+    exclude.length > 1024 ||
+    exclude.some(
+      (pattern) =>
+        typeof pattern !== 'string' ||
+        !pattern ||
+        pattern.length > 1024 ||
+        pattern.includes('\\') ||
+        pattern.includes('\0') ||
+        pattern.startsWith('/') ||
+        /^[A-Za-z]:/.test(pattern) ||
+        pattern.split('/').some((part) => part === '..' || part === '.'),
+    )
+  ) {
+    throw inputError(
+      '"exclude" must be an array of relative patterns using /, *, **, and ?',
+    );
+  }
+  const assets = configuration.assets === undefined ? [] : configuration.assets;
+  if (
+    !Array.isArray(assets) ||
+    assets.length > 1024 ||
+    assets.some(
+      (mapping) =>
+        !mapping ||
+        typeof mapping !== 'object' ||
+        Array.isArray(mapping) ||
+        Object.keys(mapping).some((key) => key !== 'from' && key !== 'to') ||
+        typeof mapping.from !== 'string' ||
+        !mapping.from ||
+        typeof mapping.to !== 'string' ||
+        !mapping.to ||
+        mapping.to.includes('\\') ||
+        mapping.to.includes('\0') ||
+        mapping.from.includes('\0') ||
+        mapping.to.startsWith('/') ||
+        /^[A-Za-z]:/.test(mapping.to) ||
+        mapping.to.split('/').includes('..'),
+    )
+  ) {
+    throw inputError(
+      '"assets" must contain {from, to} mappings with relative output paths',
+    );
+  }
   return {
     ...configuration,
     inputDirectory: path.resolve(cwd, inputDirectory),
     outputDirectory: path.resolve(cwd, outputDirectory),
     baseDirectory: path.resolve(cwd, baseDirectory || inputDirectory),
+    exclude: exclude.slice(),
+    assets: assets.map((mapping) => ({...mapping})),
   };
 }
 

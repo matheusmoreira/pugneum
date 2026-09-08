@@ -7,6 +7,12 @@ const decodeSource = require('pugneum-loader').decodeSource;
 const createRootedFilesystem = require('pugneum-filesystem');
 const {readConfiguration} = require('./config');
 const {diagnostic, exitCode} = require('./diagnostics');
+const {
+  isExcluded,
+  assetInventory,
+  createClaims,
+  destinationKey,
+} = require('./inventory');
 const filesystemErrors = createRootedFilesystem.ERROR_CODES;
 const pgExtension = /\.pg$/;
 const CLI_INPUT_ERROR = 'PUGNEUM:CLI_INPUT_ERROR';
@@ -22,8 +28,15 @@ function isPugneum(file) {
   return pgExtension.test(file);
 }
 
-function processDirectory(directory, f, activeDirectories, excludedDirectory) {
+function processDirectory(
+  directory,
+  f,
+  activeDirectories,
+  excludedDirectory,
+  excluded = () => false,
+) {
   if (directory === excludedDirectory) return;
+  if (excluded(directory)) return;
 
   activeDirectories = activeDirectories || new Set();
   const stat = fs.lstatSync(directory);
@@ -57,9 +70,13 @@ function processDirectory(directory, f, activeDirectories, excludedDirectory) {
           f,
           activeDirectories,
           excludedDirectory,
+          excluded,
         );
       } else {
-        if (isPugneum(entry.name)) {
+        if (
+          isPugneum(entry.name) &&
+          !excluded(path.join(directory, entry.name))
+        ) {
           f(path.join(directory, entry.name));
         }
       }
@@ -375,6 +392,8 @@ function runBuild(configuration, cwd, pgOptions, warnings) {
     outputDirectory,
     compilationLimits,
     feeds,
+    exclude,
+    assets,
   } = readConfiguration(configuration, cwd);
   try {
     pgOptions.compilationContext =
@@ -411,12 +430,60 @@ function runBuild(configuration, cwd, pgOptions, warnings) {
     (input) => inputs.push(input),
     undefined,
     nestedOutputDir,
+    (filename) =>
+      isExcluded(path.relative(resolvedInputDir, filename), exclude),
   );
+
+  const copied = assetInventory(assets, cwd, realOutputDir);
+  const claim = createClaims();
+  for (const input of inputs)
+    claim(
+      path.relative(resolvedInputDir, input).replace(pgExtension, '.html'),
+      'page',
+    );
+  for (const asset of copied)
+    asset.destination = claim(asset.destination, 'asset');
+  const priorFiles = new Set(
+    readOutputManifest(outputFiles).map(destinationKey),
+  );
+  for (const asset of copied) {
+    try {
+      outputFiles.assertWritableFile(asset.destination);
+    } catch (error) {
+      if (error.code !== 'ENOENT')
+        rethrowOutputBoundary(error, asset.destination);
+    }
+    if (
+      !priorFiles.has(destinationKey(asset.destination)) &&
+      fs.existsSync(path.join(realOutputDir, asset.destination))
+    ) {
+      throw outputError(
+        `Refusing to overwrite an unmanaged asset: ${asset.destination}`,
+      );
+    }
+  }
 
   let stagingDirectory;
   try {
     stagingDirectory = createStagingDirectory(realOutputDir);
     const stagingFiles = createRootedFilesystem(stagingDirectory);
+
+    for (const asset of copied) {
+      const compilation = pgOptions.compilationContext;
+      const input = createRootedFilesystem(asset.root);
+      const bytes = input.readFile(asset.relative, {
+        maxBytes: compilation.remaining('sourceBytes'),
+      });
+      compilation.charge(
+        'sourceBytes',
+        bytes.length,
+        {filename: path.join(asset.root, asset.relative)},
+        'copying asset',
+      );
+      compilation.charge('outputBytes', bytes.length, {}, 'copying asset');
+      stagingFiles.ensureDirectory(path.dirname(asset.destination));
+      stagingFiles.writeFileAtomic(asset.destination, bytes);
+    }
 
     for (let i = 0; i < inputs.length; i++) {
       const input = inputs[i];
@@ -467,8 +534,24 @@ function runBuild(configuration, cwd, pgOptions, warnings) {
       }
 
       if (feedAvailable) {
+        for (const filename of [feeds.atom, feeds.rss]) {
+          if (
+            typeof filename === 'string' &&
+            manifestKey(path.normalize(filename)) ===
+              manifestKey(OUTPUT_MANIFEST)
+          ) {
+            throw outputError(
+              `Invalid feed output '${filename}': expected a canonical descendant path other than the ownership manifest`,
+            );
+          }
+        }
         try {
           const generateFeeds = require('pugneum-feed');
+          claim(
+            feeds.atom === undefined ? 'atom.xml' : feeds.atom,
+            'Atom feed',
+          );
+          claim(feeds.rss === undefined ? 'rss.xml' : feeds.rss, 'RSS feed');
           generateFeeds({
             compilationContext: pgOptions.compilationContext,
             outputDirectory: stagingDirectory,

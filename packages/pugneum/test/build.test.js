@@ -68,3 +68,89 @@ describe('directory build API', () => {
     assert.strictEqual(p.build().ok, true);
   });
 });
+
+describe('entry selection and assets', () => {
+  test('excludes pages while retaining includes and retires prior generated fragments', (t) => {
+    const p = project(t);
+    p.write('src/parts/header.pg', 'h1 Header');
+    p.write('src/index.pg', 'include parts/header.pg');
+    assert.strictEqual(p.build().ok, true);
+    assert.ok(fs.existsSync(path.join(p.cwd, 'site/parts/header.html')));
+    p.write('src/drafts/unfinished.pg', 'p(');
+    p.write('src/posts/_private.pg', 'p(');
+    const result = p.build({exclude: ['parts/', 'drafts/**', '**/_*']});
+    assert.strictEqual(result.ok, true, JSON.stringify(result.diagnostics));
+    assert.deepStrictEqual(result.files, ['index.html']);
+    assert.strictEqual(p.read('site/index.html'), '<h1>Header</h1>');
+    assert.ok(!fs.existsSync(path.join(p.cwd, 'site/parts/header.html')));
+  });
+
+  test('copies binary assets, tracks ownership, and removes only stale owned assets', (t) => {
+    const p = project(t);
+    const bytes = Buffer.from([0, 255, 13, 10, 128]);
+    p.write('static/images/pixel.bin', bytes);
+    p.write('static/site.css', 'body{}');
+    const config = {assets: [{from: 'static', to: 'assets'}]};
+    const result = p.build(config);
+    assert.strictEqual(result.ok, true, JSON.stringify(result.diagnostics));
+    assert.deepStrictEqual(
+      fs.readFileSync(path.join(p.cwd, 'site/assets/images/pixel.bin')),
+      bytes,
+    );
+    p.write('site/unmanaged.txt', 'keep');
+    fs.unlinkSync(path.join(p.cwd, 'static/site.css'));
+    assert.strictEqual(p.build(config).ok, true);
+    assert.ok(!fs.existsSync(path.join(p.cwd, 'site/assets/site.css')));
+    assert.strictEqual(p.read('site/unmanaged.txt'), 'keep');
+  });
+
+  test('prevents page, asset, reserved, and ancestor output collisions', (t) => {
+    const p = project(t);
+    p.write('static/file', 'asset');
+    for (const to of ['index.html', '.pugneum-manifest.json']) {
+      const result = p.build({assets: [{from: 'static/file', to}]});
+      assert.strictEqual(result.ok, false);
+      assert.match(result.diagnostics[0].message, /collision|Invalid.*output/);
+    }
+    const result = p.build({
+      assets: [
+        {from: 'static/file', to: 'folder'},
+        {from: 'static/file', to: 'folder/child'},
+      ],
+    });
+    assert.strictEqual(result.ok, false);
+    assert.match(result.diagnostics[0].message, /collision/);
+  });
+
+  test('preserves unmanaged asset destinations and rejects escaping configuration', (t) => {
+    const p = project(t);
+    p.write('static/style.css', 'new');
+    p.write('site/style.css', 'authored');
+    const result = p.build({
+      assets: [{from: 'static/style.css', to: 'style.css'}],
+    });
+    assert.strictEqual(result.ok, false);
+    assert.match(result.diagnostics[0].message, /unmanaged asset/);
+    assert.strictEqual(p.read('site/style.css'), 'authored');
+    for (const config of [
+      {exclude: ['../escape']},
+      {exclude: '**/*.pg'},
+      {assets: [{from: 'static', to: '../escape'}]},
+    ]) {
+      assert.strictEqual(p.build(config).exitCode, 1);
+    }
+  });
+
+  test('a later compile failure preserves the previous copied assets and manifest', (t) => {
+    const p = project(t);
+    p.write('static/style.css', 'old');
+    const config = {assets: [{from: 'static', to: '.'}]};
+    assert.strictEqual(p.build(config).ok, true);
+    const manifest = p.read('site/.pugneum-manifest.json');
+    p.write('static/style.css', 'new');
+    p.write('src/index.pg', 'p(');
+    assert.strictEqual(p.build(config).ok, false);
+    assert.strictEqual(p.read('site/style.css'), 'old');
+    assert.strictEqual(p.read('site/.pugneum-manifest.json'), manifest);
+  });
+});

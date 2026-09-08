@@ -288,6 +288,30 @@ The CLI uses these exit statuses:
 | `6` | Pugneum template error |
 | `7` | Feed generation error |
 
+### Entries and assets
+
+An optional `exclude` array selects files and directories that should not become
+pages. Patterns are relative to `inputDirectory`, use `/` separators, and support
+`*` and `?` within a name and `**` as a whole path segment. A directory match also
+excludes its descendants. For example, `"exclude": ["partials/", "drafts/**",
+"**/_*"]` keeps fragments and drafts out of the page inventory. Explicit includes
+and extends can still load excluded templates. Defaults retain every `.pg` entry;
+underscores have no implicit meaning.
+
+An optional `assets` array copies files or directories into the same build:
+`"assets": [{"from": "static", "to": "."}, {"from": "styles/main.css",
+"to": "assets/main.css"}]`. Sources resolve from the command's working directory.
+Destinations are relative to `outputDirectory`, use `/`, and cannot escape it.
+Directory mappings preserve their descendant paths; `to: "."` for a file uses
+its basename. Configured directory roots may be symlinks, but nested symlinks are
+skipped. Copied file bytes are preserved, including binary assets.
+
+Copied files participate in the shared compilation limits, publication transaction,
+and ownership manifest. Successful builds remove stale owned pages and assets;
+failed builds preserve the previous output. Destination collisions between pages,
+assets, feeds, or the reserved manifest fail the build. Copying over an existing
+unmanaged file is rejected; files unrelated to a mapping remain untouched.
+
 ## Link shorthand
 
 The `@()` shorthand generates `<a>` tags inline:

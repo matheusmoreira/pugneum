@@ -25,3 +25,11 @@ exports[`README Pugneum examples > example 6 renders exact HTML 1`] = `
 exports[`README Pugneum examples > example 7 renders exact HTML 1`] = `
 "<ul><li><code>src</code> — source code<ul><li><code>index.js</code> — entry point</li><li><code>render.js</code></li></ul></li></ul>"
 `;
+
+exports[`README Pugneum examples > example 8 renders exact HTML 1`] = `
+"<a class=\\"skip-link\\" href=\\"#main\\">Skip to content</a><nav aria-label=\\"Primary\\"><a href=\\"/\\">Home</a></nav><main id=\\"main\\" tabindex=\\"-1\\"><h1>Welcome</h1></main>"
+`;
+
+exports[`README Pugneum examples > example 9 renders exact HTML 1`] = `
+"<div class=\\"form-field\\"><label for=\\"email\\">Email</label><input id=\\"email\\" type=\\"email\\" name=\\"email\\" required aria-invalid=\\"true\\" aria-describedby=\\"email-hint email-error\\"><div class=\\"form-hint\\" id=\\"email-hint\\">Use your work address.</div><div class=\\"form-error\\" id=\\"email-error\\">Enter a valid email address.</div></div>"
+`;

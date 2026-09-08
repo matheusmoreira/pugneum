@@ -968,7 +968,9 @@ function smokeMixins() {
     'details.pg',
     'figure.pg',
     'file-system.pg',
+    'form-field.pg',
     'quote.pg',
+    'skip-link.pg',
   ]) {
     assert.ok(fs.statSync(path.join(mixinDirectory, filename)).isFile());
   }

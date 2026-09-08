@@ -1,0 +1,12 @@
+mixin form-field(id label?)
+  .form-field
+    label(for="#{id}")
+      block label
+        | #{label?}
+    block
+    given hint
+      .form-hint(id="#{id}-hint")
+        block hint
+    given error
+      .form-error(id="#{id}-error")
+        block error

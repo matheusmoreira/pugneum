@@ -155,6 +155,53 @@ include @pugneum-mixins/file-system.pg
     +file(render.js)
 ```
 
+## Skip link
+
+### `+skip-link(target=main label='Skip to content')`
+
+Keyboard navigation link to an explicit target ID, without the leading `#`.
+A rich `block label` overrides the scalar label. Place it before repeated page
+navigation. Keep it visible, or use CSS that reveals it on keyboard focus.
+The helper supplies `.skip-link`; your page supplies its styling and a
+focusable destination.
+
+```pugneum
+include @pugneum-mixins/skip-link.pg
+
++skip-link
+nav(aria-label="Primary")
+  a(href="/") Home
+main#main(tabindex="-1")
+  h1 Welcome
+```
+
+## Form field
+
+### `+form-field(id label?)`
+
+One explicitly labeled form control. Supply the same unique `id` to the helper
+and to the control in its unnamed body. A rich `block label` overrides the
+scalar label. Optional `hint` and `error` slots produce `.form-hint` and
+`.form-error` wrappers with IDs `ID-hint` and `ID-error`. The outer wrapper is
+`.form-field`; these classes provide styling hooks without built-in CSS.
+
+```pugneum
+include @pugneum-mixins/form-field.pg
+
++form-field(email Email)
+  input#email(type=email name=email required aria-invalid=true aria-describedby="email-hint email-error")
+  block hint
+    | Use your work address.
+  block error
+    | Enter a valid email address.
+```
+
+Author control attributes directly, including `name`, `type`, `required`,
+`aria-invalid`, and `aria-describedby`. Only reference hint/error IDs for
+slots you actually supply. Omitted slots have no wrappers; an explicitly
+empty slot creates an empty wrapper. The helper does not validate form data
+or add alert roles. Use ordinary `fieldset` and `legend` for groups of controls.
+
 ## Notes
 
 These mixins follow pugneum's core model: the template author
@@ -182,7 +229,10 @@ trailing mixin arguments even when their declaration has no `?` or default.
 The helper contracts remain stricter: supply the `href` required by
 `+breadcrumb`, `+breadcrumb-current-link`, and `+linked-citation`. A missing
 required href would otherwise produce an href-less anchor. The `source` for
-`+quote` and scalar `summary` for `+details` are explicitly optional.
+`+quote` and scalar `summary` for `+details` are explicitly optional. Supply
+`id` to `+form-field`, and supply a scalar or rich label; the template language
+does not enforce these helper contracts. Label text in the new helpers follows
+the same raw-text rules as the existing mixins.
 
 ## License
 

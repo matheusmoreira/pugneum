@@ -905,6 +905,11 @@ escaped as plain text. It requires no browser script.
 
 ## Mixins
 
+The optional [mixin library](https://github.com/matheusmoreira/pugneum/tree/master/packages/mixins)
+includes code/figure, quotation, disclosure, breadcrumb, and file-tree helpers,
+plus `+skip-link` and `+form-field` with rich label, hint, and error slots.
+Install `pugneum-mixins` and include the individual `.pg` helpers you use.
+
 Mixins define reusable template fragments with parameters:
 
 ```pugneum

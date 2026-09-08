@@ -141,8 +141,10 @@ const packages = Object.freeze([
     'details.pg',
     'figure.pg',
     'file-system.pg',
+    'form-field.pg',
     'package.json',
     'quote.pg',
+    'skip-link.pg',
   ]),
 ]);
 

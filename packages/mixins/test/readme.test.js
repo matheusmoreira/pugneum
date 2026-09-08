@@ -13,8 +13,8 @@ var examples = Array.from(
 );
 
 describe('README Pugneum examples', () => {
-  test('the public guide keeps its seven executable examples', () => {
-    assert.strictEqual(examples.length, 7);
+  test('the public guide keeps its nine executable examples', () => {
+    assert.strictEqual(examples.length, 9);
   });
 
   examples.forEach((source, index) => {

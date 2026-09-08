@@ -1,0 +1,4 @@
+mixin skip-link(target=main label='Skip to content')
+  a.skip-link(href="##{target}")
+    block label
+      | #{label}

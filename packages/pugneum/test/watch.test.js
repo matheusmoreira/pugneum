@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {once} = require('node:events');
+const {spawnSync} = require('node:child_process');
 const {setTimeout: delay} = require('node:timers/promises');
 const {describe, test} = require('node:test');
 const pg = require('../');
@@ -47,6 +48,81 @@ async function project(t, source = 'p Initial', serve = false) {
 }
 
 describe('watch and preview', () => {
+  test('closing before startup or from the first build event releases the process', (t) => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-close-'));
+    t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
+    fs.mkdirSync(path.join(cwd, 'src'));
+    fs.writeFileSync(path.join(cwd, 'src/index.pg'), 'p Test');
+    for (const mode of ['immediate', 'first-build']) {
+      const result = spawnSync(
+        process.execPath,
+        [
+          '-e',
+          `
+        const pg = require(process.argv[1]);
+        const controller = pg.watch({inputDirectory: 'src', outputDirectory: 'site'}, {cwd: process.argv[2], serve: true, port: 0});
+        if (process.argv[3] === 'immediate') controller.close();
+        else controller.once('build', () => controller.close());
+      `,
+          require.resolve('../'),
+          cwd,
+          mode,
+        ],
+        {timeout: 3000, encoding: 'utf8'},
+      );
+      assert.strictEqual(
+        result.status,
+        0,
+        mode + ': ' + (result.error || result.stderr),
+      );
+    }
+  });
+
+  test('an explicit symlinked source root does not watch its nested output', async (t) => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-alias-'));
+    fs.mkdirSync(path.join(cwd, 'src'));
+    fs.writeFileSync(path.join(cwd, 'src/index.pg'), 'p Initial');
+    fs.symlinkSync(path.join(cwd, 'src'), path.join(cwd, 'alias'), 'junction');
+    const controller = pg.watch(
+      {inputDirectory: 'alias', outputDirectory: 'src/site'},
+      {cwd, pollInterval: 50, debounce: 10},
+    );
+    t.after(async () => {
+      await controller.close();
+      fs.rmSync(cwd, {recursive: true, force: true});
+    });
+    await controller.ready;
+    const next = once(controller, 'build', {signal: AbortSignal.timeout(5000)});
+    fs.writeFileSync(path.join(cwd, 'src/index.pg'), 'p Edited');
+    assert.strictEqual((await next)[0].ok, true);
+    let builds = 0;
+    controller.on('build', () => builds++);
+    await delay(250);
+    assert.strictEqual(builds, 0);
+  });
+
+  test('directory previews redirect to a slash URL so relative links stay correct', async (t) => {
+    const p = await project(t, 'p Home', true);
+    await p.edit('src/guide/index.pg', 'a(href="next.html") Next');
+    await p.edit('src/guide/next.pg', 'p Next page');
+    const response = await fetch(p.controller.url + '/guide?query=1', {
+      redirect: 'manual',
+    });
+    assert.strictEqual(response.status, 308);
+    assert.strictEqual(response.headers.get('location'), '/guide/?query=1');
+    assert.match(
+      await (
+        await fetch(
+          new URL(
+            'next.html',
+            new URL(response.headers.get('location'), p.controller.url),
+          ),
+        )
+      ).text(),
+      /Next page/,
+    );
+  });
+
   test('rebuilds edits, additions, deletions, assets, and failed-to-successful recovery', async (t) => {
     const p = await project(t);
     assert.strictEqual(p.controller.result.ok, true);

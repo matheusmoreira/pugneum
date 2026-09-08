@@ -43,6 +43,7 @@ function fingerprint(targets, outputDirectory) {
     if (stat.isSymbolicLink()) return;
     if (stat.isDirectory()) {
       const real = fs.realpathSync(filename);
+      if (outputDirectory && within(outputDirectory, real)) return;
       if (visited.has(real)) return;
       visited.add(real);
       records.set(filename, 'directory');
@@ -110,6 +111,7 @@ module.exports = function watch(configuration, options = {}) {
     readyResolve(controller);
   };
   function schedule() {
+    if (closed) return;
     clearTimeout(pending);
     pending = setTimeout(() => {
       try {
@@ -150,6 +152,7 @@ module.exports = function watch(configuration, options = {}) {
       if (preview) controller.url = await preview.ready;
       if (closed) return;
       rebuild();
+      if (closed) return;
       timer = setInterval(() => {
         try {
           const current = fingerprint(targets, outputDirectory);

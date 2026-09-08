@@ -144,6 +144,13 @@ module.exports = function preview(port = 3000) {
             throw error;
           filename = path.join(filename, 'index.html');
           bytes = files.readFile(filename, {maxBytes: 64 * 1024 * 1024});
+          if (!url.pathname.endsWith('/')) {
+            response.writeHead(308, {
+              Location: url.pathname + '/' + url.search,
+            });
+            response.end();
+            return;
+          }
         }
       } else if (!state.ok) {
         filename = 'index.html';

@@ -41,6 +41,18 @@ function readConfiguration(configuration, cwd) {
     throw inputError('"baseDirectory" must be a string');
   }
   validateWarningPolicy(configuration.warningsAsErrors);
+  const watchTargets =
+    configuration.watchTargets === undefined ? [] : configuration.watchTargets;
+  if (
+    !Array.isArray(watchTargets) ||
+    watchTargets.length > 1024 ||
+    watchTargets.some(
+      (name) => typeof name !== 'string' || !name || name.includes('\0'),
+    )
+  )
+    throw inputError(
+      '"watchTargets" must be an array of file or directory names',
+    );
   const checks = configuration.checks;
   if (
     checks !== undefined &&
@@ -133,6 +145,7 @@ function readConfiguration(configuration, cwd) {
     exclude: exclude.slice(),
     assets: assets.map((mapping) => ({...mapping})),
     siteUrl: siteUrl && siteUrl.href,
+    watchTargets: watchTargets.map((name) => path.resolve(cwd, name)),
   };
 }
 

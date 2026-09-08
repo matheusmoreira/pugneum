@@ -46,7 +46,10 @@ Options:
   -v, --version  Show version number
   --check        Check all pages and local HTML relationships without publishing
   --diagnostics=text|json  Select diagnostic output (default: text)
-  --warnings-as-errors[=CODE,...]  Fail on all or selected warnings`);
+  --warnings-as-errors[=CODE,...]  Fail on all or selected warnings
+  --watch        Rebuild when source files change
+  --serve        Watch and preview at http://127.0.0.1:3000
+  --port=NUMBER  Preview port (0 selects an available port)`);
   process.exit(0);
 }
 
@@ -63,6 +66,11 @@ let result;
 try {
   for (const arg of args) {
     if (arg === '--check') options.check = true;
+    else if (arg === '--watch') options.watch = true;
+    else if (arg === '--serve') {
+      options.watch = true;
+      options.serve = true;
+    } else if (/^--port=\d+$/.test(arg)) options.port = Number(arg.slice(7));
     else if (arg === '--warnings-as-errors') options.warningsAsErrors = true;
     else if (arg.startsWith('--warnings-as-errors='))
       options.warningsAsErrors = arg
@@ -73,7 +81,55 @@ try {
     else throw inputError(`Unknown argument: ${arg}`);
   }
   validateWarningPolicy(options.warningsAsErrors);
-  result = require('./lib/build')(undefined, options);
+  if (
+    options.port !== undefined &&
+    (!options.serve ||
+      !Number.isSafeInteger(options.port) ||
+      options.port > 65535)
+  )
+    throw inputError('--port requires --serve and an integer from 0 to 65535');
+  if (options.serve && options.check)
+    throw inputError('--serve and --check cannot be combined');
+  if (options.watch) {
+    const controller = require('./lib/watch')(undefined, options);
+    controller.on('build', (buildResult) => {
+      report({
+        ...buildResult,
+        ...(controller.url ? {previewUrl: controller.url} : {}),
+      });
+      if (format === 'text')
+        process.stderr.write(
+          buildResult.ok
+            ? `${options.check ? 'Checked' : 'Built'} ${
+                buildResult.files.length
+              } files. Watching for changes.\n`
+            : 'Build failed. Watching for changes.\n',
+        );
+    });
+    controller.on('watchError', (error) => {
+      report({
+        schemaVersion: 1,
+        ok: false,
+        published: false,
+        exitCode: 1,
+        files: [],
+        diagnostics: [diagnostic(error)],
+      });
+      process.exitCode = 1;
+    });
+    controller.ready
+      .then(() => {
+        if (controller.url && format === 'text')
+          process.stderr.write(`Preview: ${controller.url}\n`);
+      })
+      .catch(() => {});
+    for (const signal of ['SIGINT', 'SIGTERM'])
+      process.once(signal, () => {
+        controller.close().then(() => {
+          process.exitCode = 0;
+        });
+      });
+  } else result = require('./lib/build')(undefined, options);
 } catch (error) {
   result = {
     schemaVersion: 1,
@@ -84,6 +140,11 @@ try {
     diagnostics: [diagnostic(error)],
   };
 }
-if (format === 'json') process.stdout.write(JSON.stringify(result) + '\n');
-else printDiagnostics(result.diagnostics);
-process.exitCode = result.exitCode;
+function report(result) {
+  if (format === 'json') process.stdout.write(JSON.stringify(result) + '\n');
+  else printDiagnostics(result.diagnostics);
+}
+if (result) {
+  report(result);
+  process.exitCode = result.exitCode;
+}

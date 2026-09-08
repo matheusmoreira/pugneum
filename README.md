@@ -351,6 +351,32 @@ on argument, configuration, or compilation failure. The default `text` format
 retains human-readable stderr diagnostics. Check failures use the existing exit
 statuses; document validation errors use status `6`.
 
+### Watch and preview
+
+`pugneum --watch` rebuilds when source, include, asset, or configuration files
+change. `pugneum --serve` also serves a local preview at `http://127.0.0.1:3000`;
+choose another port with `--port=4000` or let the operating system select one
+with `--port=0`. The server listens only on localhost. Stop with Ctrl+C.
+
+The watcher polls file identities, sizes, and timestamps every 250 ms and
+debounces edits before a complete build. Each build has fresh caches, diagnostics,
+and resource counters. Output and staging changes do not trigger rebuilds.
+Changes under the input/base directories are observed, including excluded
+fragments, as are loaded package dependencies and configured assets. Recursive
+scans skip `.git`, `node_modules`, and nested symlinks; an explicitly observed
+dependency in a package is still watched. Add an array of file/directory names
+in `watchTargets` for other inputs used by custom filters. Paths resolve from
+the command's working directory.
+
+A failed build leaves the last successfully published pages available. Preview
+pages receive a development-only reload script and an error display; published
+HTML is unchanged. The script uses the `/__pugneum/` endpoints and requires the
+page's content security policy to allow same-origin scripts and connections.
+The server does not list directories or serve dotfiles. Files above 64 MiB are
+not served. `--watch --check` checks on save without publishing; `--serve` requires
+publication and cannot be combined with `--check`. JSON watch mode writes one
+build-result object per line and includes `previewUrl` when serving.
+
 ## Link shorthand
 
 The `@()` shorthand generates `<a>` tags inline:
@@ -1162,6 +1188,16 @@ Build options also accept `check: true` and `warningsAsErrors` with the same
 meaning as the CLI flags. Results expose sorted `dependencies` and
 `watchDirectories` for build integrations, including observed dependencies on
 failed builds. Successful check results have `ok: true` and `published: false`.
+
+`watch(configuration, options)` returns an event emitter with a `ready` promise,
+a `build` event carrying each build result, `result` for the latest build,
+and an asynchronous `close()` method. Await `ready` for the initial build.
+It accepts build options plus `serve`, `port`, `pollInterval` (50–60000 ms), and
+`debounce` (0–60000 ms). With `serve: true`, `url` is available when ready.
+Watcher/server failures emit `watchError` and stop the watcher; startup failures
+also reject `ready`. Compilation failures remain ordinary build results and
+the watcher stays active for recovery. The API does not install process signal
+handlers or print status; the CLI handles those concerns.
 
 The following options apply to `render` and `renderFile`:
 

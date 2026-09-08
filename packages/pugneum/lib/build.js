@@ -400,6 +400,12 @@ function canonicalPath(filename) {
 
 function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   const config = readConfiguration(configuration, cwd);
+  state.watchDirectories = [
+    config.inputDirectory,
+    config.baseDirectory,
+    ...config.assets.map((mapping) => path.resolve(cwd, mapping.from)),
+    ...config.watchTargets,
+  ];
   state.policy =
     options.warningsAsErrors === undefined
       ? config.warningsAsErrors
@@ -438,7 +444,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     ? createRootedFilesystem(realOutputDir)
     : null;
   state.outputDirectory = realOutputDir;
-  state.watchDirectories = [resolvedInputDir, canonicalPath(baseDirectory)];
+  state.watchDirectories.push(resolvedInputDir, canonicalPath(baseDirectory));
   const outputRelativeToInput = path.relative(resolvedInputDir, realOutputDir);
   const nestedOutputDir =
     outputRelativeToInput &&

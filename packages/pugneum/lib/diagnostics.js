@@ -64,4 +64,17 @@ function printDiagnostics(diagnostics, stream = process.stderr) {
   }
 }
 
-module.exports = {diagnostic, exitCode, printDiagnostics};
+function warningPolicy(records, policy) {
+  return records.map((entry) =>
+    entry.severity === 'warning' &&
+    (policy === true ||
+      (Array.isArray(policy) &&
+        policy.some(
+          (code) => entry.code === code || entry.code === 'PUGNEUM:' + code,
+        )))
+      ? {...entry, severity: 'error'}
+      : entry,
+  );
+}
+
+module.exports = {diagnostic, exitCode, printDiagnostics, warningPolicy};

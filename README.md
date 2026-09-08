@@ -312,6 +312,45 @@ failed builds preserve the previous output. Destination collisions between pages
 assets, feeds, or the reserved manifest fail the build. Copying over an existing
 unmanaged file is rejected; files unrelated to a mapping remain untouched.
 
+### Checking a site
+
+`pugneum --check` compiles every selected page and configured feed into temporary
+storage, checks the resulting HTML, and leaves the publication directory and
+manifest unchanged. It also works before the output directory exists. Independent
+page failures are collected in deterministic path order; feed and document checks
+run after all pages compile successfully.
+
+Document checks cover local `href`, `src`, `poster`, and image/source `srcset`
+URLs, HTML fragment targets, explicit form labels, `aria-labelledby`, and
+`aria-describedby`. Raw HTML and HTML-producing filters participate. Copied HTML
+is checked too. Preserved unmanaged files are available as link targets, while
+stale generated files scheduled for deletion are not. Directory URLs resolve to
+`index.html`; custom host rewrites are not inferred. Remote URLs are never fetched,
+and CSS/JavaScript contents are not crawled. Inert `template` contents are skipped.
+
+Set `siteUrl` to the public site's absolute HTTP(S) directory URL, for example
+`"siteUrl": "https://example.com/blog/"`, to check same-site absolute URLs and
+subdirectory deployments. Effective HTML `base` elements are honored. Without
+`siteUrl`, only URLs relative to the local site are checked. Fragment checks also
+recognize named anchors and the browser's `#top` behavior.
+
+Broken local links and relationships are errors. Duplicate IDs and missing image
+alt attributes are warnings. Output diagnostics identify the generated `.html`
+file and position; compiler diagnostics retain their template locations.
+`"checks": false` disables output inspection while retaining compilation checks.
+Individual checks can be disabled with boolean `links`, `references`, `images`,
+and `duplicates` fields in a `checks` object.
+
+`--warnings-as-errors` fails on any warning, including in a normal publishing
+build. Use `--warnings-as-errors=IMG_WITHOUT_ALT,DUPLICATE_ID` for selected codes,
+or set `warningsAsErrors` in configuration to a boolean or array of codes. The
+CLI flag overrides configuration. A warning failure prevents publication.
+
+`--diagnostics=json` writes one versioned build-result object to stdout, including
+on argument, configuration, or compilation failure. The default `text` format
+retains human-readable stderr diagnostics. Check failures use the existing exit
+statuses; document validation errors use status `6`.
+
 ## Link shorthand
 
 The `@()` shorthand generates `<a>` tags inline:
@@ -1118,6 +1157,11 @@ and `diagnostics`; successful results also contain the canonical
 excluding the ownership manifest. Diagnostics use the versioned JSON records
 described below. Expected configuration, compilation, and publication failures
 are returned in this result; an invalid build options argument throws `TypeError`.
+
+Build options also accept `check: true` and `warningsAsErrors` with the same
+meaning as the CLI flags. Results expose sorted `dependencies` and
+`watchDirectories` for build integrations, including observed dependencies on
+failed builds. Successful check results have `ok: true` and `published: false`.
 
 The following options apply to `render` and `renderFile`:
 

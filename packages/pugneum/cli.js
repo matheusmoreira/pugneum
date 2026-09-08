@@ -31,16 +31,6 @@
 
 const pkg = require('./package.json');
 
-const EXIT_CODES = {
-  INVALID_INPUT: 1,
-  NOT_FOUND: 2,
-  PERMISSION_DENIED: 3,
-  NOT_DIRECTORY: 4,
-  NOT_FILE: 5,
-  TEMPLATE_ERROR: 6,
-  FEED_ERROR: 7,
-};
-
 const args = process.argv.slice(2);
 
 if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
@@ -53,7 +43,10 @@ from the configured input directory into HTML in the output directory.
 
 Options:
   -h, --help     Show this help
-  -v, --version  Show version number`);
+  -v, --version  Show version number
+  --check        Check all pages and local HTML relationships without publishing
+  --diagnostics=text|json  Select diagnostic output (default: text)
+  --warnings-as-errors[=CODE,...]  Fail on all or selected warnings`);
   process.exit(0);
 }
 
@@ -62,15 +55,35 @@ if (args.length === 1 && (args[0] === '--version' || args[0] === '-v')) {
   process.exit(0);
 }
 
-if (args.length > 0) {
-  console.error(
-    `Unknown argument${args.length === 1 ? '' : 's'}: ${args.join(' ')}`,
-  );
-  process.exit(EXIT_CODES.INVALID_INPUT);
+const {diagnostic, printDiagnostics} = require('./lib/diagnostics');
+const {inputError, validateWarningPolicy} = require('./lib/config');
+const options = {};
+let format = args.includes('--diagnostics=json') ? 'json' : 'text';
+let result;
+try {
+  for (const arg of args) {
+    if (arg === '--check') options.check = true;
+    else if (arg === '--warnings-as-errors') options.warningsAsErrors = true;
+    else if (arg.startsWith('--warnings-as-errors='))
+      options.warningsAsErrors = arg
+        .slice('--warnings-as-errors='.length)
+        .split(',');
+    else if (arg === '--diagnostics=json' || arg === '--diagnostics=text')
+      format = arg.slice('--diagnostics='.length);
+    else throw inputError(`Unknown argument: ${arg}`);
+  }
+  validateWarningPolicy(options.warningsAsErrors);
+  result = require('./lib/build')(undefined, options);
+} catch (error) {
+  result = {
+    schemaVersion: 1,
+    ok: false,
+    published: false,
+    exitCode: 1,
+    files: [],
+    diagnostics: [diagnostic(error)],
+  };
 }
-
-const build = require('./lib/build');
-const {printDiagnostics} = require('./lib/diagnostics');
-const result = build();
-printDiagnostics(result.diagnostics);
+if (format === 'json') process.stdout.write(JSON.stringify(result) + '\n');
+else printDiagnostics(result.diagnostics);
 process.exitCode = result.exitCode;

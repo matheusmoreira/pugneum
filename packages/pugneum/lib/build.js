@@ -2,11 +2,12 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
 const pg = require('../');
 const decodeSource = require('pugneum-loader').decodeSource;
 const createRootedFilesystem = require('pugneum-filesystem');
-const {readConfiguration} = require('./config');
-const {diagnostic, exitCode} = require('./diagnostics');
+const {readConfiguration, validateWarningPolicy} = require('./config');
+const {diagnostic, exitCode, warningPolicy} = require('./diagnostics');
 const {
   isExcluded,
   assetInventory,
@@ -385,7 +386,25 @@ function publishStagedBuild(stagingDirectory, outputFiles, compilation) {
   }
 }
 
-function runBuild(configuration, cwd, pgOptions, warnings) {
+function canonicalPath(filename) {
+  try {
+    return fs.realpathSync(filename);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return path.join(
+      canonicalPath(path.dirname(filename)),
+      path.basename(filename),
+    );
+  }
+}
+
+function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
+  const config = readConfiguration(configuration, cwd);
+  state.policy =
+    options.warningsAsErrors === undefined
+      ? config.warningsAsErrors
+      : options.warningsAsErrors;
+  validateWarningPolicy(state.policy);
   const {
     baseDirectory,
     inputDirectory,
@@ -394,7 +413,9 @@ function runBuild(configuration, cwd, pgOptions, warnings) {
     feeds,
     exclude,
     assets,
-  } = readConfiguration(configuration, cwd);
+    siteUrl,
+    checks,
+  } = config;
   try {
     pgOptions.compilationContext =
       pg.createCompilationContext(compilationLimits);
@@ -410,8 +431,14 @@ function runBuild(configuration, cwd, pgOptions, warnings) {
   const resolvedInputDir = fs.realpathSync(inputDirectory);
   const inputFiles = createRootedFilesystem(resolvedInputDir);
   const resolvedOutputDir = path.resolve(outputDirectory);
-  const realOutputDir = prepareOutputDirectory(resolvedOutputDir);
-  const outputFiles = createRootedFilesystem(resolvedOutputDir);
+  const realOutputDir = options.check
+    ? canonicalPath(resolvedOutputDir)
+    : prepareOutputDirectory(resolvedOutputDir);
+  const outputFiles = fs.existsSync(realOutputDir)
+    ? createRootedFilesystem(realOutputDir)
+    : null;
+  state.outputDirectory = realOutputDir;
+  state.watchDirectories = [resolvedInputDir, canonicalPath(baseDirectory)];
   const outputRelativeToInput = path.relative(resolvedInputDir, realOutputDir);
   const nestedOutputDir =
     outputRelativeToInput &&
@@ -435,6 +462,11 @@ function runBuild(configuration, cwd, pgOptions, warnings) {
   );
 
   const copied = assetInventory(assets, cwd, realOutputDir);
+  for (const asset of copied)
+    state.dependencies.add(path.join(asset.root, asset.relative));
+  for (const mapping of assets)
+    state.watchDirectories.push(path.resolve(cwd, mapping.from));
+  for (const input of inputs) state.dependencies.add(input);
   const claim = createClaims();
   for (const input of inputs)
     claim(
@@ -444,9 +476,10 @@ function runBuild(configuration, cwd, pgOptions, warnings) {
   for (const asset of copied)
     asset.destination = claim(asset.destination, 'asset');
   const priorFiles = new Set(
-    readOutputManifest(outputFiles).map(destinationKey),
+    (outputFiles ? readOutputManifest(outputFiles) : []).map(destinationKey),
   );
   for (const asset of copied) {
+    if (!outputFiles) continue;
     try {
       outputFiles.assertWritableFile(asset.destination);
     } catch (error) {
@@ -465,7 +498,9 @@ function runBuild(configuration, cwd, pgOptions, warnings) {
 
   let stagingDirectory;
   try {
-    stagingDirectory = createStagingDirectory(realOutputDir);
+    stagingDirectory = options.check
+      ? fs.mkdtempSync(path.join(os.tmpdir(), 'pugneum-check-'))
+      : createStagingDirectory(realOutputDir);
     const stagingFiles = createRootedFilesystem(stagingDirectory);
 
     for (const asset of copied) {
@@ -495,23 +530,32 @@ function runBuild(configuration, cwd, pgOptions, warnings) {
       // trips the output-escape guard below and aborts the whole build.
       const relative = path.relative(resolvedInputDir, input);
       const outputPath = relative.replace(pgExtension, '.html');
-      let source;
       try {
-        source = decodeSource(inputFiles.readFile(relative), input);
+        let source;
+        try {
+          source = decodeSource(inputFiles.readFile(relative), input);
+        } catch (error) {
+          rethrowInputBoundary(error, relative);
+        }
+        const output = pg.render(
+          source,
+          Object.assign({}, pgOptions, {filename: input}),
+        );
+        try {
+          stagingFiles.ensureDirectory(path.dirname(outputPath));
+          stagingFiles.writeFileAtomic(outputPath, output, {encoding: 'utf8'});
+        } catch (error) {
+          rethrowOutputBoundary(error, outputPath);
+        }
       } catch (error) {
-        rethrowInputBoundary(error, relative);
-      }
-      const output = pg.render(
-        source,
-        Object.assign({}, pgOptions, {filename: input}),
-      );
-      try {
-        stagingFiles.ensureDirectory(path.dirname(outputPath));
-        stagingFiles.writeFileAtomic(outputPath, output, {encoding: 'utf8'});
-      } catch (error) {
-        rethrowOutputBoundary(error, outputPath);
+        if (!options.check) throw error;
+        state.failures.push(error);
+        if (error.code === 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED') break;
       }
     }
+
+    state.files = collectStagedFiles(stagingDirectory);
+    if (state.failures.length) return;
 
     if (feeds && feeds.enabled !== false) {
       // pugneum-feed is an optional peer dependency. Detect its absence with an
@@ -567,6 +611,29 @@ function runBuild(configuration, cwd, pgOptions, warnings) {
       }
     }
 
+    state.files = collectStagedFiles(stagingDirectory);
+    if (options.check && checks !== false) {
+      state.extraDiagnostics = require('./check')({
+        files: state.files,
+        stagingFiles,
+        outputFiles,
+        outputDirectory: realOutputDir,
+        priorFiles: [...priorFiles],
+        compilation: pgOptions.compilationContext,
+        siteUrl,
+        checks,
+      });
+      state.checked = checks === undefined || checks === true ? {} : checks;
+    }
+    if (
+      options.check ||
+      warningPolicy(
+        warnings.map((entry) => diagnostic(entry, 'warning')),
+        state.policy,
+      ).some((entry) => entry.severity === 'error')
+    )
+      return;
+
     // Nothing under the published output root changes until page rendering and
     // optional feed generation have both completed. The final transaction also
     // replaces the ownership manifest and removes only its now-stale paths.
@@ -575,10 +642,7 @@ function runBuild(configuration, cwd, pgOptions, warnings) {
       outputFiles,
       pgOptions.compilationContext,
     );
-    return {
-      files: collectStagedFiles(stagingDirectory),
-      outputDirectory: realOutputDir,
-    };
+    state.published = true;
   } finally {
     removeStagingDirectory(stagingDirectory, warnings);
   }
@@ -588,24 +652,56 @@ module.exports = function build(configuration, options = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options))
     throw new TypeError('Build options must be an object');
   const cwd = path.resolve(options.cwd || process.cwd());
+  if (options.check !== undefined && typeof options.check !== 'boolean')
+    throw new TypeError('Build check option must be a boolean');
   const warnings = pg.createWarningCollector();
   const pgOptions = {dependencyCache: new Map(), warnings};
-  let output = {files: []};
-  let failure;
+  const state = {
+    files: [],
+    failures: [],
+    extraDiagnostics: [],
+    published: false,
+    dependencies: new Set(),
+  };
+  if (configuration === undefined || typeof configuration === 'string')
+    state.dependencies.add(path.resolve(cwd, configuration || 'pugneum.json'));
   try {
-    output = runBuild(configuration, cwd, pgOptions, warnings);
+    runBuild(configuration, cwd, pgOptions, warnings, options, state);
   } catch (error) {
-    failure = error;
+    state.failures.push(error);
+  } finally {
+    require('pugneum-error').clearSourceCache();
   }
-  const diagnostics = warnings.map((warning) => diagnostic(warning, 'warning'));
-  if (failure !== undefined) diagnostics.push(diagnostic(failure));
+  for (const dependency of pgOptions.dependencyCache.keys())
+    state.dependencies.add(dependency);
+  const compilerWarnings = warnings.filter(
+    (entry) =>
+      !state.checked ||
+      !(
+        (entry.code === 'PUGNEUM:IMG_WITHOUT_ALT' &&
+          state.checked.images !== false) ||
+        (entry.code === 'PUGNEUM:DUPLICATE_ID' &&
+          state.checked.duplicates !== false)
+      ),
+  );
+  const diagnostics = warningPolicy(
+    [
+      ...compilerWarnings.map((warning) => diagnostic(warning, 'warning')),
+      ...state.failures.map((error) => diagnostic(error)),
+      ...state.extraDiagnostics,
+    ],
+    state.policy,
+  );
   const status = exitCode(diagnostics);
   return {
     schemaVersion: 1,
     ok: status === 0,
-    published: status === 0,
+    published: state.published,
     exitCode: status,
-    ...output,
+    files: state.files,
+    outputDirectory: state.outputDirectory,
+    dependencies: [...state.dependencies].sort(),
+    watchDirectories: [...new Set(state.watchDirectories || [])].sort(),
     diagnostics,
   };
 };

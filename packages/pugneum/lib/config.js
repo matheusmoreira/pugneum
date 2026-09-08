@@ -40,6 +40,44 @@ function readConfiguration(configuration, cwd) {
   if (baseDirectory != null && typeof baseDirectory !== 'string') {
     throw inputError('"baseDirectory" must be a string');
   }
+  validateWarningPolicy(configuration.warningsAsErrors);
+  const checks = configuration.checks;
+  if (
+    checks !== undefined &&
+    checks !== false &&
+    checks !== true &&
+    (!checks ||
+      typeof checks !== 'object' ||
+      Array.isArray(checks) ||
+      Object.entries(checks).some(
+        ([key, value]) =>
+          !['links', 'references', 'images', 'duplicates'].includes(key) ||
+          typeof value !== 'boolean',
+      ))
+  )
+    throw inputError(
+      '"checks" must be a boolean or an object with boolean links, references, images, and duplicates fields',
+    );
+  let siteUrl;
+  if (configuration.siteUrl !== undefined) {
+    try {
+      if (typeof configuration.siteUrl !== 'string') throw new Error();
+      siteUrl = new URL(configuration.siteUrl);
+      if (
+        !['http:', 'https:'].includes(siteUrl.protocol) ||
+        siteUrl.username ||
+        siteUrl.password ||
+        siteUrl.search ||
+        siteUrl.hash
+      )
+        throw new Error();
+      if (!siteUrl.pathname.endsWith('/')) siteUrl.pathname += '/';
+    } catch (_) {
+      throw inputError(
+        '"siteUrl" must be an absolute HTTP(S) directory URL without credentials, query, or fragment',
+      );
+    }
+  }
   const exclude =
     configuration.exclude === undefined ? [] : configuration.exclude;
   if (
@@ -94,7 +132,25 @@ function readConfiguration(configuration, cwd) {
     baseDirectory: path.resolve(cwd, baseDirectory || inputDirectory),
     exclude: exclude.slice(),
     assets: assets.map((mapping) => ({...mapping})),
+    siteUrl: siteUrl && siteUrl.href,
   };
 }
 
-module.exports = {readConfiguration, inputError};
+function validateWarningPolicy(value) {
+  if (
+    value !== undefined &&
+    typeof value !== 'boolean' &&
+    (!Array.isArray(value) ||
+      value.length > 1024 ||
+      value.some(
+        (code) =>
+          typeof code !== 'string' ||
+          !/^(?:PUGNEUM:)?[A-Z][A-Z0-9_]*$/.test(code),
+      ))
+  )
+    throw inputError(
+      'warningsAsErrors must be a boolean or an array of diagnostic codes',
+    );
+}
+
+module.exports = {readConfiguration, inputError, validateWarningPolicy};

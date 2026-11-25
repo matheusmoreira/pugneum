@@ -780,6 +780,17 @@ function trimAsciiWhitespaceStart(str) {
   return str.replace(/^[ \t]+/, '');
 }
 
+function referenceFields(content) {
+  const separator = content.search(horizontalWhitespaceRe);
+  return separator === -1
+    ? {name: content, payload: null, payloadStart: content.length}
+    : {
+        name: content.slice(0, separator),
+        payload: content.slice(separator + 1),
+        payloadStart: separator + 1,
+      };
+}
+
 // Read one leading resource-like field with the same quote, escape, and ASCII
 // separator rules for inline URLs and reference-definition URLs. Callers own
 // the field-specific diagnostic and trailing payload semantics.
@@ -2182,15 +2193,7 @@ class Lexer {
     let afterLink = inner.substring(result.end + 1);
 
     // Extract identifier (first word) and optional link text
-    const spaceIdx = content.indexOf(' ');
-    let name, linkText;
-    if (spaceIdx === -1) {
-      name = content;
-      linkText = null;
-    } else {
-      name = content.substring(0, spaceIdx);
-      linkText = content.substring(spaceIdx + 1);
-    }
+    const {name, payload: linkText, payloadStart} = referenceFields(content);
 
     if (!name) {
       this.error(
@@ -2204,8 +2207,8 @@ class Lexer {
     this.incrementColumn(2); // @[
     this.tokens.push(this.tokEnd(tok));
 
+    this.incrementColumn(payloadStart);
     if (linkText) {
-      this.incrementColumn(name.length + 1);
       const savedInterpolated = this.interpolated;
       this.interpolated = false;
       try {
@@ -2216,8 +2219,6 @@ class Lexer {
       } finally {
         this.interpolated = savedInterpolated;
       }
-    } else {
-      this.incrementColumn(name.length);
     }
 
     tok = this.tok('end-ref-link');
@@ -2254,15 +2255,7 @@ class Lexer {
     const content = inner.substring(0, result.end);
     let afterImage = inner.substring(result.end + 1);
 
-    const spaceIdx = content.indexOf(' ');
-    let name, altText;
-    if (spaceIdx === -1) {
-      name = content;
-      altText = null;
-    } else {
-      name = content.substring(0, spaceIdx);
-      altText = content.substring(spaceIdx + 1);
-    }
+    const {name, payload: altText, payloadStart} = referenceFields(content);
 
     if (!name) {
       this.error(
@@ -2276,17 +2269,13 @@ class Lexer {
     this.incrementColumn(2); // ![
     this.tokens.push(this.tokEnd(tok));
 
+    this.incrementColumn(payloadStart);
     if (altText) {
-      // Alt text is emitted as a raw text token — not processed through addText —
-      // because the linker extracts alt text by filtering for Text nodes only.
-      // Expanding shorthands here would create Tag nodes the linker silently drops.
+      // Formatting shorthands remain literal in alternative text.
       const unescaped = altText.replace(/\\([\[\]\\])/g, '$1');
-      this.incrementColumn(name.length + 1);
       const textTok = this.tok('text', unescaped);
       this.incrementColumn(altText.length);
       this.tokens.push(this.tokEnd(textTok));
-    } else {
-      this.incrementColumn(name.length);
     }
 
     tok = this.tok('end-ref-image');

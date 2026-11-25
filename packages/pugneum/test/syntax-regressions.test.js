@@ -189,3 +189,46 @@ test('directive prefixes remain available in complete custom tag identifiers', (
     ['include', 'filter', 'path'],
   );
 });
+
+test('reference fields accept tabs and account for empty payload separators', () => {
+  for (const sigil of ['@', '!'])
+    for (const payload of ['', ' ', '\t', ' label', '\tlabel']) {
+      const source = `p ${sigil}[r${payload}](title=“value”) tail`;
+      const warnings = [];
+      const tokens = lex(source, {warnings});
+      const start = tokens.find(
+        (token) =>
+          token.type === (sigil === '@' ? 'start-ref-link' : 'start-ref-image'),
+      );
+      const end = tokens.find(
+        (token) =>
+          token.type === (sigil === '@' ? 'end-ref-link' : 'end-ref-image'),
+      );
+      assert.strictEqual(start.val, 'r');
+      assert.strictEqual(end.loc.end.column, source.indexOf(']') + 2);
+      assert.strictEqual(
+        tokens.find((token) => token.type === 'attribute').loc.start.column,
+        source.indexOf('title') + 1,
+      );
+      assert.strictEqual(
+        tokens.find((token) => token.type === 'text' && token.val === ' tail')
+          .loc.start.column,
+        source.indexOf(' tail') + 1,
+      );
+      assert.strictEqual(tokens.at(-1).loc.end.column, source.length + 1);
+      assert.strictEqual(warnings.length, 1);
+      assert.strictEqual(warnings[0].column, source.indexOf('“') + 1);
+      const render = (separator) =>
+        pg.render(
+          `references\n  r${separator}/target Default\np ${sigil}[r${payload}] tail`,
+          {warnings: []},
+        );
+      const label = payload.trim() || 'Default';
+      const expected =
+        sigil === '@'
+          ? `<p><a href="/target">${label}</a> tail</p>`
+          : `<p><img src="/target" alt="${label}"> tail</p>`;
+      assert.strictEqual(render(' '), expected);
+      assert.strictEqual(render('\t'), expected);
+    }
+});

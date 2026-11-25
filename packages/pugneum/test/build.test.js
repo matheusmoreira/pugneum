@@ -29,6 +29,23 @@ function project(t) {
 }
 
 describe('directory build API', () => {
+  test('regular-file directory roots consistently use the directory-required exit status', (t) => {
+    const p = project(t);
+    p.write('not-a-directory', 'keep');
+    for (const check of [false, true]) {
+      for (const key of ['inputDirectory', 'outputDirectory']) {
+        const result = p.build({[key]: 'not-a-directory'}, {check});
+        assert.strictEqual(
+          result.exitCode,
+          4,
+          JSON.stringify(result.diagnostics),
+        );
+        assert.strictEqual(result.published, false);
+        assert.strictEqual(p.read('not-a-directory'), 'keep');
+      }
+    }
+  });
+
   test('preflights first and later page byte budgets before descriptor reads', (t) => {
     const p = project(t);
     p.write('src/index.pg', 'p x');

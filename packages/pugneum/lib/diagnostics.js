@@ -41,6 +41,7 @@ function exitCode(diagnostics) {
       ENOENT: 2,
       EACCES: 3,
       ENOTDIR: 4,
+      'PUGNEUM:FILESYSTEM_NOT_DIRECTORY': 4,
       EISDIR: 5,
       'PUGNEUM:CLI_FEED_ERROR': 7,
     }[error.code] || 6

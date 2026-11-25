@@ -2426,6 +2426,54 @@ describe('addText escaped-run performance', () => {
 });
 
 describe('successful shorthand scaling', () => {
+  test('literal pipeless lines avoid child normalization and character maps', () => {
+    for (const directive of [':text', '//-']) {
+      const count = 128;
+      const value = 'Literal #{name} *(text) \\ data. '.repeat(3);
+      const source =
+        directive + '\n' + ('  ' + value + '\n').repeat(count) + 'p following';
+      const originalPush = Array.prototype.push;
+      let mappedLocations = 0;
+      let result;
+      Array.prototype.push = function (...items) {
+        for (const item of items) {
+          if (
+            item &&
+            typeof item.line === 'number' &&
+            typeof item.column === 'number'
+          )
+            mappedLocations++;
+        }
+        return Reflect.apply(originalPush, this, items);
+      };
+      try {
+        result = normalizedSourceWork(source);
+      } finally {
+        Array.prototype.push = originalPush;
+      }
+      assert.ok(
+        result.normalizedUnits <= source.length,
+        `${result.normalizedUnits} normalized units for ${source.length} source units`,
+      );
+      assert.ok(
+        mappedLocations <= count * 2,
+        `${mappedLocations} mapped positions for ${count} literal lines`,
+      );
+      const lines = result.tokens
+        .filter((token) => token.type === 'text')
+        .slice(0, count);
+      assert.strictEqual(lines.length, count);
+      lines.forEach((token, index) => {
+        assert.strictEqual(token.val, value);
+        assert.deepStrictEqual(token.loc, {
+          start: {line: index + 2, column: 3},
+          end: {line: index + 2, column: 3 + value.length},
+          filename: 'scaling.pg',
+        });
+      });
+    }
+  });
+
   test('sibling variables search only linear source volume', () => {
     function measure(count) {
       const clause = 'Article #{name} was published in #{year}. ';

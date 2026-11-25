@@ -3347,21 +3347,29 @@ class Lexer {
         tokenIndents,
         this.interpolationAllowed,
       );
+      // Literal root-source groups each contain one physical line. Their two
+      // endpoints suffice; only interpolated or mapped children need per-byte
+      // locations and another lexer.
+      const directLiteral = !this.interpolationAllowed && !this.locationMap;
 
       for (let mi = 0; mi < merged.length; mi++) {
         let tok;
-        const mapped = this.mapPipelessText(
-          merged[mi].segments,
-          this.lineno + 1,
-          indents,
-        );
+        const mapped = directLiteral
+          ? null
+          : this.mapPipelessText(merged[mi].segments, this.lineno + 1, indents);
         this.incrementLine(1);
         if (mi !== 0) tok = this.tok('newline');
         if (merged[mi].indented) this.incrementColumn(indents);
         if (tok) this.tokens.push(this.tokEnd(tok));
-        this.addMappedText(mapped.value, mapped.locations);
-        this.lineno = mapped.endLine;
-        this.colno = mapped.endColumn;
+        if (directLiteral) {
+          const text = this.tok('text', merged[mi].text);
+          this.incrementColumn(merged[mi].text.length);
+          this.tokens.push(this.tokEnd(text));
+        } else {
+          this.addMappedText(mapped.value, mapped.locations);
+          this.lineno = mapped.endLine;
+          this.colno = mapped.endColumn;
+        }
       }
       this.lineno = consumedEnd.line;
       this.colno = consumedEnd.column;

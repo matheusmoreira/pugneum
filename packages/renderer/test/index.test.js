@@ -2748,6 +2748,43 @@ describe('aggregate compilation limits', () => {
     );
   });
 
+  test('temporary comment and footnote captures charge only final emitted bytes', () => {
+    const footnote = block([
+      text('first'),
+      {...text('\n'), isFootnoteSeparator: true},
+      text('second'),
+      {...text('\n'), isFootnoteSeparator: true},
+      text('  '),
+    ]);
+    footnote.isFootnoteBody = true;
+    for (const [ast, expected] of [
+      [block([comment(' prefix ', true, [text('é')])]), '<!-- prefix é-->'],
+      [
+        block([comment('outer', true, [comment('inner', true, [text('é')])])]),
+        '<!--outer<!- -inneré- ->-->',
+      ],
+      [block([comment('plain--text', true)]), '<!--plain- -text-->'],
+      [block([comment('ignored', false, [variable('missing')])]), ''],
+      [footnote, 'first second'],
+    ]) {
+      const bytes = Buffer.byteLength(expected);
+      const context = require('pugneum-error').createCompilationContext({
+        outputBytes: bytes * 2,
+      });
+      for (let count = 1; count <= 2; count++) {
+        assert.equal(render(ast, {compilationContext: context}), expected);
+        assert.equal(context.snapshot().used.outputBytes, bytes * count);
+      }
+      if (bytes)
+        assert.throws(
+          () => render(ast, {compilationLimits: {outputBytes: bytes - 1}}),
+          (err) =>
+            err.code === 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED' &&
+            err.resource === 'outputBytes',
+        );
+    }
+  });
+
   test('bounds cumulative mixin calls across completed siblings', () => {
     const ast = block([
       mixinDef('item', [], [text('item')]),

@@ -197,6 +197,7 @@ class Compiler {
       options.warnings === undefined ? [] : options.warnings,
     );
     this.callStack = [];
+    this.captureDepth = 0;
     try {
       walk.validate(node, {
         compilationContext: this.compilation,
@@ -285,22 +286,25 @@ class Compiler {
   }
 
   buffer(str) {
-    this.compilation.charge(
-      'outputBytes',
-      Buffer.byteLength(str, 'utf8'),
-      this.currentNode ? this.locate(this.currentNode) : {},
-      'rendering HTML output',
-    );
+    if (this.captureDepth === 0)
+      this.compilation.charge(
+        'outputBytes',
+        Buffer.byteLength(str, 'utf8'),
+        this.currentNode ? this.locate(this.currentNode) : {},
+        'rendering HTML output',
+      );
     this.buf.push(str);
   }
 
-  renderToString(node) {
+  captureOutput(render) {
     const saved = this.buf;
     this.buf = [];
+    this.captureDepth++;
     try {
-      this.visit(node);
+      render();
       return this.buf.join('');
     } finally {
+      this.captureDepth--;
       this.buf = saved;
     }
   }
@@ -479,17 +483,11 @@ class Compiler {
         continue;
       }
 
-      const saved = this.buf;
-      this.buf = [];
-      let rendered;
-      try {
+      const rendered = this.captureOutput(() => {
         for (let child = segmentStart; child < index; child++) {
           this.visit(block.nodes[child], block);
         }
-        rendered = this.buf.join('');
-      } finally {
-        this.buf = saved;
-      }
+      });
 
       // Source indentation and blank definition lines are not footnote
       // content. Preserve every non-ASCII-whitespace code point, including a
@@ -599,7 +597,10 @@ class Compiler {
     // descendants, which could otherwise throw or mutate compiler state even
     // though emitComment would discard the rendered bytes.
     if (!comment.buffer) return;
-    this.emitComment(comment, this.renderToString(comment.block));
+    this.emitComment(
+      comment,
+      this.captureOutput(() => this.visit(comment.block)),
+    );
   }
 
   visitAttributes(attrs) {

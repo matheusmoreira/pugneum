@@ -302,6 +302,24 @@ function prepareLink(ast, options) {
   assemble.validateRoot(ast, diagnosticSources(options));
   if (options.warnings === undefined) options.warnings = [];
   const normalized = Object.assign({}, options);
+  const retained = ast[Symbol.for('pugneum.sourceRegistry')];
+  if (retained && retained !== normalized.sources) {
+    const originsKey = Symbol.for('pugneum.generatedSourceOrigins');
+    const origins = Object.assign(
+      Object.create(null),
+      retained[originsKey],
+      normalized.sources && normalized.sources[originsKey],
+    );
+    normalized.sources = Object.assign(
+      Object.create(null),
+      retained,
+      normalized.sources,
+    );
+    Object.defineProperty(normalized.sources, originsKey, {
+      configurable: true,
+      value: origins,
+    });
+  }
   const compilation = makeError.getCompilationContext(normalized);
   delete normalized.compilationLimits;
   normalized.compilationContext = compilation;

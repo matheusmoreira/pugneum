@@ -6,6 +6,8 @@ module.exports = applyFilters;
 
 const packagePrefix = 'pugneum-filter-';
 const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
+const sourceRegistry = Symbol.for('pugneum.sourceRegistry');
+applyFilters.sources = (ast) => ast && ast[sourceRegistry];
 const filterOutputType = Symbol('pugneum.filterOutputType');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
@@ -888,6 +890,23 @@ function applyFilters(ast, filters, options, context) {
   const rootCall = !context;
   if (!context) {
     options = Object.assign({}, options || {});
+    const retained = ast && ast[sourceRegistry];
+    if (retained && retained !== options.sources) {
+      const origins = Object.assign(
+        Object.create(null),
+        retained[generatedSourceOrigins],
+        options.sources && options.sources[generatedSourceOrigins],
+      );
+      options.sources = Object.assign(
+        Object.create(null),
+        retained,
+        options.sources,
+      );
+      Object.defineProperty(options.sources, generatedSourceOrigins, {
+        configurable: true,
+        value: origins,
+      });
+    }
     const compilation = error.getCompilationContext(options);
     delete options.compilationLimits;
     options.compilationContext = compilation;
@@ -1033,6 +1052,14 @@ function applyFilters(ast, filters, options, context) {
     if (rootCall) {
       for (const node of context.typedOutputs)
         finalizeTypedFilterOutput(node, context);
+      if (context.sourceState.entries.length) {
+        rememberNode(ast, context);
+        Object.defineProperty(ast, sourceRegistry, {
+          configurable: true,
+          writable: true,
+          value: options.sources,
+        });
+      }
     }
     return ast;
   } catch (failure) {

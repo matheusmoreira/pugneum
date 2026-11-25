@@ -8,6 +8,118 @@ const render = require('pugneum-renderer');
 const link = require('pugneum-linker');
 const {parseSource} = require('./helpers');
 
+test('generated source registries survive standalone stages with optional or frozen maps', () => {
+  for (const mapKind of ['absent', 'mutable', 'frozen']) {
+    for (const frozen of [false, true]) {
+      for (const mode of ['link-error', 'render-error', 'warning']) {
+        const source = ':generated\n  caller-only text';
+        const generated =
+          mode === 'link-error'
+            ? 'p first\np @[missing]'
+            : mode === 'render-error'
+            ? 'p first\nimg child'
+            : 'mixin unused\n  p hidden\np visible';
+        const options = {filename: 'entry.pg', source, warnings: []};
+        if (mapKind !== 'absent') options.sources = {'entry.pg': source};
+        if (mapKind === 'frozen') Object.freeze(options.sources);
+        if (frozen) Object.freeze(options);
+        const ast = applyFilters(
+          parseSource(source, options),
+          {generated: {type: 'pugneum', filter: () => generated}},
+          options,
+        );
+        const registry = applyFilters.sources(ast);
+        const generatedName = ast.nodes[0].filename;
+        assert.equal(registry[generatedName], generated);
+        assert.equal(Object.keys(ast).includes('sources'), false);
+        if (mode === 'warning') {
+          assert.equal(
+            render(link.resolve(ast, options), options),
+            '<p>visible</p>',
+          );
+          const warnings = options.warnings.filter(
+            (item) => item.code === 'PUGNEUM:UNUSED_MIXIN',
+          );
+          assert.equal(warnings.length, 1);
+          assert.equal(warnings[0].source, generated);
+        } else {
+          assert.throws(
+            () =>
+              mode === 'link-error'
+                ? link.resolve(ast, options)
+                : render(ast, options),
+            (err) => {
+              assert.equal(err.filename, generatedName);
+              assert.equal(err.line, 2);
+              assert.equal(err.source, generated);
+              assert.ok(
+                err.message.includes(
+                  mode === 'link-error' ? 'p @[missing]' : 'img child',
+                ),
+              );
+              return true;
+            },
+          );
+        }
+      }
+    }
+  }
+});
+
+test('generated source carrier is restored on failed repeated filtering', () => {
+  const source = ':generated';
+  const options = Object.freeze({
+    filename: 'entry.pg',
+    source,
+    sources: Object.freeze({}),
+    warnings: [],
+  });
+  const ast = applyFilters(
+    parseSource(source, options),
+    {generated: {type: 'pugneum', filter: () => 'p kept'}},
+    options,
+  );
+  const registry = applyFilters.sources(ast);
+  const keys = Reflect.ownKeys(registry);
+  ast.nodes.push(...parseSource(':good\n:bad', options).nodes);
+  const before = require('pugneum-walker')(ast, () => {}, {clone: true});
+  assert.throws(
+    () =>
+      applyFilters(
+        ast,
+        {good: {type: 'pugneum', filter: () => 'p discarded'}, bad: null},
+        options,
+      ),
+    {code: 'PUGNEUM:INVALID_FILTER_DESCRIPTOR'},
+  );
+  assert.equal(applyFilters.sources(ast), registry);
+  assert.deepEqual(Reflect.ownKeys(registry), keys);
+  assert.deepEqual(ast, before);
+});
+
+test('explicit downstream sources override retained generated text', () => {
+  const options = {filename: 'entry.pg', source: ':generated', warnings: []};
+  const ast = applyFilters(
+    parseSource(options.source, options),
+    {
+      generated: {type: 'pugneum', filter: () => 'p @[missing]'},
+    },
+    options,
+  );
+  const filename = ast.nodes[0].filename;
+  const override = {
+    ...options,
+    sources: {[filename]: 'p @[different-source-frame]'},
+  };
+  assert.throws(
+    () => link.resolve(ast, override),
+    (err) => {
+      assert.equal(err.source, override.sources[filename]);
+      return true;
+    },
+  );
+});
+
 test('generated warning ownership reaches the authored source through every level', () => {
   const generated = 'mixin unused\n  p hidden\np visible';
   for (const origin of ['entry.pg', 'library.pg']) {

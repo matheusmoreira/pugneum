@@ -155,6 +155,21 @@ const svgHtmlIntegrationPoint = nameSet('foreignobject, desc, title');
 module.exports = compileToHTML;
 
 function compileToHTML(ast, options) {
+  const retained = ast && ast[Symbol.for('pugneum.sourceRegistry')];
+  if (retained && retained !== (options && options.sources)) {
+    const explicit = options && options.sources;
+    const sources = Object.assign(Object.create(null), retained, explicit);
+    const origins = Object.assign(
+      Object.create(null),
+      retained[generatedSourceOrigins],
+      explicit && explicit[generatedSourceOrigins],
+    );
+    Object.defineProperty(sources, generatedSourceOrigins, {
+      configurable: true,
+      value: origins,
+    });
+    options = Object.assign({}, options, {sources});
+  }
   return new Compiler(ast, options).compile();
 }
 

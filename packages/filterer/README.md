@@ -198,6 +198,13 @@ text with its generated line and column, rather than pairing those coordinates
 with an unrelated caller line. The synthetic name retains the caller filename
 and invocation location so the origin remains visible.
 
+The returned AST retains its source registry. `link.resolve` and the renderer
+read it automatically, including when filtering received no `options.sources`
+or a frozen options object or source map. Explicit downstream `options.sources`
+entries override retained entries. `filter.sources(ast)` returns the retained
+map for other consumers (or `undefined` when no generated sources were added).
+A failed filter pass restores both the AST and any caller-owned registry.
+
 Nested block filters such as `:outer:inner` run from the inside out. A structured
 inner result is serialized to HTML before the outer callback runs, regardless
 of the outer filter's declared result type. That structure-to-string boundary

@@ -145,7 +145,8 @@ absolute amount without consuming it. `limit(resource)`, `remaining(resource)`,
 and `snapshot()` expose immutable numeric state. `wrapWarnings(array)` returns
 an append-forwarding array that charges `diagnostics` while preserving the
 caller's collector, including collectors with hardened or deduplicating
-`push` methods.
+`push` methods. Indexed reads reflect the caller's records; each forwarded
+append synchronizes the view's length, without copying existing records.
 
 Exceeding a limit throws a located
 `PUGNEUM:COMPILATION_LIMIT_EXCEEDED` diagnostic with enumerable `resource`,

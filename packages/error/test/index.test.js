@@ -196,6 +196,41 @@ describe('compilation context', function () {
       next.wrapWarnings(wrapped);
     }, /already bound to another compilation context/);
   });
+
+  test('warning views retain multi-item returns, normalization and reordered prefixes', function () {
+    for (const custom of [false, true]) {
+      const warnings = [{code: 'INITIAL', msg: 'initial'}];
+      if (custom)
+        Object.defineProperty(warnings, 'push', {
+          value: function (...items) {
+            for (const item of items) {
+              if (!warnings.some((existing) => existing.code === item.code))
+                Array.prototype.push.call(warnings, {
+                  ...item,
+                  msg: 'normalized',
+                });
+            }
+            warnings.reverse();
+            return warnings.length + 10;
+          },
+        });
+      const context = error.createCompilationContext({diagnostics: 6});
+      const view = context.wrapWarnings(warnings);
+      assert.deepEqual(Array.from(view), Array.from(warnings));
+      const result = view.push({code: 'A', msg: 'a'}, {code: 'B', msg: 'b'});
+      assert.equal(result, custom ? 13 : 3);
+      assert.deepEqual(Array.from(view), Array.from(warnings));
+      warnings[0] = {code: 'REPLACED', msg: 'replacement'};
+      view.push({code: 'B', msg: 'duplicate'});
+      assert.deepEqual(Array.from(view), Array.from(warnings));
+      assert.equal(context.snapshot().used.diagnostics, 3);
+      warnings.length = 0;
+      view.push({code: 'AFTER_CLEAR', msg: 'new'});
+      assert.deepEqual(Array.from(view), Array.from(warnings));
+      assert.equal(view.length, 1);
+      assert.equal(context.snapshot().used.diagnostics, 4);
+    }
+  });
 });
 
 describe('with a source', function () {

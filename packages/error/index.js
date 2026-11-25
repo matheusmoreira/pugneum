@@ -192,7 +192,26 @@ function createCompilationContext(overrides) {
     // property. Compiler stages only append diagnostics, so forwarding that
     // operation preserves the caller-owned array and its validation/deduping
     // behavior without weakening its property invariants.
-    var wrapper = warnings.slice();
+    var wrapper = [];
+    function synchronizeLength() {
+      var previousLength = wrapper.length;
+      wrapper.length = warnings.length;
+      for (let index = previousLength; index < warnings.length; index++) {
+        // Read through to the caller so a normalizing/deduplicating sink can
+        // also replace or reorder earlier records without recopying the prefix.
+        Object.defineProperty(wrapper, index, {
+          configurable: true,
+          enumerable: true,
+          get: function () {
+            return warnings[index];
+          },
+          set: function (value) {
+            warnings[index] = value;
+          },
+        });
+      }
+    }
+    synchronizeLength();
     Object.defineProperty(wrapper, warningContextBrand, {
       value: context,
     });
@@ -208,12 +227,7 @@ function createCompilationContext(overrides) {
         );
         var result = Reflect.apply(warnings.push, warnings, items);
 
-        // A caller collector may deduplicate or otherwise normalize appended
-        // values. Mirror its resulting contents so later compiler stages see
-        // the same collector state while all durable writes remain caller
-        // owned.
-        wrapper.length = 0;
-        Reflect.apply(Array.prototype.push, wrapper, warnings);
+        synchronizeLength();
         return result;
       },
     });

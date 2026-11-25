@@ -29,6 +29,29 @@ function project(t, config = {}) {
 }
 
 describe('check mode', () => {
+  test('checks SVG resource hrefs in their namespace and honors href precedence', (t) => {
+    const p = project(t, {assets: [{from: 'static', to: '.'}]});
+    p.write('static/present.png', 'image');
+    p.write('static/present.js', '/* example */');
+    p.write('static/present.svg', '<svg></svg>');
+    p.write(
+      'src/index.pg',
+      '| <svg><filter><feImage href="missing-feimage.png"></feImage><feImage href="present.png" xlink:href="ignored.png"></feImage><feImage xlink:href="missing-legacy.png"></feImage></filter><script href="missing-svg.js"></script><script href="present.js" src="ignored-src.js"></script><image href="present.png"></image><use href="present.svg"></use><foreignObject><script src="present.js" href="ignored-html-href.js"></script></foreignObject></svg><script src="missing-html.js"></script><script href="ignored-html.js"></script><feimage href="ignored-outside-svg.png"></feimage>',
+    );
+    const result = p.build();
+    assert.deepStrictEqual(
+      result.diagnostics.map((entry) => entry.code),
+      Array(4).fill('PUGNEUM:BROKEN_LINK'),
+    );
+    for (const [index, filename] of [
+      'missing-feimage.png',
+      'missing-legacy.png',
+      'missing-svg.js',
+      'missing-html.js',
+    ].entries())
+      assert.ok(result.diagnostics[index].message.includes(filename));
+  });
+
   test('matches literal fragment IDs and names before decoded fallback', (t) => {
     const p = project(t, {assets: [{from: 'static', to: '.'}]});
     p.write(

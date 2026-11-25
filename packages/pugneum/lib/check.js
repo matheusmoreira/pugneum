@@ -63,6 +63,31 @@ function hasFragment(document, fragment) {
   );
 }
 
+function elementNamespace(node, namespaces) {
+  const parent = node.parent;
+  let namespace = namespaces.get(parent) || 'html';
+  if (
+    namespace === 'svg' &&
+    ['foreignobject', 'desc', 'title'].includes(parent.name)
+  )
+    namespace = 'html';
+  if (namespace === 'math') {
+    const textIntegration =
+      ['mi', 'mo', 'mn', 'ms', 'mtext'].includes(parent.name) &&
+      !['mglyph', 'malignmark'].includes(node.name);
+    const annotationIntegration =
+      parent.name === 'annotation-xml' &&
+      (node.name === 'svg' ||
+        ['text/html', 'application/xhtml+xml'].includes(
+          (parent.attribs.encoding || '').toLowerCase(),
+        ));
+    if (textIntegration || annotationIntegration) namespace = 'html';
+  }
+  return namespace === 'html' && ['svg', 'math'].includes(node.name)
+    ? node.name
+    : namespace;
+}
+
 module.exports = function checkSite({
   files,
   stagingFiles,
@@ -164,25 +189,37 @@ module.exports = function checkSite({
     new Parser(handler).end(html);
     const dom = handler.root;
     const elements = [];
+    const namespaces = new WeakMap();
     const pending = dom.children.slice().reverse();
     const ids = new Map(),
       anchors = new Set();
     while (pending.length) {
       const node = pending.pop();
       if (node.attribs) {
+        namespaces.set(node, elementNamespace(node, namespaces));
         elements.push(node);
         if (node.attribs.id !== undefined && !ids.has(node.attribs.id))
           ids.set(node.attribs.id, node);
-        if (node.name === 'a' && node.attribs.name)
+        if (
+          namespaces.get(node) === 'html' &&
+          node.name === 'a' &&
+          node.attribs.name
+        )
           anchors.add(node.attribs.name);
       }
-      if (node.name !== 'template' && node.children)
+      if (
+        !(namespaces.get(node) === 'html' && node.name === 'template') &&
+        node.children
+      )
         for (let i = node.children.length - 1; i >= 0; i--)
           pending.push(node.children[i]);
     }
     const url = documentUrl(name);
     const baseElement = elements.find(
-      (node) => node.name === 'base' && node.attribs.href !== undefined,
+      (node) =>
+        namespaces.get(node) === 'html' &&
+        node.name === 'base' &&
+        node.attribs.href !== undefined,
     );
     let effectiveBase = url;
     if (baseElement) {
@@ -193,7 +230,16 @@ module.exports = function checkSite({
     const lines = [0];
     for (let i = 0; i < html.length; i++)
       if (html[i] === '\n') lines.push(i + 1);
-    const document = {name, html, elements, ids, anchors, effectiveBase, lines};
+    const document = {
+      name,
+      html,
+      elements,
+      namespaces,
+      ids,
+      anchors,
+      effectiveBase,
+      lines,
+    };
     documents.set(key, document);
     return document;
   }
@@ -270,6 +316,7 @@ module.exports = function checkSite({
     const seen = new Set();
     for (const node of document.elements) {
       const attrs = node.attribs;
+      const namespace = document.namespaces.get(node);
       if (enabled.duplicates && attrs.id !== undefined) {
         if (seen.has(attrs.id))
           report(
@@ -281,7 +328,12 @@ module.exports = function checkSite({
           );
         seen.add(attrs.id);
       }
-      if (enabled.images && node.name === 'img' && attrs.alt === undefined)
+      if (
+        enabled.images &&
+        namespace === 'html' &&
+        node.name === 'img' &&
+        attrs.alt === undefined
+      )
         report(
           document,
           node,
@@ -304,7 +356,11 @@ module.exports = function checkSite({
                 );
             }
         }
-        if (node.name === 'label' && attrs.for !== undefined) {
+        if (
+          namespace === 'html' &&
+          node.name === 'label' &&
+          attrs.for !== undefined
+        ) {
           const target = document.ids.get(attrs.for);
           const labelable =
             target &&
@@ -331,11 +387,21 @@ module.exports = function checkSite({
       if (!enabled.links || node.name === 'base') continue;
       const urls = [];
       if (
-        ['a', 'area', 'link', 'use', 'image'].includes(node.name) &&
+        namespace === 'svg' &&
+        ['a', 'use', 'image', 'feimage', 'script'].includes(node.name)
+      ) {
+        const href =
+          attrs.href === undefined ? attrs['xlink:href'] : attrs.href;
+        if (href !== undefined) urls.push(href);
+      }
+      if (
+        namespace === 'html' &&
+        ['a', 'area', 'link'].includes(node.name) &&
         attrs.href !== undefined
       )
         urls.push(attrs.href);
       if (
+        namespace === 'html' &&
         [
           'img',
           'script',
@@ -350,9 +416,17 @@ module.exports = function checkSite({
         attrs.src !== undefined
       )
         urls.push(attrs.src);
-      if (node.name === 'video' && attrs.poster !== undefined)
+      if (
+        namespace === 'html' &&
+        node.name === 'video' &&
+        attrs.poster !== undefined
+      )
         urls.push(attrs.poster);
-      if (['img', 'source'].includes(node.name) && attrs.srcset !== undefined)
+      if (
+        namespace === 'html' &&
+        ['img', 'source'].includes(node.name) &&
+        attrs.srcset !== undefined
+      )
         urls.push(...srcsetUrls(attrs.srcset));
       for (const url of urls) {
         let target;

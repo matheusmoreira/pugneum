@@ -183,7 +183,11 @@ function walkNode(ast, before, after, context, attachment) {
       case 'NamedBlock':
       case 'Block':
         assertField(ast, 'nodes', Array.isArray(ast.nodes), 'an array');
-        ast.nodes = walkAndMergeNodes(ast.nodes, before, after, context, null);
+        commitAttachment(
+          ast,
+          'nodes',
+          walkAndMergeNodes(ast.nodes, before, after, context, null),
+        );
         break;
       case 'Filter':
         walkOptionalChild(ast, 'block', 'Block', before, after, context);
@@ -209,12 +213,16 @@ function walkNode(ast, before, after, context, attachment) {
         break;
       case 'RawInclude':
         assertField(ast, 'filters', Array.isArray(ast.filters), 'an array');
-        ast.filters = walkAndMergeNodes(
-          ast.filters,
-          before,
-          after,
-          context,
-          'IncludeFilter',
+        commitAttachment(
+          ast,
+          'filters',
+          walkAndMergeNodes(
+            ast.filters,
+            before,
+            after,
+            context,
+            'IncludeFilter',
+          ),
         );
         walkRequiredChild(ast, 'file', 'FileReference', before, after, context);
         break;
@@ -526,10 +534,26 @@ function walkRequiredChild(
     valid,
     expectedType === null ? 'a node object' : 'a ' + expectedType + ' node',
   );
-  parent[field] = walkNode(child, before, after, context, {
-    arrayAllowed: false,
-    expectedType,
-  });
+  commitAttachment(
+    parent,
+    field,
+    walkNode(child, before, after, context, {
+      arrayAllowed: false,
+      expectedType,
+    }),
+  );
+}
+
+function commitAttachment(parent, field, value) {
+  if (parent[field] === value) return;
+  if (!Reflect.set(parent, field, value) || parent[field] !== value) {
+    throw invalidAST(
+      'attachment',
+      '$.' + field,
+      'cannot commit changed ' + field + ' attachment',
+      parent,
+    );
+  }
 }
 
 function walkOptionalChild(

@@ -11,6 +11,41 @@ function text(val) {
   return {type: 'Text', val};
 }
 
+test('read-only attachments fail explicitly on changes and permit no-op walks', () => {
+  for (const clone of [false, true]) {
+    for (const mode of ['final', 'revisit']) {
+      for (const list of [false, true]) {
+        for (const remove of list ? [false, true] : [false]) {
+          const original = text('original');
+          const root = list
+            ? block(original)
+            : {type: 'Tag', name: 'p', attrs: [], block: original};
+          Object.freeze(root);
+          let visitedReplacement = false;
+          assert.throws(
+            () =>
+              walk(
+                root,
+                (node, replace) => {
+                  if (node.val === 'original')
+                    replace[mode](remove ? [] : text('new'));
+                  if (node.val === 'new') visitedReplacement = true;
+                },
+                {clone},
+              ),
+            (err) => err.code === 'INVALID_AST' && err.kind === 'attachment',
+          );
+          assert.equal(visitedReplacement, mode === 'revisit' && !remove);
+          assert.equal(list ? root.nodes[0] : root.block, original);
+          const noOp = walk(root, null, {clone});
+          assert.deepEqual(noOp, root);
+          assert.ok(Object.isFrozen(noOp));
+        }
+      }
+    }
+  }
+});
+
 test('Filter bodies remain optional Blocks while Tag bodies may be scalar', () => {
   for (const mode of ['final', 'revisit']) {
     const body = block(text('content'));

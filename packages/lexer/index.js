@@ -1186,11 +1186,7 @@ class Lexer {
     const whitespaceLength = leadingSpaces ? leadingSpaces[1].length : 0;
     this.incrementColumn(whitespaceLength);
 
-    if (followedByColon) {
-      this.input = rest;
-    } else {
-      this.input = rest.slice(/^[ \t]*/.exec(rest)[0].length);
-    }
+    this.input = rest;
 
     const tok = this.tok(type, captures[1]);
     this.incrementColumn(captures[0].length - whitespaceLength);
@@ -2377,6 +2373,7 @@ class Lexer {
     let tok;
     if ((tok = this.scanEndOfLine(/^\./, 'dot'))) {
       this.tokens.push(this.tokEnd(tok));
+      this.consumeEndOfLinePadding();
       this.pipelessText();
       return true;
     }
@@ -2444,6 +2441,7 @@ class Lexer {
     let tok;
     if ((tok = this.scanEndOfLine(/^block/, 'mixin-block'))) {
       this.tokens.push(this.tokEnd(tok));
+      this.consumeEndOfLinePadding();
       return true;
     }
   }
@@ -2456,6 +2454,7 @@ class Lexer {
     const tok = this.scanEndOfLine(/^yield/, 'yield');
     if (tok) {
       this.tokens.push(this.tokEnd(tok));
+      this.consumeEndOfLinePadding();
       return true;
     }
   }
@@ -2493,6 +2492,7 @@ class Lexer {
     const tok = this.scanEndOfLine(/^ ([^\n]+)/, 'path');
     if (tok && (tok.val = trimAsciiWhitespace(tok.val))) {
       this.tokens.push(this.tokEnd(tok));
+      this.consumeEndOfLinePadding();
       return true;
     }
   }
@@ -2739,6 +2739,7 @@ class Lexer {
     const tok = this.scanEndOfLine(/^references/, 'references');
     if (tok) {
       this.tokens.push(this.tokEnd(tok));
+      this.consumeEndOfLinePadding();
       this.referencesBlock();
       return true;
     }
@@ -2752,11 +2753,14 @@ class Lexer {
     if (!indents || indents <= this.indentStack[0]) return;
 
     const block = this.collectIndentedBlockLines(indents);
+    const consumedEnd = this.locationAfter(this.input.slice(0, block.consumed));
     for (const line of block.lines) {
-      const content = trimAsciiWhitespace(line.raw.slice(indents));
+      const contentStart =
+        line.raw.length - trimAsciiWhitespaceStart(line.raw).length;
+      const content = trimAsciiWhitespace(line.raw.slice(contentStart));
       if (content) {
         this.incrementLine(1);
-        this.incrementColumn(indents);
+        this.incrementColumn(contentStart);
 
         // Parse "name url" or "name 'quoted url'" or 'name "quoted url"'
         const spaceIdx = content.search(/[ \t]/);
@@ -2822,6 +2826,8 @@ class Lexer {
       }
     }
     this.consume(block.consumed);
+    this.lineno = consumedEnd.line;
+    this.colno = consumedEnd.column;
   }
 
   /**
@@ -2877,6 +2883,7 @@ class Lexer {
     const tok = this.scanEndOfLine(/^toc/, 'toc');
     if (tok) {
       this.tokens.push(this.tokEnd(tok));
+      this.consumeEndOfLinePadding();
       return true;
     }
   }
@@ -2889,6 +2896,7 @@ class Lexer {
     const tok = this.scanEndOfLine(/^footnotes/, 'footnotes');
     if (tok) {
       this.tokens.push(this.tokEnd(tok));
+      this.consumeEndOfLinePadding();
       this.footnotesBlock();
       return true;
     }
@@ -2902,6 +2910,7 @@ class Lexer {
     if (!defIndent || defIndent <= this.indentStack[0]) return;
 
     const block = this.collectIndentedBlockLines(defIndent);
+    const consumedEnd = this.locationAfter(this.input.slice(0, block.consumed));
     this.consume(block.consumed);
 
     // Group lines into definitions. Tokens are emitted eagerly, line by line,
@@ -2968,6 +2977,8 @@ class Lexer {
       }
     }
     closeDefinition();
+    this.lineno = consumedEnd.line;
+    this.colno = consumedEnd.column;
   }
 
   skipWhitespace(str, i) {

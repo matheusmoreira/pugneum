@@ -232,3 +232,82 @@ test('reference fields accept tabs and account for empty payload separators', ()
       assert.strictEqual(render('\t'), expected);
     }
 });
+
+function eof(source) {
+  const lines = source.replace(/\r\n|\r/g, '\n').split('\n');
+  return {line: lines.length, column: lines.at(-1).length + 1};
+}
+
+test('directive padding advances physical EOF without widening meaningful tokens', () => {
+  for (const [directive, type] of [
+    ['toc', 'toc'],
+    ['yield', 'yield'],
+    ['block', 'mixin-block'],
+    ['references', 'references'],
+    ['footnotes', 'footnotes'],
+    ['.', 'dot'],
+    [':verbatim', 'filter'],
+    ['doctype html', 'text'],
+  ])
+    for (const padding of [' ', '   ', '\t', ' \t']) {
+      const source = directive + padding;
+      const tokens = lex(source);
+      assert.deepStrictEqual(
+        tokens.at(-1).loc.end,
+        eof(source),
+        JSON.stringify(source),
+      );
+      const meaningful = tokens.find((token) => token.type === type);
+      assert.deepStrictEqual(meaningful.loc.end, {
+        line: 1,
+        column: directive.length + 1,
+      });
+    }
+});
+
+test('definition block EOF follows raw padding while reference tokens use actual indentation', () => {
+  for (const newline of ['\n', '\r\n'])
+    for (const indent of ['  ', '\t']) {
+      const source = [
+        'references',
+        indent + 'first /first',
+        indent + indent + 'second "/second path" Label  \t',
+      ].join(newline);
+      const tokens = lex(source);
+      const second = tokens.find(
+        (token) => token.type === 'ref-def' && token.name === 'second',
+      );
+      assert.deepStrictEqual(second.loc.start, {
+        line: 3,
+        column: indent.length * 2 + 1,
+      });
+      assert.deepStrictEqual(second.loc.end, {
+        line: 3,
+        column: indent.length * 2 + 'second "/second path" Label'.length + 1,
+      });
+      assert.strictEqual(second.url, '/second path');
+      assert.deepStrictEqual(tokens.at(-1).loc.end, eof(source));
+      const invalid = [
+        'references',
+        indent + 'first /first',
+        indent + indent + 'second "unclosed',
+      ].join(newline);
+      assert.throws(() => lex(invalid), {
+        code: 'PUGNEUM:INVALID_REF_DEF',
+        line: 3,
+        column: indent.length * 2 + 8,
+      });
+    }
+  for (const source of [
+    'references\n  ref /target  ',
+    'references\n  ref /target\n  \t',
+    'footnotes\n  note Content\n  \t',
+    'references\n  \t',
+    'footnotes\n  \t',
+  ])
+    assert.deepStrictEqual(
+      lex(source).at(-1).loc.end,
+      eof(source),
+      JSON.stringify(source),
+    );
+});

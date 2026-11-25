@@ -137,8 +137,18 @@ describe('complete code examples', () => {
       code.filter('x', {title: '<file.js>', caption: '*(literal) & "caption"'}),
       '<figure class="code-example"><div class="code-title">&lt;file.js&gt;</div><pre><code>x</code></pre><figcaption>*(literal) &amp; &quot;caption&quot;</figcaption></figure>',
     );
-    assert.doesNotMatch(code.filter('x', {caption: ''}), /code-title/);
-    assert.doesNotMatch(code.filter('x', {title: ''}), /figcaption/);
+    assert.strictEqual(
+      code.filter('x', {caption: ''}),
+      '<figure class="code-example"><pre><code>x</code></pre><figcaption></figcaption></figure>',
+    );
+    assert.strictEqual(
+      code.filter('x', {title: ''}),
+      '<figure class="code-example"><div class="code-title"></div><pre><code>x</code></pre></figure>',
+    );
+    assert.strictEqual(
+      code.filter('x', {title: '', caption: ''}),
+      '<figure class="code-example"><div class="code-title"></div><pre><code>x</code></pre><figcaption></figcaption></figure>',
+    );
   });
 
   test('regions support nested comment markers and original highlighted line numbers', () => {

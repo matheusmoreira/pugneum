@@ -176,6 +176,11 @@ located `PUGNEUM:INVALID_TAG_NAME` diagnostic.
 
 ### Generated-source grammar helpers
 
+Token columns count one-based UTF-16 source units. A leading document BOM is
+ignored as syntax but retained in source coordinates, so the first visible
+character on that line has column 2. Mapped inline tokens use the same authored
+coordinate space.
+
 Packages that generate Pugneum source can use lexer-owned helpers rather
 than maintaining parallel grammar fragments:
 

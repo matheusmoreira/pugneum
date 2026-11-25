@@ -1047,14 +1047,17 @@ function mergeMultiLineInterpolations(
 class Lexer {
   constructor(str, options, childContext) {
     childContext = childContext || {};
-    //Strip any UTF-8 BOM off of the start of `str`, if it exists.
-    str = str.replace(/^\uFEFF/, '');
-    this.input = str.replace(/\r\n|\r/g, '\n');
-    this.generatedInput = this.input;
     this.originalInput =
       childContext.originalInput === undefined
         ? str
         : childContext.originalInput;
+    // Ignore a document BOM as syntax while retaining its UTF-16 position in
+    // authored coordinates and diagnostic source. A mapped child is payload,
+    // so a BOM there is ordinary source content, not another document prefix.
+    this.bomOffset =
+      childContext.originalInput === undefined && str[0] === '\uFEFF' ? 1 : 0;
+    this.input = str.slice(this.bomOffset).replace(/\r\n|\r/g, '\n');
+    this.generatedInput = this.input;
     // Mapped child lexers scan normalized or generated input while publishing
     // locations and diagnostics in the root source coordinate space. Each
     // entry maps one generated string boundary, including the final boundary.
@@ -1172,7 +1175,8 @@ class Lexer {
   }
 
   sourceLocation(line, column) {
-    if (!this.locationMap) return {line, column};
+    if (!this.locationMap)
+      return {line, column: column + (line === 1 ? this.bomOffset : 0)};
 
     const lineStart = this.generatedLineStarts[line - 1];
     const offset =

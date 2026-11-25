@@ -91,7 +91,7 @@ function comparePoints(left, right) {
 }
 
 function assertPhysicalTokenLocations(source, tokens, label) {
-  const normalized = source.replace(/^\uFEFF/, '').replace(/\r\n|\r/g, '\n');
+  const normalized = source.replace(/\r\n|\r/g, '\n');
   const lines = normalized.split('\n');
   let previousEnd = {line: 1, column: 1};
 

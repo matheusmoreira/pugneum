@@ -5,6 +5,86 @@ const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const pg = require('../');
 
+test('BOM-prefixed entries and dependencies retain physical diagnostic columns', () => {
+  for (const included of [false, true]) {
+    for (const input of [
+      'given slot',
+      'p #{value}',
+      '+missing',
+      'p @[missing]',
+      'a(href=‘/path’) text',
+      'img',
+    ]) {
+      const diagnostics = [];
+      for (const bom of ['', '\uFEFF']) {
+        const source = bom + input;
+        const warnings = [];
+        const options = {filename: '/virtual/entry.pg', warnings};
+        if (included) {
+          options.resolve = () => '/virtual/child.pg';
+          options.read = () => Buffer.from(source);
+        }
+        let diagnostic;
+        try {
+          pg.render(included ? 'include child.pg' : source, options);
+        } catch (err) {
+          diagnostic = err;
+        }
+        diagnostic ||= warnings[0];
+        assert.ok(diagnostic, input);
+        assert.equal(diagnostic.source, source);
+        assert.equal(
+          diagnostic.filename,
+          included ? '/virtual/child.pg' : '/virtual/entry.pg',
+        );
+        assert.equal(diagnostic.line, 1);
+        diagnostics.push(diagnostic);
+      }
+      assert.equal(diagnostics[1].code, diagnostics[0].code);
+      assert.equal(diagnostics[1].column, diagnostics[0].column + 1);
+      assert.equal(
+        diagnostics[1].source[diagnostics[1].column - 1],
+        input[diagnostics[0].column - 1],
+      );
+    }
+  }
+});
+
+test('BOM offsets propagate through mapped inline tokens and retain raw decoder offsets', () => {
+  for (const source of [
+    'p *(rich #(span text))',
+    'p first\n  | next',
+    'p.\n  line\n  second',
+    '',
+  ]) {
+    const plain = lex(source);
+    const withBom = lex('\uFEFF' + source);
+    for (const token of withBom)
+      for (const point of [token.loc.start, token.loc.end])
+        if (point.line === 1) point.column--;
+    assert.deepEqual(withBom, plain);
+  }
+  assert.equal(
+    pg.render('p *(\uFEFFliteral)', {warnings: []}),
+    '<p><strong>\uFEFFliteral</strong></p>',
+  );
+  const load = require('pugneum-loader');
+  for (const input of [
+    Buffer.from('\uFEFFp \0'),
+    Buffer.concat([Buffer.from('\uFEFFp '), Buffer.from([0xff])]),
+  ]) {
+    assert.throws(
+      () => load.decodeSource(input, 'bytes.pg'),
+      (err) => {
+        assert.equal(err.byteOffset, 5);
+        assert.equal(err.line, 1);
+        assert.equal(err.column, 4);
+        return true;
+      },
+    );
+  }
+});
+
 test('reference image alternatives bind variables while keeping markup literal', () => {
   const render = (source) => pg.render(source, {warnings: []});
   const definitions = 'references\n  image /image.png Fallback\n';

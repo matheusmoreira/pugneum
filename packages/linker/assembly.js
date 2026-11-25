@@ -39,6 +39,8 @@ function createState(options) {
   return {
     compilation: options.compilationContext,
     declaredBlocks: new WeakMap(),
+    slotSummaries: new WeakMap(),
+    slotParents: new WeakMap(),
     extendedTrees: new WeakSet(),
     maxDepth:
       options.maxLinkDepth === undefined
@@ -66,8 +68,6 @@ function linkInner(ast, options, state, depth) {
     }
   }
   ast = applyIncludes(ast, options, state, depth);
-  const declaredBlocks = findDeclaredBlocks(ast);
-  state.declaredBlocks.set(ast, declaredBlocks);
   if (extendsNode) {
     const declarations = [];
     const expectedBlocks = [];
@@ -111,53 +111,92 @@ function linkInner(ast, options, state, depth) {
 
     extend(parent, expectedBlocks, sources, state);
     parent.nodes = declarations.concat(parent.nodes);
-    // Composition cloned payloads into the actual parent slots. Recompute the
-    // authoritative map from that output tree so a later inheritance level
-    // targets rendered occurrences, including newly introduced nested slots,
-    // rather than detached override nodes or ancestry aliases.
-    state.declaredBlocks.set(parent, findDeclaredBlocks(parent));
+    invalidateSlotSummary(parent, state);
+    state.declaredBlocks.set(parent, findDeclaredBlocks(parent, state));
     state.extendedTrees.add(parent);
     return parent;
   }
+  state.declaredBlocks.set(ast, findDeclaredBlocks(ast, state));
   return ast;
 }
 
-function findDeclaredBlocks(ast) {
+function findDeclaredBlocks(ast, state) {
   const definitions = Object.create(null);
-  forEachInheritanceBlock(ast, function (node) {
-    if (node.mode === 'replace') {
+  const activeNames = new Set();
+  function collect(summary) {
+    if (!summary) return;
+    const node = summary.block;
+    const ownsName = node && !activeNames.has(node.name);
+    if (ownsName) activeNames.add(node.name);
+    if (ownsName && node.mode === 'replace') {
       definitions[node.name] = definitions[node.name] || [];
       definitions[node.name].push(node);
     }
-  });
+    for (const child of summary.children) collect(child);
+    if (ownsName) activeNames.delete(node.name);
+  }
+  collect(slotSummary(ast, state));
   return definitions;
 }
 
-// NamedBlock is shared by template inheritance and mixin slots. Only blocks in
-// document structure belong to inheritance: a Mixin owns its entire subtree.
-// Within document structure, a same-named nested block is content of the outer
-// override rather than another target. Discovery and merging both route through
-// this helper so validation cannot accept a slot that composition will ignore.
-function forEachInheritanceBlock(ast, visit) {
-  const activeNames = new Set();
-  const enteredNames = new WeakMap();
-  walk(
-    ast,
-    function before(node) {
-      if (node.type === 'Mixin') return false;
-      if (node.type !== 'NamedBlock') return;
-      // Suppress only this repeated target; differently named descendants
-      // still belong to the rendered document. Only its owner releases a name.
-      if (activeNames.has(node.name)) return;
-      activeNames.add(node.name);
-      enteredNames.set(node, node.name);
-      visit(node);
-    },
-    function after(node) {
-      const name = enteredNames.get(node);
-      if (name !== undefined) activeNames.delete(name);
-    },
-  );
+// Retain only inheritance structure in each owned subtree's summary. Empty
+// payloads stay proven empty across include/layout wrappers; single-child
+// containers share their child's immutable summary. Invalidation follows owned
+// parent links, so composition revisits only changed bodies and their ancestors.
+function slotSummary(node, state) {
+  if (state.slotSummaries.has(node)) return state.slotSummaries.get(node);
+  const children = childSlotSummaries(inheritanceChildren(node), node, state);
+  const summary =
+    node.type === 'NamedBlock'
+      ? {block: node, children}
+      : children.length === 0
+      ? null
+      : children.length === 1
+      ? children[0]
+      : {children};
+  state.slotSummaries.set(node, summary);
+  return summary;
+}
+
+function childSlotSummaries(nodes, parent, state) {
+  const children = [];
+  for (const child of nodes) {
+    state.slotParents.set(child, parent);
+    const summary = slotSummary(child, state);
+    if (summary) children.push(summary);
+  }
+  return children;
+}
+
+// Assembly has already resolved Include/Extends and validated syntax. Only
+// these structural edges can contain slots; FileReference payloads and mixin
+// scopes never belong to the current document's inheritance namespace.
+function inheritanceChildren(node) {
+  switch (node.type) {
+    case 'Block':
+    case 'NamedBlock':
+      return node.nodes;
+    case 'Tag':
+    case 'InterpolatedTag':
+    case 'BlockComment':
+    case 'Filter':
+    case 'ReferenceLink':
+    case 'ReferenceImage':
+    case 'FootnoteRef':
+    case 'Given':
+      return node.block ? [node.block] : [];
+    case 'Footnotes':
+      return node.definitions.map((definition) => definition.block);
+    default:
+      return [];
+  }
+}
+
+function invalidateSlotSummary(node, state) {
+  while (node) {
+    state.slotSummaries.delete(node);
+    node = state.slotParents.get(node);
+  }
 }
 
 // Merge the child template's effective inheritance overrides into the parent's
@@ -180,12 +219,16 @@ function extend(parent, overrides, sources, state) {
         diagnostics.context(node, sources),
         'materializing inheritance block ' + node.name,
       );
+      const previous = slotSummary(parentBlock, state).children;
+      let summaries = childSlotSummaries(children, parentBlock, state);
       switch (node.mode) {
         case 'append':
           parentBlock.nodes = parentBlock.nodes.concat(children);
+          summaries = previous.concat(summaries);
           break;
         case 'prepend':
           parentBlock.nodes = children.concat(parentBlock.nodes);
+          summaries = summaries.concat(previous);
           break;
         case 'replace':
           parentBlock.nodes = children;
@@ -198,10 +241,15 @@ function extend(parent, overrides, sources, state) {
             sources,
           );
       }
+      state.slotSummaries.set(parentBlock, {
+        block: parentBlock,
+        children: summaries,
+      });
+      invalidateSlotSummary(state.slotParents.get(parentBlock), state);
     });
     // An earlier outer contribution can replace old inner slots or introduce
     // additional live occurrences. Later contributions target the current tree.
-    parentBlocks = findDeclaredBlocks(parent);
+    parentBlocks = findDeclaredBlocks(parent, state);
   });
 }
 
@@ -244,20 +292,21 @@ function applyIncludes(ast, options, state, depth) {
         // part of the final assembled tree, not once per include depth.
         let childAST = linkInner(node.file.ast, options, state, depth + 1);
         if (state.extendedTrees.has(childAST)) {
-          childAST = removeBlocks(childAST);
+          childAST = removeBlocks(childAST, state);
         }
-        replace.final(applyYield(childAST, node.block, node, options));
+        replace.final(applyYield(childAST, node.block, node, options, state));
       }
     },
   );
 }
 
-function removeBlocks(ast) {
+function removeBlocks(ast, state) {
   return walk(ast, function (node, replace) {
     // Mixin declarations/calls own their NamedBlock slots. Only flatten the
     // inheritance wrappers of the included, already-extended document.
     if (node.type === 'Mixin') return false;
     if (node.type === 'NamedBlock') {
+      invalidateSlotSummary(node, state);
       replace.revisit(nodes.block(node, node.nodes));
     }
   });
@@ -341,11 +390,12 @@ function cloneOwnedAst(value, state, location) {
   );
 }
 
-function applyYield(ast, block, includeNode, options) {
+function applyYield(ast, block, includeNode, options, state) {
   if (!block || !block.nodes.length) return ast;
   let replaced = false;
   ast = walk(ast, null, function (node) {
     if (node.type === 'YieldBlock') {
+      invalidateSlotSummary(node, state);
       // Clone per yield site: an included template may contain more than one
       // `yield`; every position gets an independent mutable occurrence.
       replaced = true;

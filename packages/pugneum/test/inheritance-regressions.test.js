@@ -14,6 +14,30 @@ function renderProject(files, entry) {
   });
 }
 
+test('inheritance summaries track yielded slots and flattened extended includes', () => {
+  const files = {
+    'yield.pg': 'section\n  yield',
+    'base.pg': 'include yield.pg\n  block title\n    p Default',
+    'leaf.pg': 'extends base.pg\nblock title\n  p Custom',
+  };
+  assert.equal(
+    renderProject(files, 'leaf.pg'),
+    '<section><p>Custom</p></section>',
+  );
+  files['included.pg'] = 'extends base.pg\nblock title\n  p Included';
+  files['container.pg'] = 'include included.pg\nblock footer\n  p Footer';
+  files['leaf.pg'] = 'extends container.pg\nblock footer\n  p Done';
+  assert.equal(
+    renderProject(files, 'leaf.pg'),
+    '<section><p>Included</p></section><p>Done</p>',
+  );
+  files['leaf.pg'] = 'extends container.pg\nblock title\n  p Invalid';
+  assert.throws(
+    () => renderProject(files, 'leaf.pg'),
+    (err) => err.code === 'PUGNEUM:UNEXPECTED_BLOCK',
+  );
+});
+
 test('same-level inheritance contributions follow live nested slot occurrences', () => {
   for (const outerMode of ['block', 'append', 'prepend']) {
     for (const innerMode of ['block', 'append', 'prepend']) {

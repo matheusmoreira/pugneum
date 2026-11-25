@@ -128,9 +128,12 @@ context. The function rejects malformed byte sequences with
 DEL, with `PUGNEUM:DISALLOWED_SOURCE_CONTROL`.
 
 These diagnostics expose a zero-based `byteOffset` in addition to their
-one-based `line` and `column`; the byte offset also appears in the versioned
+one-based `line` and UTF-16 source-unit `column`; the byte offset also appears in the versioned
 JSON location. Invalid UTF-8 is never converted to U+FFFD. Tabs and LF/CR/CRLF,
 a leading UTF-8 BOM, and ordinary Unicode text remain valid.
+The returned string retains that BOM. See the
+[diagnostic coordinate example](../error/README.md#errorcode-message-options)
+for the distinction between source columns, byte offsets, and display cells.
 
 ## Path containment
 

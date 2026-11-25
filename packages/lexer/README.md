@@ -174,12 +174,14 @@ only between word characters. The same rule applies inside `#(...)` and after
 the keyword-escape backslash. A digit- or underscore-led candidate throws the
 located `PUGNEUM:INVALID_TAG_NAME` diagnostic.
 
-### Generated-source grammar helpers
+### Source coordinates
 
 Token columns count one-based UTF-16 source units. A leading document BOM is
 ignored as syntax but retained in source coordinates, so the first visible
 character on that line has column 2. Mapped inline tokens use the same authored
 coordinate space.
+
+### Generated-source grammar helpers
 
 Packages that generate Pugneum source can use lexer-owned helpers rather
 than maintaining parallel grammar fragments:

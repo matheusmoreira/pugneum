@@ -33,6 +33,8 @@ location.
   numeric strings, and safely representable BigInts are accepted; malformed,
   fractional, non-positive, non-finite, and unsafe values become `undefined`.
   A column is unavailable when its line is unavailable.
+  Source columns count UTF-16 code units, as JavaScript string indexes do,
+  rather than Unicode code points, UTF-8 bytes, or terminal display cells.
 - `byteOffset` is an optional zero-based byte position. It accepts the same
   numeric forms but permits zero; malformed, negative, fractional, and unsafe
   values become `undefined`.
@@ -51,6 +53,17 @@ The returned error has these public fields:
 
 The normalized, unformatted explanation is stored in `err.msg` because
 `err.message` contains the formatted diagnostic intended for display.
+
+For example, in `p 😀中X`, `X` is at column 6 (`source[5]`) and zero-based
+UTF-8 byte offset 9. Its terminal position depends on the display widths of the
+preceding characters. Lexer tokens, parser/loader locations, and plugin source
+locations use the same UTF-16 column units. A leading BOM remains part of the
+source coordinate space, so the first visible character has column 2; the
+lexer ignores that BOM as syntax. See the
+[loader's decoding contract](../loader/README.md#loaddecodesourcevalue-filename)
+for raw byte offsets and the [lexer contract](../lexer/README.md#source-coordinates)
+for token locations. Consumers that use zero-based positions subtract one from
+`line` and `column`; they should not convert columns to code-point counts.
 
 Formatted diagnostics use one line model for LF, CRLF, and CR source. Tabs are
 expanded to eight-column stops, wide and combining Unicode characters use
@@ -116,7 +129,7 @@ use these generous local-build defaults, also exported as the frozen
 
 | Resource | Default | Charged work |
 | --- | ---: | --- |
-| `sourceBytes` | 67,108,864 | Entry, dependency, and feed input bytes |
+| `sourceBytes` | 67,108,864 | Entry, dependency, feed, and copied asset input bytes; rendered HTML re-read by output checks |
 | `dependencyFiles` | 4,096 | Followed include/extends edges, including cache hits |
 | `astNodes` | 2,000,000 | AST validation, traversal, and collection entries |
 | `materializedNodes` | 1,000,000 | Owned, inherited, yielded, and mixin-expanded copies |
@@ -124,9 +137,9 @@ use these generous local-build defaults, also exported as the frozen
 | `filterDepth` | 64 | Simultaneously active generated-filter chain |
 | `generatedBytes` | 67,108,864 | Filter strings and cloned binary payloads |
 | `mixinInvocations` | 100,000 | Linker and direct-render mixin calls |
-| `diagnostics` | 10,000 | Attempted warning insertions |
+| `diagnostics` | 10,000 | Attempted warning insertions and output-check diagnostics, including checker errors |
 | `feedEntries` | 10,000 | Discovered feed entries |
-| `outputBytes` | 268,435,456 | Rendered HTML plus serialized Atom/RSS bytes |
+| `outputBytes` | 268,435,456 | Rendered HTML, serialized Atom/RSS, and copied asset bytes |
 
 ```js
 var pugneumError = require('pugneum-error');

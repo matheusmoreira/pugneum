@@ -26,6 +26,62 @@ function tocEntries(document) {
   );
 }
 
+test('static InterpolatedTag elements share Tag document semantics', () => {
+  const source = [
+    'toc',
+    'H2#heading Text #(IMG(ALT="<literal> &amp;"))',
+    'p#same One',
+    'p#same Two',
+    'IMG',
+    'div#footnote-a',
+    'div#footnote-reference-a',
+    'p ^[a]',
+    'footnotes',
+    '  a Note',
+  ].join('\n');
+  const expected = compile(source);
+  assert.deepEqual(
+    expected.warnings.map((w) => w.code),
+    ['PUGNEUM:DUPLICATE_ID', 'PUGNEUM:IMG_WITHOUT_ALT'],
+  );
+  for (const syntaxFilter of [false, true]) {
+    const ast = walk(parse(lex(source)), (node) => {
+      if (node.type === 'Tag') {
+        node.type = 'InterpolatedTag';
+        node.expr = node.name;
+        delete node.name;
+      }
+    });
+    let actual;
+    if (syntaxFilter) {
+      actual = compile(':static\n  ignored', {
+        filters: {static: {type: 'syntax', filter: () => ast.nodes}},
+      });
+    } else {
+      const warnings = [];
+      const resolved = link.resolve(ast, {warnings});
+      let preserved = 0;
+      walk(resolved, (node) => {
+        if (node.type === 'InterpolatedTag') preserved++;
+      });
+      assert.equal(preserved, 8);
+      actual = {html: render(resolved), warnings};
+    }
+    assert.equal(actual.html, expected.html);
+    assert.deepEqual(
+      actual.warnings.map((w) => w.code),
+      expected.warnings.map((w) => w.code),
+    );
+  }
+  assert.deepEqual(tocEntries(expected.document), [
+    ['#heading', 'Text <literal> &amp;'],
+  ]);
+  assert.match(
+    expected.html,
+    /href="#footnote-a-2" id="footnote-reference-a-2"/,
+  );
+});
+
 test('TOC literal image alternatives and ID fallbacks retain their visible text', () => {
   for (const literal of ['<literal>', '&amp;', 'a&b<c>']) {
     const {document, warnings} = compile(

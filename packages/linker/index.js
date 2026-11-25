@@ -19,6 +19,16 @@ function asciiLowerCase(value) {
   });
 }
 
+function staticElementName(node) {
+  const name =
+    node.type === 'Tag'
+      ? node.name
+      : node.type === 'InterpolatedTag'
+      ? node.expr
+      : null;
+  return typeof name === 'string' ? asciiLowerCase(name) : null;
+}
+
 function resolvedReferenceUrl(definition, use, sources) {
   const environment = use[mixinEnvironment];
   return resolveRetainedInterpolation(
@@ -143,7 +153,8 @@ function isUsableIdAttribute(attribute) {
 }
 
 function lintNode(node, sources, warnings, seenIds, report = warn) {
-  if (node.type !== 'Tag') return;
+  const name = staticElementName(node);
+  if (name === null) return;
   const attrs = node.attrs || [];
   for (const attr of attrs) {
     if (isStringIdAttribute(attr)) {
@@ -161,10 +172,7 @@ function lintNode(node, sources, warnings, seenIds, report = warn) {
       }
     }
   }
-  if (
-    asciiLowerCase(node.name) === 'img' &&
-    !attrs.some((a) => asciiLowerCase(a.name) === 'alt')
-  ) {
+  if (name === 'img' && !attrs.some((a) => asciiLowerCase(a.name) === 'alt')) {
     report(
       'IMG_WITHOUT_ALT',
       'img has no alt attribute (use alt="" for purely decorative images)',
@@ -657,7 +665,7 @@ function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
   let footnotesBlockCount = 0;
 
   function reserveIds(node) {
-    if (node.type === 'Tag') {
+    if (staticElementName(node) !== null) {
       for (const attr of node.attrs || []) {
         if (isStringIdAttribute(attr)) {
           allocatedIds.add(attr.val);
@@ -890,8 +898,8 @@ function resolveToc(ast, sources, warnings, reachableFootnotes) {
 
   // Pass 1: collect headings with IDs
   walkProjectedDocument(ast, reachableFootnotes, function (node) {
-    if (node.type === 'Tag') {
-      const headingName = asciiLowerCase(node.name);
+    const headingName = staticElementName(node);
+    if (headingName !== null) {
       if (!/^h[1-6]$/.test(headingName)) return;
       const idAttr = node.attrs && node.attrs.find(isIdAttribute);
       // Duplicate-id linting sees every string id, while TOC links need a
@@ -960,7 +968,7 @@ function extractText(nodes, html = false) {
       text += node.val;
       continue;
     }
-    if (node.type === 'Tag' && asciiLowerCase(node.name) === 'img') {
+    if (staticElementName(node) === 'img') {
       const alt = node.attrs.find(function (attr) {
         return asciiLowerCase(attr.name) === 'alt';
       });

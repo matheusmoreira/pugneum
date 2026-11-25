@@ -7,9 +7,36 @@ var {test} = require('node:test');
 var link = require('pugneum-linker');
 var render = require('pugneum-renderer');
 var filter = require('../');
+var walk = require('pugneum-walker');
 var {inlineTagNode, parseSource} = require('./helpers');
 
 var filename = path.basename(__filename);
+
+test('walker-preserved filter bodies reach the owning filter as Blocks', () => {
+  const source = ':text\n  original';
+  const ast = parseSource(source);
+  const body = ast.nodes[0].block;
+  assert.throws(
+    () =>
+      walk(ast, (node, replace) => {
+        if (node === body) replace.final(body.nodes[0]);
+      }),
+    /Block/,
+  );
+  const transformed = walk(ast, (node, replace) => {
+    if (node === body)
+      replace.final({type: 'Block', nodes: [{type: 'Text', val: 'changed'}]});
+  });
+  assert.equal(walk.validate(transformed), transformed);
+  assert.equal(
+    render(
+      filter(transformed, {
+        text: {type: 'text', filter: (value) => value.toUpperCase()},
+      }),
+    ),
+    'CHANGED',
+  );
+});
 
 // Run the slice of the pipeline that exercises a pugneum-type filter end to end,
 // in the real pipeline order: lex -> parse -> link.assemble (inheritance/

@@ -186,7 +186,7 @@ function walkNode(ast, before, after, context, attachment) {
         ast.nodes = walkAndMergeNodes(ast.nodes, before, after, context, null);
         break;
       case 'Filter':
-        walkOptionalChild(ast, 'block', null, before, after, context);
+        walkOptionalChild(ast, 'block', 'Block', before, after, context);
         break;
       case 'Mixin':
         if (ast.call) {
@@ -1029,7 +1029,8 @@ function validateNodeShape(node, type, path, state) {
     case 'Filter':
       expectString(node, 'name', path);
       validateAttributes(node, 'attrs', path, state);
-      addOptionalNode(node, 'block', path, children);
+      if (node.block != null)
+        addTypedNode(node, 'block', 'Block', path, children);
       break;
     case 'Mixin':
       expectString(node, 'name', path);

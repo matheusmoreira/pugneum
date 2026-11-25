@@ -11,6 +11,32 @@ function text(val) {
   return {type: 'Text', val};
 }
 
+test('Filter bodies remain optional Blocks while Tag bodies may be scalar', () => {
+  for (const mode of ['final', 'revisit']) {
+    const body = block(text('content'));
+    const filter = {type: 'Filter', name: 'text', attrs: [], block: body};
+    assert.throws(
+      () =>
+        walk(filter, (node, replace) => {
+          if (node === body) replace[mode](body.nodes[0]);
+        }),
+      /Block/,
+    );
+    assert.equal(filter.block, body);
+    assert.throws(
+      () => walk.validate({...filter, block: body.nodes[0]}),
+      /Block/,
+    );
+  }
+  const empty = {type: 'Filter', name: 'empty', attrs: []};
+  assert.equal(walk(empty), empty);
+  assert.equal(walk.validate(empty), empty);
+  const scalar = text('scalar');
+  const tag = {type: 'Tag', name: 'span', attrs: [], block: scalar};
+  assert.equal(walk(tag), tag);
+  assert.equal(tag.block, scalar);
+});
+
 test('alias paths validate descendant depth independently of edge order', () => {
   for (const reverse of [false, true]) {
     const shared = block(text('leaf'));

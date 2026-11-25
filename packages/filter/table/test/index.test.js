@@ -889,6 +889,37 @@ describe('edge cases', () => {
 });
 
 describe('public input validation', () => {
+  test('table attributes retain authored interpolation escapes through serialization', () => {
+    for (let count = 0; count <= 5; count++) {
+      const value = '\\'.repeat(count) + '#{q}';
+      const source = ':table(title="' + value + '")\n  | cell |';
+      const callbacks = [
+        () => roundTrip('| cell |', {title: value}).html,
+        () => render(applyTableSource(source)),
+        () => roundTrip('| td(title="' + value + '") cell |').html,
+      ];
+      for (const callback of callbacks) {
+        if (count % 2 === 0) {
+          assert.throws(callback, {
+            code: 'PUGNEUM:INTERPOLATION_IN_TABLE_HEAD',
+          });
+        } else {
+          assert.ok(
+            callback().includes(
+              'title="' + '\\'.repeat(Math.floor(count / 2)) + '#{q}"',
+            ),
+          );
+        }
+      }
+    }
+    const authored = ':table(title="\\\\#{q}")\n  | cell |';
+    assert.ok(
+      render(applyTableSource(authored, {title: '\\#{q}'})).includes(
+        'title="#{q}"',
+      ),
+    );
+  });
+
   test('requires the table body to be a string', () => {
     [undefined, null, false, 0, 0n, {}, [], function () {}].forEach((value) => {
       assert.throws(

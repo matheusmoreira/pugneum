@@ -7,6 +7,13 @@ module.exports = applyFilters;
 const packagePrefix = 'pugneum-filter-';
 const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const filterOutputType = Symbol('pugneum.filterOutputType');
+const attributeInterpolationSource = Symbol.for(
+  'pugneum.attributeInterpolationSource',
+);
+const attributeInterpolationValue = Symbol.for(
+  'pugneum.attributeInterpolationValue',
+);
+const filterAttributeSources = Symbol.for('pugneum.filterAttributeSources');
 
 const validFilterTypes = new Set(['text', 'html', 'pugneum', 'syntax']);
 
@@ -1168,8 +1175,20 @@ function bodyNodeToTypedValue(node, invocation, options) {
 
 function getAttributes(node, options) {
   const attrs = Object.create(null);
+  const sources = Object.create(null);
+  Object.defineProperty(attrs, filterAttributeSources, {value: sources});
   (node.attrs || []).forEach(function (attr) {
     attrs[attr.name] = attr.val;
+    delete sources[attr.name];
+    if (
+      attr.val === attr[attributeInterpolationValue] &&
+      typeof attr[attributeInterpolationSource] === 'string'
+    ) {
+      sources[attr.name] = {
+        value: attr.val,
+        source: attr[attributeInterpolationSource],
+      };
+    }
   });
   const filterOptions = options && options.filterOptions;
   if (filterOptions === undefined) return attrs;
@@ -1237,6 +1256,12 @@ function getAttributes(node, options) {
 
   try {
     Object.assign(attrs, selected);
+    // An explicit option replaces authored provenance, even if its cooked
+    // value happens to equal the old value. Inspect descriptors, not getters.
+    for (const key of Object.keys(sources)) {
+      if (Object.getOwnPropertyDescriptor(selected, key)?.enumerable)
+        delete sources[key];
+    }
   } catch (cause) {
     throw invalidFilterOptions(
       node,

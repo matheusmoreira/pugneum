@@ -25,6 +25,7 @@
 const classifyCell = require('./parse').classifyCell;
 const error = require('pugneum-error');
 const lex = require('pugneum-lexer');
+const filterAttributeSources = Symbol.for('pugneum.filterAttributeSources');
 
 // A verbatim attribute group (or tagged-cell head) is emitted as-is for the
 // re-lex. A live `#{...}` in it cannot be neutralized without rewriting the
@@ -331,14 +332,28 @@ function formatAttrs(attrs, location) {
     if (val === true) {
       pairs.push(key);
     } else {
-      const escaped = escapeAttrValue(val);
-      // The value is emitted verbatim into the table(...) attribute group; a
-      // live `#{` (reachable via programmatic filterOptions) would crash the
-      // re-lex (PUGNEUM:CALL_STACK_UNDERFLOW) — reject it cleanly.
+      const value = String(val);
+      const provenance = attrs[filterAttributeSources]?.[key];
+      const source =
+        provenance && provenance.value === val
+          ? provenance.source
+          : value;
+      // Validate interpolation before quoting can alter escape parity.
       assertNoInterpolation(
-        escaped,
+        source,
         'filter attribute value for ' + key,
         location,
+      );
+      // Quoting doubles ordinary backslashes, but interpolation escapes must
+      // keep their authored parity and count through the second lexer pass.
+      const runs = Array.from(
+        source.matchAll(/(\\*)#\{/g),
+        (match) => match[1],
+      );
+      let marker = 0;
+      const escaped = escapeAttrValue(value).replace(
+        /\\*#\{/g,
+        () => runs[marker++] + '#{',
       );
       pairs.push(key + '="' + escaped + '"');
     }

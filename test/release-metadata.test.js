@@ -137,6 +137,7 @@ const expectedReleaseManifests = Object.freeze({
     },
     devDependencies: {
       'pugneum-feed': '^1.0.3',
+      'pugneum-walker': '^2.0.0',
     },
     peerDependencies: {'pugneum-feed': '^1.0.0'},
     peerDependenciesMeta: {'pugneum-feed': {optional: true}},

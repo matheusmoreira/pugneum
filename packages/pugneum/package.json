@@ -24,7 +24,8 @@
     "htmlparser2": "^9.0.0"
   },
   "devDependencies": {
-    "pugneum-feed": "^1.0.3"
+    "pugneum-feed": "^1.0.3",
+    "pugneum-walker": "^2.0.0"
   },
   "bin": {
     "pugneum": "cli.js"

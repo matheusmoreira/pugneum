@@ -477,6 +477,9 @@ p ![photo sunset](loading="lazy" class="hero")
 If no alt text is given, the default text from the definition
 is used. If no default text was defined, an empty `alt=""`
 is used (decorative image).
+Alternative text keeps inline markup literal. Mixin bindings (`#{name}`)
+and their escaping work as in immediate-image attributes; an omitted optional
+binding omits the `alt` attribute.
 Custom attributes can be appended after the shorthand in parentheses.
 They cannot set `src` or `alt`, which are owned by reference resolution;
 case variants such as `SRC` and `ALT` are rejected as duplicate attributes.

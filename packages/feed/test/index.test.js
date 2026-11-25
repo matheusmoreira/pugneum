@@ -645,6 +645,88 @@ describe('transactional feed publication', () => {
 });
 
 describe('feed generation work bounds', () => {
+  test('shares fragment content while preserving entry IDs and query/base distinctions', (t) => {
+    var fixture = boundaryFixture(t);
+    var originalParse = htmlparser2.parseDocument;
+    var parses = 0;
+    t.mock.method(htmlparser2, 'parseDocument', function (...args) {
+      parses++;
+      return originalParse(...args);
+    });
+    var hrefs = [
+      'articles/post.html?first#one',
+      'articles/post.html?first#two',
+      'articles/post.html?second#one',
+      'articles/other.html?first#one',
+    ];
+    fs.writeFileSync(
+      path.join(fixture.input, 'index.html'),
+      feedIndex(hrefs[0]).replace(
+        '</body>',
+        hrefs
+          .slice(1)
+          .map(
+            (href) =>
+              '<a data-published-at="2026-01-01" href="' + href + '">Post</a>',
+          )
+          .join('') + '</body>',
+      ),
+    );
+    var body =
+      '<html><head><title>Post</title></head><body><article>' +
+      '<img src="image.png"><a href="?next">Next</a><a href="#local">Local</a>' +
+      '</article></body></html>';
+    for (var base of ['', '<base href="../assets/">']) {
+      for (var name of ['post.html', 'other.html'])
+        fs.writeFileSync(
+          path.join(fixture.input, 'articles', name),
+          body.replace('<head>', '<head>' + base),
+        );
+      parses = 0;
+      fixture.generate({buildDate: '2026-01-02T00:00:00Z'});
+      assert.strictEqual(
+        parses,
+        4,
+        'index plus three path/query content identities',
+      );
+      for (var format of ['atom', 'rss']) {
+        var xml = fs.readFileSync(
+          path.join(fixture.output, format + '.xml'),
+          'utf8',
+        );
+        var feed =
+          format === 'atom' ? assertValidAtom(xml) : assertValidRss(xml);
+        assert.deepStrictEqual(
+          feed.items.map((item) => item.id),
+          hrefs.map((href) => 'https://example.com/' + href),
+        );
+        var dom = originalParse(xml, {xmlMode: true});
+        var contents = htmlparser2.DomUtils.getElementsByTagName(
+          format === 'atom' ? 'content' : 'content:encoded',
+          dom,
+        ).map(htmlparser2.DomUtils.textContent);
+        var image = base
+          ? 'https://example.com/assets/image.png'
+          : 'https://example.com/articles/image.png';
+        assert.deepStrictEqual(
+          contents,
+          hrefs.map((href) => {
+            var queryBase = base
+              ? 'https://example.com/assets/'
+              : 'https://example.com/' + href.split('?')[0];
+            return (
+              '<img src="' +
+              image +
+              '"><a href="' +
+              queryBase +
+              '?next">Next</a><a href="#local">Local</a>'
+            );
+          }),
+        );
+      }
+    }
+  });
+
   test('parses the index and each selected article only once', (t) => {
     var fixture = boundaryFixture(t);
     var originalParseDocument = htmlparser2.parseDocument;

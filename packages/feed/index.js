@@ -454,11 +454,15 @@ module.exports = function generateFeeds(options) {
   const entries = [];
   const articleCache = new Map();
   function readArticle(articlePath, articleUrl) {
-    const identity = articlePath + '\0' + articleUrl;
+    // A fragment identifies an entry but cannot change the article's parsed
+    // content or the base of its relative URLs. Keep pathname/query identity.
+    const contentUrl = new URL(articleUrl);
+    contentUrl.hash = '';
+    const identity = articlePath + '\0' + contentUrl.href;
     if (!articleCache.has(identity)) {
       articleCache.set(
         identity,
-        extract.articlePage(articlePath, tagName, readInput, articleUrl),
+        extract.articlePage(articlePath, tagName, readInput, contentUrl.href),
       );
     }
     return articleCache.get(identity);

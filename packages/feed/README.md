@@ -243,8 +243,10 @@ existing RSS `PUGNEUM:FEED_MISSING_DESCRIPTION` diagnostic before output setup.
 
 Feed generation charges source bytes before allocating verified regular-file
 contents, discovered entries before article reads, and each Atom/RSS UTF-8
-chunk before it is staged. Exact repeated article path+URL pairs reuse one
-read and parse. Exceeding `sourceBytes`, `feedEntries`, or cumulative
+chunk before it is staged. Entries sharing an article path and public URL
+apart from its fragment reuse one read and parse; their public identifiers
+remain distinct. Paths and query strings retain separate content identities.
+Exceeding `sourceBytes`, `feedEntries`, or cumulative
 `outputBytes` throws `PUGNEUM:COMPILATION_LIMIT_EXCEEDED` with `resource`,
 `attempted`, and `limit`; transactional cleanup leaves both feed destinations
 unchanged.

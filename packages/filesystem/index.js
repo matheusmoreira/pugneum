@@ -117,6 +117,31 @@ function privateSiblingName(role) {
   return `.pugneum.${process.pid}.${crypto.randomUUID()}.${role}`;
 }
 
+function readBounded(fd, requestedPath, maxBytes, options) {
+  const encoding =
+    typeof options === 'string' ? options : options && options.encoding;
+  if (encoding && encoding !== 'buffer' && !Buffer.isEncoding(encoding)) {
+    const error = new TypeError(`Unknown encoding: ${encoding}`);
+    error.code = 'ERR_INVALID_ARG_VALUE';
+    throw error;
+  }
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    // One lookahead byte distinguishes EOF at the limit from excess data.
+    const capacity = Math.min(64 * 1024, maxBytes - total + 1);
+    const chunk = Buffer.allocUnsafe(capacity);
+    const count = fs.readSync(fd, chunk, 0, capacity, null);
+    if (count === 0) break;
+    total += count;
+    if (total > maxBytes)
+      throw fileLimitExceeded(requestedPath, total, maxBytes);
+    chunks.push(chunk.subarray(0, count));
+  }
+  const bytes = Buffer.concat(chunks, total);
+  return encoding ? bytes.toString(encoding) : bytes;
+}
+
 module.exports = function createRootedFilesystem(root) {
   if (typeof root !== 'string' || root.length === 0) {
     throw new TypeError('root must be a non-empty string');
@@ -341,7 +366,9 @@ module.exports = function createRootedFilesystem(root) {
       if (maxBytes !== undefined && openedStat.size > maxBytes) {
         throw fileLimitExceeded(requestedPath, openedStat.size, maxBytes);
       }
-      return fs.readFileSync(fd, readOptions);
+      return maxBytes === undefined
+        ? fs.readFileSync(fd, readOptions)
+        : readBounded(fd, requestedPath, maxBytes, readOptions);
     } catch (error) {
       if (
         ['ELOOP', 'EMLINK'].includes(error.code) ||

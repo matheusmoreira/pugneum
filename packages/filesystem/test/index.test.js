@@ -82,6 +82,62 @@ function failPublicationRename(t, destinationName) {
 }
 
 describe('rooted regular-file reads', () => {
+  test('enforces actual bytes after a file grows beyond its checked size', (t) => {
+    const root = temporaryRoot(t);
+    const target = path.join(root, 'growing.txt');
+    fs.writeFileSync(target, '1234');
+    const files = createRootedFilesystem(root);
+    const originalFstat = fs.fstatSync;
+    let grew = false;
+    t.mock.method(fs, 'fstatSync', function (fd) {
+      const stat = Reflect.apply(originalFstat, this, arguments);
+      if (stat.isFile() && !grew) {
+        grew = true;
+        fs.appendFileSync(target, '56789');
+      }
+      return stat;
+    });
+    assert.throws(
+      () => files.readFile('growing.txt', {maxBytes: 4}),
+      (error) => {
+        assert.strictEqual(error.code, ERROR_CODES.LIMIT_EXCEEDED);
+        assert.strictEqual(error.maxBytes, 4);
+        assert.ok(error.size > 4);
+        return true;
+      },
+    );
+    assert.strictEqual(grew, true);
+  });
+
+  test('bounds regular size-zero pseudo-files by bytes actually returned', (t) => {
+    if (process.platform !== 'linux' || !fs.existsSync('/proc/self/status'))
+      return t.skip('Linux proc status is unavailable');
+    const files = createRootedFilesystem('/proc/self');
+    assert.strictEqual(fs.statSync('/proc/self/status').size, 0);
+    assert.throws(() => files.readFile('status', {maxBytes: 0}), {
+      code: ERROR_CODES.LIMIT_EXCEEDED,
+    });
+  });
+
+  test('bounded reads preserve byte and encoding results at exact limits', (t) => {
+    const root = temporaryRoot(t);
+    const bytes = Buffer.from('é😀');
+    fs.writeFileSync(path.join(root, 'text'), bytes);
+    fs.writeFileSync(path.join(root, 'empty'), '');
+    const files = createRootedFilesystem(root);
+    for (const encoding of [undefined, null, 'utf8', 'hex', 'base64']) {
+      const options = {maxBytes: bytes.length, encoding};
+      assert.deepStrictEqual(
+        files.readFile('text', options),
+        fs.readFileSync(path.join(root, 'text'), {encoding}),
+      );
+    }
+    assert.deepStrictEqual(
+      files.readFile('empty', {maxBytes: 0}),
+      Buffer.alloc(0),
+    );
+  });
+
   test('requires a directory as the configured root', (t) => {
     const sandbox = temporaryRoot(t);
     const file = path.join(sandbox, 'file.txt');
@@ -103,14 +159,14 @@ describe('rooted regular-file reads', () => {
     const root = temporaryRoot(t);
     fs.writeFileSync(path.join(root, 'large.txt'), '12345');
     const files = createRootedFilesystem(root);
-    const originalReadFileSync = fs.readFileSync;
+    const originalReadSync = fs.readSync;
     let reads = 0;
-    fs.readFileSync = function () {
+    fs.readSync = function () {
       reads++;
-      return Reflect.apply(originalReadFileSync, this, arguments);
+      return Reflect.apply(originalReadSync, this, arguments);
     };
     t.after(() => {
-      fs.readFileSync = originalReadFileSync;
+      fs.readSync = originalReadSync;
     });
 
     assert.throws(
@@ -128,7 +184,7 @@ describe('rooted regular-file reads', () => {
       files.readFile('large.txt', {encoding: 'utf8', maxBytes: 5}),
       '12345',
     );
-    assert.strictEqual(reads, 1);
+    assert.ok(reads > 0);
   });
 
   test('rechecks the opened file size before reading across a growth race', (t) => {

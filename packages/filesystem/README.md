@@ -53,8 +53,11 @@ descriptors through `/proc/self/fd` or `/dev/fd`, the opened object's canonical
 location must still be inside the root. `ensureDirectory` creates descendant
 directories one component at a time through the same checked parent boundary.
 When `maxBytes` is present, the already-verified regular-file size is checked
-before `readFileSync` can allocate its contents. An oversized file throws
-`LIMIT_EXCEEDED` with `size`, `maxBytes`, and the requested `path`.
+before reading. The descriptor is then read in bounded chunks, with one extra
+byte used to detect excess even if the file grows or reports a zero size.
+Decoding happens only after the byte limit is satisfied. An oversized file
+throws `LIMIT_EXCEEDED` with the metadata size or observed byte count in `size`,
+plus `maxBytes` and the requested `path`.
 
 `writeFileAtomic` opens an exclusive temporary regular file in the destination
 directory, writes and syncs it, atomically renames it over the final name, and

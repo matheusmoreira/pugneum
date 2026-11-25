@@ -143,6 +143,7 @@ lex.hasLiveInterpolation = hasLiveInterpolation;
 lex.escapeLiveInterpolations = escapeLiveInterpolations;
 
 const whitespaceRe = /[ \n\t]/;
+const horizontalWhitespaceRe = /[ \t]/;
 
 // Curly "smart" quotes that editors and AI tools auto-substitute for straight
 // quotes. They are not attribute delimiters; left here they end up inside the
@@ -2405,7 +2406,7 @@ class Lexer {
       }
       return true;
     }
-    if (this.scan(/^extends\b/)) {
+    if (this.scan(/^extends(?![-:A-Za-z0-9_])/)) {
       this.error('MALFORMED_EXTENDS', 'malformed extends');
     }
   }
@@ -2417,21 +2418,19 @@ class Lexer {
   blockDirective(regexp, mode) {
     let captures;
     if ((captures = regexp.exec(this.input))) {
-      let name = trimAsciiWhitespace(captures[1]);
-      let comment = '';
-      if (name.indexOf('//') !== -1) {
-        comment = '//' + name.split('//').slice(1).join('//');
-        name = trimAsciiWhitespace(name.split('//')[0]);
-      }
+      const commentStart = captures[0].indexOf('//');
+      const consumed = commentStart === -1 ? captures[0].length : commentStart;
+      const nameStart = captures[0].length - captures[1].length;
+      const name = trimAsciiWhitespace(captures[0].slice(nameStart, consumed));
       if (!name) return;
       const tok = this.tok('block', name);
-      let len = captures[0].length - comment.length;
+      let len = consumed;
       while (whitespaceRe.test(this.input.charAt(len - 1))) len--;
       this.incrementColumn(len);
       tok.mode = mode;
       this.tokens.push(this.tokEnd(tok));
-      this.consume(captures[0].length - comment.length);
-      this.incrementColumn(captures[0].length - comment.length - len);
+      this.consume(consumed);
+      this.incrementColumn(consumed - len);
       return true;
     }
   }
@@ -2492,7 +2491,7 @@ class Lexer {
       }
       return true;
     }
-    if (this.scan(/^include\b/)) {
+    if (this.scan(/^include(?![-:A-Za-z0-9_])/)) {
       this.error('MALFORMED_INCLUDE', 'malformed include');
     }
   }
@@ -2625,11 +2624,11 @@ class Lexer {
    */
 
   mixin() {
-    const captures = /^mixin +([a-zA-Z][-\w]*)/.exec(this.input);
+    const captures = /^mixin[ \t]+([a-zA-Z][-\w]*)/.exec(this.input);
     if (!captures) return;
 
     let end = captures[0].length;
-    while (this.input[end] === ' ') end++;
+    while (horizontalWhitespaceRe.test(this.input[end])) end++;
 
     let params = '';
     let paramsStart = end;
@@ -2660,7 +2659,7 @@ class Lexer {
       params = range.src;
       paramsStart = end + 1;
       end = range.end + 1;
-      while (this.input[end] === ' ') end++;
+      while (horizontalWhitespaceRe.test(this.input[end])) end++;
     }
 
     const tok = this.tok('mixin', captures[1]);
@@ -2689,7 +2688,7 @@ class Lexer {
 
     while (i < str.length) {
       // skip whitespace
-      while (i < str.length && str[i] === ' ') i++;
+      while (i < str.length && horizontalWhitespaceRe.test(str[i])) i++;
       if (i >= str.length) break;
 
       // read parameter name: only characters valid for variable interpolation
@@ -2730,7 +2729,7 @@ class Lexer {
           i++; // skip closing quote
         } else {
           // unquoted default value
-          while (i < str.length && str[i] !== ' ') {
+          while (i < str.length && !horizontalWhitespaceRe.test(str[i])) {
             dflt += str[i++];
           }
         }
@@ -2876,7 +2875,7 @@ class Lexer {
       this.incrementColumn(captures[0].length - len);
       return true;
     }
-    if (/^given\b/.test(this.input)) {
+    if (/^given(?![-:A-Za-z0-9_])/.test(this.input)) {
       this.error('MALFORMED_GIVEN', 'given requires a block name');
     }
   }

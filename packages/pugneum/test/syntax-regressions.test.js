@@ -99,3 +99,93 @@ test('attribute-name validation agrees with quoted lexing for structural whitesp
     );
   }
 });
+
+test('mixin definition signatures accept horizontal tab separators', () => {
+  for (const params of [
+    'first last',
+    'first=Hello last=World',
+    'first="Hello there" last=World',
+    'first=Hello last="wide world"',
+  ]) {
+    const spaced = `mixin greeting(${params})\n  p #{first} #{last}\n+greeting(Hi There)`;
+    const tabbed = spaced
+      .replace('mixin ', 'mixin\t')
+      .replace('greeting(', 'greeting\t(\t')
+      .replace(/ last/g, '\tlast')
+      .replace(')\n', '\t)\t\n');
+    assert.deepStrictEqual(
+      lex(tabbed).find((token) => token.type === 'mixin').args,
+      lex(spaced).find((token) => token.type === 'mixin').args,
+    );
+    assert.strictEqual(pg.render(tabbed), '<p>Hi There</p>');
+    if (params.includes('='))
+      assert.strictEqual(
+        pg.render(tabbed.replace('+greeting(Hi There)', '+greeting()')),
+        pg.render(spaced.replace('+greeting(Hi There)', '+greeting()')),
+      );
+  }
+  assert.throws(() => lex('mixin greeting(first\nlast)'), {
+    code: 'PUGNEUM:NO_END_BRACKET',
+  });
+});
+
+test('named block comments retain their raw boundary with terminal padding', () => {
+  for (const directive of [
+    'block',
+    'append',
+    'prepend',
+    'block append',
+    'block prepend',
+  ])
+    for (const comment of ['//', '//-'])
+      for (const padding of ['  ', '\t']) {
+        const source = `${directive} content ${comment} Main content${padding}\np Body`;
+        const tokens = lex(source);
+        assert.deepStrictEqual(
+          tokens
+            .filter((token) => token.type === 'tag')
+            .map((token) => token.val),
+          ['p'],
+        );
+        assert.strictEqual(
+          tokens.find((token) => token.type === 'block').val,
+          'content',
+        );
+        const note = tokens.find((token) => token.type === 'comment');
+        assert.strictEqual(note.val, ' Main content' + padding);
+        assert.strictEqual(note.buffer, comment === '//');
+        const output = pg.render(source);
+        assert.ok(output.includes('<p>Body</p>'));
+        assert.strictEqual(output.includes('<!--'), comment === '//');
+        assert.ok(!output.includes('<Main>'));
+      }
+});
+
+test('directive prefixes remain available in complete custom tag identifiers', () => {
+  for (const name of [
+    'include-panel',
+    'extends-panel',
+    'given-name',
+    'extends:panel',
+    'given:panel',
+    'extends--:panel',
+  ])
+    assert.strictEqual(pg.render(name + ' Body'), `<${name}>Body</${name}>`);
+  assert.strictEqual(
+    pg.render('\\include:panel Body'),
+    '<include:panel>Body</include:panel>',
+  );
+  for (const [source, code] of [
+    ['extends(foo)', 'MALFORMED_EXTENDS'],
+    ['include(foo)', 'MALFORMED_INCLUDE'],
+    ['given', 'MALFORMED_GIVEN'],
+  ])
+    assert.throws(() => lex(source), {code: 'PUGNEUM:' + code});
+  const include = lex('include:verbatim page.html');
+  assert.deepStrictEqual(
+    include
+      .filter((token) => ['include', 'filter', 'path'].includes(token.type))
+      .map((token) => token.type),
+    ['include', 'filter', 'path'],
+  );
+});

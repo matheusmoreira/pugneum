@@ -214,6 +214,12 @@ reference, footnote, or TOC construct, filtering stops with a located
 document-global constructs in a structured result that remains in the AST
 until the later resolve phase.
 
+Early serialization also cannot use an enclosing mixin's variables, anonymous
+block, `given`, or named slots. Such a dependency produces
+`UNSUPPORTED_FILTER_CONSTRUCT` at the dependent construct; keep the result
+structured until mixin expansion. A self-contained generated mixin definition
+and its calls can still be serialized together.
+
 If `binary` is specified as true on the rightmost (innermost) include filter,
 that callback receives the exact raw file `Buffer` (`file.raw`) instead of
 decoded text. The loader keeps the decoded view lazy, so an all-binary initial

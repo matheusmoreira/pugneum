@@ -1186,13 +1186,56 @@ function bodyNodeToTypedValue(node, invocation, options, context) {
   // nodes whose meaning depends on the later document-wide linker pass rather
   // than letting the renderer fail on an unresolved implementation detail.
   let unresolved = null;
-  walk(node, function (candidate, replace, control) {
-    finalizeTypedFilterOutput(candidate, context);
-    if (documentResolutionTypes.has(candidate.type)) {
-      unresolved = candidate;
-      control.stop();
-    }
-  });
+  let externalContext = null;
+  const parents = [];
+  walk(
+    node,
+    function (candidate, replace, control) {
+      finalizeTypedFilterOutput(candidate, context);
+      if (documentResolutionTypes.has(candidate.type)) {
+        unresolved = candidate;
+        control.stop();
+        return;
+      }
+      const mixins = parents.filter((parent) => parent.type === 'Mixin');
+      const insideDefinition = mixins.some((mixin) => !mixin.call);
+      if (
+        ((candidate.type === 'Variable' || candidate.type === 'MixinBlock') &&
+          !insideDefinition) ||
+        (candidate.type === 'Given' && (!mixins[0] || mixins[0].call)) ||
+        (candidate.type === 'NamedBlock' && mixins.length === 0)
+      )
+        externalContext = candidate;
+      if (!insideDefinition) {
+        for (const attr of candidate.attrs || []) {
+          const source =
+            attr.val === attr[attributeInterpolationValue] &&
+            typeof attr[attributeInterpolationSource] === 'string'
+              ? attr[attributeInterpolationSource]
+              : attr.val;
+          if (
+            typeof source === 'string' &&
+            Array.from(source.matchAll(/(\\*)#\{[-a-zA-Z_?]+\}/g)).some(
+              (match) => match[1].length % 2 === 0,
+            )
+          )
+            externalContext = attr;
+        }
+      }
+      if (externalContext) control.stop();
+    },
+    {parents, compilationContext: context.compilation},
+  );
+  if (externalContext) {
+    throw error(
+      'UNSUPPORTED_FILTER_CONSTRUCT',
+      `Filter '${invocation.name}' cannot serialize nested ${
+        externalContext.type || 'attribute interpolation'
+      } requiring its enclosing mixin; ` +
+        'keep this output structured until mixin expansion',
+      nodeLocation(externalContext, options),
+    );
+  }
   if (unresolved) {
     throw error(
       'UNSUPPORTED_FILTER_CONSTRUCT',

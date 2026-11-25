@@ -8,6 +8,79 @@ const render = require('pugneum-renderer');
 const link = require('pugneum-linker');
 const {parseSource} = require('./helpers');
 
+test('early serialization explains dependence on an enclosing mixin', () => {
+  for (const type of ['pugneum', 'syntax']) {
+    for (const generated of [
+      'p #{value}',
+      'p(title="#{value}") attr',
+      'block',
+      'given slot\n  p given',
+    ]) {
+      const filters = {
+        generated: {
+          type,
+          filter: () =>
+            type === 'pugneum'
+              ? generated
+              : parseSource(generated, {mixinContext: ['def']}).nodes,
+        },
+        outer: {
+          type: 'html',
+          filter() {
+            assert.fail('dependent body must fail before outer callback');
+          },
+        },
+      };
+      const source =
+        'mixin container(value)\n  :generated\n+container("bound")' +
+        (generated === 'block'
+          ? '\n  p supplied'
+          : generated.startsWith('given')
+          ? '\n  block slot\n    p supplied'
+          : '');
+      const options = {filename: 'mixin-filter.pg', source, warnings: []};
+      const direct = applyFilters(
+        parseSource(source, options),
+        filters,
+        options,
+      );
+      const expected =
+        generated === 'block'
+          ? '<p>supplied</p>'
+          : generated.startsWith('given')
+          ? '<p>given</p>'
+          : generated.startsWith('p(')
+          ? '<p title="bound">attr</p>'
+          : '<p>bound</p>';
+      assert.equal(render(link.resolve(direct, options), options), expected);
+      const chained = source.replace(':generated', ':outer:generated');
+      assert.throws(
+        () =>
+          applyFilters(
+            parseSource(chained, {...options, source: chained}),
+            filters,
+            {...options, source: chained},
+          ),
+        (err) => {
+          assert.equal(err.code, 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT');
+          assert.ok(err.msg.includes('enclosing mixin'));
+          assert.ok(err.filename);
+          assert.ok(err.line >= 1);
+          assert.ok(err.column >= 1);
+          return true;
+        },
+      );
+    }
+  }
+  const generated =
+    'mixin local(value)\n  p(title="#{value}") #{value}\n+local("owned")';
+  const ast = applyFilters(parseSource(':outer:generated'), {
+    generated: {type: 'pugneum', filter: () => generated},
+    outer: {type: 'html', filter: (input) => input},
+  });
+  assert.equal(render(ast), '<p title="owned">owned</p>');
+});
+
 test('generated source registries survive standalone stages with optional or frozen maps', () => {
   for (const mapKind of ['absent', 'mutable', 'frozen']) {
     for (const frozen of [false, true]) {

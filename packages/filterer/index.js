@@ -957,14 +957,20 @@ function applyFilters(ast, filters, options, context) {
         } else if (node.type === 'RawInclude' && node.filters.length) {
           // Source order [a, b, c] applies right-to-left: c (innermost) wraps the
           // file content, then b, then a (outermost), matching nested `:` order.
-          const innermostIndex = node.filters.length - 1;
+          const invocations = node.filters.map((invocation) =>
+            Object.assign(
+              {filename: node.filename, line: node.line, column: node.column},
+              invocation,
+            ),
+          );
+          const innermostIndex = invocations.length - 1;
           const descriptors = new Array(node.filters.length);
           for (let index = innermostIndex; index >= 0; index--) {
-            const invocation = node.filters[index];
+            const invocation = invocations[index];
             descriptors[index] = resolveFilter(
               invocation.name,
               filters,
-              node,
+              invocation,
               options,
             );
           }
@@ -984,17 +990,17 @@ function applyFilters(ast, filters, options, context) {
             'applying include filter chain',
           );
           for (let index = innermostIndex; index >= 0; index--) {
-            const f = node.filters[index];
+            const f = invocations[index];
             const resolved = descriptors[index];
             const filterAttrs = getAttributes(f, options);
             filterAttrs.filename = node.file.fullPath;
-            validateIncludeFilterType(resolved, f.name, node, options);
+            validateIncludeFilterType(resolved, f.name, f, options);
             typed = runIncludeFilter(
               resolved,
               f.name,
               transitionFilterInput(typed, resolved.type),
               filterAttrs,
-              node,
+              f,
               options,
               context,
             );

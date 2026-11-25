@@ -21,6 +21,36 @@ function fixture(t, bytes) {
   return filename;
 }
 
+test('dependency caching preserves relative resolution through trusted filesystem aliases', (t) => {
+  const filename = fixture(t, 'include a/shared.pg\ninclude b/shared.pg');
+  const root = path.dirname(filename);
+  const shared = path.join(root, 'shared.pg');
+  fs.writeFileSync(shared, 'include leaf.pg');
+  for (const name of ['a', 'b']) {
+    const directory = path.join(root, name);
+    fs.mkdirSync(directory);
+    fs.writeFileSync(path.join(directory, 'leaf.pg'), 'p ' + name);
+    try {
+      fs.symlinkSync(shared, path.join(directory, 'shared.pg'), 'file');
+    } catch (error) {
+      if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) {
+        t.skip('file symlinks unavailable: ' + error.code);
+        return;
+      }
+      throw error;
+    }
+  }
+  for (const dependencyCache of [undefined, new Map()])
+    assert.strictEqual(
+      pg.renderFile(filename, {
+        allowUncontainedPathsForTrustedInput: true,
+        dependencyCache,
+        warnings: [],
+      }),
+      '<p>a</p><p>b</p>',
+    );
+});
+
 test('nonstring render inputs use the documented TypeError boundary', () => {
   for (const source of [
     undefined,

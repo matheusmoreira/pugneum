@@ -407,7 +407,7 @@ function loadAST(ast, options, depth) {
             value: options[loadState],
           });
           let fileAst;
-          const parseKey = JSON.stringify(mixinContext);
+          const parseKey = JSON.stringify([filePath, mixinContext]);
           const parsedEntry = cacheEntry && cacheEntry.parses?.get(parseKey);
           if (parsedEntry) {
             fileAst = cloneAST(parsedEntry.ast, options.compilationContext);

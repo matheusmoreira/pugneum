@@ -1050,6 +1050,53 @@ describe('circular dependency detection', () => {
 });
 
 describe('custom resolve and read', () => {
+  test('canonical byte aliases retain distinct located parses and relative children', () => {
+    const source = 'include a/shared.pg\ninclude b/shared.pg';
+    const filename = '/virtual/entry.pg';
+    const run = (dependencyCache) => {
+      const reads = [];
+      const ast = load(parseSource(source, filename), {
+        lex,
+        parse,
+        dependencyCache,
+        allowUncontainedPathsForTrustedInput: true,
+        resolve: (name, from) =>
+          path.posix.resolve(path.posix.dirname(from), name),
+        canonicalize: (name) =>
+          name.endsWith('/shared.pg') ? '/virtual/shared.pg' : name,
+        read(name) {
+          reads.push(name);
+          return name.endsWith('/shared.pg')
+            ? 'include leaf.pg'
+            : 'p ' + name.split('/').at(-2);
+        },
+      });
+      const shared = ast.nodes.map((node) => node.file);
+      assert.deepStrictEqual(
+        shared.map((file) => file.ast.filename),
+        ['/virtual/a/shared.pg', '/virtual/b/shared.pg'],
+      );
+      assert.deepStrictEqual(
+        shared.map((file) => findNode(file.ast, 'Text').filename),
+        ['/virtual/a/leaf.pg', '/virtual/b/leaf.pg'],
+      );
+      assert.deepStrictEqual(
+        shared.map((file) => findNode(file.ast, 'Text').val),
+        ['a', 'b'],
+      );
+      return {ast, reads};
+    };
+    const cold = run();
+    const cached = run(new Map());
+    assert.deepStrictEqual(cached.ast, cold.ast);
+    assert.strictEqual(cold.reads.length, 4);
+    assert.strictEqual(
+      cached.reads.length,
+      3,
+      'aliases still share raw byte reads',
+    );
+  });
+
   test('cache warning replay preserves source descriptors and caller independence', () => {
     const source = 'p(title=“hello”) content';
     const dependencyCache = new Map();

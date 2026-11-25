@@ -49,6 +49,8 @@ cloned, so callers must use the return value).
    returning a `Buffer`)
  - `dependencyCache` (Map): optional build-scoped cache keyed by canonical
    dependency identity. Stable file bytes and pre-load parsed ASTs are reused;
+   located parses also distinguish the effective filename and mixin context,
+   so byte aliases retain their own relative-resolution base and locations;
    every attachment receives its own bytes and AST clone. Reuse a cache only
    while `resolve`, `read`, `canonicalize`, `lex`, parser options, and on-disk
    inputs and warning-collection behavior remain stable. Cached dependency

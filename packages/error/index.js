@@ -537,14 +537,22 @@ function graphemeWidth(grapheme) {
 }
 
 function pushAsciiTokens(tokens, text, start, end) {
+  if (tokens === null) return;
   for (const character of text) {
     tokens.push({text: character, width: 1, start: start, end: end});
   }
 }
 
-function tokenizeDisplay(value, expandTabs) {
-  var tokens = [];
-  var displayWidth = 0;
+function tokenizeDisplay(
+  value,
+  expandTabs,
+  initialWidth = 0,
+  measureOnly = false,
+) {
+  if (measureOnly && /^[\x20-\x7E]*$/.test(value))
+    return initialWidth + value.length;
+  var tokens = measureOnly ? null : [];
+  var displayWidth = initialWidth;
 
   for (const part of segmenter.segment(value)) {
     var grapheme = part.segment;
@@ -559,12 +567,13 @@ function tokenizeDisplay(value, expandTabs) {
 
     if (!unsafe) {
       var width = graphemeWidth(grapheme);
-      tokens.push({
-        text: grapheme,
-        width: width,
-        start: part.index,
-        end: part.index + grapheme.length,
-      });
+      if (tokens)
+        tokens.push({
+          text: grapheme,
+          width: width,
+          start: part.index,
+          end: part.index + grapheme.length,
+        });
       displayWidth += width;
       continue;
     }
@@ -583,19 +592,20 @@ function tokenizeDisplay(value, expandTabs) {
         displayWidth += escaped.length;
       } else {
         var characterWidth = graphemeWidth(character);
-        tokens.push({
-          text: character,
-          width: characterWidth,
-          start: offset,
-          end: end,
-        });
+        if (tokens)
+          tokens.push({
+            text: character,
+            width: characterWidth,
+            start: offset,
+            end: end,
+          });
         displayWidth += characterWidth;
       }
       offset = end;
     }
   }
 
-  return tokens;
+  return measureOnly ? displayWidth : tokens;
 }
 
 function tokensWidth(tokens) {
@@ -707,7 +717,31 @@ function sourceLineDisplay(source, range, column) {
   }
 
   var sample = source.slice(range.start + sampleStart, range.start + sampleEnd);
-  var tokens = tokenizeDisplay(sample, true);
+  var initialWidth = 0;
+  var firstTab = sample.indexOf('\t');
+  if (sampleStart > 0 && firstTab !== -1) {
+    var physicalTab = range.start + sampleStart + firstTab;
+    // Every previous tab ends at an eight-cell stop, so only its suffix is
+    // needed. Measure through the first sampled tab's preceding grapheme
+    // boundary; this also handles a sample beginning within a grapheme.
+    var previousTab = source.lastIndexOf('\t', physicalTab - 1);
+    var prefixStart = Math.max(range.start, previousTab + 1);
+    var physicalWidth = tokenizeDisplay(
+      source.slice(prefixStart, physicalTab),
+      true,
+      0,
+      true,
+    );
+    var sampledWidth = tokenizeDisplay(
+      sample.slice(0, firstTab),
+      true,
+      0,
+      true,
+    );
+    initialWidth =
+      (((physicalWidth - sampledWidth) % TAB_SIZE) + TAB_SIZE) % TAB_SIZE;
+  }
+  var tokens = tokenizeDisplay(sample, true, initialWidth);
   var caret = hasCaret
     ? widthBeforeOffset(tokens, targetOffset - sampleStart)
     : undefined;

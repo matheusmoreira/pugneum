@@ -864,6 +864,29 @@ describe('terminal-safe bounded source frames', function () {
       }
   });
 
+  test('cropping keeps physical tab stops independent of diagnostic column', function () {
+    for (const [prefix, spaces] of [
+      ['x'.repeat(700), 3],
+      ['中'.repeat(350) + 'x'.repeat(351), 4],
+      ['中'.repeat(500) + '\t' + 'x'.repeat(300), 3],
+    ]) {
+      const source = prefix + 'A\tB' + 'z'.repeat(100);
+      for (const offset of [-4, -1, 0, 1, 2, 5, 9]) {
+        for (const factory of [error, error.warning]) {
+          const diagnostic = factory('TAB', 'message', {
+            source,
+            line: 1,
+            column: prefix.length + 1 + offset,
+          });
+          assert.ok(
+            diagnostic.message.includes('A' + ' '.repeat(spaces) + 'B'),
+            diagnostic.message,
+          );
+        }
+      }
+    }
+  });
+
   test('the gutter has one stable width across a decimal boundary', function () {
     var source = Array.from({length: 13}, function (_, index) {
       return 'L' + (index + 1);

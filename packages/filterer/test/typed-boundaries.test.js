@@ -5,7 +5,57 @@ const {test} = require('node:test');
 const applyFilters = require('../');
 const escapeText = require('../escape-text');
 const render = require('pugneum-renderer');
+const link = require('pugneum-linker');
 const {parseSource} = require('./helpers');
+
+test('generated warning ownership reaches the authored source through every level', () => {
+  const generated = 'mixin unused\n  p hidden\np visible';
+  for (const origin of ['entry.pg', 'library.pg']) {
+    for (const depth of [1, 2, 3]) {
+      for (const early of [false, true]) {
+        const source = early ? ':outer:levela' : ':levela';
+        const options = {
+          filename: 'entry.pg',
+          source,
+          sources: {[origin]: source},
+          warnings: [],
+        };
+        const names = ['levela', 'levelb', 'levelc'];
+        const filters = {outer: {type: 'html', filter: (text) => text}};
+        for (let i = 0; i < depth; i++)
+          filters[names[i]] = {
+            type: 'pugneum',
+            filter: () => (i === depth - 1 ? generated : ':' + names[i + 1]),
+          };
+        const ast = applyFilters(
+          parseSource(source, {filename: origin}),
+          filters,
+          options,
+        );
+        assert.equal(
+          render(early ? ast : link.resolve(ast, options), options),
+          '<p>visible</p>',
+        );
+        const warnings = options.warnings.filter(
+          (warning) => warning.code === 'PUGNEUM:UNUSED_MIXIN',
+        );
+        assert.equal(
+          warnings.length,
+          origin === 'entry.pg' ? 1 : 0,
+          `${origin}, depth=${depth}, early=${early}`,
+        );
+        if (warnings.length) {
+          assert.equal(warnings[0].source, generated);
+          assert.equal(warnings[0].line, 1);
+          assert.equal(warnings[0].column, 1);
+          assert.ok(
+            warnings[0].filename.startsWith('<filter ' + names[depth - 1]),
+          );
+        }
+      }
+    }
+  }
+});
 
 test('structured serialization finalizes nested text results exactly once', () => {
   for (const producerType of ['pugneum', 'syntax']) {

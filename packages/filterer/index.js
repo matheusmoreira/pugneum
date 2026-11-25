@@ -300,7 +300,15 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   );
   state.entries.push({sources, origins, identity});
   sources[identity] = result;
-  origins[identity] = invocation.filename;
+  let authoredOrigin = invocation.filename;
+  const seen = new Set();
+  while (Object.hasOwn(origins, authoredOrigin) && !seen.has(authoredOrigin)) {
+    seen.add(authoredOrigin);
+    authoredOrigin = origins[authoredOrigin];
+  }
+  // Identity retains the immediate invocation; warning ownership uses the
+  // terminal authored source even through several generated filter levels.
+  origins[identity] = authoredOrigin;
   return identity;
 }
 
@@ -1172,7 +1180,7 @@ function bodyNodeToTypedValue(node, invocation, options, context) {
     value: render(node, {
       compilationContext: options && options.compilationContext,
       warnings: options && options.warnings,
-      filename: node.filename,
+      filename: (options && options.filename) || node.filename,
       source: options && options.source,
       sources: options && options.sources,
     }),

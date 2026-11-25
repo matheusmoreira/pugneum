@@ -849,6 +849,7 @@ class Compiler {
         environment,
         block,
         namedBlocks,
+        suppliedBlockNames: new Set(Object.keys(namedBlocks || {})),
         unnamedBlock,
         callerScope,
         calleeScope,
@@ -909,7 +910,7 @@ class Compiler {
       this.error('GIVEN_OUTSIDE_CALL', 'Given used outside mixin call', given);
     }
     const frame = this.callStack.at(-1);
-    if (frame.namedBlocks && frame.namedBlocks[given.name]) {
+    if (frame.suppliedBlockNames.has(given.name)) {
       this.visit(given.block);
     }
   }

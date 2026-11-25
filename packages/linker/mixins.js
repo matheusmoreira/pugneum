@@ -353,6 +353,7 @@ class MixinExpander {
       environment,
       block: mixin.block,
       namedBlocks,
+      suppliedBlockNames: new Set(Object.keys(namedBlocks || {})),
       unnamedBlock,
       callerScope,
       calleeScope,
@@ -423,7 +424,7 @@ class MixinExpander {
       this.error('GIVEN_OUTSIDE_CALL', 'Given used outside mixin call', given);
     }
     const frame = this.callStack.at(-1);
-    return frame.namedBlocks && frame.namedBlocks[given.name]
+    return frame.suppliedBlockNames.has(given.name)
       ? this.expandNodes(
           this.cloneAst(
             given.block.nodes,

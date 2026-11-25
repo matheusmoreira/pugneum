@@ -827,6 +827,7 @@ function validateAST(ast, options) {
 
   const active = new WeakSet();
   const completed = new WeakSet();
+  const completedDepth = new WeakMap();
   const recordObjects = new WeakSet();
   const validationState = {
     active,
@@ -852,6 +853,7 @@ function validateAST(ast, options) {
     if (entry.exit) {
       active.delete(node);
       completed.add(node);
+      completedDepth.set(node, entry.depth);
       continue;
     }
 
@@ -911,7 +913,10 @@ function validateAST(ast, options) {
           node,
         );
       }
-      continue;
+      // A completed subtree may be reached at a greater depth through another
+      // incoming edge. Recheck that path before callbacks can observe it.
+      if (maxDepth === Infinity || entry.depth <= completedDepth.get(node))
+        continue;
     }
     const type = node.type;
     if (typeof type !== 'string' || !knownNodeTypes.has(type)) {
@@ -953,7 +958,7 @@ function validateAST(ast, options) {
     if (objectCollector) objectCollector.add(node);
     active.add(node);
     const children = validateNodeShape(node, type, entry.path, validationState);
-    stack.push({exit: true, node});
+    stack.push({exit: true, node, depth: entry.depth});
     for (let index = children.length - 1; index >= 0; index--) {
       const child = children[index];
       stack.push({

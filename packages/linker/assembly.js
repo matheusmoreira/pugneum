@@ -146,7 +146,9 @@ function forEachInheritanceBlock(ast, visit) {
     function before(node) {
       if (node.type === 'Mixin') return false;
       if (node.type !== 'NamedBlock') return;
-      if (activeNames.has(node.name)) return false;
+      // Suppress only this repeated target; differently named descendants
+      // still belong to the rendered document. Only its owner releases a name.
+      if (activeNames.has(node.name)) return;
       activeNames.add(node.name);
       enteredNames.set(node, node.name);
       visit(node);

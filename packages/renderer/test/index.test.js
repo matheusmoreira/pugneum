@@ -341,7 +341,31 @@ describe('void elements', () => {
   });
 
   test('void element with whitespace-only content is allowed', () => {
-    assert.strictEqual(render(block([tag('br', [], [text('  ')])])), '<br>');
+    assert.strictEqual(
+      render(block([tag('br', [], [text(' \t\r\n\f ')])])),
+      '<br>',
+    );
+  });
+
+  test('non-ASCII spaces remain substantive void content across namespaces', () => {
+    for (const space of ['\u00a0', '\u2003', '\u202f']) {
+      for (const name of ['br', 'BR']) {
+        const node = tag(name, [], [text(space)]);
+        assert.throws(
+          () => render(block([node])),
+          (err) => err.code === 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        );
+        assert.equal(
+          render(block([tag('svg', [], [node])])),
+          '<svg><' + name + '>' + space + '</' + name + '></svg>',
+        );
+        assert.throws(
+          () =>
+            render(block([tag('svg', [], [tag('foreignObject', [], [node])])])),
+          (err) => err.code === 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        );
+      }
+    }
   });
 
   test('void element with content throws VOID_ELEMENT_WITH_CONTENT', () => {

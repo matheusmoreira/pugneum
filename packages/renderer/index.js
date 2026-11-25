@@ -527,7 +527,7 @@ class Compiler {
       // substantive AST content. Each child is a node, not necessarily a Tag.
       if (
         nodes.some(function (child) {
-          return child.type !== 'Text' || !/^\s*$/.test(child.val);
+          return child.type !== 'Text' || /[^ \t\r\n\f]/.test(child.val);
         })
       ) {
         this.error(

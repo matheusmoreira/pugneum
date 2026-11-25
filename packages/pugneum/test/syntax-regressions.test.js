@@ -5,6 +5,24 @@ const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const pg = require('../');
 
+test('authored Unicode spaces are not discarded as void-tag formatting', () => {
+  for (const space of ['\u00a0', '\u2003', '\u202f']) {
+    assert.throws(
+      () => pg.render('br ' + space, {warnings: []}),
+      (err) => err.code === 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+    );
+    assert.equal(
+      pg.render('svg\n  br ' + space, {warnings: []}),
+      '<svg><br>' + space + '</br></svg>',
+    );
+    assert.throws(
+      () => pg.render('svg\n  foreignObject\n    br ' + space, {warnings: []}),
+      (err) => err.code === 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+    );
+  }
+  assert.equal(pg.render('br   ', {warnings: []}), '<br>');
+});
+
 test('BOM-prefixed entries and dependencies retain physical diagnostic columns', () => {
   for (const included of [false, true]) {
     for (const input of [

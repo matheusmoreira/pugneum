@@ -11,6 +11,72 @@ function text(val) {
   return {type: 'Text', val};
 }
 
+test('reentrant callbacks see active ancestry and restore suspended outer frames', () => {
+  for (const throws of [false, true]) {
+    const seed = {type: 'Comment', val: 'seed', buffer: false};
+    const parents = [seed];
+    const outer = block(text('outer'));
+    const inner = block(block(text('inner')));
+    const events = [];
+    const failure = new Error('inner failure');
+    walk(
+      outer,
+      (node) => {
+        if (node.type !== 'Text') return;
+        assert.deepEqual(parents, [outer, seed]);
+        const run = () =>
+          walk(
+            inner,
+            (child) => {
+              events.push(['before', child]);
+              assert.deepEqual(
+                parents,
+                child === inner
+                  ? [seed]
+                  : child === inner.nodes[0]
+                  ? [inner, seed]
+                  : [inner.nodes[0], inner, seed],
+              );
+              if (child.type === 'Text') {
+                const suspended = parents.slice();
+                walk(
+                  text('third'),
+                  () => {
+                    assert.deepEqual(parents, [seed]);
+                  },
+                  {parents},
+                );
+                assert.deepEqual(parents, suspended);
+                if (throws) throw failure;
+              }
+            },
+            (child) => {
+              events.push(['after', child]);
+              assert.deepEqual(
+                parents,
+                child === inner
+                  ? [seed]
+                  : child === inner.nodes[0]
+                  ? [inner, seed]
+                  : [inner.nodes[0], inner, seed],
+              );
+            },
+            {parents},
+          );
+        if (throws) assert.throws(run, (err) => err === failure);
+        else run();
+        assert.deepEqual(parents, [outer, seed]);
+      },
+      (node) => {
+        assert.deepEqual(parents, node === outer ? [seed] : [outer, seed]);
+      },
+      {parents},
+    );
+    assert.equal(events.length, throws ? 3 : 6);
+    assert.deepEqual(parents, [seed]);
+  }
+});
+
 test('read-only attachments fail explicitly on changes and permit no-op walks', () => {
   for (const clone of [false, true]) {
     for (const mode of ['final', 'revisit']) {

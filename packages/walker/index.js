@@ -116,15 +116,32 @@ function walkAST(ast, before, after, options) {
   }
 
   let result;
-  const attachment = rootAttachment(ast, context);
   if (!context.callerParents) {
-    result = walkNode(ast, before, after, context, attachment);
+    result = walkNode(
+      ast,
+      before,
+      after,
+      context,
+      rootAttachment(ast, context),
+    );
   } else {
+    const suspendedParents = context.callerParents.slice();
+    const suspendedSeed = activeParentSeeds.get(context.callerParents);
+    setParents(context.callerParents, context.parentSeed);
     activeParentSeeds.set(context.callerParents, context.parentSeed);
     try {
-      result = walkNode(ast, before, after, context, attachment);
+      result = walkNode(
+        ast,
+        before,
+        after,
+        context,
+        rootAttachment(ast, context),
+      );
     } finally {
-      activeParentSeeds.delete(context.callerParents);
+      setParents(context.callerParents, suspendedParents);
+      if (suspendedSeed)
+        activeParentSeeds.set(context.callerParents, suspendedSeed);
+      else activeParentSeeds.delete(context.callerParents);
     }
   }
 
@@ -138,6 +155,11 @@ function walkAST(ast, before, after, options) {
     [validateDependencyASTs]: context.includeDependencies,
   });
   return result;
+}
+
+function setParents(target, values) {
+  target.length = 0;
+  for (const value of values) target.push(value);
 }
 
 function walkNode(ast, before, after, context, attachment) {
@@ -666,11 +688,9 @@ function createWalkContext(options) {
     };
   }
 
-  // Immutable arrays are read-only seeds. Reentrant walks sharing a mutable
-  // array also get a private copy of its entry-time seed, not the outer walk's
-  // live frames. Private stacks are stored outermost-first so traversal can use
-  // constant-time push/pop. A first, mutable use remains the public,
-  // nearest-first callback-time ancestry view for compatibility.
+  // Immutable arrays are read-only seeds. Private stacks are outermost-first
+  // for constant-time push/pop. Mutable arrays show the active traversal's
+  // nearest-first ancestry; reentry suspends the outer frames in walkAST.
   if (!Object.isExtensible(callerParents)) {
     return {
       aliasMode,
@@ -687,13 +707,15 @@ function createWalkContext(options) {
   if (activeSeed) {
     return {
       aliasMode,
+      callerParents,
       clone,
       compilationContext,
       includeDependencies,
       maxDepth,
       parentSeedLength: activeSeed.length,
-      parents: activeSeed.slice().reverse(),
-      parentsAreNearestFirst: false,
+      parents: callerParents,
+      parentsAreNearestFirst: true,
+      parentSeed: activeSeed.slice(),
     };
   }
   return {

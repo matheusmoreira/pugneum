@@ -133,6 +133,7 @@ describe('warnings option validation', () => {
     assert.throws(
       () => render(node, {filename: 'test', warnings}),
       (err) =>
+        err instanceof TypeError &&
         err.code === undefined &&
         err.message === 'Expected "options.warnings" to be a mutable array',
     );

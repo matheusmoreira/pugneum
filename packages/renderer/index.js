@@ -167,7 +167,7 @@ class Compiler {
         !Object.isExtensible(options.warnings) ||
         !Object.getOwnPropertyDescriptor(options.warnings, 'length').writable)
     ) {
-      throw new Error('Expected "options.warnings" to be a mutable array');
+      throw new TypeError('Expected "options.warnings" to be a mutable array');
     }
     this.node = node;
     this.compilation = makeError.getCompilationContext(options);

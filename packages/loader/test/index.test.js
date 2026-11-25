@@ -1778,7 +1778,9 @@ describe('aggregate compilation limits', () => {
 describe('canonical identity work', () => {
   test('virtual custom resolvers do not probe the filesystem', () => {
     const originalRealpath = fs.realpathSync;
+    let probes = 0;
     fs.realpathSync = () => {
+      probes++;
       throw new Error('unexpected realpath');
     };
     try {
@@ -1792,6 +1794,7 @@ describe('canonical identity work', () => {
         allowUncontainedPathsForTrustedInput: true,
       });
       assert.equal(findNode(loaded, 'Text').val, 'virtual');
+      assert.strictEqual(probes, 0);
     } finally {
       fs.realpathSync = originalRealpath;
     }

@@ -61,6 +61,10 @@ URL-delimiter characters in those names are percent-encoded in public self
 links. Each configured name controls the corresponding filesystem destination
 and advertised Atom/RSS self URL; no serializer or CLI fallback hard-codes the
 default names after configuration is resolved.
+Repeated native separators and `.` segments are normalized before publication
+and URL encoding. On POSIX, a backslash is a literal filename character and is
+encoded as `%5C`; on Windows, it separates directories. A trailing separator
+does not name a regular output file and is rejected as an invalid option.
 
 The resolved feed title and every resolved entry title must contain non-space
 text. An article's HTML `<head><title>` takes precedence over its index-link text; the link

@@ -37,6 +37,12 @@ function canonicalDestination(writeDirectory, outputPath) {
   return process.platform === 'win32' ? destination.toLowerCase() : destination;
 }
 
+function validateOutputName(value, field) {
+  validatePathString(value, field);
+  if ((path.sep === '\\' ? /[\\/]$/ : /\/$/).test(value))
+    invalidOptions(field + ' must name a file without a trailing separator');
+}
+
 function configuredValue(configured, extracted) {
   return configured === undefined ? extracted : configured;
 }
@@ -96,8 +102,8 @@ function validateOptions(options) {
   if (typeof selector !== 'string' || !/^\w(?:[-:\w]*\w)?$/.test(selector)) {
     invalidOptions('feeds.selector must be one element tag name');
   }
-  validatePathString(atom, 'feeds.atom');
-  validatePathString(rss, 'feeds.rss');
+  validateOutputName(atom, 'feeds.atom');
+  validateOutputName(rss, 'feeds.rss');
 
   const writeDirectory =
     configuredWriteDirectory === undefined
@@ -136,8 +142,8 @@ function validateOptions(options) {
       buildEpoch,
       index,
       selector: selector.toLowerCase(),
-      atom,
-      rss,
+      atom: path.normalize(atom),
+      rss: path.normalize(rss),
     },
   };
 }
@@ -597,7 +603,7 @@ function parseSiteBaseUrl(value) {
 function publicFeedUrl(baseUrl, outputPath) {
   const publicUrl = new URL(baseUrl.href);
   const encodedPath = String(outputPath)
-    .split(/[\\/]/)
+    .split(path.sep)
     .map((segment) => encodeURIComponent(segment))
     .join('/');
   publicUrl.pathname += encodedPath;

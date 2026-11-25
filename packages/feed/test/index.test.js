@@ -316,6 +316,44 @@ describe('resolveRelativeUrls', () => {
 });
 
 describe('end-to-end feed generation', () => {
+  test('self URLs identify the normalized native files actually published', (t) => {
+    var fixture = boundaryFixture(t);
+    for (var prefix of ['feeds//nested/./', 'feeds\\nested\\']) {
+      var atom = prefix + 'atom%#?.xml';
+      var rss = prefix + 'rss%#?.xml';
+      // Windows filenames cannot contain '?' even though it is valid on POSIX.
+      if (process.platform === 'win32') {
+        atom = atom.replace('?', '');
+        rss = rss.replace('?', '');
+      }
+      fixture.generate({atom, rss});
+      for (var name of [atom, rss]) {
+        var nativeName = path.relative(
+          fixture.output,
+          path.resolve(fixture.output, name),
+        );
+        var publicUrl = new URL(
+          nativeName.split(path.sep).map(encodeURIComponent).join('/'),
+          'https://example.com/',
+        ).href;
+        var xml = fs.readFileSync(
+          path.join(fixture.output, nativeName),
+          'utf8',
+        );
+        var dom = htmlparser2.parseDocument(xml, {xmlMode: true});
+        var self = htmlparser2.DomUtils.findOne(
+          (node) => node.attribs.rel === 'self',
+          dom,
+        );
+        assert.strictEqual(self.attribs.href, publicUrl);
+        assert.strictEqual(
+          decodeURIComponent(new URL(publicUrl).pathname.slice(1)),
+          nativeName.split(path.sep).join('/'),
+        );
+      }
+    }
+  });
+
   test('uses the index headline when an article has only an SVG title', (t) => {
     var fixture = boundaryFixture(t);
     for (var title of ['', '<title>Document title</title>']) {
@@ -1024,6 +1062,21 @@ describe('option validation', () => {
     os.tmpdir(),
     'pugneum-feed-options-' + crypto.randomUUID(),
   );
+
+  test('rejects feed output directory spellings before reading inputs', () => {
+    for (var field of ['atom', 'rss']) {
+      for (var suffix of process.platform === 'win32' ? ['/', '\\'] : ['/']) {
+        assertInvalidOptions(
+          {
+            outputDirectory: unreadableRoot,
+            feeds: {[field]: 'feed.xml' + suffix},
+          },
+          'feeds.' + field,
+        );
+      }
+    }
+    assert.ok(!fs.existsSync(unreadableRoot));
+  });
 
   [
     ['an absent options value', undefined, 'options'],

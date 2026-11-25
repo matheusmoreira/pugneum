@@ -83,6 +83,7 @@ function isValidAttributeName(name) {
   return (
     typeof name === 'string' &&
     name.length > 0 &&
+    !nonAsciiWhitespaceRe.test(name) &&
     invalidAttributeNameCharacters(name).length === 0
   );
 }
@@ -3060,6 +3061,7 @@ class Lexer {
     if (key === '') {
       this.error('EMPTY_ATTRIBUTE_NAME', 'Attribute name cannot be empty');
     }
+    quote = null;
 
     // consume all whitespace before the =
     i = this.skipWhitespace(str, i);
@@ -3148,7 +3150,7 @@ class Lexer {
             if (next === '\\' || whitespaceRe.test(next)) {
               value += next;
               interpolationValue += next;
-              this.incrementColumn(2);
+              this.advanceLocation(str.slice(i, i + 2));
               i++;
               continue;
             }

@@ -79,6 +79,33 @@ describe('complete code examples', () => {
     );
   });
 
+  test('complete code accepts maintained C# and F# aliases', () => {
+    const fragment = require('pugneum-filter-highlight.js');
+    for (const [language, canonical, source] of [
+      ['c#', 'csharp', 'class Example { static void Main() {} }'],
+      ['f#', 'fsharp', 'let square x = x * x'],
+      ['c++', 'cpp', 'int main() { return 0; }'],
+    ]) {
+      const highlighted = fragment.filter(source, {language});
+      assert.strictEqual(
+        highlighted,
+        fragment.filter(source, {language: canonical}),
+      );
+      assert.match(highlighted, /class="hljs-/);
+      const expected = `<pre><code class="hljs language-${language}">${highlighted}</code></pre>`;
+      assert.strictEqual(
+        code.filter(source, {language, engine: 'highlight.js'}),
+        expected,
+      );
+      assert.strictEqual(
+        pg.render(
+          `:code(language="${language}" engine=highlight.js)\n  ${source}`,
+        ),
+        expected,
+      );
+    }
+  });
+
   test('line selection uses source order and preserves the last selected terminator', () => {
     const html = code.filter('zero\n  one\n  two\n  three\nlast', {
       lines: '4,2-3,3',

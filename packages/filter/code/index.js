@@ -53,7 +53,7 @@ function normalizeOptions(attributes, context) {
   if (options.dedent === undefined) options.dedent = true;
   if (options.language !== undefined) {
     options.language = options.language.trim().toLowerCase();
-    if (!/^[a-z0-9_+.-]+$/.test(options.language)) {
+    if (!/^[a-z0-9_+#.-]+$/.test(options.language)) {
       throw optionError('language must be a nonempty language name', context);
     }
   }

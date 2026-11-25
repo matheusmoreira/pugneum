@@ -2426,6 +2426,53 @@ describe('addText escaped-run performance', () => {
 });
 
 describe('successful shorthand scaling', () => {
+  test('sibling variables search only linear source volume', () => {
+    function measure(count) {
+      const clause = 'Article #{name} was published in #{year}. ';
+      const source =
+        'mixin citation(name year)\n  p ' +
+        clause.repeat(count) +
+        '\n+citation(Guide 2026)';
+      const originalIndexOf = String.prototype.indexOf;
+      let searchedUnits = 0;
+      let tokens;
+      String.prototype.indexOf = function (needle, start = 0) {
+        const found = Reflect.apply(originalIndexOf, this, arguments);
+        if (needle === '\n' || needle === '}') {
+          searchedUnits += (found < 0 ? this.length : found + 1) - start;
+        }
+        return found;
+      };
+      try {
+        tokens = lex(source, {filename: 'variables.pg'});
+      } finally {
+        String.prototype.indexOf = originalIndexOf;
+      }
+      const variables = tokens.filter((token) => token.type === 'variable');
+      assert.strictEqual(variables.length, count * 2);
+      variables.forEach((token, index) => {
+        const name = index % 2 ? 'year' : 'name';
+        const column =
+          5 +
+          Math.floor(index / 2) * clause.length +
+          clause.indexOf('#{' + name) +
+          2;
+        assert.strictEqual(token.val, name);
+        assert.deepStrictEqual(token.loc, {
+          start: {line: 2, column},
+          end: {line: 2, column: column + name.length},
+          filename: 'variables.pg',
+        });
+      });
+      assert.ok(
+        searchedUnits <= source.length * 4,
+        `${searchedUnits} searched units for ${source.length} source units`,
+      );
+      return searchedUnits;
+    }
+    assert.ok(measure(512) <= measure(256) * 2.2);
+  });
+
   function normalizedSourceWork(source) {
     const originalReplace = String.prototype.replace;
     let normalizedUnits = 0;

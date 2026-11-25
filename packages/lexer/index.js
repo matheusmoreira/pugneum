@@ -319,14 +319,14 @@ function parseVariableAt(str, start) {
   if (str[start] !== '#' || str[start + 1] !== '{') return null;
 
   const bodyStart = start + 2;
-  const newline = str.indexOf('\n', bodyStart);
   const close = str.indexOf('}', bodyStart);
-  if (close === -1 || (newline !== -1 && newline < close)) {
-    return {error: 'unclosed'};
-  }
+  if (close === -1) return {error: 'unclosed'};
 
   const name = str.substring(bodyStart, close);
   if (!variableNameOnlyRe.test(name)) {
+    // A valid candidate cannot contain a newline. Check only the candidate
+    // when invalid, retaining unclosed-before-invalid diagnostic precedence.
+    if (name.includes('\n')) return {error: 'unclosed'};
     return {error: 'invalid', name};
   }
 

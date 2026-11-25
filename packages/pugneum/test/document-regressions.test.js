@@ -26,6 +26,31 @@ function tocEntries(document) {
   );
 }
 
+test('TOC literal image alternatives and ID fallbacks retain their visible text', () => {
+  for (const literal of ['<literal>', '&amp;', 'a&b<c>']) {
+    const {document, warnings} = compile(
+      [
+        'toc',
+        `h2#image Before &amp; #(img(alt="${literal}")) &lt;after&gt;`,
+        `h2(id="${literal}")`,
+      ].join('\n'),
+    );
+    assert.deepEqual(tocEntries(document), [
+      ['#image', `Before & ${literal} <after>`],
+      ['#' + literal, literal],
+    ]);
+    assert.deepEqual(warnings, []);
+    assert.equal(tags(document, 'nav')[0].children[0].children.length, 2);
+  }
+  const reference = compile(
+    'references\n  picture /picture.png\np ![picture <literal> &amp;]',
+  );
+  assert.equal(
+    tags(reference.document, 'img')[0].attribs.alt,
+    '<literal> &amp;',
+  );
+});
+
 test('TOC and author ID reservation exclude unused footnotes', () => {
   const dead = compile('toc\nfootnotes\n  dead #(h2#dead Dead)');
   assert.equal(dead.html, '');

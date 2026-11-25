@@ -900,13 +900,13 @@ function resolveToc(ast, sources, warnings, reachableFootnotes) {
 
       let text = '';
       if (node.block && node.block.nodes) {
-        text = extractText(node.block.nodes);
+        text = extractText(node.block.nodes, true);
       }
 
       headings.push({
         level: parseInt(headingName[1], 10),
         id: idAttr.val,
-        text: text || idAttr.val,
+        text: text || escapeText(idAttr.val),
       });
     }
   });
@@ -943,7 +943,14 @@ function resolveToc(ast, sources, warnings, reachableFootnotes) {
   );
 }
 
-function extractText(nodes) {
+function escapeText(value) {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function extractText(nodes, html = false) {
   let text = '';
   const pending = nodes.slice().reverse();
   while (pending.length > 0) {
@@ -957,7 +964,9 @@ function extractText(nodes) {
       const alt = node.attrs.find(function (attr) {
         return asciiLowerCase(attr.name) === 'alt';
       });
-      if (alt && typeof alt.val === 'string') text += alt.val;
+      if (alt && typeof alt.val === 'string') {
+        text += html ? escapeText(alt.val) : alt.val;
+      }
       continue;
     }
     const children = Array.isArray(node.nodes)

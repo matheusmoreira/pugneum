@@ -21786,7 +21786,7 @@ exports[`utf8bom.pg 1`] = `
           {
             "type": "Text",
             "line": 1,
-            "column": 3,
+            "column": 4,
             "filename": "utf8bom.pg",
             "val": "\\"foo\\""
           }
@@ -21798,7 +21798,7 @@ exports[`utf8bom.pg 1`] = `
       "attributeBlocks": [],
       "isInline": false,
       "line": 1,
-      "column": 1,
+      "column": 2,
       "filename": "utf8bom.pg"
     }
   ],

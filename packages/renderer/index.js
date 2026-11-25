@@ -113,6 +113,14 @@ function createMixinScope(parent) {
   return {bindings: Object.create(null), parent};
 }
 
+// Keep classification aligned with linker lowering: only Block is transparent.
+function* callerBlockNodes(block) {
+  for (const node of block.nodes) {
+    if (node.type === 'Block') yield* callerBlockNodes(node);
+    else yield node;
+  }
+}
+
 function resolveMixinBinding(scope, name) {
   while (scope) {
     if (Object.prototype.hasOwnProperty.call(scope.bindings, name)) {
@@ -811,8 +819,7 @@ class Compiler {
         namedBlocks = Object.create(null);
         const unnamedNodes = [];
         if (block && block.nodes) {
-          for (let i = 0; i < block.nodes.length; ++i) {
-            const node = block.nodes[i];
+          for (const node of callerBlockNodes(block)) {
             if (
               (node.type === 'Comment' || node.type === 'BlockComment') &&
               !node.buffer

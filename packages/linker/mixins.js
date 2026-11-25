@@ -324,7 +324,7 @@ class MixinExpander {
       namedBlocks = Object.create(null);
       const unnamedNodes = [];
       if (mixin.block && mixin.block.nodes) {
-        for (const node of mixin.block.nodes) {
+        for (const node of callerBlockNodes(mixin.block)) {
           if (
             (node.type === 'Comment' || node.type === 'BlockComment') &&
             !node.buffer
@@ -596,6 +596,15 @@ function appendItems(target, items) {
 
 function createMixinScope(parent) {
   return {bindings: Object.create(null), parent};
+}
+
+// Includes and structured filters introduce transparent Block wrappers. Tags
+// and nested calls remain content owned by their enclosing caller fragment.
+function* callerBlockNodes(block) {
+  for (const node of block.nodes) {
+    if (node.type === 'Block') yield* callerBlockNodes(node);
+    else yield node;
+  }
 }
 
 function resolveMixinBinding(scope, name) {

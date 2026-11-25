@@ -16,6 +16,98 @@ function assertBoth(source, expected) {
   assert.equal(pg.render(source, {...options, warnings: []}), expected);
 }
 
+test('included and filter-generated Blocks preserve named caller contributions', () => {
+  for (const mixed of [false, true]) {
+    const declaration =
+      'mixin card\n  given title\n    header\n      block title\n        | D\n' +
+      (mixed ? '  block\n' : '');
+    const fragment =
+      'prepend title\n  | P1\nappend title\n  | A1\nprepend title\n  | P2' +
+      (mixed ? '\np Body' : '');
+    const expected = '<header>P2P1DA1</header>' + (mixed ? '<p>Body</p>' : '');
+    const inline =
+      declaration +
+      '+card\n' +
+      fragment
+        .split('\n')
+        .map((line) => '  ' + line)
+        .join('\n');
+    assertBoth(inline, expected);
+    const ast = parse(lex(inline));
+    ast.nodes[1].block.nodes = [
+      {
+        type: 'Block',
+        nodes: [{type: 'Block', nodes: ast.nodes[1].block.nodes}],
+      },
+    ];
+    const original = structuredClone(ast);
+    assert.equal(render(ast, {warnings: []}), expected);
+    assert.equal(render(link.resolve(ast, {warnings: []})), expected);
+    assert.deepEqual(ast, original);
+
+    for (const nested of [false, true]) {
+      const files = {
+        'fragment.pg': fragment,
+        'outer.pg': 'include fragment.pg',
+      };
+      assert.equal(
+        pg.render(
+          declaration +
+            '+card\n  include ' +
+            (nested ? 'outer.pg' : 'fragment.pg'),
+          {
+            filename: '/virtual/caller.pg',
+            warnings: [],
+            resolve: (filename) => path.resolve('/virtual', filename),
+            read: (filename) => files[path.basename(filename)],
+          },
+        ),
+        expected,
+      );
+    }
+    for (const type of ['pugneum', 'syntax']) {
+      assert.equal(
+        pg.render(declaration + '+card\n  :contributions\n    ignored', {
+          filename: 'filters.pg',
+          warnings: [],
+          filters: {
+            contributions: {
+              type,
+              filter: () =>
+                type === 'pugneum'
+                  ? fragment
+                  : [{type: 'Block', nodes: parse(lex(fragment)).nodes}],
+            },
+          },
+        }),
+        expected,
+      );
+    }
+  }
+});
+
+test('caller classification stops at tags and nested mixin calls', () => {
+  const source =
+    'mixin helper\n  block title\nmixin card\n  block title\n    | D\n  block\n+card\n  section\n    block title\n      | Tagged\n  +helper\n    block title\n      | Nested';
+  assertBoth(source, 'D<section>Tagged</section>Nested');
+});
+
+test('the shipped figure accepts an included caption contribution', () => {
+  const figure = fs.readFileSync(
+    path.join(__dirname, '../../mixins/figure.pg'),
+    'utf8',
+  );
+  assert.equal(
+    pg.render(figure + '\n+figure\n  p Body\n  include caption.pg', {
+      filename: '/virtual/figure.pg',
+      warnings: [],
+      resolve: () => '/virtual/caption.pg',
+      read: () => 'block caption\n  | Caption',
+    }),
+    '<figure><p>Body</p><figcaption>Caption</figcaption></figure>',
+  );
+});
+
 test('source-only comments do not count as unnamed mixin content', () => {
   const declaration = 'mixin card\n  block title\n';
   for (const annotation of [

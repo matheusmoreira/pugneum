@@ -828,6 +828,42 @@ describe('terminal-safe bounded source frames', function () {
     }
   });
 
+  test('text and emoji presentations and invisible formats have distinct widths', function () {
+    for (const [prefix, width] of [
+      ['©', 1],
+      ['®', 1],
+      ['™', 1],
+      ['©\uFE0F', 2],
+      ['®\uFE0F', 2],
+      ['™\uFE0F', 2],
+      ['❤', 1],
+      ['❤\uFE0F', 2],
+      ['❤\uFE0E', 1],
+      ['😀', 2],
+      ['🇧🇷', 2],
+      ['1\uFE0F\u20E3', 2],
+      ['中', 2],
+      ['e\u0301', 1],
+      ['\u200B', 0],
+      ['\u2060', 0],
+      ['\u00AD', 0],
+      ['\uFEFF', 0],
+    ])
+      for (const factory of [error, error.warning]) {
+        const source = 'p ' + prefix + 'X';
+        const diagnostic = factory('DISPLAY', 'message', {
+          source,
+          line: 1,
+          column: source.indexOf('X') + 1,
+        });
+        assert.equal(
+          caretColumn(diagnostic.message),
+          9 + width,
+          JSON.stringify(prefix),
+        );
+      }
+  });
+
   test('the gutter has one stable width across a decimal boundary', function () {
     var source = Array.from({length: 13}, function (_, index) {
       return 'L' + (index + 1);

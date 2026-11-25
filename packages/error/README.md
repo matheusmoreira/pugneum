@@ -55,7 +55,9 @@ The normalized, unformatted explanation is stored in `err.msg` because
 Formatted diagnostics use one line model for LF, CRLF, and CR source. Tabs are
 expanded to eight-column stops, wide and combining Unicode characters use
 terminal display-cell widths, and the line-number gutter remains aligned across
-decimal boundaries. Terminal controls in filenames, source excerpts, and
+decimal boundaries. Text-default symbols such as © occupy one cell; default or
+explicit emoji presentation occupies two. Combining and default-ignorable
+characters add no cells. Terminal controls in filenames, source excerpts, and
 messages are rendered as visible escapes. Source lines are shown through a
 bounded 120-cell excerpt; displayed filenames and messages are likewise bounded
 and use `…` to mark truncation. The full normalized `msg`, `filename`, and

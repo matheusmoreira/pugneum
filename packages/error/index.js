@@ -276,7 +276,10 @@ function clearSourceCache() {
 
 var segmenter = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
 var markPattern = /^\p{Mark}$/u;
-var emojiPattern = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
+var emojiPresentationPattern = /\p{Emoji_Presentation}/u;
+var emojiVariationPattern = /\p{Emoji}\uFE0F/u;
+var keycapPattern = /[0-9#*]\uFE0F?\u20E3/u;
+var ignorablePattern = /^\p{Default_Ignorable_Code_Point}$/u;
 
 function normalizeMessage(message) {
   if (message === undefined) return '';
@@ -513,17 +516,19 @@ function isWideCodePoint(code) {
 }
 
 function graphemeWidth(grapheme) {
-  if (emojiPattern.test(grapheme)) return 2;
+  // Text-default pictographs such as ©, ® and ™ occupy one cell unless an
+  // emoji presentation is requested. UTS #51 defines defaults and selectors:
+  // https://www.unicode.org/reports/tr51/#Presentation_Style
+  if (
+    emojiVariationPattern.test(grapheme) ||
+    keycapPattern.test(grapheme) ||
+    (!grapheme.includes('\uFE0E') && emojiPresentationPattern.test(grapheme))
+  )
+    return 2;
 
   for (const character of grapheme) {
     var code = character.codePointAt(0);
-    if (
-      markPattern.test(character) ||
-      code === 0x200c ||
-      code === 0x200d ||
-      (code >= 0xfe00 && code <= 0xfe0f) ||
-      (code >= 0xe0100 && code <= 0xe01ef)
-    ) {
+    if (markPattern.test(character) || ignorablePattern.test(character)) {
       continue;
     }
     return isWideCodePoint(code) ? 2 : 1;

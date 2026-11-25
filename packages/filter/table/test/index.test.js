@@ -1226,6 +1226,34 @@ describe('alignment + explicit style attr', () => {
       [{name: 'style', val: 'text-align:center'}],
     );
   });
+
+  test('replacing boolean style preserves separators and neighboring attributes', () => {
+    for (const attrs of [
+      'style class=x hidden',
+      'class=x style hidden',
+      'class=x hidden style ',
+      '"style"\tclass=x\thidden',
+    ]) {
+      for (const tag of ['col', 'th', 'td']) {
+        const input =
+          tag === 'col'
+            ? `| a |\n| :---(${attrs})---: |\n| b |`
+            : `| :---: |\n| ${tag}(${attrs}) content |`;
+        const result = roundTrip(input);
+        const element = collectNodes(result.ast, 'Tag').find(
+          (node) => node.name === tag,
+        );
+        assert.deepStrictEqual(
+          Object.fromEntries(element.attrs.map(({name, val}) => [name, val])),
+          {
+            style: 'text-align:center',
+            class: 'x',
+            hidden: true,
+          },
+        );
+      }
+    }
+  });
 });
 
 // DECISION #4: cell/caption text keeps inline shorthands ACTIVE, but a literal

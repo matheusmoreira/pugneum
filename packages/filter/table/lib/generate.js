@@ -93,6 +93,7 @@ function scanRawAttributes(source) {
       name = source.slice(nameStart, i);
     }
 
+    const nameEnd = i;
     while (/\s/.test(source[i])) i++;
     let hasValue = false;
     let valueStart = i;
@@ -141,7 +142,14 @@ function scanRawAttributes(source) {
       }
     }
 
-    attributes.push({name, start, end: i, hasValue, valueStart, valueEnd});
+    attributes.push({
+      name,
+      start,
+      end: hasValue ? i : nameEnd,
+      hasValue,
+      valueStart,
+      valueEnd,
+    });
   }
 
   return attributes;

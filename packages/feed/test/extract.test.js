@@ -11,6 +11,22 @@ var HEAD =
   '<meta name="description" content="d"><meta name="author" content="a">';
 
 describe('index page extraction', () => {
+  test('prunes templates only in HTML namespaces including integration points', () => {
+    var html =
+      '<html><head><title>Site</title></head><body>' +
+      '<svg><template data-published-at="2026-01-01"><a href="svg.html">SVG</a></template>' +
+      '<foreignObject><template><a data-published-at="2026-01-01" href="hidden.html">Hidden</a></template></foreignObject></svg>' +
+      '<math><template data-published-at="2026-01-01"><a href="math.html">Math</a></template>' +
+      '<mtext><template><a data-published-at="2026-01-01" href="hidden.html">Hidden</a></template></mtext>' +
+      '<annotation-xml encoding="TEXT/HTML"><template><a data-published-at="2026-01-01" href="hidden.html">Hidden</a></template></annotation-xml></math>' +
+      '</body></html>';
+    var result = extract.indexPage('virtual.html', () => html);
+    assert.deepStrictEqual(
+      result.entries.map((entry) => entry.href),
+      ['svg.html', 'math.html'],
+    );
+  });
+
   test('extracts feed metadata from index page', () => {
     var result = extract.indexPage(path.join(fixturesDir, 'index.html'));
 

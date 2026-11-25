@@ -316,6 +316,83 @@ describe('resolveRelativeUrls', () => {
 });
 
 describe('end-to-end feed generation', () => {
+  test('uses the index headline when an article has only an SVG title', (t) => {
+    var fixture = boundaryFixture(t);
+    for (var title of ['', '<title>Document title</title>']) {
+      fs.writeFileSync(
+        path.join(fixture.input, 'articles', 'post.html'),
+        '<html><head>' +
+          title +
+          '</head><body>' +
+          '<article><svg><title>Accessible icon</title></svg>Body</article>' +
+          '</body></html>',
+      );
+      fixture.generate();
+      for (var name of ['atom.xml', 'rss.xml']) {
+        var feed = htmlparser2.parseFeed(
+          fs.readFileSync(path.join(fixture.output, name), 'utf8'),
+        );
+        assert.strictEqual(
+          feed.items[0].title,
+          title ? 'Document title' : 'Post',
+        );
+      }
+    }
+  });
+
+  test('ignores template-local metadata and entries while retaining article markup', (t) => {
+    var fixture = boundaryFixture(t);
+    var inertMetadata =
+      '<template><base href="https://wrong.example/">' +
+      '<title>Hidden title</title><meta name="author" content="Hidden author">' +
+      '<meta name="description" content="Hidden summary">' +
+      '<a data-published-at="2026-06-01" href="draft.html">Draft</a></template>';
+    fs.writeFileSync(
+      path.join(fixture.input, 'index.html'),
+      feedIndex('articles/post.html')
+        .replace('<head>', '<head>' + inertMetadata)
+        .replace(
+          '<a href="articles/post.html">',
+          '<template><a href="missing.html">Hidden</a></template><a href="articles/post.html">',
+        ),
+    );
+    fs.writeFileSync(
+      path.join(fixture.input, 'articles', 'post.html'),
+      '<html><head>' +
+        inertMetadata +
+        '</head><body>' +
+        '<template><article>Hidden body</article></template>' +
+        '<article><a href="next.html">Next</a><template><p>Stored markup</p></template></article>' +
+        '</body></html>',
+    );
+    fixture.generate();
+    for (var name of ['atom.xml', 'rss.xml']) {
+      var xml = fs.readFileSync(path.join(fixture.output, name), 'utf8');
+      var feed = htmlparser2.parseFeed(xml);
+      assert.strictEqual(feed.title, 'Site');
+      assert.strictEqual(feed.link, 'https://example.com/');
+      assert.strictEqual(feed.items.length, 1);
+      assert.strictEqual(feed.items[0].title, 'Post');
+      assert.ok(!xml.includes('Hidden'));
+      var document = htmlparser2.parseDocument(xml, {xmlMode: true});
+      var content = htmlparser2.DomUtils.getElementsByTagName(
+        name === 'atom.xml' ? 'content' : 'content:encoded',
+        document,
+      )[0];
+      assert.strictEqual(
+        htmlparser2.DomUtils.textContent(content),
+        '<a href="https://example.com/articles/next.html">Next</a><template><p>Stored markup</p></template>',
+      );
+      assert.ok(
+        xml.includes(
+          name === 'atom.xml'
+            ? '<name>Author</name>'
+            : '<dc:creator>Author</dc:creator>',
+        ),
+      );
+    }
+  });
+
   test('matches article selector case consistently in both feed formats', (t) => {
     var fixture = boundaryFixture(t);
     var expected;

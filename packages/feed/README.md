@@ -63,7 +63,7 @@ and advertised Atom/RSS self URL; no serializer or CLI fallback hard-codes the
 default names after configuration is resolved.
 
 The resolved feed title and every resolved entry title must contain non-space
-text. An article `<title>` takes precedence over its index-link text; the link
+text. An article's HTML `<head><title>` takes precedence over its index-link text; the link
 text is the fallback when the article has no title. Atom entry authors resolve
 from the article first and then the feed-level author. Generation fails with a
 coded diagnostic if an entry has neither. When every Atom entry supplies its
@@ -153,6 +153,11 @@ Metadata `name` values are matched ASCII-case-insensitively, as in HTML; when
 the same name appears more than once, the first element supplies the value.
 `<meta name="keywords">` (a comma-separated list) is emitted as feed
 categories: `<category term="...">` in Atom and `<category>` in RSS.
+
+Extraction ignores ordinary HTML `<template>` contents when selecting metadata,
+dated entries, entry links, and article bodies. SVG titles are not document
+titles. Template markup inside the selected article remains part of its stored
+content, with the same URL rewriting as the surrounding article.
 
 Relative URLs in entry content are rewritten to absolute URLs against the
 article's effective document base: the first `<base href>` in that page when

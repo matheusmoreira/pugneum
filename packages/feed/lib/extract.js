@@ -4,6 +4,51 @@ const DomUtils = htmlparser2.DomUtils;
 const {parseAuthoredDate} = require('./date');
 const {resolveDocumentBase, rewriteRelativeUrls} = require('./urls');
 
+// htmlparser2 retains template children in its tree. Extraction sees only the
+// live document, while serialization of a selected article keeps all markup.
+// Foreign elements named template are ordinary elements; HTML integration
+// points return their children to HTML namespace rules.
+function* documentNodes(root, inheritedNamespace = 'html') {
+  const pending = [{node: root, namespace: inheritedNamespace}];
+  while (pending.length) {
+    let {node, namespace} = pending.pop();
+    if (node.name) {
+      const parent = node.parent;
+      if (
+        namespace === 'svg' &&
+        ['foreignobject', 'desc', 'title'].includes(parent && parent.name)
+      )
+        namespace = 'html';
+      if (namespace === 'math' && parent) {
+        const textIntegration =
+          ['mi', 'mo', 'mn', 'ms', 'mtext'].includes(parent.name) &&
+          !['mglyph', 'malignmark'].includes(node.name);
+        const annotationIntegration =
+          parent.name === 'annotation-xml' &&
+          (node.name === 'svg' ||
+            ['text/html', 'application/xhtml+xml'].includes(
+              asciiLowerCase(parent.attribs.encoding || ''),
+            ));
+        if (textIntegration || annotationIntegration) namespace = 'html';
+      }
+      if (namespace === 'html' && ['svg', 'math'].includes(node.name))
+        namespace = node.name;
+    }
+    yield {node, namespace};
+    if (namespace === 'html' && node.name === 'template') continue;
+    if (node.children) {
+      for (let i = node.children.length - 1; i >= 0; i--)
+        pending.push({node: node.children[i], namespace});
+    }
+  }
+}
+
+function findHtmlElement(dom, name, predicate = () => true) {
+  for (const {node, namespace} of documentNodes(dom))
+    if (namespace === 'html' && node.name === name && predicate(node))
+      return node;
+}
+
 exports.indexPage = function indexPage(indexPath, readFile) {
   const html = (readFile || fs.readFileSync)(indexPath, 'utf8');
   const dom = htmlparser2.parseDocument(html);
@@ -44,9 +89,10 @@ exports.articlePage = function articlePage(
 // The first base element carrying href establishes the document base; a prior
 // target-only base does not suppress it.
 function extractBaseHref(dom) {
-  const base = DomUtils.findOne(
-    (element) => element.name === 'base' && element.attribs.href !== undefined,
+  const base = findHtmlElement(
     dom,
+    'base',
+    (element) => element.attribs.href !== undefined,
   );
   return base ? base.attribs.href : null;
 }
@@ -54,11 +100,9 @@ function extractBaseHref(dom) {
 // Titles are singletons in <head>, so stop at the first match (limit=1) instead
 // of walking the whole document — extractTitle runs once per article.
 function extractTitle(dom) {
-  const titles = DomUtils.getElementsByTagName('title', dom, true, 1);
-  if (titles.length > 0) {
-    return DomUtils.textContent(titles[0]);
-  }
-  return null;
+  const head = findHtmlElement(dom, 'head');
+  const title = head && head.children.find((node) => node.name === 'title');
+  return title ? DomUtils.textContent(title) : null;
 }
 
 // Collect every <meta name=...> content once per page into an ASCII-folded
@@ -66,13 +110,13 @@ function extractTitle(dom) {
 // document walk instead of one full scan each. A null-prototype map keeps a
 // <meta name="__proto__"> from colliding with inherited object keys.
 function extractMetaMap(dom) {
-  const metas = DomUtils.getElementsByTagName('meta', dom);
   const map = Object.create(null);
-  for (let i = 0; i < metas.length; i++) {
-    const rawName = metas[i].attribs.name;
+  for (const {node, namespace} of documentNodes(dom)) {
+    if (namespace !== 'html' || node.name !== 'meta') continue;
+    const rawName = node.attribs.name;
     const name = rawName && asciiLowerCase(rawName);
     if (name && map[name] === undefined) {
-      map[name] = metas[i].attribs.content || null;
+      map[name] = node.attribs.content || null;
     }
   }
   return map;
@@ -89,19 +133,20 @@ function asciiLowerCase(value) {
 }
 
 function extractLanguage(dom) {
-  const htmlTags = DomUtils.getElementsByTagName('html', dom, true, 1);
-  if (htmlTags.length > 0 && htmlTags[0].attribs.lang) {
-    return htmlTags[0].attribs.lang;
-  }
-  return null;
+  const html = findHtmlElement(dom, 'html');
+  return (html && html.attribs.lang) || null;
 }
 
 function extractEntries(dom) {
   const entries = [];
-  const elements = DomUtils.findAll(
-    (el) => el.attribs && el.attribs['data-published-at'],
-    dom,
-  );
+  const elements = [];
+  const namespaces = new WeakMap();
+  for (const {node, namespace} of documentNodes(dom)) {
+    if (node.attribs && node.attribs['data-published-at']) {
+      elements.push(node);
+      namespaces.set(node, namespace);
+    }
+  }
 
   // Skip elements that are descendants of other matched elements. An element is
   // top-level iff none of its ancestors is itself a match, so walk each match's
@@ -119,15 +164,28 @@ function extractEntries(dom) {
 
   for (let i = 0; i < topLevel.length; i++) {
     const published = topLevel[i].attribs['data-published-at'];
-    const links = DomUtils.getElementsByTagName('a', topLevel[i]);
     // Use the first anchor that actually has an href, not links[0]: a leading
     // <a id>/<a name> or icon anchor must not drop the whole entry.
-    const link = links.find((l) => l.attribs && l.attribs.href);
+    let link;
+    let linkNamespace;
+    for (const {node, namespace} of documentNodes(
+      topLevel[i],
+      namespaces.get(topLevel[i]),
+    )) {
+      if (node.name === 'a' && node.attribs.href) {
+        link = node;
+        linkNamespace = namespace;
+        break;
+      }
+    }
     if (link) {
+      let title = '';
+      for (const {node} of documentNodes(link, linkNamespace))
+        if (node.type === 'text') title += node.data;
       const publishedDate = parseAuthoredDate(published);
       entries.push({
         href: link.attribs.href,
-        title: DomUtils.textContent(link),
+        title,
         published: published || '',
         publishedEpoch: publishedDate ? publishedDate.getTime() : null,
       });
@@ -162,10 +220,10 @@ function extractKeywords(metaMap) {
 }
 
 function extractContent(dom, tagName, contentBase) {
-  const elements = DomUtils.getElementsByTagName(tagName, dom, true, 1);
-  if (elements.length > 0) {
-    if (contentBase) rewriteRelativeUrls(elements[0], contentBase);
-    return DomUtils.getInnerHTML(elements[0]);
+  for (const {node} of documentNodes(dom)) {
+    if (node.name !== tagName) continue;
+    if (contentBase) rewriteRelativeUrls(node, contentBase);
+    return DomUtils.getInnerHTML(node);
   }
   return '';
 }

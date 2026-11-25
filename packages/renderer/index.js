@@ -967,16 +967,27 @@ class Compiler {
 
   collectNamedBlockNames(node, names) {
     if (!node) return;
+    if (
+      (node.type === 'Comment' || node.type === 'BlockComment') &&
+      !node.buffer
+    )
+      return;
     // NamedBlock declares a fillable slot; Given declares a presence name a
     // caller may fill. Both contribute a declarable block name.
     if (node.type === 'NamedBlock' || node.type === 'Given') {
       names.add(node.name);
     }
-    // Stop at nested mixins: declarations own their slots, while named blocks
-    // in a call block are arguments to that callee rather than declarations on
-    // the enclosing mixin. Unnamed forwarding through calls is scanned by the
-    // separate containsUnnamedSlot path above.
-    if (node.type === 'Mixin') return;
+    if (node.type === 'Mixin') {
+      if (!node.call || !node.block) return;
+      // Skip inner contribution labels, but inspect their caller-owned bodies.
+      for (const contribution of callerBlockNodes(node.block)) {
+        if (contribution.type === 'NamedBlock') {
+          for (const child of contribution.nodes)
+            this.collectNamedBlockNames(child, names);
+        } else this.collectNamedBlockNames(contribution, names);
+      }
+      return;
+    }
     if (node.nodes) {
       for (let i = 0; i < node.nodes.length; ++i) {
         this.collectNamedBlockNames(node.nodes[i], names);

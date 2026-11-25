@@ -541,10 +541,26 @@ class MixinExpander {
 
   collectNamedBlockNames(node, names) {
     if (!node) return;
+    if (
+      (node.type === 'Comment' || node.type === 'BlockComment') &&
+      !node.buffer
+    )
+      return;
     if (node.type === 'NamedBlock' || node.type === 'Given') {
       names.add(node.name);
     }
-    if (node.type === 'Mixin') return;
+    if (node.type === 'Mixin') {
+      if (!node.call || !node.block) return;
+      for (const contribution of callerBlockNodes(node.block)) {
+        // A contribution's label names the inner callee's slot; its body
+        // executes in this enclosing caller and may forward our own slots.
+        if (contribution.type === 'NamedBlock') {
+          for (const child of contribution.nodes)
+            this.collectNamedBlockNames(child, names);
+        } else this.collectNamedBlockNames(contribution, names);
+      }
+      return;
+    }
     if (node.nodes) {
       for (const child of node.nodes) this.collectNamedBlockNames(child, names);
     }

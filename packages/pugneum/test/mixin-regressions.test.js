@@ -16,6 +16,57 @@ function assertBoth(source, expected) {
   assert.equal(pg.render(source, {...options, warnings: []}), expected);
 }
 
+test('named slots forward through caller-owned nested contributions', () => {
+  for (const depth of [1, 2, 3]) {
+    for (const unrelated of [false, true]) {
+      const lines = ['mixin layer-zero', '  section', '    block slot-zero'];
+      const names = ['zero', 'one', 'two', 'three'];
+      for (let i = 1; i <= depth; i++) {
+        lines.push('mixin layer-' + names[i]);
+        if (unrelated && i === depth) lines.push('  block introduction');
+        lines.push(
+          '  +layer-' + names[i - 1],
+          '    block slot-' + names[i - 1],
+          '      block slot-' + names[i],
+          '        | default',
+        );
+      }
+      lines.push('+layer-' + names[depth]);
+      if (unrelated) lines.push('  block introduction', '    p Intro');
+      lines.push('  block slot-' + names[depth], '    | Forwarded');
+      assertBoth(
+        lines.join('\n'),
+        (unrelated ? '<p>Intro</p>' : '') + '<section>Forwarded</section>',
+      );
+      // The inner helper's contribution label never becomes an outer slot.
+      lines.push('  block slot-zero', '    | Invalid');
+      for (const run of [
+        () => render(parse(lex(lines.join('\n'))), {warnings: []}),
+        () => pg.render(lines.join('\n'), {warnings: []}),
+      ]) {
+        assert.throws(
+          run,
+          (err) => err.code === 'PUGNEUM:UNEXPECTED_NAMED_BLOCK',
+        );
+      }
+    }
+  }
+});
+
+test('the shipped figure forwards a wrapper caption in its caller scope', () => {
+  const figure = fs.readFileSync(
+    path.join(__dirname, '../../mixins/figure.pg'),
+    'utf8',
+  );
+  const source =
+    figure +
+    '\nmixin picture(src)\n  +figure\n    img(src="#{src}" alt=Photo)\n    block caption\n      block caption\n+picture(photo.jpg)\n  block caption\n    | A photo';
+  assertBoth(
+    source,
+    '<figure><img src="photo.jpg" alt="Photo"><figcaption>A photo</figcaption></figure>',
+  );
+});
+
 test('included and filter-generated Blocks preserve named caller contributions', () => {
   for (const mixed of [false, true]) {
     const declaration =

@@ -15,6 +15,56 @@ var link = require('../');
 // containment allows that as long as it stays within this root.
 var basedir = __dirname;
 
+test('document census formats only warnings retained from the final tree', (t) => {
+  const warning = makeError.warning;
+  let formatted = 0;
+  t.mock.method(makeError, 'warning', function (...args) {
+    formatted++;
+    return warning(...args);
+  });
+  for (const feature of ['none', 'before', 'after']) {
+    const lines = [
+      'h2#heading Heading',
+      ...Array(128).fill('img'),
+      'p#duplicate one',
+      'p#duplicate two',
+    ];
+    if (feature === 'before') lines.unshift('toc');
+    if (feature === 'after') lines.push('toc');
+    const source = lines.join('\n');
+    const options = {
+      filename: 'census.pg',
+      source,
+      warnings: [],
+      compilationContext: makeError.createCompilationContext({
+        diagnostics: 129,
+      }),
+    };
+    const input = parse(lex(source, options), options);
+    const original = structuredClone(input);
+    formatted = 0;
+    const ast = link.resolve(input, options);
+    assert.deepStrictEqual(input, original);
+    assert.equal(formatted, 129);
+    assert.equal(options.compilationContext.snapshot().used.diagnostics, 129);
+    assert.deepStrictEqual(
+      options.warnings.map((item) => item.code),
+      [...Array(128).fill('PUGNEUM:IMG_WITHOUT_ALT'), 'PUGNEUM:DUPLICATE_ID'],
+    );
+    assert.deepStrictEqual(
+      options.warnings.map((item) => item.line),
+      [
+        ...Array.from(
+          {length: 128},
+          (_, i) => i + (feature === 'before' ? 3 : 2),
+        ),
+        feature === 'before' ? 132 : 131,
+      ],
+    );
+    assert.ok(ast.nodes.every((node) => node.type !== 'Toc'));
+  }
+});
+
 test('mixin diagnostics use only source text belonging to their filename', () => {
   for (const [body, code] of [
     ['  +missing', 'PUGNEUM:UNDEFINED_MIXIN'],

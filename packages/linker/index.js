@@ -138,14 +138,14 @@ function isUsableIdAttribute(attribute) {
   );
 }
 
-function lintNode(node, sources, warnings, seenIds) {
+function lintNode(node, sources, warnings, seenIds, report = warn) {
   if (node.type !== 'Tag') return;
   const attrs = node.attrs || [];
   for (const attr of attrs) {
     if (isStringIdAttribute(attr)) {
       const loc = attr.line != null ? attr : node;
       if (seenIds[attr.val]) {
-        warn(
+        report(
           'DUPLICATE_ID',
           "Duplicate id '" + attr.val + "' (ids must be unique)",
           loc,
@@ -161,7 +161,7 @@ function lintNode(node, sources, warnings, seenIds) {
     asciiLowerCase(node.name) === 'img' &&
     !attrs.some((a) => asciiLowerCase(a.name) === 'alt')
   ) {
-    warn(
+    report(
       'IMG_WITHOUT_ALT',
       'img has no alt attribute (use alt="" for purely decorative images)',
       node,
@@ -180,10 +180,9 @@ function lintDocument(ast, sources, warnings) {
 }
 
 // Isolate comment-local syntax, discover optional document features, and
-// tentatively lint the untransformed tree in one pass. When no resolver can
-// rewrite the document, these lint results are already final; otherwise they
-// are discarded and lintDocument runs over the transformed tree so warning
-// order and visibility retain their established contract.
+// tentatively lint the untransformed tree in one pass. Defer diagnostic
+// formatting until these records are known to belong to the final document.
+// Once a resolver is needed, stop collecting provisional records entirely.
 function censusDocumentSemantics(ast, sources) {
   const features = {
     references: false,
@@ -193,6 +192,9 @@ function censusDocumentSemantics(ast, sources) {
   };
   const lintWarnings = [];
   const seenIds = Object.create(null);
+  function deferWarning(code, message, node) {
+    lintWarnings.push({code, message, node});
+  }
 
   ast = walk(ast, function (node) {
     if (node.type === 'BlockComment') {
@@ -218,7 +220,11 @@ function censusDocumentSemantics(ast, sources) {
         break;
     }
 
-    lintNode(node, sources, lintWarnings, seenIds);
+    if (features.references || features.toc || features.footnotes) {
+      lintWarnings.length = 0;
+    } else {
+      lintNode(node, sources, null, seenIds, deferWarning);
+    }
   });
 
   return {ast, features, lintWarnings};
@@ -277,7 +283,9 @@ function resolveDocument(ast, options) {
   if (features.references || features.toc || features.footnotes) {
     lintDocument(ast, sources, warnings);
   } else {
-    appendItems(warnings, census.lintWarnings);
+    for (const record of census.lintWarnings) {
+      warn(record.code, record.message, record.node, sources, warnings);
+    }
   }
   expansion.finish();
   return ast;

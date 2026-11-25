@@ -543,6 +543,62 @@ function smokeFilterer() {
     '[<strong>nested</strong>]',
   );
 
+  for (const [generated, caller, expected] of [
+    ['p #{value}', '+wrapper("bound")', '<p>bound</p>'],
+    ['block', '+wrapper\n  p supplied', '<p>supplied</p>'],
+    ['given slot\n  p supplied', '+wrapper\n  block slot', '<p>supplied</p>'],
+  ]) {
+    const source = 'mixin wrapper(value)\n  :generated\n' + caller;
+    const options = {filename, source, warnings: []};
+    const ast = parse(lex(source, options), options);
+    assert.equal(
+      render(
+        filter(
+          ast,
+          {generated: {type: 'pugneum', filter: () => generated}},
+          options,
+        ),
+        options,
+      ),
+      expected,
+    );
+  }
+  const structuredCases = [
+    [
+      'syntax',
+      'mixin inner(value)\n  strong #{value}\nmixin wrapper(value)\n  button: +inner("#{value}")\n+wrapper("Save")',
+      '<button><strong>Save</strong></button>',
+    ],
+    [
+      'syntax',
+      'svg\n  circle\n    title Ring',
+      '<svg><circle><title>Ring</title></circle></svg>',
+    ],
+    [
+      'pugneum',
+      'p @(https://example.test/a*(b))',
+      '<p><a href="https://example.test/a*(b)">https://example.test/a*(b)</a></p>',
+    ],
+  ];
+  for (const [type, generated, expected] of structuredCases) {
+    const source = ':outer:inner';
+    const options = {filename, source, warnings: []};
+    const ast = parse(lex(source, options), options);
+    filter(
+      ast,
+      {
+        outer: {type: 'html', filter: (input) => input},
+        inner: {
+          type,
+          filter: () =>
+            type === 'pugneum' ? generated : parse(lex(generated)).nodes,
+        },
+      },
+      options,
+    );
+    assert.equal(ast.nodes[0].val, expected);
+  }
+
   const includeAst = block([
     {
       type: 'RawInclude',
@@ -611,33 +667,27 @@ function smokePlugins() {
 
 function smokeTable() {
   const table = require('pugneum-filter-table');
-  const lex = require('pugneum-lexer');
-  const parse = require('pugneum-parser');
   const filter = require('pugneum-filterer');
-  const render = require('pugneum-renderer');
   const input = '| Name | Count |\n| --- | --- |\n| Alice | 42 |';
-  const generated = table.filter(input, {});
   assert.strictEqual(table.type, 'pugneum');
-  assert.match(generated, /thead/);
-  assert.match(generated, /th\(scope="col"\) Name/);
-  const generatedOptions = {
-    filename: 'generated-table.pg',
-    source: generated,
-    warnings: [],
-  };
-  assert.match(
-    render(
-      parse(lex(generated, generatedOptions), generatedOptions),
-      generatedOptions,
-    ),
-    /<table>/,
-  );
-
-  const source =
-    ':table\n  | Name | Count |\n  | --- | --- |\n  | Alice | 42 |';
-  const options = {filename: 'table.pg', source, warnings: []};
-  const ast = parse(lex(source, options), options);
-  const html = render(filter(ast, {table}, options), options);
+  assert.match(table.filter(input), /thead/);
+  const ast = block([
+    {
+      type: 'Filter',
+      name: 'outer',
+      attrs: [],
+      block: block([
+        {
+          type: 'Filter',
+          name: 'table',
+          attrs: [],
+          block: block([text(input)]),
+        },
+      ]),
+    },
+  ]);
+  filter(ast, {table, outer: {type: 'html', filter: (input) => input}});
+  const html = ast.nodes[0].val;
   assert.match(html, /<th scope="col">Name<\/th>/);
   assert.match(html, /<td>Alice<\/td>/);
 }
@@ -660,7 +710,7 @@ function makeCliProject(withFeed) {
           '    meta(name="description" content="Example description")',
           '    meta(name="author" content="Example Author")',
           '  body',
-          '    article(data-published-at="2026-01-02")',
+          '    article(data-published-at="")',
           '      a(href="articles/post.html") First Post',
         ].join('\n')
       : 'p CLI output',
@@ -682,14 +732,20 @@ function makeCliProject(withFeed) {
     );
   }
   const config = {inputDirectory: 'src', outputDirectory: 'out'};
-  if (withFeed) config.feeds = {url: 'https://example.test/'};
+  if (withFeed)
+    config.feeds = {
+      url: 'https://example.test/',
+      atom: 'feeds/atom/site.xml',
+      rss: 'feeds/rss/site.xml',
+      buildDate: '2026-05-02T03:04:05Z',
+    };
   fs.writeFileSync(path.join(root, 'pugneum.json'), JSON.stringify(config));
   return {root, sourceDirectory, outputDirectory};
 }
 
-function runCli(project, timeout) {
+function runCli(project, timeout, args = []) {
   const cli = path.join(packageDirectory('pugneum'), 'cli.js');
-  return spawnSync(process.execPath, [cli], {
+  return spawnSync(process.execPath, [cli, ...args], {
     cwd: project.root,
     encoding: 'utf8',
     env: {...process.env, HOME: os.tmpdir()},
@@ -809,32 +865,58 @@ function smokeFacade(feedPresent) {
   });
   assert.match(html, /<a href="https:\/\/example\.test\/">linked<\/a>/);
 
-  const project = makeCliProject(feedPresent);
-  try {
-    const result = runCli(project);
-    assert.strictEqual(
-      result.status,
-      0,
-      `CLI failed: ${result.stdout || ''}${result.stderr || ''}`,
-    );
-    assert.ok(fs.existsSync(path.join(project.outputDirectory, 'index.html')));
-    const manifest = JSON.parse(
-      fs.readFileSync(
+  for (const enabled of feedPresent ? [true] : [false, true]) {
+    const project = makeCliProject(enabled);
+    try {
+      const result = runCli(project, undefined, ['--diagnostics=json']);
+      assert.strictEqual(
+        result.status,
+        0,
+        `CLI failed: ${result.stdout || ''}${result.stderr || ''}`,
+      );
+      const report = JSON.parse(result.stdout);
+      assert.ok(report.ok);
+      assert.ok(report.published);
+      assert.ok(
+        fs.existsSync(path.join(project.outputDirectory, 'index.html')),
+      );
+      const manifest = readJson(
         path.join(project.outputDirectory, '.pugneum-manifest.json'),
-        'utf8',
-      ),
-    );
-    assert.strictEqual(manifest.version, 1);
-    assert.ok(manifest.files.includes('index.html'));
-    if (feedPresent) {
-      assert.ok(fs.existsSync(path.join(project.outputDirectory, 'atom.xml')));
-      assert.ok(fs.existsSync(path.join(project.outputDirectory, 'rss.xml')));
-    } else {
-      assert.ok(!fs.existsSync(path.join(project.outputDirectory, 'atom.xml')));
-      assert.ok(!fs.existsSync(path.join(project.outputDirectory, 'rss.xml')));
+      );
+      assert.strictEqual(manifest.version, 1);
+      assert.ok(manifest.files.includes('index.html'));
+      const atomPath = path.join(
+        project.outputDirectory,
+        'feeds/atom/site.xml',
+      );
+      const rssPath = path.join(project.outputDirectory, 'feeds/rss/site.xml');
+      if (feedPresent) {
+        assert.match(
+          fs.readFileSync(atomPath, 'utf8'),
+          /<updated>2026-05-02T03:04:05\.000Z<\/updated>/,
+        );
+        assert.match(
+          fs.readFileSync(rssPath, 'utf8'),
+          /<lastBuildDate>Sat, 02 May 2026 03:04:05 GMT<\/lastBuildDate>/,
+        );
+        assert.ok(manifest.files.includes('feeds/atom/site.xml'));
+        assert.ok(manifest.files.includes('feeds/rss/site.xml'));
+      } else {
+        assert.ok(!fs.existsSync(atomPath));
+        assert.ok(!fs.existsSync(rssPath));
+        assert.ok(
+          !manifest.files.some((filename) => filename.endsWith('.xml')),
+        );
+        assert.equal(
+          report.diagnostics.some(
+            (item) => item.code === 'PUGNEUM:FEED_NOT_INSTALLED',
+          ),
+          enabled,
+        );
+      }
+    } finally {
+      fs.rmSync(project.root, {recursive: true, force: true});
     }
-  } finally {
-    fs.rmSync(project.root, {recursive: true, force: true});
   }
 
   smokeCliFilesystemBoundaries();

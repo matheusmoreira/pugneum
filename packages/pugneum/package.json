@@ -51,7 +51,7 @@
     "Matheus Afonso Martins Moreira <pugneum@matheusmoreira.com> (https://www.matheusmoreira.com/)"
   ],
   "peerDependencies": {
-    "pugneum-feed": "^1.0.0"
+    "pugneum-feed": "^1.0.3"
   },
   "peerDependenciesMeta": {
     "pugneum-feed": {

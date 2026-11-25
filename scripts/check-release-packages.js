@@ -119,6 +119,7 @@ const packages = Object.freeze([
     'lib/generate.js',
     'lib/normalize.js',
     'lib/parse.js',
+    'lib/row-context.js',
     'package.json',
   ]),
   packagePolicy('packages/feed', 'pugneum-feed', '1.0.3', [
@@ -373,13 +374,6 @@ function scenarios(tarballs) {
       'pugneum-error': localSpec(tarballs, 'pugneum-error'),
     },
   };
-  const tableErrorOverrides = {
-    ...lexerErrorOverride,
-    'pugneum-renderer': {
-      'pugneum-error': localSpec(tarballs, 'pugneum-error'),
-      'pugneum-walker': localSpec(tarballs, 'pugneum-walker'),
-    },
-  };
   const cohort = allCohortDependencies(tarballs);
   const core = coreCohortDependencies(tarballs);
   const pluginRuntime = localDependencies(tarballs, [
@@ -474,16 +468,16 @@ function scenarios(tarballs) {
       dependencies: {
         'pugneum-error': localSpec(tarballs, 'pugneum-error'),
         'pugneum-filterer': localSpec(tarballs, 'pugneum-filterer'),
-        'pugneum-lexer': '1.2.0',
-        'pugneum-parser': '1.1.0',
-        'pugneum-renderer': '1.1.0',
+        'pugneum-lexer': localSpec(tarballs, 'pugneum-lexer'),
+        'pugneum-parser': localSpec(tarballs, 'pugneum-parser'),
+        'pugneum-renderer': localSpec(tarballs, 'pugneum-renderer'),
         'pugneum-walker': localSpec(tarballs, 'pugneum-walker'),
       },
       resolutions: [
         localResolution('pugneum-filterer', 'pugneum-error'),
-        resolution('pugneum-filterer', 'pugneum-lexer', '1.2.0'),
-        resolution('pugneum-filterer', 'pugneum-parser', '1.1.0'),
-        resolution('pugneum-filterer', 'pugneum-renderer', '1.1.0'),
+        localResolution('pugneum-filterer', 'pugneum-lexer'),
+        localResolution('pugneum-filterer', 'pugneum-parser'),
+        localResolution('pugneum-filterer', 'pugneum-renderer'),
         localResolution('pugneum-filterer', 'pugneum-walker'),
       ],
     },
@@ -531,21 +525,25 @@ function scenarios(tarballs) {
       name: 'table-peer-minimum',
       smoke: 'table',
       dependencies: {
-        'pugneum-error': localSpec(tarballs, 'pugneum-error'),
         'pugneum-filter-table': localSpec(tarballs, 'pugneum-filter-table'),
-        'pugneum-filterer': '1.1.0',
-        'pugneum-lexer': localSpec(tarballs, 'pugneum-lexer'),
-        'pugneum-parser': localSpec(tarballs, 'pugneum-parser'),
-        'pugneum-renderer': localSpec(tarballs, 'pugneum-renderer'),
-        'pugneum-walker': '1.0.2',
+        'pugneum-filterer': localSpec(tarballs, 'pugneum-filterer'),
       },
-      overrides: tableErrorOverrides,
+      // Select the candidate versions of transitive packages without adding
+      // helper dependencies that could conceal a missing runtime declaration.
+      overrides: localDependencies(tarballs, [
+        'pugneum-error',
+        'pugneum-lexer',
+        'pugneum-parser',
+        'pugneum-renderer',
+        'pugneum-walker',
+      ]),
       resolutions: [
         localResolution('pugneum-filter-table', 'pugneum-error'),
         localResolution('pugneum-filter-table', 'pugneum-lexer'),
-        resolution('pugneum-filter-table', 'pugneum-filterer', '1.1.0'),
-        resolution('pugneum-filterer', 'pugneum-walker', '1.0.2'),
-        localResolution('pugneum-renderer', 'pugneum-walker'),
+        localResolution('pugneum-filter-table', 'pugneum-filterer'),
+        localResolution('pugneum-filterer', 'pugneum-parser'),
+        localResolution('pugneum-filterer', 'pugneum-renderer'),
+        localResolution('pugneum-filterer', 'pugneum-walker'),
       ],
     },
     {
@@ -578,12 +576,15 @@ function scenarios(tarballs) {
     {
       name: 'facade-feed-peer-minimum',
       smoke: 'facade-present',
-      dependencies: {...core, 'pugneum-feed': '1.0.0'},
+      dependencies: {
+        ...core,
+        'pugneum-feed': localSpec(tarballs, 'pugneum-feed'),
+      },
       resolutions: [
         ...cohortResolutions().filter((entry) =>
           core[entry.from] && core[entry.dependency] ? true : false,
         ),
-        resolution('pugneum', 'pugneum-feed', '1.0.0'),
+        localResolution('pugneum', 'pugneum-feed'),
       ],
     },
     {

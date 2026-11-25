@@ -87,9 +87,9 @@ const expectedReleaseManifests = Object.freeze({
     files: ['index.js', 'escape-text.js'],
     dependencies: {
       'pugneum-error': '^2.0.0',
-      'pugneum-lexer': '^1.2.0',
-      'pugneum-parser': '^1.1.0',
-      'pugneum-renderer': '^1.1.0',
+      'pugneum-lexer': '^1.2.1',
+      'pugneum-parser': '^1.1.1',
+      'pugneum-renderer': '^1.1.1',
       'pugneum-walker': '^2.0.0',
     },
     devDependencies: {
@@ -139,7 +139,7 @@ const expectedReleaseManifests = Object.freeze({
       'pugneum-feed': '^1.0.3',
       'pugneum-walker': '^2.0.0',
     },
-    peerDependencies: {'pugneum-feed': '^1.0.0'},
+    peerDependencies: {'pugneum-feed': '^1.0.3'},
     peerDependenciesMeta: {'pugneum-feed': {optional: true}},
     bin: {pugneum: 'cli.js'},
   },
@@ -213,7 +213,7 @@ const expectedReleaseManifests = Object.freeze({
       'pugneum-parser': '^1.1.1',
       'pugneum-renderer': '^1.1.1',
     },
-    peerDependencies: {'pugneum-filterer': '^1.1.0'},
+    peerDependencies: {'pugneum-filterer': '^1.2.0'},
   },
   'packages/feed': {
     name: 'pugneum-feed',

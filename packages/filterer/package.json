@@ -12,9 +12,9 @@
   ],
   "dependencies": {
     "pugneum-error": "^2.0.0",
-    "pugneum-lexer": "^1.2.0",
-    "pugneum-parser": "^1.1.0",
-    "pugneum-renderer": "^1.1.0",
+    "pugneum-lexer": "^1.2.1",
+    "pugneum-parser": "^1.1.1",
+    "pugneum-renderer": "^1.1.1",
     "pugneum-walker": "^2.0.0"
   },
   "devDependencies": {

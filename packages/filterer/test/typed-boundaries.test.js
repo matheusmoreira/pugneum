@@ -129,3 +129,37 @@ test('a failed outer callback restores descendants finalized for serialization',
   );
   assert.deepEqual(ast, original);
 });
+
+test('large mixed and homogeneous bodies keep exact typed segment order', () => {
+  for (const mixed of [false, true]) {
+    const count = 256;
+    const outer = parseSource(':outer').nodes[0];
+    const expected = [];
+    for (let i = 0; i < count; i++) {
+      const inner = parseSource(mixed && i % 2 ? ':verbatim' : ':text')
+        .nodes[0];
+      inner.block = {
+        type: 'Block',
+        nodes: [{type: 'Text', val: '<b>' + i + '&amp;'}],
+      };
+      (outer.block ||= {type: 'Block', nodes: []}).nodes.push(inner);
+      expected.push(
+        mixed && i % 2 ? '<b>' + i + '&amp;' : '&lt;b&gt;' + i + '&amp;amp;',
+      );
+    }
+    const html = expected.join('');
+    const ast = applyFilters(
+      {type: 'Block', nodes: [outer]},
+      {
+        outer: {
+          type: 'html',
+          filter(input) {
+            assert.equal(input, html);
+            return input;
+          },
+        },
+      },
+    );
+    assert.equal(render(ast), html);
+  }
+});

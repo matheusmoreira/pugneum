@@ -1104,31 +1104,31 @@ function transitionFilterInput(typed, targetType) {
     .join('');
 }
 
-function appendTypedValue(left, right) {
-  if (left === null) return right;
-  const segments = (left.segments || [left]).concat(right.segments || [right]);
-  const merged = [];
-  for (const segment of segments) {
-    const previous = merged.at(-1);
+function appendTypedValue(segments, value) {
+  for (const segment of value.segments || [value]) {
+    const previous = segments.at(-1);
     if (previous && previous.type === segment.type) {
       previous.value += segment.value;
     } else {
-      merged.push({type: segment.type, value: segment.value});
+      segments.push({type: segment.type, value: segment.value});
     }
   }
-  return merged.length === 1 ? merged[0] : {segments: merged};
 }
 
 function getBodyAsTypedValue(node, options, context) {
   if (!node.block) return {type: null, value: ''};
-  let body = null;
+  const segments = [];
   for (const child of node.block.nodes) {
-    body = appendTypedValue(
-      body,
+    appendTypedValue(
+      segments,
       bodyNodeToTypedValue(child, node, options, context),
     );
   }
-  return body || {type: null, value: ''};
+  return segments.length === 0
+    ? {type: null, value: ''}
+    : segments.length === 1
+    ? segments[0]
+    : {segments};
 }
 
 function bodyNodeToTypedValue(node, invocation, options, context) {

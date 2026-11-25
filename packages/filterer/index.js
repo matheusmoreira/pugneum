@@ -506,7 +506,8 @@ function chargeStringOutput(result, name, type, node, options, context) {
   );
 }
 
-function setFilterOutputType(node, type) {
+function setFilterOutputType(node, type, context) {
+  context.typedOutputs.add(node);
   Object.defineProperty(node, filterOutputType, {
     configurable: true,
     value: type,
@@ -561,7 +562,7 @@ function applyFilterResult(
       rememberNode(node, context);
       node.type = 'Text';
       node.val = result;
-      setFilterOutputType(node, type);
+      setFilterOutputType(node, type, context);
       stripFilterFields(node);
       break;
     case 'html':
@@ -570,7 +571,7 @@ function applyFilterResult(
       rememberNode(node, context);
       node.type = 'Text';
       node.val = result;
-      setFilterOutputType(node, type);
+      setFilterOutputType(node, type, context);
       stripFilterFields(node);
       break;
     case 'pugneum': {
@@ -865,20 +866,14 @@ function runIncludeFilter(
   }
 }
 
-function finalizeTypedFilterOutputs(ast, compilation) {
-  walk(
-    ast,
-    function (node) {
-      const type = node[filterOutputType];
-      if (type === undefined) return;
-      if (node.type !== 'Text') {
-        throw new Error('Internal typed filter output is not a Text node');
-      }
-      if (type === 'text') node.val = escapeFilterText(node.val);
-      Reflect.deleteProperty(node, filterOutputType);
-    },
-    {compilationContext: compilation},
-  );
+function finalizeTypedFilterOutput(node, context) {
+  const type = node[filterOutputType];
+  if (type === undefined) return;
+  if (node.type !== 'Text')
+    throw new Error('Internal typed filter output is not a Text node');
+  if (type === 'text') node.val = escapeFilterText(node.val);
+  Reflect.deleteProperty(node, filterOutputType);
+  context.typedOutputs.delete(node);
 }
 
 function applyFilters(ast, filters, options, context) {
@@ -903,6 +898,7 @@ function applyFilters(ast, filters, options, context) {
       compilation,
       enteredFilters: new WeakMap(),
       filterStack: [],
+      typedOutputs: new Set(),
       mixinContext: normalizeMixinContext(options.mixinContext),
       ownedNodes,
       sourceState: createSourceState(options),
@@ -936,7 +932,7 @@ function applyFilters(ast, filters, options, context) {
           const filterContext = createFilterContext(node, options);
           const resolved = resolveFilter(node.name, filters, node, options);
           validateFilterType(resolved, node.name, node, options);
-          const body = getBodyAsTypedValue(node, options);
+          const body = getBodyAsTypedValue(node, options, context);
           const text = transitionFilterInput(body, resolved.type);
           enterFilter(node, node.name, options, context);
           const result = runFilter(
@@ -1020,7 +1016,10 @@ function applyFilters(ast, filters, options, context) {
         parents,
       },
     );
-    if (rootCall) finalizeTypedFilterOutputs(ast, context.compilation);
+    if (rootCall) {
+      for (const node of context.typedOutputs)
+        finalizeTypedFilterOutput(node, context);
+    }
     return ast;
   } catch (failure) {
     if (rootCall) rollbackFilterPass(context);
@@ -1028,13 +1027,9 @@ function applyFilters(ast, filters, options, context) {
   }
 }
 
-// Resolve a nested inner filter in place. Nested filters (`:outer:inner`) parse
-// to a Filter node whose sole child at nodes[0] is the next Filter; recursing
-// through the walker resolves the whole chain inner-first. applyFilters mutates
-// the block in place, so calling it for its side effect is sufficient — no
-// reassignment needed. The block guard mirrors getBodyAsTypedValue so a blockless
-// Filter node (only reachable from a syntax filter emitting one) does not crash
-// with a raw TypeError.
+// Resolve body filters before the containing callback consumes their output.
+// Authored pipeless bodies contain only Text; structured generated bodies can
+// contain filters at any position or depth.
 function handleNestedFilters(
   node,
   filters,
@@ -1043,16 +1038,13 @@ function handleNestedFilters(
   nodeDepth,
   mixinContext,
 ) {
-  if (
-    node.block &&
-    node.block.nodes[0] &&
-    node.block.nodes[0].type === 'Filter'
-  ) {
+  if (node.block && node.block.nodes.some((child) => child.type !== 'Text')) {
     applyFilters(node.block, filters, options, {
       compilation: context.compilation,
       baseDepth: nodeDepth + 1,
       enteredFilters: context.enteredFilters,
       filterStack: context.filterStack,
+      typedOutputs: context.typedOutputs,
       mixinContext,
       ownedNodes: context.ownedNodes,
       sourceState: context.sourceState,
@@ -1127,18 +1119,25 @@ function appendTypedValue(left, right) {
   return merged.length === 1 ? merged[0] : {segments: merged};
 }
 
-function getBodyAsTypedValue(node, options) {
+function getBodyAsTypedValue(node, options, context) {
   if (!node.block) return {type: null, value: ''};
   let body = null;
   for (const child of node.block.nodes) {
-    body = appendTypedValue(body, bodyNodeToTypedValue(child, node, options));
+    body = appendTypedValue(
+      body,
+      bodyNodeToTypedValue(child, node, options, context),
+    );
   }
   return body || {type: null, value: ''};
 }
 
-function bodyNodeToTypedValue(node, invocation, options) {
+function bodyNodeToTypedValue(node, invocation, options, context) {
   if (node.type === 'Text') {
-    return {type: node[filterOutputType] || null, value: node.val || ''};
+    const value = {type: node[filterOutputType] || null, value: node.val || ''};
+    // This node is consumed as a typed segment, not inserted in the document.
+    Reflect.deleteProperty(node, filterOutputType);
+    context.typedOutputs.delete(node);
+    return value;
   }
   // Any non-Text node (a Block produced by a nested pugneum/syntax filter, or
   // any other structured node) is rendered to its HTML serialization so a
@@ -1147,6 +1146,7 @@ function bodyNodeToTypedValue(node, invocation, options) {
   // than letting the renderer fail on an unresolved implementation detail.
   let unresolved = null;
   walk(node, function (candidate, replace, control) {
+    finalizeTypedFilterOutput(candidate, context);
     if (documentResolutionTypes.has(candidate.type)) {
       unresolved = candidate;
       control.stop();

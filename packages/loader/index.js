@@ -97,6 +97,28 @@ function registerSource(sources, filename, source) {
   });
 }
 
+function copyWarning(warning) {
+  return Object.create(
+    Object.getPrototypeOf(warning),
+    Object.getOwnPropertyDescriptors(warning),
+  );
+}
+
+function captureWarnings(warnings, emitted) {
+  const push = (...items) => {
+    emitted.push(...items.map(copyWarning));
+    return Reflect.apply(warnings.push, warnings, items);
+  };
+  // getOptions has already supplied a context-bound forwarding array whose
+  // push is configurable. Preserve its contents, return values and accounting
+  // while observing emissions before the caller's deduplication policy.
+  return new Proxy(warnings, {
+    get(target, key, receiver) {
+      return key === 'push' ? push : Reflect.get(target, key, receiver);
+    },
+  });
+}
+
 // structuredClone deliberately copies only enumerable string-keyed fields.
 // Attribute interpolation provenance is private parser metadata, so restore
 // that symbol on the cloned graph without exposing it in the public AST shape.
@@ -391,24 +413,24 @@ function loadAST(ast, options, depth) {
             fileAst = cloneAST(parsedEntry.ast, options.compilationContext);
             if (Array.isArray(options.warnings) && parsedEntry.warnings) {
               for (const warning of parsedEntry.warnings) {
-                options.warnings.push(Object.assign({}, warning));
+                options.warnings.push(copyWarning(warning));
               }
             }
           } else {
-            const warningStart = Array.isArray(options.warnings)
-              ? options.warnings.length
-              : 0;
-            const tokens = options.lex(str, opts);
-            fileAst = options.parse(tokens, opts);
+            const emitted = [];
+            if (cacheEntry && Array.isArray(options.warnings))
+              opts.warnings = captureWarnings(options.warnings, emitted);
+            try {
+              const tokens = options.lex(str, opts);
+              fileAst = options.parse(tokens, opts);
+            } finally {
+              opts.warnings = options.warnings;
+            }
             if (cacheEntry) {
               if (!cacheEntry.parses) cacheEntry.parses = new Map();
               cacheEntry.parses.set(parseKey, {
                 ast: cloneAST(fileAst, options.compilationContext),
-                warnings: Array.isArray(options.warnings)
-                  ? options.warnings
-                      .slice(warningStart)
-                      .map((warning) => Object.assign({}, warning))
-                  : undefined,
+                warnings: Array.isArray(options.warnings) ? emitted : undefined,
               });
             }
           }

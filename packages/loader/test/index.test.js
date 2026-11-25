@@ -1050,6 +1050,89 @@ describe('circular dependency detection', () => {
 });
 
 describe('custom resolve and read', () => {
+  test('cache warning replay preserves source descriptors and caller independence', () => {
+    const source = 'p(title=“hello”) content';
+    const dependencyCache = new Map();
+    const options = {
+      lex,
+      parse,
+      dependencyCache,
+      resolve: () => '/virtual/child.pg',
+      canonicalize: (name) => name,
+      read: () => Buffer.from(source),
+      allowUncontainedPathsForTrustedInput: true,
+    };
+    const run = () => {
+      const warnings = [];
+      load(parseSource('include child.pg', '/virtual/entry.pg'), {
+        ...options,
+        warnings,
+      });
+      assert.strictEqual(warnings.length, 1);
+      return warnings[0];
+    };
+    const cold = run();
+    const warm = run();
+    assert.notStrictEqual(cold, warm);
+    for (const warning of [cold, warm]) {
+      assert.strictEqual(warning.source, source);
+      assert.strictEqual(
+        Object.getOwnPropertyDescriptor(warning, 'source').enumerable,
+        false,
+      );
+      assert.strictEqual(Object.hasOwn(warning.toJSON(), 'source'), false);
+      assert.strictEqual(warning.toJSON({includeSource: true}).source, source);
+    }
+    assert.deepStrictEqual(
+      cold.toJSON({includeSource: true}),
+      warm.toJSON({includeSource: true}),
+    );
+    cold.source = 'mutated caller source';
+    assert.strictEqual(run().source, source);
+  });
+
+  test('cache records warning emissions before deduplicating callers and charges once', () => {
+    const {createWarningCollector} = require('../../pugneum');
+    const {createCompilationContext} = require('pugneum-error');
+    const child = 'p(title=“hello”) content';
+    for (const seed of [false, true]) {
+      const dependencyCache = new Map();
+      const options = {
+        lex,
+        parse,
+        dependencyCache,
+        resolve: () => '/virtual/child.pg',
+        canonicalize: (name) => name,
+        read: () => Buffer.from(child),
+        allowUncontainedPathsForTrustedInput: true,
+      };
+      const first = createWarningCollector();
+      if (seed) lex(child, {filename: '/virtual/child.pg', warnings: first});
+      const firstContext = createCompilationContext();
+      load(
+        parseSource(
+          'include child.pg\nmixin wrap()\n  include child.pg',
+          '/virtual/entry.pg',
+        ),
+        {...options, warnings: first, compilationContext: firstContext},
+      );
+      assert.strictEqual(first.length, 1);
+      assert.strictEqual(firstContext.snapshot().used.diagnostics, 2);
+      const second = createWarningCollector();
+      const secondContext = createCompilationContext();
+      load(
+        parseSource('mixin wrap()\n  include child.pg', '/virtual/entry.pg'),
+        {...options, warnings: second, compilationContext: secondContext},
+      );
+      assert.strictEqual(second.length, 1);
+      assert.strictEqual(secondContext.snapshot().used.diagnostics, 1);
+      assert.deepStrictEqual(
+        second[0].toJSON({includeSource: true}),
+        first[0].toJSON({includeSource: true}),
+      );
+    }
+  });
+
   test('a build cache reads and parses a shared dependency once', () => {
     const dependencyCache = new Map();
     const sharedPath = '/virtual/shared.pg';

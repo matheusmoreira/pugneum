@@ -262,9 +262,12 @@ destinations, and leaves the previous manifest unchanged.
 
 Successful builds write `.pugneum-manifest.json`, a reserved, versioned list of
 paths owned by Pugneum. On the next successful build, paths that disappeared
-from that list are removed in the same transaction. Files not listed in the
-manifest—such as copied stylesheets, images, or other user-managed assets—are
-preserved. Missing manifest paths are harmless; a malformed, unsupported, or
+from that list are removed in the same transaction. Files unrelated to the new
+build are preserved. Generated pages and feeds replace existing regular files
+at their configured destinations even when no earlier manifest owns them; those
+destinations become owned by the new build. Asset copying instead refuses to
+overwrite an unmanaged destination, as described below.
+Missing manifest paths are harmless; a malformed, unsupported, or
 unsafe manifest aborts publication rather than guessing which files are owned.
 The manifest and staged files are bounded by the shared compilation limits.
 

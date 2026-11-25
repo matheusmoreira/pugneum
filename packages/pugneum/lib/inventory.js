@@ -12,12 +12,12 @@ function matchPart(pattern, text) {
     star = -1,
     start = 0;
   while (t < text.length) {
-    if (pattern[p] === '?' || pattern[p] === text[t]) {
-      p++;
-      t++;
-    } else if (pattern[p] === '*') {
+    if (pattern[p] === '*') {
       star = p++;
       start = t;
+    } else if (pattern[p] === '?' || pattern[p] === text[t]) {
+      p++;
+      t++;
     } else if (star !== -1) {
       p = star + 1;
       t = ++start;

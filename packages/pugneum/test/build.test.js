@@ -215,6 +215,49 @@ describe('directory build API', () => {
 });
 
 describe('entry selection and assets', () => {
+  test('globstar excludes root, one-level and deep fragments with retained neighbors', (t) => {
+    const p = project(t);
+    for (const name of [
+      '_root.pg',
+      'posts/_part.pg',
+      'posts/deep/nested/_part.pg',
+    ])
+      p.write('src/' + name, 'p(');
+    p.write('src/posts/kept.pg', 'p Post');
+    p.write('src/posts/deep/nested/kept.pg', 'p Deep');
+    const result = p.build({exclude: ['**/_*']});
+    assert.strictEqual(result.ok, true, JSON.stringify(result.diagnostics));
+    assert.deepStrictEqual(result.files, [
+      'index.html',
+      path.join('posts', 'deep', 'nested', 'kept.html'),
+      path.join('posts', 'kept.html'),
+    ]);
+  });
+
+  test('literal asterisks in POSIX source names do not bypass exclusion patterns', (t) => {
+    if (process.platform === 'win32')
+      return t.skip('Windows filenames cannot contain asterisks');
+    const p = project(t);
+    p.write('src/*draft.pg', 'p(');
+    p.write('src/drafts/draft*later.pg', 'p(');
+    const result = p.build({exclude: ['*draft.pg', '**/draft*.pg']});
+    assert.strictEqual(result.ok, true, JSON.stringify(result.diagnostics));
+    assert.deepStrictEqual(result.files, ['index.html']);
+  });
+
+  test('adopts generated page destinations while preserving unrelated files', (t) => {
+    const p = project(t);
+    p.write('site/index.html', 'previous page without a manifest');
+    p.write('site/manual.css', 'authored');
+    assert.strictEqual(p.build().ok, true);
+    assert.strictEqual(p.read('site/index.html'), '<p>Hello</p>');
+    assert.strictEqual(p.read('site/manual.css'), 'authored');
+    assert.deepStrictEqual(
+      JSON.parse(p.read('site/.pugneum-manifest.json')).files,
+      ['index.html'],
+    );
+  });
+
   test('rejects file destination aliases without changing published output', (t) => {
     const p = project(t);
     p.write('static/file', 'replacement');

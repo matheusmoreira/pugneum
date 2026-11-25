@@ -482,7 +482,7 @@ describe('CLI', () => {
     fs.mkdirSync(path.join(tmp, 'src'));
     fs.mkdirSync(path.join(tmp, 'out'));
     fs.writeFileSync(path.join(tmp, 'src', 'a.pg'), 'div(>="x")');
-    fs.writeFileSync(path.join(tmp, 'src', 'z.pg'), 'p rendered too early');
+    fs.writeFileSync(path.join(tmp, 'src', 'z.pg'), '+undefined-z');
     writeConfiguration(tmp);
     const preload = writeDescendingDirectoryOrder(tmp);
 

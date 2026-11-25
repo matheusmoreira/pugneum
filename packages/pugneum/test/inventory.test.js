@@ -5,6 +5,21 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const {test} = require('node:test');
+const {isExcluded} = require('../lib/inventory');
+
+test('wildcards retain their meaning when filenames contain literal asterisks', () => {
+  for (const name of ['*draft.pg', 'draft*.pg', '**.pg', 'ordinary.pg']) {
+    assert.strictEqual(isExcluded(name, ['*.pg']), true, name);
+    assert.strictEqual(
+      isExcluded(path.join('a', 'b', name), ['**/*.pg']),
+      true,
+      name,
+    );
+  }
+  assert.strictEqual(isExcluded('draft*later.pg', ['draft*.pg']), true);
+  assert.strictEqual(isExcluded('ordinary.txt', ['*.pg']), false);
+  assert.strictEqual(isExcluded('different*later.pg', ['draft*.pg']), false);
+});
 
 test('Windows output claims reject drive-relative roots without looping', () => {
   const context = vm.createContext({

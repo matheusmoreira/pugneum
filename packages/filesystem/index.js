@@ -113,6 +113,10 @@ function openFlags(base, extras) {
   return base | extras.reduce((flags, value) => flags | (value || 0), 0);
 }
 
+function privateSiblingName(role) {
+  return `.pugneum.${process.pid}.${crypto.randomUUID()}.${role}`;
+}
+
 module.exports = function createRootedFilesystem(root) {
   if (typeof root !== 'string' || root.length === 0) {
     throw new TypeError('root must be a non-empty string');
@@ -591,9 +595,7 @@ module.exports = function createRootedFilesystem(root) {
       targetPath = path.join(handle.basePath, basename);
       const existing = destinationStat(resolved, targetPath);
       const mode = existing ? existing.mode & 0o777 : 0o666;
-      const tempName = `.${basename}.${
-        process.pid
-      }.${crypto.randomUUID()}.temporary`;
+      const tempName = privateSiblingName('temporary');
       tempPath = path.join(handle.basePath, tempName);
       tempFd = fs.openSync(
         tempPath,
@@ -771,10 +773,7 @@ module.exports = function createRootedFilesystem(root) {
     if (record.remove) return;
 
     runTransactionOperation(record, () => {
-      const basename = path.basename(record.resolved.relative);
-      const tempName = `.${basename}.${
-        process.pid
-      }.${crypto.randomUUID()}.temporary`;
+      const tempName = privateSiblingName('temporary');
       const tempPath = path.join(record.handle.basePath, tempName);
       const mode = record.existing ? record.existing.mode & 0o777 : 0o666;
       const tempFd = fs.openSync(
@@ -835,10 +834,7 @@ module.exports = function createRootedFilesystem(root) {
     if (record.existing === null) return;
 
     runTransactionOperation(record, () => {
-      const basename = path.basename(record.resolved.relative);
-      const backupName = `.${basename}.${
-        process.pid
-      }.${crypto.randomUUID()}.rollback`;
+      const backupName = privateSiblingName('rollback');
       const backupPath = path.join(record.handle.basePath, backupName);
       fs.linkSync(record.targetPath, backupPath);
       record.backupPath = backupPath;

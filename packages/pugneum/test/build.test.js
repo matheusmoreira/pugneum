@@ -29,6 +29,27 @@ function project(t) {
 }
 
 describe('directory build API', () => {
+  test('publishes pages with legal long basenames', (t) => {
+    const p = project(t);
+    const name = 'a'.repeat(240);
+    try {
+      p.write(`src/${name}.pg`, 'p Long name');
+    } catch (error) {
+      if (error.code === 'ENAMETOOLONG')
+        return t.skip('fixture name exceeds this filesystem limit');
+      throw error;
+    }
+    const result = p.build();
+    assert.strictEqual(result.ok, true, JSON.stringify(result.diagnostics));
+    assert.strictEqual(p.read(`site/${name}.html`), '<p>Long name</p>');
+    fs.unlinkSync(path.join(p.cwd, `src/${name}.pg`));
+    assert.strictEqual(p.build().ok, true);
+    assert.strictEqual(
+      fs.existsSync(path.join(p.cwd, `site/${name}.html`)),
+      false,
+    );
+  });
+
   test('retires missing output subtrees without blocking the next build', (t) => {
     const p = project(t);
     p.write('src/old/page.pg', 'p Old');

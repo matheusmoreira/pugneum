@@ -632,7 +632,7 @@ describe('rooted atomic publication', () => {
       const basename = path.basename(filename);
       if (
         !swapped &&
-        basename.startsWith('.atom.xml.') &&
+        basename.startsWith('.pugneum.') &&
         basename.endsWith('.temporary')
       ) {
         swapped = true;
@@ -658,6 +658,36 @@ describe('rooted atomic publication', () => {
 });
 
 describe('rooted transactional publication', () => {
+  test('supports filesystem-valid long names through every publication API', async (t) => {
+    for (const name of [
+      'a'.repeat(240) + '.html',
+      '日本語'.repeat(27) + '.html',
+    ]) {
+      await t.test(name, (t) => {
+        const root = temporaryRoot(t);
+        try {
+          fs.writeFileSync(path.join(root, name), 'old');
+        } catch (error) {
+          if (error.code === 'ENAMETOOLONG')
+            return t.skip('fixture name exceeds this filesystem limit');
+          throw error;
+        }
+        const files = createRootedFilesystem(root);
+        assert.strictEqual(files.readFile(name, 'utf8'), 'old');
+        files.assertWritableFile(name);
+        files.writeFileAtomic(name, 'atomic');
+        assert.strictEqual(files.readFile(name, 'utf8'), 'atomic');
+        files.writeFilesTransaction([{path: name, data: 'transaction'}]);
+        assert.strictEqual(files.readFile(name, 'utf8'), 'transaction');
+        files.writeFilesTransaction([{path: name, remove: true}]);
+        assert.deepStrictEqual(fs.readdirSync(root), []);
+        files.writeFileAtomic(name, 'fresh');
+        assert.strictEqual(files.readFile(name, 'utf8'), 'fresh');
+        assert.deepStrictEqual(fs.readdirSync(root), [name]);
+      });
+    }
+  });
+
   test('absent removal ancestors are checked no-ops beside real writes', (t) => {
     const root = temporaryRoot(t);
     const files = createRootedFilesystem(root);

@@ -9,6 +9,7 @@ const attributeInterpolationSource = Symbol.for(
 const attributeInterpolationValue = Symbol.for(
   'pugneum.attributeInterpolationValue',
 );
+const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
 const attributeInterpolationResolved = Symbol.for(
   'pugneum.attributeInterpolationResolved',
 );
@@ -131,7 +132,21 @@ class MixinExpander {
         break;
       case 'ReferenceLink':
       case 'ReferenceImage':
-        this.expandBlock(node.block);
+        if (node.type === 'ReferenceImage') {
+          const expanded = [];
+          for (const child of node.block.nodes) {
+            const result = this.expandNode(child);
+            // As in immediate-image attributes, an omitted optional binding
+            // removes the whole alt value rather than selecting fallback text.
+            if (child.type === 'Variable' && result.length === 0) {
+              setHidden(node, referenceImageAltOmitted, true);
+            }
+            appendItems(expanded, result);
+          }
+          node.block.nodes = expanded;
+        } else {
+          this.expandBlock(node.block);
+        }
         if (this.callStack.length > 0) {
           setHidden(node, mixinEnvironment, this.callStack.at(-1).environment);
         }

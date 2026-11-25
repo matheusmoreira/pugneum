@@ -1045,6 +1045,7 @@ class Lexer {
     this.interpolated = childContext.interpolated || false;
     this.boundedText = childContext.boundedText || false;
     this.referenceText = childContext.referenceText || false;
+    this.literalBindings = childContext.literalBindings || false;
     this.depth = childContext.depth || 0;
     this.lineno = 1;
     this.colno = 1;
@@ -1671,7 +1672,11 @@ class Lexer {
             return {pos: i, kind: 'escaped', literal: '\\', parenDepth};
           }
           const after = value[i + 2];
-          if (after === '(' && parenShorthandBySigil[next] !== undefined) {
+          if (
+            !this.literalBindings &&
+            after === '(' &&
+            parenShorthandBySigil[next] !== undefined
+          ) {
             return {
               pos: i,
               kind: 'escaped',
@@ -1679,7 +1684,11 @@ class Lexer {
               parenDepth,
             };
           }
-          if (after === '[' && bracketShorthandBySigil[next] !== undefined) {
+          if (
+            !this.literalBindings &&
+            after === '[' &&
+            bracketShorthandBySigil[next] !== undefined
+          ) {
             return {
               pos: i,
               kind: 'escaped',
@@ -1694,7 +1703,11 @@ class Lexer {
           ) {
             return {pos: i, kind: 'escaped', literal: next, parenDepth};
           }
-          if (next === '#' && after === '{') {
+          if (
+            next === '#' &&
+            after === '{' &&
+            (!this.literalBindings || validVariableAt(value, i + 1))
+          ) {
             return {pos: i, kind: 'escaped', literal: '#{', parenDepth};
           }
         }
@@ -1707,7 +1720,11 @@ class Lexer {
 
       if (interpolationAllowed) {
         const next = value[i + 1];
-        if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
+        if (
+          !this.literalBindings &&
+          next === '(' &&
+          parenShorthandBySigil[ch] !== undefined
+        ) {
           return {
             pos: i,
             kind: parenShorthandBySigil[ch],
@@ -1716,6 +1733,7 @@ class Lexer {
         }
         if (
           !this.referenceText &&
+          !this.literalBindings &&
           next === '[' &&
           bracketShorthandBySigil[ch] !== undefined
         ) {
@@ -1726,7 +1744,10 @@ class Lexer {
           };
         }
         if (ch === '#' && next === '{') {
-          const variable = parseVariableAt(value, i);
+          const variable = this.literalBindings
+            ? validVariableAt(value, i)
+            : parseVariableAt(value, i);
+          if (!variable) continue;
           return {
             pos: i,
             kind: variable.error ? 'invalid-variable' : 'variable',
@@ -1766,6 +1787,7 @@ class Lexer {
       {
         interpolated: options.interpolated,
         boundedText: options.boundedText,
+        literalBindings: options.literalBindings,
         referenceText:
           options.referenceText === undefined
             ? this.referenceText
@@ -2277,11 +2299,12 @@ class Lexer {
 
     this.incrementColumn(payloadStart);
     if (altText) {
-      // Formatting shorthands remain literal in alternative text.
-      const unescaped = altText.replace(/\\([\[\]\\])/g, '$1');
-      const textTok = this.tok('text', unescaped);
-      this.incrementColumn(altText.length);
-      this.tokens.push(this.tokEnd(textTok));
+      // Alternative text admits static bindings but no formatting shorthands.
+      this.addMappedText(altText, this.sourceLocationMap(altText), {
+        referenceText: true,
+        literalBindings: true,
+      });
+      this.advanceLocation(altText);
     }
 
     tok = this.tok('end-ref-image');

@@ -5,6 +5,54 @@ const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const pg = require('../');
 
+test('reference image alternatives bind variables while keeping markup literal', () => {
+  const render = (source) => pg.render(source, {warnings: []});
+  const definitions = 'references\n  image /image.png Fallback\n';
+  for (let count = 0; count <= 5; count++)
+    for (const argument of ['Description', '#{unbound}', '*(literal)']) {
+      const alt = '\\'.repeat(count) + '#{label}';
+      const declaration = 'mixin picture(label)\n  p ';
+      const call = '\n+picture("' + argument + '")';
+      assert.strictEqual(
+        render(definitions + declaration + `![image ${alt}]` + call),
+        render(declaration + `!(/image.png ${alt})` + call),
+      );
+    }
+  for (const alt of ['#{label?}', 'before #{label?} after']) {
+    const declaration = 'mixin picture(label?)\n  p ';
+    assert.strictEqual(
+      render(definitions + declaration + `![image ${alt}]\n+picture()`),
+      render(declaration + `!(/image.png ${alt})\n+picture()`),
+    );
+  }
+  assert.strictEqual(
+    render(definitions + 'p ![image \\#{label}]'),
+    '<p><img src="/image.png" alt="#{label}"></p>',
+  );
+  assert.strictEqual(
+    render(
+      definitions +
+        'mixin picture(label)\n  p ![image *(bold) @[missing] #(span hi) #{label}]\n+picture(Description)',
+    ),
+    '<p><img src="/image.png" alt="*(bold) @[missing] #(span hi) Description"></p>',
+  );
+  assert.strictEqual(
+    render(definitions + 'p ![image]'),
+    '<p><img src="/image.png" alt="Fallback"></p>',
+  );
+  const source =
+    definitions +
+    'mixin picture(label)\n  p ![image A #{label} tail]\n+picture(Description)';
+  assert.deepStrictEqual(
+    lex(source).find((token) => token.type === 'variable').loc,
+    {
+      start: {line: 4, column: 17},
+      end: {line: 4, column: 22},
+      filename: undefined,
+    },
+  );
+});
+
 test('reference labels decode authored escapes once in their own contexts', () => {
   const definitions = 'references\n  r /url\n';
   const render = (source) => pg.render(source, {warnings: []});

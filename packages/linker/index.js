@@ -7,6 +7,7 @@ const nodes = require('./nodes');
 const resolveRetainedInterpolation =
   expandMixinInstances.resolveRetainedInterpolation;
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
+const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
 
 const diagnosticSources = diagnostics.sources;
 const error = diagnostics.error;
@@ -523,7 +524,9 @@ function resolveReferences(ast, sources, warnings, reachableFootnotes) {
       if (url !== null) {
         attrs.push(nodes.resolvedAttribute(node, 'src', url));
       }
-      attrs.push(nodes.resolvedAttribute(node, 'alt', altText));
+      if (!node[referenceImageAltOmitted]) {
+        attrs.push(nodes.resolvedAttribute(node, 'alt', altText));
+      }
       appendReferenceAttributes(
         attrs,
         node.attrs,

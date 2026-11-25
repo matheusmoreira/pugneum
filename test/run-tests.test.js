@@ -99,4 +99,58 @@ describe('repository test runner', () => {
     assert.match(result.stdout + result.stderr, /timed out after 25ms/i);
     assert.strictEqual(fs.existsSync(marker), false);
   });
+
+  test('real child runs require non-skipped, non-TODO tests', (t) => {
+    const runner = path.resolve(__dirname, '../scripts/run-tests.js');
+    const fixtures = [
+      ['', false],
+      ["describe('fixture', () => {});", false],
+      [
+        "describe('fixture', () => { test.skip('skip', () => { throw Error('unreachable'); }); });",
+        false,
+      ],
+      ["describe('fixture', () => { test.todo('todo'); });", false],
+      ["describe.skip('fixture', () => { test('skip', () => {}); });", false],
+      ["describe('fixture', () => { test('pass', () => {}); });", true],
+      [
+        "describe('fixture', () => { test('pass', () => {}); test.skip('skip'); test.todo('todo', () => { throw Error('pending'); }); test('context skip', t => t.skip('')); });",
+        true,
+      ],
+    ];
+    for (const [body, succeeds] of fixtures) {
+      const root = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'pugneum-execution-runner-'),
+      );
+      t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+      fs.writeFileSync(
+        path.join(root, 'fixture.test.js'),
+        "const {describe, test} = require('node:test');\n" + body,
+      );
+      const launcher = path.join(root, 'run.js');
+      fs.writeFileSync(
+        launcher,
+        `require(${JSON.stringify(
+          runner,
+        )}).runRepositoryTests([${JSON.stringify(root)}]);`,
+      );
+      const env = {...process.env};
+      delete env.NODE_TEST_CONTEXT;
+      const result = spawnSync(process.execPath, [launcher], {
+        encoding: 'utf8',
+        env,
+        timeout: 5000,
+      });
+      const output = result.stdout + result.stderr;
+      assert.strictEqual(result.status, succeeds ? 0 : 1, body + '\n' + output);
+      if (succeeds)
+        assert.match(
+          output,
+          /\[test-runner\] verified 1 tests in 1 suites across 1 files/,
+        );
+      else {
+        assert.match(output, /without running any (tests|suites)/);
+        assert.doesNotMatch(output, /\[test-runner\] verified/);
+      }
+    }
+  });
 });

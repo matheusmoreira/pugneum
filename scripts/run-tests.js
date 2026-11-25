@@ -63,14 +63,21 @@ function runRepositoryTests(roots, timeout) {
   });
 
   function record(data) {
+    // Skips and TODOs are not verification. TODO failures also retain Node's
+    // non-failing semantics when a run includes ordinary executed tests.
+    if (
+      (data.skip !== undefined && data.skip !== false) ||
+      (data.todo !== undefined && data.todo !== false)
+    )
+      return false;
     if (data.details && data.details.type === 'suite') counts.suites += 1;
     else counts.tests += 1;
+    return true;
   }
 
   stream.on('test:pass', record);
   stream.on('test:fail', (data) => {
-    record(data);
-    process.exitCode = 1;
+    if (record(data)) process.exitCode = 1;
   });
   stream.on('end', () => {
     try {

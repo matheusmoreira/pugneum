@@ -965,6 +965,57 @@ describe('public input validation', () => {
 });
 
 describe('errors', () => {
+  test('nested identity and transformed input diagnostics use coherent body sources', () => {
+    const body = '| first |\n| (bad] |';
+    for (const chain of ['', ':identity']) {
+      const source =
+        'main\n  :table' + chain + '\n    ' + body.replaceAll('\n', '\n    ');
+      const options = {filename: 'nested-table.pg', source};
+      assert.throws(
+        () =>
+          applyFilters(
+            parse(lex(source, options), options),
+            {
+              table: tableFilter,
+              identity: {type: 'html', filter: (input) => input},
+            },
+            options,
+          ),
+        (err) => {
+          assert.equal(err.filename, options.filename);
+          assert.equal(err.source, source);
+          assert.equal(err.line, 4);
+          assert.equal(err.column, 11);
+          return true;
+        },
+      );
+    }
+    const source = ':table:changed\n  unrelated';
+    const options = {filename: 'transformed.pg', source};
+    assert.throws(
+      () =>
+        applyFilters(
+          parse(lex(source, options), options),
+          {
+            table: tableFilter,
+            changed: {type: 'html', filter: () => body},
+          },
+          options,
+        ),
+      (err) => {
+        assert.ok(
+          err.filename.startsWith(
+            '<filter table input from transformed.pg:1:1>',
+          ),
+        );
+        assert.equal(err.source, body);
+        assert.equal(err.line, 2);
+        assert.equal(err.column, 7);
+        return true;
+      },
+    );
+  });
+
   test('empty filter body', () => {
     assert.throws(
       () => tableFilter.filter('', {}),

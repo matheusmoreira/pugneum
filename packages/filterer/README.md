@@ -97,6 +97,12 @@ fields for the first line and column of the callback's string input. Context is
 kept separate from the attributes object, so existing enumeration and option
 precedence remain unchanged.
 
+An identity string filter preserves the input's body origin through nesting.
+When a transformation, typed escaping, or structured serialization changes the
+input, `body` instead identifies a synthetic filter-input source at line 1,
+column 1, with the complete callback input as `source`. Those coordinates never
+refer to the original template. A blockless invocation has no body origin.
+
 `filters` is an object mapping names to filter descriptor objects:
 
 ```js

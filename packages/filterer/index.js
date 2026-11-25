@@ -348,7 +348,7 @@ function firstBodyLocation(node) {
       child.column >= 1 &&
       (child.type !== 'Text' || /[^\r\n]/.test(child.val || ''))
     ) {
-      return {line: child.line, column: child.column};
+      return child;
     }
   }
   return undefined;
@@ -359,17 +359,34 @@ function firstBodyLocation(node) {
 // :filter token; `body` identifies line 1 / column 1 of the callback's string
 // input when it came from an indented block. Both snapshots are immutable so a
 // plugin cannot alter diagnostics observed by a later stage.
-function createFilterContext(node, options) {
+function createFilterContext(node, options, context, input) {
   const invocation = Object.freeze(nodeLocation(node, options));
   let body;
   if (node && node.block) {
-    const start = firstBodyLocation(node);
-    if (start !== undefined) {
+    const children = node.block.nodes;
+    const inherited =
+      children.length === 1 && context && context.inputOrigins.get(children[0]);
+    if (inherited && inherited.value === input && inherited.origin) {
+      body = inherited.origin;
+    } else if (
+      children.every(
+        (child) =>
+          child.type === 'Text' &&
+          (!context || !context.inputOrigins.has(child)),
+      )
+    ) {
+      const start = firstBodyLocation(node);
+      if (start !== undefined)
+        body = Object.freeze(nodeLocation(start, options));
+    }
+    if (!body && children.length && typeof input === 'string') {
       body = Object.freeze({
-        filename: invocation.filename,
-        line: start.line,
-        column: start.column,
-        source: invocation.source,
+        filename: `<filter ${node.name} input from ${
+          invocation.filename || '<anonymous>'
+        }:${invocation.line}:${invocation.column}>`,
+        line: 1,
+        column: 1,
+        source: input,
       });
     }
   }
@@ -651,6 +668,8 @@ function applyFilterResult(
         `accepting AST output from filter '${name}'`,
       );
       stampGeneratedProvenance(generatedRecords, node, context.ownedNodes);
+      for (const record of generatedRecords)
+        context.inputOrigins.set(record, null);
       rememberNode(node, context);
       node.type = 'Block';
       node.nodes = result;
@@ -926,6 +945,7 @@ function applyFilters(ast, filters, options, context) {
       enteredFilters: new WeakMap(),
       filterStack: [],
       typedOutputs: new Set(),
+      inputOrigins: new WeakMap(),
       mixinContext: normalizeMixinContext(options.mixinContext),
       ownedNodes,
       sourceState: createSourceState(options),
@@ -956,11 +976,16 @@ function applyFilters(ast, filters, options, context) {
           );
           const attrs = getAttributes(node, options);
           attrs.filename = node.filename;
-          const filterContext = createFilterContext(node, options);
           const resolved = resolveFilter(node.name, filters, node, options);
           validateFilterType(resolved, node.name, node, options);
           const body = getBodyAsTypedValue(node, options, context);
           const text = transitionFilterInput(body, resolved.type);
+          const filterContext = createFilterContext(
+            node,
+            options,
+            context,
+            text,
+          );
           enterFilter(node, node.name, options, context);
           const result = runFilter(
             resolved,
@@ -981,6 +1006,12 @@ function applyFilters(ast, filters, options, context) {
             nodeDepth,
             mixinContext,
           );
+          if (resolved.type === 'text' || resolved.type === 'html') {
+            context.inputOrigins.set(node, {
+              value: result,
+              origin: result === text ? filterContext.body : undefined,
+            });
+          }
         } else if (node.type === 'RawInclude' && node.filters.length) {
           // Source order [a, b, c] applies right-to-left: c (innermost) wraps the
           // file content, then b, then a (outermost), matching nested `:` order.
@@ -1036,6 +1067,7 @@ function applyFilters(ast, filters, options, context) {
           node.type = 'Text';
           node.val =
             typed.type === 'text' ? escapeFilterText(typed.value) : typed.value;
+          context.inputOrigins.set(node, {value: node.val});
           delete node.filters;
           delete node.file;
         }
@@ -1086,6 +1118,7 @@ function handleNestedFilters(
       enteredFilters: context.enteredFilters,
       filterStack: context.filterStack,
       typedOutputs: context.typedOutputs,
+      inputOrigins: context.inputOrigins,
       mixinContext,
       ownedNodes: context.ownedNodes,
       sourceState: context.sourceState,

@@ -8,6 +8,70 @@ const render = require('pugneum-renderer');
 const link = require('pugneum-linker');
 const {parseSource} = require('./helpers');
 
+test('identity chains preserve body origins while transformed inputs get their own source', () => {
+  for (const innerType of ['html', 'text']) {
+    for (const chain of ['', ':inner', ':inner:inner']) {
+      let received;
+      const source = 'main\n  :outer' + chain + '\n    first\n    second';
+      const options = {filename: 'body.pg', source};
+      applyFilters(
+        parseSource(source, options),
+        {
+          inner: {type: innerType, filter: (input) => input},
+          outer: {
+            type: 'html',
+            filter(input, attrs, context) {
+              received = input;
+              assert.deepEqual(context.body, {
+                filename: 'body.pg',
+                source,
+                line: 3,
+                column: 5,
+              });
+              assert.ok(Object.isFrozen(context.body));
+              return input;
+            },
+          },
+        },
+        options,
+      );
+      assert.equal(received, 'first\nsecond');
+    }
+  }
+  for (const type of ['html', 'text', 'pugneum', 'syntax']) {
+    const source = ':outer:inner\n  authored';
+    const options = {filename: 'body.pg', source};
+    const result =
+      type === 'pugneum'
+        ? 'p changed'
+        : type === 'syntax'
+        ? [{type: 'Text', val: '<changed>&'}]
+        : '<changed>&';
+    applyFilters(
+      parseSource(source, options),
+      {
+        inner: {type, filter: () => result},
+        outer: {
+          type: 'html',
+          filter(input, attrs, context) {
+            assert.equal(context.body.source, input);
+            assert.ok(
+              context.body.filename.startsWith(
+                '<filter outer input from body.pg:1:1>',
+              ),
+            );
+            assert.equal(context.body.line, 1);
+            assert.equal(context.body.column, 1);
+            assert.notEqual(context.body.source, source);
+            return input;
+          },
+        },
+      },
+      options,
+    );
+  }
+});
+
 test('early serialization explains dependence on an enclosing mixin', () => {
   for (const type of ['pugneum', 'syntax']) {
     for (const generated of [

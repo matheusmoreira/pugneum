@@ -423,8 +423,8 @@ function loadAST(ast, options, depth) {
 }
 
 function assertSourceCapacity(compilation, byteLength, location, detail) {
-  const used = compilation.snapshot().used.sourceBytes;
-  compilation.assertWithin('sourceBytes', used + byteLength, location, detail);
+  if (byteLength > compilation.remaining('sourceBytes'))
+    compilation.charge('sourceBytes', byteLength, location, detail);
 }
 
 function validateResolvedPath(filePath) {

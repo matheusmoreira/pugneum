@@ -3,6 +3,7 @@
 const path = require('node:path');
 const {parseDocument} = require('htmlparser2');
 const makeError = require('pugneum-error');
+const readInput = require('./read-input');
 const {destinationKey} = require('./inventory');
 
 function srcsetUrls(value) {
@@ -103,16 +104,21 @@ module.exports = function checkSite({
     if (documents.has(key)) return documents.get(key);
     const input = reader(name);
     if (!input) return null;
-    const html = input.files.readFile(input.name, {
-      encoding: 'utf8',
-      maxBytes: compilation.remaining('sourceBytes'),
-    });
-    compilation.charge(
-      'sourceBytes',
-      Buffer.byteLength(html),
-      {},
+    const filename = path.join(outputDirectory, name);
+    const bytes = readInput(
+      input.files,
+      input.name,
+      compilation,
+      filename,
       'checking rendered HTML',
     );
+    compilation.charge(
+      'sourceBytes',
+      bytes.length,
+      {filename},
+      'checking rendered HTML',
+    );
+    const html = bytes.toString('utf8');
     const dom = parseDocument(html, {withStartIndices: true});
     const elements = [];
     const pending = dom.children.slice().reverse();

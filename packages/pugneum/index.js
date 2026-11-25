@@ -2,13 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const resolve = path.resolve;
 
-const lex = require('pugneum-lexer');
-const parse = require('pugneum-parser');
-const load = require('pugneum-loader');
-const link = require('pugneum-linker');
-const filter = require('pugneum-filterer');
-const render = require('pugneum-renderer');
 const error = require('pugneum-error');
+const compileEntry = require('./lib/compile');
 
 function isMutableArray(value) {
   return (
@@ -61,54 +56,13 @@ function renderPugneum(string, options) {
   // If the caller supplies a warnings array we collect into it and let them
   // surface the diagnostics; otherwise we own them and emit them ourselves so
   // nothing fails silently.
-  const normalized = normalizeOptions(options, {lex: lex, parse: parse});
+  const normalized = normalizeOptions(options);
   if (typeof string !== 'string') {
-    throw new Error(
+    throw new TypeError(
       'Expected source code to be a string but got "' + typeof string + '"',
     );
   }
-  string = load.decodeSource(string, normalized.options.filename);
-  normalized.options.source = string;
-  const ownsWarnings = normalized.ownsWarnings;
-  options = normalized.options;
-  if (ownsWarnings) options.warnings = [];
-  const compilation = attachCompilationContext(options);
-  options.warnings = compilation.wrapWarnings(options.warnings);
-  compilation.charge(
-    'sourceBytes',
-    Buffer.byteLength(string, 'utf8'),
-    {filename: options.filename, line: 1, column: 1, source: string},
-    'reading the entry source',
-  );
-
-  try {
-    let tokens = lex(string, options);
-    let ast = parse(tokens, options);
-    // parse() just created this tree for this invocation, so no caller can
-    // observe loader mutation. Preserve load()'s defensive public clone while
-    // taking its explicit single-owner path here.
-    let loaded = load.loadOwned(ast, options);
-    // Assemble (inheritance/includes) BEFORE filtering, then resolve
-    // references/footnotes/toc AFTER, so constructs a pugneum-type filter emits
-    // (e.g. @[ref]/^[fn]/toc in a table cell) join the document-level resolution.
-    let assembled = link.assemble(loaded, options);
-    let filtered = filter(assembled, options.filters, options);
-    let resolved = link.resolve(filtered, options);
-    let rendered = render(resolved, options);
-    return rendered;
-  } finally {
-    try {
-      // Emit even on the error path: warnings collected from earlier stages
-      // must not be discarded just because a later stage threw. (When the
-      // caller owns the array they handle emission and we stay silent.)
-      if (ownsWarnings) emitWarnings(options.warnings);
-    } finally {
-      // Source indexes are useful while one synchronous compilation produces
-      // several diagnostics, but completed calls must not retain their source
-      // text through module-global formatter state.
-      error.clearSourceCache();
-    }
-  }
+  return compileEntry(string, normalized.options, normalized.ownsWarnings);
 }
 
 function warningKey(warning) {
@@ -211,20 +165,28 @@ function emitWarnings(warnings) {
 }
 
 function renderPugneumFile(filename, options) {
-  options = normalizeOptions(options).options;
-  const compilation = attachCompilationContext(options);
-  filename = resolve(filename);
-  const expectedSize = fs.statSync(filename).size;
-  const sourceUsage = compilation.snapshot().used.sourceBytes;
-  compilation.assertWithin(
-    'sourceBytes',
-    sourceUsage + expectedSize,
-    {filename},
-    'reading the entry source',
-  );
-  const source = load.decodeSource(fs.readFileSync(filename), filename);
-  options.filename = filename;
-  return renderPugneum(source, options);
+  const normalized = normalizeOptions(options);
+  options = normalized.options;
+  try {
+    const compilation = attachCompilationContext(options);
+    filename = resolve(filename);
+    const expectedSize = fs.statSync(filename).size;
+    if (expectedSize > compilation.remaining('sourceBytes'))
+      compilation.charge(
+        'sourceBytes',
+        expectedSize,
+        {filename},
+        'reading the entry source',
+      );
+    options.filename = filename;
+    return compileEntry(
+      fs.readFileSync(filename),
+      options,
+      normalized.ownsWarnings,
+    );
+  } finally {
+    error.clearSourceCache();
+  }
 }
 
 exports.render = renderPugneum;

@@ -29,6 +29,95 @@ function project(t) {
 }
 
 describe('directory build API', () => {
+  test('preflights first and later page byte budgets before descriptor reads', (t) => {
+    const p = project(t);
+    p.write('src/index.pg', 'p x');
+    p.write('src/z.pg', 'p z');
+    const first = fs.statSync(path.join(p.cwd, 'src/index.pg'));
+    const later = fs.statSync(path.join(p.cwd, 'src/z.pg'));
+    const originalRead = fs.readSync;
+    let laterReads = 0;
+    let firstReads = 0;
+    t.mock.method(fs, 'readSync', function (fd) {
+      const stat = fs.fstatSync(fd);
+      if (stat.dev === first.dev && stat.ino === first.ino) firstReads++;
+      if (stat.dev === later.dev && stat.ino === later.ino) laterReads++;
+      return Reflect.apply(originalRead, this, arguments);
+    });
+    for (const sourceBytes of [0, 3]) {
+      const result = p.build({compilationLimits: {sourceBytes}});
+      assert.strictEqual(result.ok, false);
+      assert.strictEqual(
+        result.diagnostics[0].code,
+        'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      );
+      assert.strictEqual(
+        laterReads,
+        0,
+        'oversized later entry must not be read',
+      );
+      if (sourceBytes === 0) assert.strictEqual(firstReads, 0);
+    }
+    const result = p.build({compilationLimits: {sourceBytes: 6}});
+    assert.strictEqual(result.ok, true, JSON.stringify(result.diagnostics));
+    assert.ok(laterReads > 0);
+  });
+
+  test('check mode retains charges for malformed entries before checking later pages', (t) => {
+    const p = project(t);
+    p.write('src/index.pg', Buffer.from([0x70, 0x20, 0x80]));
+    p.write('src/z.pg', 'p z');
+    const result = p.build(
+      {compilationLimits: {sourceBytes: 5}},
+      {check: true},
+    );
+    assert.strictEqual(result.published, false);
+    assert.deepStrictEqual(
+      result.diagnostics.map((entry) => entry.code),
+      ['PUGNEUM:INVALID_UTF8', 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED'],
+    );
+    assert.strictEqual(
+      result.diagnostics[1].location.filename,
+      path.join(p.cwd, 'src/z.pg'),
+    );
+  });
+
+  test('asset and HTML-check byte limits retain compilation diagnostics', (t) => {
+    const p = project(t);
+    p.write('src/index.pg', 'p x');
+    p.write('static/file', 'abc');
+    const assets = [{from: 'static/file', to: 'file'}];
+    const assetFailure = p.build({assets, compilationLimits: {sourceBytes: 0}});
+    assert.strictEqual(
+      assetFailure.diagnostics[0].code,
+      'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+    );
+    assert.strictEqual(
+      assetFailure.diagnostics[0].location.filename,
+      path.join(p.cwd, 'static/file'),
+    );
+    assert.strictEqual(
+      p.build({assets, compilationLimits: {sourceBytes: 6}}).ok,
+      true,
+    );
+    const checkFailure = p.build(
+      {compilationLimits: {sourceBytes: 3}},
+      {check: true},
+    );
+    assert.strictEqual(
+      checkFailure.diagnostics[0].code,
+      'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+    );
+    assert.strictEqual(
+      checkFailure.diagnostics[0].location.filename,
+      path.join(p.cwd, 'site/index.html'),
+    );
+    assert.strictEqual(
+      p.build({compilationLimits: {sourceBytes: 11}}, {check: true}).ok,
+      true,
+    );
+  });
+
   test('publishes pages with legal long basenames', (t) => {
     const p = project(t);
     const name = 'a'.repeat(240);

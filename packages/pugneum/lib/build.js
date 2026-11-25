@@ -4,7 +4,8 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const pg = require('../');
-const decodeSource = require('pugneum-loader').decodeSource;
+const compileEntry = require('./compile');
+const readInput = require('./read-input');
 const createRootedFilesystem = require('pugneum-filesystem');
 const {readConfiguration, validateWarningPolicy} = require('./config');
 const {diagnostic, exitCode, warningPolicy} = require('./diagnostics');
@@ -512,9 +513,13 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     for (const asset of copied) {
       const compilation = pgOptions.compilationContext;
       const input = createRootedFilesystem(asset.root);
-      const bytes = input.readFile(asset.relative, {
-        maxBytes: compilation.remaining('sourceBytes'),
-      });
+      const bytes = readInput(
+        input,
+        asset.relative,
+        compilation,
+        path.join(asset.root, asset.relative),
+        'copying asset',
+      );
       compilation.charge(
         'sourceBytes',
         bytes.length,
@@ -539,11 +544,17 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       try {
         let source;
         try {
-          source = decodeSource(inputFiles.readFile(relative), input);
+          source = readInput(
+            inputFiles,
+            relative,
+            pgOptions.compilationContext,
+            input,
+            'reading the entry source',
+          );
         } catch (error) {
           rethrowInputBoundary(error, relative);
         }
-        const output = pg.render(
+        const output = compileEntry(
           source,
           Object.assign({}, pgOptions, {filename: input}),
         );

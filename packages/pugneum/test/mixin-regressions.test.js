@@ -16,6 +16,70 @@ function assertBoth(source, expected) {
   assert.equal(pg.render(source, {...options, warnings: []}), expected);
 }
 
+test('deferred footnotes retain source-order helper bindings and declaration identity', () => {
+  for (const local of [false, true]) {
+    for (const deferred of [false, true]) {
+      const body = [
+        'mixin helper',
+        '  b before',
+        'mixin indirect',
+        '  +helper',
+        ...(deferred
+          ? ['p See^[n]', 'footnotes', '  n #(+indirect)']
+          : ['p #(+indirect)']),
+        'mixin helper',
+        '  b after',
+      ];
+      const lines = local
+        ? ['mixin wrapper', ...body.map((line) => '  ' + line), '+wrapper']
+        : body;
+      const source = lines.join('\n');
+      for (const direct of [false, true]) {
+        const options = {filename: 'bindings.pg', source, warnings: []};
+        const html = direct
+          ? render(
+              link.resolve(parse(lex(source, options), options), options),
+              options,
+            )
+          : pg.render(source, options);
+        assert.deepEqual(
+          [...html.matchAll(/<b>(.*?)<\/b>/g)].map((match) => match[1]),
+          ['before'],
+        );
+        assert.deepEqual(
+          options.warnings.map((warning) => [
+            warning.code,
+            warning.line,
+            warning.filename,
+          ]),
+          [
+            [
+              'PUGNEUM:UNUSED_MIXIN',
+              lines.findLastIndex((line) => line.trim() === 'mixin helper') + 1,
+              'bindings.pg',
+            ],
+          ],
+        );
+      }
+    }
+  }
+});
+
+test('transitively reached notes retain captured arguments and helper scope', () => {
+  const source =
+    'mixin wrapper(value)\n  mixin helper(label)\n    b before-#{label}\n  p See^[one]\n  footnotes\n    one #(+helper(#{value}))^[two]\n    two #(+helper(second))\n  mixin helper(label)\n    b after-#{label}\n+wrapper(first)';
+  const warnings = [];
+  const html = pg.render(source, {filename: 'transitive.pg', warnings});
+  assert.deepEqual(
+    [...html.matchAll(/<b>(.*?)<\/b>/g)].map((match) => match[1]),
+    ['before-first', 'before-second'],
+  );
+  assert.deepEqual(
+    warnings.map((warning) => [warning.code, warning.line]),
+    [['PUGNEUM:UNUSED_MIXIN', 8]],
+  );
+});
+
 test('named slots forward through caller-owned nested contributions', () => {
   for (const depth of [1, 2, 3]) {
     for (const unrelated of [false, true]) {

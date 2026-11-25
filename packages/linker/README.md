@@ -185,6 +185,8 @@ lints; each rendered call contributes an independent instance; and only caller
 content consumed by a named or unnamed slot participates. Parameter values are
 resolved while lowering, including values used by heading IDs, visible TOC
 text, attributes, reachable footnote bodies, and deferred reference URLs.
+Deferred footnote bodies capture the visible mixin declaration environment at
+registration, so later redefinitions cannot replace those lexical bindings.
 
 ## License
 

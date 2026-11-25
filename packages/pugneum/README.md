@@ -979,6 +979,9 @@ Declarations take effect in source order. A declaration evaluated inside a
 mixin invocation may shadow an outer declaration, but that local binding ends
 when the invocation returns. Unused-mixin warnings are tracked per declaration,
 including same-name redefinitions.
+Deferred footnote bodies retain the helper bindings visible where their
+definitions are registered, along with any enclosing mixin arguments. A later
+same-name declaration does not change an earlier note's helper calls.
 
 Mixins can also receive block content from the caller:
 

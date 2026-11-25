@@ -161,19 +161,33 @@ class MixinExpander {
         return this.expandGiven(node);
       case 'Variable':
         return this.expandVariable(node);
-      case 'Footnotes':
+      case 'Footnotes': {
         // Definition bodies render only when a reachable FootnoteRef selects
         // them. Register now and expand those bodies in first-reference order.
+        const scopeCopies = new Map();
         for (const definition of node.definitions) {
+          setHidden(
+            definition,
+            mixinBindingScope,
+            snapshotMixinScope(this.mixinScope, scopeCopies),
+          );
           if (this.callStack.length > 0) {
-            setHidden(definition, mixinCallStack, this.callStack.slice());
-            setHidden(definition, mixinBindingScope, this.mixinScope);
+            setHidden(
+              definition,
+              mixinCallStack,
+              this.callStack.map((frame) => ({
+                ...frame,
+                callerScope: snapshotMixinScope(frame.callerScope, scopeCopies),
+                calleeScope: snapshotMixinScope(frame.calleeScope, scopeCopies),
+              })),
+            );
           }
           if (!(definition.name in this.footnoteDefinitions)) {
             this.footnoteDefinitions[definition.name] = definition;
           }
         }
         break;
+      }
     }
 
     return [node];
@@ -612,6 +626,25 @@ function appendItems(target, items) {
 
 function createMixinScope(parent) {
   return {bindings: Object.create(null), parent};
+}
+
+// Deferred bodies retain the bindings visible at registration. Copy scope
+// links as well as lookup tables: a saved helper may call another helper in
+// its declaration scope. Keep declaration identities for usage and recursion.
+function snapshotMixinScope(scope, copies) {
+  if (!scope) return null;
+  if (copies.has(scope)) return copies.get(scope);
+  const snapshot = createMixinScope(null);
+  copies.set(scope, snapshot);
+  snapshot.parent = snapshotMixinScope(scope.parent, copies);
+  for (const name of Object.keys(scope.bindings)) {
+    const binding = scope.bindings[name];
+    snapshot.bindings[name] = {
+      ...binding,
+      scope: snapshotMixinScope(binding.scope, copies),
+    };
+  }
+  return snapshot;
 }
 
 // Includes and structured filters introduce transparent Block wrappers. Tags

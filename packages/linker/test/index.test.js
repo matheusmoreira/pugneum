@@ -692,11 +692,13 @@ function linkProject(files, entry, linker) {
 // Load an isolated linker instance whose captured walker records deterministic
 // pass and node-visit counts. The package caches are restored synchronously, so
 // the rest of this file continues using the ordinary linker and walker.
-function instrumentLinkerWalks() {
+function instrumentLinkerWalks(phase) {
   const walkerPath = require.resolve('pugneum-walker');
   const linkerPath = require.resolve('../');
   const walkerEntry = require.cache[walkerPath];
   const linkerEntry = require.cache[linkerPath];
+  const phasePath = phase && require.resolve('../' + phase);
+  const phaseEntry = phasePath && require.cache[phasePath];
   const originalWalk = walkerEntry.exports;
   const counts = {walks: 0, nodes: 0};
 
@@ -727,11 +729,21 @@ function instrumentLinkerWalks() {
   try {
     walkerEntry.exports = countedWalk;
     delete require.cache[linkerPath];
+    if (phasePath) {
+      delete require.cache[phasePath];
+      require(phasePath);
+      // Only the selected implementation module captures the measured walker.
+      walkerEntry.exports = originalWalk;
+    }
     instrumentedLinker = require('../');
   } finally {
     walkerEntry.exports = originalWalk;
     delete require.cache[linkerPath];
     if (linkerEntry) require.cache[linkerPath] = linkerEntry;
+    if (phasePath) {
+      delete require.cache[phasePath];
+      if (phaseEntry) require.cache[phasePath] = phaseEntry;
+    }
   }
 
   return {
@@ -949,26 +961,38 @@ describe('linker pass and inheritance scaling', () => {
   });
 
   test('deep repeated overrides require linear walker visits', () => {
-    const instrumented = instrumentLinkerWalks();
-    const shallowProject = inheritanceProject(30);
-    linkProject(
-      shallowProject.files,
-      shallowProject.entry,
-      instrumented.linker,
-    );
-    const shallowVisits = instrumented.counts.nodes;
-
-    instrumented.reset();
-    const deepProject = inheritanceProject(60);
-    linkProject(deepProject.files, deepProject.entry, instrumented.linker);
-    const deepVisits = instrumented.counts.nodes;
-
-    assert.ok(
-      deepVisits < shallowVisits * 2.1,
-      'doubling inheritance depth must stay linear: ' +
-        shallowVisits +
-        ' visits grew to ' +
-        deepVisits,
+    const visits = [];
+    for (const run of ['assemble', 'complete']) {
+      const instrumented = instrumentLinkerWalks('assembly');
+      const measured = [0, 30, 60].map((depth) => {
+        instrumented.reset();
+        const project = inheritanceProject(depth);
+        linkProject(
+          project.files,
+          project.entry,
+          run === 'assemble'
+            ? instrumented.linker.assemble
+            : instrumented.linker,
+        );
+        assert.ok(
+          instrumented.counts.walks > 0,
+          'actual assembly walker captured',
+        );
+        return instrumented.counts.nodes;
+      });
+      assert.ok(measured[0] > 0);
+      assert.ok(measured[1] > measured[0]);
+      assert.ok(measured[2] > measured[1]);
+      assert.ok(
+        measured[2] < measured[1] * 2.1,
+        'doubling inheritance depth must stay linear: ' + measured.join(', '),
+      );
+      visits.push(measured);
+    }
+    assert.deepStrictEqual(
+      visits[0],
+      visits[1],
+      'resolution must not be counted as assembly work',
     );
   });
 

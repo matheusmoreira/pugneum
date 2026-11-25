@@ -356,6 +356,16 @@ function* stagedFileChunks(filename) {
   }
 }
 
+function prepareParents(files) {
+  const prepared = new Set();
+  return (filename) => {
+    const parent = path.dirname(filename);
+    if (prepared.has(parent)) return;
+    files.ensureDirectory(parent);
+    prepared.add(parent);
+  };
+}
+
 function publishStagedBuild(stagingDirectory, outputFiles, compilation) {
   const files = collectStagedFiles(stagingDirectory);
   const priorFiles = readOutputManifest(outputFiles);
@@ -366,8 +376,9 @@ function publishStagedBuild(stagingDirectory, outputFiles, compilation) {
   const manifest = serializeOutputManifest(files, compilation);
 
   try {
+    const prepare = prepareParents(outputFiles);
     for (let i = 0; i < files.length; i++) {
-      outputFiles.ensureDirectory(path.dirname(files[i]));
+      prepare(files[i]);
     }
     const transaction = files.map((filename) => ({
       path: filename,
@@ -509,6 +520,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       ? fs.mkdtempSync(path.join(os.tmpdir(), 'pugneum-check-'))
       : createStagingDirectory(realOutputDir);
     const stagingFiles = createRootedFilesystem(stagingDirectory);
+    const prepare = prepareParents(stagingFiles);
 
     for (const asset of copied) {
       const compilation = pgOptions.compilationContext;
@@ -527,7 +539,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
         'copying asset',
       );
       compilation.charge('outputBytes', bytes.length, {}, 'copying asset');
-      stagingFiles.ensureDirectory(path.dirname(asset.destination));
+      prepare(asset.destination);
       stagingFiles.writeFileAtomic(asset.destination, bytes);
     }
 
@@ -559,7 +571,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
           Object.assign({}, pgOptions, {filename: input}),
         );
         try {
-          stagingFiles.ensureDirectory(path.dirname(outputPath));
+          prepare(outputPath);
           stagingFiles.writeFileAtomic(outputPath, output, {encoding: 'utf8'});
         } catch (error) {
           rethrowOutputBoundary(error, outputPath);

@@ -218,8 +218,10 @@ successfully returned clone. This isolation covers the AST value graph, not
 unrelated external state that a hook mutates through its own closure.
 
 In particular, `Tag.name` and `InterpolatedTag.expr` must begin with an ASCII
-letter. Later characters may be ASCII letters, digits, underscores, hyphens,
-or colons, with a hyphen or colon only between word characters. This matches
+letter. Internal characters may be ASCII letters, digits, underscores, hyphens,
+or colons, including separator runs such as `custom--card`, `svg::title`, and
+`x:-y`. A multi-character name must end with an ASCII letter, digit, or
+underscore. This matches
 the lexer boundary and prevents direct syntax-filter ASTs from bypassing the
 markup-name contract.
 

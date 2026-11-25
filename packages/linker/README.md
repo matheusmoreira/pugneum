@@ -93,6 +93,10 @@ and pushes the following non-fatal warnings into `options.warnings`:
  - `UNUSED_REFERENCE` — a `references` entry is defined but never used.
  - `UNUSED_FOOTNOTE` — a `footnotes` entry is defined but never referenced.
  - `EMPTY_TOC` — a `toc` produced nothing (no headings with an explicit `id`).
+ - `UNUSED_MIXIN` — an entry-file mixin declaration is never called. Each
+   declaration is tracked separately, including redefinitions of the same name.
+   Included library declarations are excluded; generated declarations use their
+   authored source origin to determine whether they belong to the entry file.
 
 HTML tag and attribute names used by these lints and by table-of-contents
 discovery have ASCII-case-insensitive identity. Their authored spelling in the
@@ -110,9 +114,12 @@ The linker also resolves:
 - **Footnotes** — `^[name]` nodes are resolved against a `footnotes` block.
   Names may contain only ASCII letters, digits, `-`, and `_`. Reachable nested
   references are numbered in first-discovery order, then the linker generates
-  a `<section role="doc-endnotes">` with DPUB-ARIA roles. Generated IDs are
-  currently derived directly from names and can collide with adversarial names
-  or author IDs; `DUPLICATE_ID` reports the collision but cannot repair it.
+  a `<section role="doc-endnotes">` with DPUB-ARIA roles. Preferred IDs use
+  `footnote-<name>` and `footnote-reference-<name>` (with numbered references
+  for repeated uses). Author IDs are reserved first; collisions receive the
+  first free numeric suffix, starting at `-2`. Forward links and backlinks
+  always use the allocated IDs. `DUPLICATE_ID` still reports duplicate author
+  IDs; generating a footnote does not create a collision with an existing ID.
 - **Table of contents** — `toc` nodes are replaced with a
   `<nav role="doc-toc">` containing nested `<ol>` lists. Any structured heading
   tag with an explicit non-empty string `id` containing no ASCII whitespace can

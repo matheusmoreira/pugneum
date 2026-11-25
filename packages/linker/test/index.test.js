@@ -1411,15 +1411,47 @@ describe('reference reachability follows rendered footnotes', () => {
   });
 
   test('a reference declaration inside an unreachable footnote is not global', () => {
+    const source = 'p @[hidden]\nfootnotes\n  dead placeholder';
+    const options = {filename: 'hidden.pg', source, warnings: []};
+    const ast = parse(lex(source, options), options);
+    const declarations = parse(lex('references\n  hidden /hidden')).nodes;
+    const definition = ast.nodes[1].definitions[0];
+    definition.block.nodes = declarations;
+    let referenceDeclarations = 0;
+    walk(ast, (node) => {
+      if (node.type === 'References') referenceDeclarations++;
+    });
+    assert.equal(
+      referenceDeclarations,
+      1,
+      'fixture contains a real declaration',
+    );
+    assert.equal(definition.block.nodes[0].type, 'References');
     assert.throws(
-      () =>
-        linkSource(
-          'p @[hidden]\n\nfootnotes\n  dead\n    references\n      hidden /hidden',
-        ),
+      () => link.resolve(ast, options),
       (err) =>
         err.code === 'PUGNEUM:UNDEFINED_REFERENCE' &&
         err.msg === "Undefined reference 'hidden'",
     );
+    ast.nodes[0].block.nodes.push({
+      type: 'FootnoteRef',
+      name: 'dead',
+      line: 1,
+      column: 12,
+      filename: 'hidden.pg',
+    });
+    options.warnings = [];
+    const reached = link.resolve(ast, options);
+    const links = [];
+    walk(reached, (node) => {
+      if (node.type === 'Tag' && node.name === 'a')
+        links.push(node.attrs.find((attr) => attr.name === 'href').val);
+    });
+    assert.ok(
+      links.includes('/hidden'),
+      'reaching the note exposes its declaration',
+    );
+    assert.deepStrictEqual(options.warnings, []);
   });
 
   test('references in transitively reachable footnotes resolve globally', () => {

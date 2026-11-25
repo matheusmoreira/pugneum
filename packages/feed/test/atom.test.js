@@ -3,6 +3,7 @@ var {test} = require('node:test');
 var generateAtom = require('../lib/atom');
 var {makeAtomFeed, makeEntry} = require('./helpers');
 var {assertValidAtom} = require('./validate');
+var {DomUtils, parseDocument} = require('htmlparser2');
 
 test('generates valid Atom feed', (t) => {
   var feed = makeAtomFeed({
@@ -93,15 +94,31 @@ test('zoneless datetime is interpreted as UTC, not local time', () => {
 
 test('invalid date string falls back to buildDate', () => {
   var feed = makeAtomFeed({
-    entries: [makeEntry({published: 'not-a-date'})],
+    entries: [
+      makeEntry({url: 'https://example.com/invalid', published: 'not-a-date'}),
+      makeEntry({url: 'https://example.com/valid', published: '2025-03-04'}),
+    ],
     buildDate: '2026-01-15T12:00:00.000Z',
   });
 
   var xml = generateAtom(feed);
 
-  // The invalid date must fall back to buildDate, not produce "Invalid Date"
-  assert.ok(!xml.includes('Invalid Date'));
-  assert.ok(xml.includes('2026-01-15T12:00:00.000Z'));
+  assertValidAtom(xml);
+  var entries = DomUtils.getElementsByTagName(
+    'entry',
+    parseDocument(xml, {xmlMode: true}),
+  );
+  assert.deepStrictEqual(
+    entries.map((entry) =>
+      ['published', 'updated'].map((name) =>
+        DomUtils.textContent(DomUtils.getElementsByTagName(name, entry)[0]),
+      ),
+    ),
+    [
+      ['2026-01-15T12:00:00.000Z', '2026-01-15T12:00:00.000Z'],
+      ['2025-03-04T00:00:00.000Z', '2025-03-04T00:00:00.000Z'],
+    ],
+  );
 });
 
 test('feed language is emitted as xml:lang on the root', () => {
@@ -222,6 +239,18 @@ test('Atom validity oracle rejects missing required structure', () => {
     assertValidAtom(xml.replace('<name>A</name>', '<name></name>')),
   );
   assert.throws(() => assertValidAtom(xml.replace('</feed>', '</not-feed>')));
+});
+
+test('Atom validity oracle rejects malformed XML independently of feed structure', () => {
+  var xml = generateAtom(makeAtomFeed({title: 'T'}));
+  for (var malformed of [
+    xml.replace('</feed>', '</stray></feed>'),
+    xml.replace('<title>T</title>', '<title>T < U</title>'),
+    xml.replace('<title>T</title>', '<title>T &unknown;</title>'),
+    xml.replace('<title>T</title>', '<title a="1" a="2">T</title>'),
+    xml.replace('<title>T</title>', '<title a=unquoted>T</title>'),
+  ])
+    assert.throws(() => assertValidAtom(malformed), /well-formed XML/);
 });
 
 test('empty feed with no buildDate uses one captured current instant', (t) => {

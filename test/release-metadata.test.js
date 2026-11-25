@@ -224,6 +224,7 @@ const expectedReleaseManifests = Object.freeze({
       'pugneum-error': '^2.0.0',
       'pugneum-filesystem': '^1.0.0',
     },
+    devDependencies: {saxes: '^6.0.0'},
   },
   'packages/mixins': {
     name: 'pugneum-mixins',

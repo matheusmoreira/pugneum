@@ -158,6 +158,18 @@ test('RSS validity oracle rejects missing required structure', () => {
   assert.throws(() => assertValidRss(xml.replace('</rss>', '</not-rss>')));
 });
 
+test('RSS validity oracle rejects malformed XML independently of feed structure', () => {
+  var xml = generateRss(makeRssFeed({title: 'T'}));
+  for (var malformed of [
+    xml.replace('</rss>', '</stray></rss>'),
+    xml.replace('<title>T</title>', '<title>T < U</title>'),
+    xml.replace('<title>T</title>', '<title>T &unknown;</title>'),
+    xml.replace('<title>T</title>', '<title a="1" a="2">T</title>'),
+    xml.replace('<title>T</title>', '<title a=unquoted>T</title>'),
+  ])
+    assert.throws(() => assertValidRss(malformed), /well-formed XML/);
+});
+
 test('empty feed with no buildDate uses one captured current instant', (t) => {
   var originalNow = Date.now;
   var expected = Date.parse('2026-07-08T09:10:11.000Z');
@@ -231,15 +243,23 @@ test('zoneless datetime is interpreted as UTC, not local time', () => {
 
 test('invalid date string falls back to buildDate', () => {
   var feed = makeRssFeed({
-    entries: [makeEntry({published: 'garbage-date'})],
+    entries: [
+      makeEntry({
+        url: 'https://example.com/invalid',
+        published: 'garbage-date',
+      }),
+      makeEntry({url: 'https://example.com/valid', published: '2025-03-04'}),
+    ],
     buildDate: '2026-03-01T00:00:00.000Z',
   });
 
   var rss = generateRss(feed);
 
-  // Must not contain "Invalid Date" — should fall back to buildDate
-  assert.ok(!rss.includes('Invalid Date'));
-  assert.ok(rss.includes('Sun, 01 Mar 2026'));
+  var parsed = assertValidRss(rss);
+  assert.deepStrictEqual(
+    parsed.items.map((item) => item.pubDate.toISOString()),
+    ['2026-03-01T00:00:00.000Z', '2025-03-04T00:00:00.000Z'],
+  );
 });
 
 test('content with XML control characters produces valid XML without them', () => {

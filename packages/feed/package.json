@@ -29,5 +29,8 @@
   "engines": {
     "node": ">=22"
   },
-  "funding": "https://github.com/sponsors/matheusmoreira"
+  "funding": "https://github.com/sponsors/matheusmoreira",
+  "devDependencies": {
+    "saxes": "^6.0.0"
+  }
 }

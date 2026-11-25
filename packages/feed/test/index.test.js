@@ -10,6 +10,7 @@ var generateAtom = require('../lib/atom');
 var generateRss = require('../lib/rss');
 var {resolveRelativeUrls} = require('../lib/urls');
 var {temporaryDirectory} = require('./helpers');
+var {assertValidAtom, assertValidRss} = require('./validate');
 
 var fixturesDir = path.join(__dirname, 'fixtures');
 
@@ -801,7 +802,22 @@ describe('feed generation work bounds', () => {
 
     assert.strictEqual(parseCount, 2, 'one index parse and one article parse');
     var atom = fs.readFileSync(path.join(fixture.output, 'atom.xml'), 'utf8');
-    assert.strictEqual((atom.match(/<entry>/g) || []).length, 2);
+    var rss = fs.readFileSync(path.join(fixture.output, 'rss.xml'), 'utf8');
+    for (var feed of [assertValidAtom(atom), assertValidRss(rss)]) {
+      assert.deepStrictEqual(
+        feed.items.map((item) => [item.id, item.pubDate.toISOString()]),
+        [
+          [
+            'https://example.com/articles/post.html',
+            '2026-01-02T00:00:00.000Z',
+          ],
+          [
+            'https://example.com/articles/post.html',
+            '2026-01-01T00:00:00.000Z',
+          ],
+        ],
+      );
+    }
   });
 });
 

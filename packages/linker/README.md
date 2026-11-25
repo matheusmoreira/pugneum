@@ -97,6 +97,12 @@ A replace-mode `block name` in document structure declares an inheritance slot.
 `block append name` and `block prepend name` modify an existing declared slot;
 an append/prepend occurrence alone does not create a slot that descendants can
 override. Validation and composition use this same effective-slot model.
+Root contributions apply in authored order. Nested blocks in a contribution's
+body remain declarations at their inserted positions; they are not additional
+global overrides. Later root contributions target the current live occurrences,
+including those replaced or added by an earlier outer contribution. A nested
+same-name wrapper is not another target, but its differently named descendants
+remain available for customization.
 
 Named blocks inside mixin declarations or calls belong to that mixin and are
 never template-inheritance targets. Put the inheritance block outside the mixin

@@ -109,7 +109,7 @@ function linkInner(ast, options, state, depth) {
       }
     }
 
-    extend(parentDeclaredBlocks, ast, sources, state);
+    extend(parent, expectedBlocks, sources, state);
     parent.nodes = declarations.concat(parent.nodes);
     // Composition cloned payloads into the actual parent slots. Recompute the
     // authoritative map from that output tree so a later inheritance level
@@ -161,11 +161,11 @@ function forEachInheritanceBlock(ast, visit) {
 }
 
 // Merge the child template's effective inheritance overrides into the parent's
-// slots. `parentBlocks` maps each name directly to the current rendered block
-// occurrences. forEachInheritanceBlock applies the same mixin-scope and
-// nested-name rules used to construct that map.
-function extend(parentBlocks, ast, sources, state) {
-  forEachInheritanceBlock(ast, function (node) {
+// slots. Only root contributions are operations: nested NamedBlocks in their
+// bodies become live slot declarations at their own inserted occurrences.
+function extend(parent, overrides, sources, state) {
+  let parentBlocks = state.declaredBlocks.get(parent);
+  overrides.forEach(function (node) {
     const parentBlockList = parentBlocks[node.name] || [];
     if (!parentBlockList.length) return;
     parentBlockList.forEach(function (parentBlock) {
@@ -199,6 +199,9 @@ function extend(parentBlocks, ast, sources, state) {
           );
       }
     });
+    // An earlier outer contribution can replace old inner slots or introduce
+    // additional live occurrences. Later contributions target the current tree.
+    parentBlocks = findDeclaredBlocks(parent);
   });
 }
 

@@ -14,6 +14,49 @@ function renderProject(files, entry) {
   });
 }
 
+test('same-level inheritance contributions follow live nested slot occurrences', () => {
+  for (const outerMode of ['block', 'append', 'prepend']) {
+    for (const innerMode of ['block', 'append', 'prepend']) {
+      for (const repeats of [1, 2]) {
+        const base = Array(repeats)
+          .fill('block outer\n  block inner\n    p Old')
+          .join('\n');
+        const outer = outerMode + ' outer\n  block inner\n    p New';
+        const inner = innerMode + ' inner\n  p Final';
+        const files = {
+          'base.pg': base,
+          'same.pg': 'extends base.pg\n' + outer + '\n' + inner,
+          'middle.pg': 'extends base.pg\n' + outer,
+          'split.pg': 'extends middle.pg\n' + inner,
+        };
+        const apply = (value) =>
+          innerMode === 'block'
+            ? '<p>Final</p>'
+            : innerMode === 'append'
+            ? '<p>' + value + '</p><p>Final</p>'
+            : '<p>Final</p><p>' + value + '</p>';
+        const values =
+          outerMode === 'block'
+            ? ['New']
+            : outerMode === 'append'
+            ? ['Old', 'New']
+            : ['New', 'Old'];
+        const expected = values.map(apply).join('').repeat(repeats);
+        assert.equal(
+          renderProject(files, 'same.pg'),
+          expected,
+          outerMode + '/' + innerMode,
+        );
+        assert.equal(
+          renderProject(files, 'split.pg'),
+          expected,
+          'equivalent split levels',
+        );
+      }
+    }
+  }
+});
+
 test('same-name inheritance wrappers retain differently named descendant slots', () => {
   const files = {
     'base.pg': 'block content\n  p Base',

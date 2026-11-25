@@ -223,3 +223,52 @@ test('requests retain the accepted publication root until another successful pub
   p.publish();
   assert.match(await (await fetch(p.url)).text(), /Replacement directory/);
 });
+
+test('non-HTML HEAD validates metadata without reading the asset body', async (t) => {
+  const p = await site(t, '<p>HTML is transformed</p>');
+  const filename = path.join(p.root, 'large.bin');
+  const body = Buffer.alloc(2 * 1024 * 1024, 7);
+  fs.writeFileSync(filename, body);
+  const identity = fs.statSync(filename);
+  let reads = 0;
+  for (const name of ['readFileSync', 'readSync']) {
+    const original = fs[name];
+    t.mock.method(fs, name, function (fd) {
+      if (typeof fd === 'number') {
+        const stat = fs.fstatSync(fd);
+        if (stat.dev === identity.dev && stat.ino === identity.ino) reads++;
+      }
+      return Reflect.apply(original, this, arguments);
+    });
+  }
+  const head = await fetch(p.url + '/large.bin', {method: 'HEAD'});
+  assert.strictEqual(head.status, 200);
+  assert.strictEqual(
+    head.headers.get('content-type'),
+    'application/octet-stream',
+  );
+  assert.strictEqual(head.headers.get('content-length'), String(body.length));
+  assert.strictEqual(await head.text(), '');
+  assert.strictEqual(reads, 0);
+  const get = await fetch(p.url + '/large.bin');
+  assert.deepStrictEqual(Buffer.from(await get.arrayBuffer()), body);
+  assert.ok(reads > 0);
+  const html = await (await fetch(p.url)).text();
+  const htmlHead = await fetch(p.url, {method: 'HEAD'});
+  assert.strictEqual(
+    htmlHead.headers.get('content-length'),
+    String(Buffer.byteLength(html)),
+  );
+  assert.strictEqual(await htmlHead.text(), '');
+  const large = fs.openSync(path.join(p.root, 'oversized.bin'), 'w');
+  fs.ftruncateSync(large, 64 * 1024 * 1024 + 1);
+  fs.closeSync(large);
+  assert.strictEqual(
+    (await fetch(p.url + '/oversized.bin', {method: 'HEAD'})).status,
+    413,
+  );
+  assert.strictEqual(
+    (await fetch(p.url + '/missing.bin', {method: 'HEAD'})).status,
+    404,
+  );
+});

@@ -82,6 +82,42 @@ function failPublicationRename(t, destinationName) {
 }
 
 describe('rooted regular-file reads', () => {
+  test('statFile validates the same regular-file boundary without reading content', (t) => {
+    const root = temporaryRoot(t);
+    fs.writeFileSync(path.join(root, 'file.bin'), '1234');
+    fs.mkdirSync(path.join(root, 'directory'));
+    const files = createRootedFilesystem(root);
+    const read = t.mock.method(fs, 'readSync', () =>
+      assert.fail('metadata operation read file bytes'),
+    );
+    const wholeRead = t.mock.method(fs, 'readFileSync', () =>
+      assert.fail('metadata operation read file bytes'),
+    );
+    const stat = files.statFile('file.bin', {maxBytes: 4});
+    assert.ok(stat.isFile());
+    assert.strictEqual(stat.size, 4);
+    assert.throws(() => files.statFile('file.bin', {maxBytes: 3}), {
+      code: ERROR_CODES.LIMIT_EXCEEDED,
+      size: 4,
+      maxBytes: 3,
+    });
+    assert.throws(() => files.statFile('file.bin', {maxBytes: -1}), TypeError);
+    assertNotRegular(() => files.statFile('directory'));
+    assertPathEscape(() => files.statFile('../escape'));
+    assert.throws(() => files.statFile('missing'), {code: 'ENOENT'});
+    if (
+      makeSymlinkOrSkip(
+        t,
+        path.join(root, 'file.bin'),
+        path.join(root, 'alias'),
+        'file',
+      )
+    )
+      assertPathEscape(() => files.statFile('alias'));
+    assert.strictEqual(read.mock.callCount(), 0);
+    assert.strictEqual(wholeRead.mock.callCount(), 0);
+  });
+
   test('enforces actual bytes after a file grows beyond its checked size', (t) => {
     const root = temporaryRoot(t);
     const target = path.join(root, 'growing.txt');

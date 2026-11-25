@@ -159,9 +159,17 @@ module.exports = function preview(port = 3000, onError = () => {}) {
       if (!segments.at(-1)) segments.push('index.html');
       let filename = path.join(...segments);
       let bytes;
+      let metadata;
+      function loadFile() {
+        if (request.method === 'HEAD' && !/\.html?$/i.test(filename)) {
+          metadata = files.statFile(filename, {maxBytes: 64 * 1024 * 1024});
+          return;
+        }
+        return files.readFile(filename, {maxBytes: 64 * 1024 * 1024});
+      }
       if (files) {
         try {
-          bytes = files.readFile(filename, {maxBytes: 64 * 1024 * 1024});
+          bytes = loadFile();
         } catch (error) {
           if (
             ![
@@ -172,7 +180,7 @@ module.exports = function preview(port = 3000, onError = () => {}) {
           )
             throw error;
           filename = path.join(filename, 'index.html');
-          bytes = files.readFile(filename, {maxBytes: 64 * 1024 * 1024});
+          bytes = loadFile();
           if (!url.pathname.endsWith('/')) {
             response.writeHead(308, {
               Location: url.pathname + '/' + url.search,
@@ -200,7 +208,7 @@ module.exports = function preview(port = 3000, onError = () => {}) {
       }
       response.writeHead(200, {
         'Content-Type': type,
-        'Content-Length': bytes.length,
+        'Content-Length': metadata ? metadata.size : bytes.length,
       });
       response.end(request.method === 'HEAD' ? undefined : bytes);
     } catch (error) {

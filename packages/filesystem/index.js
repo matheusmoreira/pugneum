@@ -324,9 +324,8 @@ module.exports = function createRootedFilesystem(root) {
     return openedStat;
   }
 
-  function readFile(requestedPath, options) {
+  function byteLimit(options) {
     let maxBytes;
-    let readOptions = options;
     if (options !== null && typeof options === 'object') {
       maxBytes = options.maxBytes;
       if (
@@ -335,11 +334,33 @@ module.exports = function createRootedFilesystem(root) {
       ) {
         throw new TypeError('options.maxBytes must be a non-negative integer');
       }
-      if (maxBytes !== undefined) {
-        readOptions = Object.assign({}, options);
-        delete readOptions.maxBytes;
-      }
     }
+    return maxBytes;
+  }
+
+  function readFile(requestedPath, options) {
+    const maxBytes = byteLimit(options);
+    let readOptions = options;
+    if (maxBytes !== undefined) {
+      readOptions = Object.assign({}, options);
+      delete readOptions.maxBytes;
+    }
+    return withRegularFile(requestedPath, maxBytes, (fd) =>
+      maxBytes === undefined
+        ? fs.readFileSync(fd, readOptions)
+        : readBounded(fd, requestedPath, maxBytes, readOptions),
+    );
+  }
+
+  function statFile(requestedPath, options) {
+    return withRegularFile(
+      requestedPath,
+      byteLimit(options),
+      (fd, stat) => stat,
+    );
+  }
+
+  function withRegularFile(requestedPath, maxBytes, operation) {
     const resolved = resolveRequest(requestedPath);
     let rootHandle;
     let fd;
@@ -366,9 +387,7 @@ module.exports = function createRootedFilesystem(root) {
       if (maxBytes !== undefined && openedStat.size > maxBytes) {
         throw fileLimitExceeded(requestedPath, openedStat.size, maxBytes);
       }
-      return maxBytes === undefined
-        ? fs.readFileSync(fd, readOptions)
-        : readBounded(fd, requestedPath, maxBytes, readOptions);
+      return operation(fd, openedStat);
     } catch (error) {
       if (
         ['ELOOP', 'EMLINK'].includes(error.code) ||
@@ -1104,6 +1123,7 @@ module.exports = function createRootedFilesystem(root) {
   return Object.freeze({
     root: realRoot,
     readFile,
+    statFile,
     ensureDirectory,
     assertWritableFile,
     writeFileAtomic,

@@ -23,6 +23,9 @@ The returned frozen object exposes:
   `fs.readFileSync`. An object option may additionally contain a non-negative
   safe-integer `maxBytes` limit, which is removed before forwarding the other
   options to Node;
+- `statFile(relative, options)`, which returns the verified regular file's
+  `fs.Stats` without reading its content; `options.maxBytes` optionally applies
+  the same metadata size preflight as `readFile`;
 - `ensureDirectory(relative)`, which creates checked descendant directories;
 - `assertWritableFile(relative)`, which validates a destination without
   publishing; and
@@ -58,6 +61,9 @@ byte used to detect excess even if the file grows or reports a zero size.
 Decoding happens only after the byte limit is satisfied. An oversized file
 throws `LIMIT_EXCEEDED` with the metadata size or observed byte count in `size`,
 plus `maxBytes` and the requested `path`.
+
+`statFile` uses the same path, root-identity and opened-descriptor checks as
+`readFile`. Its metadata is a snapshot, not a guarantee about future reads.
 
 `writeFileAtomic` opens an exclusive temporary regular file in the destination
 directory, writes and syncs it, atomically renames it over the final name, and

@@ -5,6 +5,9 @@ const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
+const attributeInterpolationValue = Symbol.for(
+  'pugneum.attributeInterpolationValue',
+);
 const attributeInterpolationResolved = Symbol.for(
   'pugneum.attributeInterpolationResolved',
 );
@@ -651,7 +654,11 @@ class Compiler {
 
   resolveInterpolatedValue(str, record) {
     const retained = record[attributeInterpolationSource];
-    const source = typeof retained === 'string' ? retained : str;
+    const source =
+      typeof retained === 'string' &&
+      record[attributeInterpolationValue] === str
+        ? retained
+        : str;
     if (!source.includes('#{')) return source;
 
     const pieces = [];

@@ -2,6 +2,9 @@ const error = require('pugneum-error');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
+const attributeInterpolationValue = Symbol.for(
+  'pugneum.attributeInterpolationValue',
+);
 
 const MAX_TEMPLATE_DEPTH = 256;
 const MAX_INLINE_ELEMENT_DEPTH = MAX_TEMPLATE_DEPTH - 1;
@@ -361,6 +364,12 @@ function retainAttributeInterpolationSource(target, value, source) {
   Object.defineProperty(target, attributeInterpolationSource, {
     configurable: true,
     value: source,
+    writable: true,
+  });
+  Object.defineProperty(target, attributeInterpolationValue, {
+    // Retained source is valid only while the public cooked value is unchanged.
+    configurable: true,
+    value,
     writable: true,
   });
 }

@@ -2,6 +2,9 @@ const error = require('pugneum-error');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
+const attributeInterpolationValue = Symbol.for(
+  'pugneum.attributeInterpolationValue',
+);
 
 const MAX_PARSE_DEPTH = 256;
 const footnoteDefinitionStartTokens = new Set([
@@ -136,12 +139,12 @@ function asciiLowerCase(value) {
 }
 
 function copyAttributeInterpolationSource(source, target) {
-  const descriptor = Object.getOwnPropertyDescriptor(
-    source,
+  for (const key of [
     attributeInterpolationSource,
-  );
-  if (descriptor) {
-    Object.defineProperty(target, attributeInterpolationSource, descriptor);
+    attributeInterpolationValue,
+  ]) {
+    const descriptor = Object.getOwnPropertyDescriptor(source, key);
+    if (descriptor) Object.defineProperty(target, key, descriptor);
   }
   return target;
 }

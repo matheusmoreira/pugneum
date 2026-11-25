@@ -6,6 +6,9 @@ const walk = require('pugneum-walker');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
+const attributeInterpolationValue = Symbol.for(
+  'pugneum.attributeInterpolationValue',
+);
 const attributeInterpolationResolved = Symbol.for(
   'pugneum.attributeInterpolationResolved',
 );
@@ -178,6 +181,7 @@ class MixinExpander {
       }
       const value = this.resolveInterpolatedValue(String(attr.val), attr);
       Reflect.deleteProperty(attr, attributeInterpolationSource);
+      Reflect.deleteProperty(attr, attributeInterpolationValue);
       if (value !== null) {
         attr.val = value;
         setHidden(attr, attributeInterpolationResolved, true);
@@ -619,7 +623,11 @@ function attributeVariableAt(str, start) {
 
 function resolveRetainedInterpolation(value, record, resolveVariable) {
   const retained = record[attributeInterpolationSource];
-  const source = typeof retained === 'string' ? retained : value;
+  const source =
+    typeof retained === 'string' &&
+    record[attributeInterpolationValue] === value
+      ? retained
+      : value;
   if (!source.includes('#{')) return source;
 
   const pieces = [];

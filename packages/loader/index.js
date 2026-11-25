@@ -8,6 +8,9 @@ const makeError = require('pugneum-error');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
+const attributeInterpolationValue = Symbol.for(
+  'pugneum.attributeInterpolationValue',
+);
 
 module.exports = load;
 module.exports.resolve = resolve;
@@ -134,12 +137,12 @@ function transferAttributeInterpolationSources(source, target) {
     }
     seen.add(current);
 
-    const descriptor = Object.getOwnPropertyDescriptor(
-      current,
+    for (const key of [
       attributeInterpolationSource,
-    );
-    if (descriptor) {
-      Object.defineProperty(copy, attributeInterpolationSource, descriptor);
+      attributeInterpolationValue,
+    ]) {
+      const descriptor = Object.getOwnPropertyDescriptor(current, key);
+      if (descriptor) Object.defineProperty(copy, key, descriptor);
     }
 
     for (const key of Object.keys(current)) {

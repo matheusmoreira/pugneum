@@ -29,6 +29,99 @@ function project(t, config = {}) {
 }
 
 describe('check mode', () => {
+  test('matches literal fragment IDs and names before decoded fallback', (t) => {
+    const p = project(t, {assets: [{from: 'static', to: '.'}]});
+    p.write(
+      'static/raw.html',
+      '<i id="caf%C3%A9"></i><a name="legacy%20name"></a><i id="bad%name"></i>',
+    );
+    p.write('static/decoded.html', '<i id="café"></i>');
+    p.write(
+      'src/index.pg',
+      '| <a href="raw.html#caf%C3%A9">raw</a><a href="raw.html#legacy%20name">name</a><a href="raw.html#bad%name">percent</a><a href="decoded.html#caf%C3%A9">decoded</a><a href="decoded.html#TOP">top</a><a href="decoded.html#caf%C3%A9:~:text=Heading">text</a><a href="decoded.html#absent">missing</a>',
+    );
+    const result = p.build();
+    assert.deepStrictEqual(
+      result.diagnostics.map((entry) => entry.code),
+      ['PUGNEUM:BROKEN_FRAGMENT'],
+    );
+    assert.match(result.diagnostics[0].message, /#absent/);
+  });
+
+  test('inspects relationships in copied and secondary generated HTML', (t) => {
+    const p = project(t, {assets: [{from: 'static', to: '.'}]});
+    p.write(
+      'src/index.pg',
+      '| <a href="copy.html#present">Valid copied target</a>',
+    );
+    p.write(
+      'static/copy.html',
+      '<h2 id="present">Heading</h2><a href="missing-copy.html">Broken</a>',
+    );
+    p.write('src/second.pg', '| <label for="missing-control">Name</label>');
+    const result = p.build();
+    assert.deepStrictEqual(
+      result.diagnostics.map((entry) => [
+        entry.code,
+        path.basename(entry.location.filename),
+      ]),
+      [
+        ['PUGNEUM:BROKEN_LINK', 'copy.html'],
+        ['PUGNEUM:INVALID_LABEL_TARGET', 'second.html'],
+      ],
+    );
+  });
+
+  test('checks missing srcset-only candidates after valid and data URLs', (t) => {
+    const p = project(t, {assets: [{from: 'static', to: '.'}]});
+    p.write('static/present.png', 'image');
+    p.write(
+      'src/index.pg',
+      '| <img alt="" src="present.png" srcset="present.png 1x, missing-img.png 2x"><picture><source srcset="data:image/png;base64,AAAA 1x, missing-source.png 2x"></picture>',
+    );
+    const result = p.build();
+    assert.deepStrictEqual(
+      result.diagnostics.map((entry) => entry.code),
+      ['PUGNEUM:BROKEN_LINK', 'PUGNEUM:BROKEN_LINK'],
+    );
+    assert.match(result.diagnostics[0].message, /missing-img\.png/);
+    assert.match(result.diagnostics[1].message, /missing-source\.png/);
+  });
+
+  test('each output check switch suppresses only its own relationship diagnostics', (t) => {
+    const p = project(t);
+    p.write(
+      'src/index.pg',
+      '| <img src="absent.png"><label for="absent">Name</label><i id="dup"></i><i id="dup"></i>',
+    );
+    const codes = {
+      links: 'PUGNEUM:BROKEN_LINK',
+      references: 'PUGNEUM:INVALID_LABEL_TARGET',
+      images: 'PUGNEUM:IMG_WITHOUT_ALT',
+      duplicates: 'PUGNEUM:DUPLICATE_ID',
+    };
+    for (const disabled of [undefined, ...Object.keys(codes)]) {
+      p.write(
+        'pugneum.json',
+        JSON.stringify({
+          inputDirectory: 'src',
+          outputDirectory: 'site',
+          checks: disabled ? {[disabled]: false} : true,
+        }),
+      );
+      assert.deepStrictEqual(
+        p
+          .build()
+          .diagnostics.map((entry) => entry.code)
+          .sort(),
+        Object.entries(codes)
+          .filter(([key]) => key !== disabled)
+          .map(([, code]) => code)
+          .sort(),
+      );
+    }
+  });
+
   test('collects independent failures in path order without creating the output directory', (t) => {
     const p = project(t);
     p.write('src/a.pg', 'p(');
@@ -129,6 +222,10 @@ describe('check mode', () => {
     assert.strictEqual(
       JSON.parse(result.stdout).diagnostics[0].severity,
       'error',
+    );
+    assert.deepStrictEqual(
+      JSON.parse(result.stdout).diagnostics.map((entry) => entry.code),
+      ['PUGNEUM:IMG_WITHOUT_ALT'],
     );
     const invalidArg = run('--bad');
     assert.strictEqual(invalidArg.status, 1);

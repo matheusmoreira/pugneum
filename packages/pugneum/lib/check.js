@@ -31,6 +31,20 @@ function srcsetUrls(value) {
   return urls;
 }
 
+function hasFragment(document, fragment) {
+  if (document.ids.has(fragment) || document.anchors.has(fragment)) return true;
+  // HTML checks the literal fragment first, then percent-decodes with UTF-8
+  // replacement semantics. Malformed percent escapes remain literal text.
+  const decoded = fragment.replace(/(?:%[0-9a-f]{2})+/gi, (bytes) =>
+    Buffer.from(bytes.replace(/%/g, ''), 'hex').toString('utf8'),
+  );
+  return (
+    document.ids.has(decoded) ||
+    document.anchors.has(decoded) ||
+    decoded.toLowerCase() === 'top'
+  );
+}
+
 module.exports = function checkSite({
   files,
   stagingFiles,
@@ -213,7 +227,7 @@ module.exports = function checkSite({
       name = path.join(name, 'index.html');
     return {
       name,
-      fragment: decodeURIComponent(url.hash.slice(1).split(':~:')[0]),
+      fragment: url.hash.slice(1).split(':~:')[0],
     };
   }
 
@@ -333,11 +347,7 @@ module.exports = function checkSite({
         }
         if (target.fragment && /\.html?$/i.test(target.name)) {
           const linked = loadDocument(target.name);
-          if (
-            !linked.ids.has(target.fragment) &&
-            !linked.anchors.has(target.fragment) &&
-            target.fragment.toLowerCase() !== 'top'
-          )
+          if (!hasFragment(linked, target.fragment))
             report(
               document,
               node,

@@ -658,6 +658,59 @@ describe('rooted atomic publication', () => {
 });
 
 describe('rooted transactional publication', () => {
+  test('absent removal ancestors are checked no-ops beside real writes', (t) => {
+    const root = temporaryRoot(t);
+    const files = createRootedFilesystem(root);
+    files.writeFilesTransaction([{path: 'missing/old/file', remove: true}]);
+    assert.deepStrictEqual(fs.readdirSync(root), []);
+    files.writeFilesTransaction([
+      {path: 'fresh.html', data: 'fresh'},
+      {path: 'missing/old/file', remove: true},
+    ]);
+    assert.deepStrictEqual(fs.readdirSync(root), ['fresh.html']);
+    assert.strictEqual(files.readFile('fresh.html', 'utf8'), 'fresh');
+    assertNotDirectory(() =>
+      files.writeFilesTransaction([{path: 'fresh.html/absent', remove: true}]),
+    );
+  });
+
+  test('absent removals still reject existing symlink ancestors', (t) => {
+    const root = temporaryRoot(t);
+    fs.mkdirSync(path.join(root, 'real'));
+    if (
+      !makeSymlinkOrSkip(
+        t,
+        path.join(root, 'real'),
+        path.join(root, 'alias'),
+        'dir',
+      )
+    )
+      return;
+    const files = createRootedFilesystem(root);
+    assertPathEscape(() =>
+      files.writeFilesTransaction([{path: 'alias/missing/file', remove: true}]),
+    );
+  });
+
+  test('rejects sparse requests before opening transaction handles', (t) => {
+    const root = temporaryRoot(t);
+    const files = createRootedFilesystem(root);
+    const records = [{path: 'fresh.html', data: 'fresh'}];
+    records.length = 2;
+    const originalOpen = fs.openSync;
+    let opened = 0;
+    t.mock.method(fs, 'openSync', function () {
+      opened++;
+      return Reflect.apply(originalOpen, this, arguments);
+    });
+    assert.throws(() => files.writeFilesTransaction(records), {
+      name: 'TypeError',
+      message: 'files[1] must be an object',
+    });
+    assert.strictEqual(opened, 0);
+    assert.deepStrictEqual(fs.readdirSync(root), []);
+  });
+
   test('rejects normalized duplicate destinations before publication', (t) => {
     const root = temporaryRoot(t);
     const files = createRootedFilesystem(root);

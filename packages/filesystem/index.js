@@ -647,7 +647,7 @@ module.exports = function createRootedFilesystem(root) {
     }
 
     const destinations = new Set();
-    return files.map((file, index) => {
+    return Array.from(files, (file, index) => {
       if (file === null || typeof file !== 'object' || Array.isArray(file)) {
         throw new TypeError(`files[${index}] must be an object`);
       }
@@ -702,6 +702,7 @@ module.exports = function createRootedFilesystem(root) {
         handle: undefined,
         targetPath: undefined,
         existing: undefined,
+        absent: false,
         tempFd: undefined,
         tempPath: undefined,
         backupPath: undefined,
@@ -731,9 +732,24 @@ module.exports = function createRootedFilesystem(root) {
     return error;
   }
 
+  function removalIsAbsent(record) {
+    try {
+      inspectExisting(record.resolved, 'file', record.rootHandle);
+      return false;
+    } catch (error) {
+      if (error.code === 'ENOENT') return true;
+      throw error;
+    }
+  }
+
   function prepareTransactionFile(record) {
     runTransactionOperation(record, () => {
       record.rootHandle = openRoot(record.requestedPath);
+      if (record.remove && removalIsAbsent(record)) {
+        record.absent = true;
+        record.existing = null;
+        return;
+      }
       record.parent = prepareParent(record.resolved, record.rootHandle);
       record.handle = openParent(
         record.resolved,
@@ -796,6 +812,10 @@ module.exports = function createRootedFilesystem(root) {
 
   function verifyTransactionDestination(record) {
     runTransactionOperation(record, () => {
+      if (record.absent) {
+        if (!removalIsAbsent(record)) throw changedDestination();
+        return;
+      }
       if (!record.handle.descriptorBacked) {
         verifyParentByName(record.resolved, record.parent, record.rootHandle);
       }
@@ -997,49 +1017,57 @@ module.exports = function createRootedFilesystem(root) {
     let failure;
 
     try {
-      for (let i = 0; i < records.length; i++) {
-        prepareTransactionFile(records[i]);
-      }
-      for (let i = 0; i < records.length; i++) {
-        stageTransactionFile(records[i]);
-      }
-      for (let i = 0; i < records.length; i++) {
-        backupTransactionFile(records[i]);
-      }
-      for (let i = 0; i < records.length; i++) {
-        publishTransactionFile(records[i]);
-      }
-
-      // Keep rollback links until every rename is durable. Once this sync
-      // succeeds, the complete new set is the committed state.
-      syncTransactionDirectories(records);
-      publicationComplete = true;
-
-      const cleanupFailure = cleanupTransactionArtifacts(records);
-      if (cleanupFailure) throw cleanupFailure;
-      syncTransactionDirectories(records);
-    } catch (error) {
-      failure = error;
-    }
-
-    if (failure && !publicationComplete) {
-      failure = mergeTransactionFailures(failure, rollbackTransaction(records));
-    }
-    failure = mergeTransactionFailures(
-      failure,
-      cleanupTransactionArtifacts(records),
-    );
-    if (failure && !publicationComplete) {
       try {
+        for (let i = 0; i < records.length; i++) {
+          prepareTransactionFile(records[i]);
+        }
+        for (let i = 0; i < records.length; i++) {
+          stageTransactionFile(records[i]);
+        }
+        for (let i = 0; i < records.length; i++) {
+          backupTransactionFile(records[i]);
+        }
+        for (let i = 0; i < records.length; i++) {
+          publishTransactionFile(records[i]);
+        }
+
+        // Keep rollback links until every rename is durable. Once this sync
+        // succeeds, the complete new set is the committed state.
+        syncTransactionDirectories(records);
+        publicationComplete = true;
+
+        const cleanupFailure = cleanupTransactionArtifacts(records);
+        if (cleanupFailure) throw cleanupFailure;
         syncTransactionDirectories(records);
       } catch (error) {
-        failure = mergeTransactionFailures(failure, error);
+        failure = error;
       }
+
+      if (failure && !publicationComplete) {
+        failure = mergeTransactionFailures(
+          failure,
+          rollbackTransaction(records),
+        );
+      }
+      failure = mergeTransactionFailures(
+        failure,
+        cleanupTransactionArtifacts(records),
+      );
+      if (failure && !publicationComplete) {
+        try {
+          syncTransactionDirectories(records);
+        } catch (error) {
+          failure = mergeTransactionFailures(failure, error);
+        }
+      }
+    } catch (error) {
+      failure = mergeTransactionFailures(failure, error);
+    } finally {
+      failure = mergeTransactionFailures(
+        failure,
+        closeTransactionHandles(records),
+      );
     }
-    failure = mergeTransactionFailures(
-      failure,
-      closeTransactionHandles(records),
-    );
 
     // The first directory sync is the commit point. Cleanup/handle failures
     // after it cannot restore a complete prior set once rollback links begin to

@@ -29,6 +29,24 @@ function project(t) {
 }
 
 describe('directory build API', () => {
+  test('retires missing output subtrees without blocking the next build', (t) => {
+    const p = project(t);
+    p.write('src/old/page.pg', 'p Old');
+    assert.strictEqual(p.build().ok, true);
+    fs.rmSync(path.join(p.cwd, 'src/old'), {recursive: true});
+    fs.rmSync(path.join(p.cwd, 'site/old'), {recursive: true});
+    p.write('src/index.pg', 'p Updated');
+    const result = p.build();
+    assert.strictEqual(result.ok, true, JSON.stringify(result.diagnostics));
+    assert.strictEqual(result.published, true);
+    assert.strictEqual(p.read('site/index.html'), '<p>Updated</p>');
+    assert.deepStrictEqual(
+      JSON.parse(p.read('site/.pugneum-manifest.json')).files,
+      ['index.html'],
+    );
+    assert.strictEqual(fs.existsSync(path.join(p.cwd, 'site/old')), false);
+  });
+
   test('fresh calls see dependency edits and discard earlier warnings and budgets', (t) => {
     const p = project(t);
     p.write('shared/part.pg', 'a(href=‘/old’) Old');

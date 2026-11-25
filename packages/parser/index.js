@@ -484,7 +484,7 @@ class Parser {
    * | class
    */
 
-  parseExpr() {
+  parseExpr(multilineText = true) {
     if (++this.depth > MAX_PARSE_DEPTH) {
       this.error(
         'NESTING_TOO_DEEP',
@@ -493,15 +493,16 @@ class Parser {
       );
     }
     try {
-      return this._parseExpr();
+      return this._parseExpr(multilineText);
     } finally {
       this.depth--;
     }
   }
 
-  _parseExpr() {
+  _parseExpr(multilineText) {
     const type = this.peek().type;
-    if (inlineStartTokens.has(type)) return this.parseText({block: true});
+    if (inlineStartTokens.has(type))
+      return this.parseText({block: multilineText});
 
     switch (type) {
       case 'tag':
@@ -1180,7 +1181,9 @@ class Parser {
       switch (this.peek().type) {
         case ':': {
           this.advance();
-          const expr = this.parseExpr();
+          // The expanded child owns this expression, not subsequent sibling
+          // text lines. Only an actual block may join those lines together.
+          const expr = this.parseExpr(false);
           tag.block =
             expr.type === 'Block' ? expr : this.initBlock(tag.line, [expr]);
           break;

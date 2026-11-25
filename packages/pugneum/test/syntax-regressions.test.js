@@ -311,3 +311,38 @@ test('definition block EOF follows raw padding while reference tokens use actual
       JSON.stringify(source),
     );
 });
+
+test('colon text expressions leave subsequent sibling lines in their owning block', () => {
+  const cases = [
+    ['p: | inner\n| outer', 'p\n  | inner\n| outer', '<p>inner</p>outer'],
+    ['p: |\n| outer', 'p\n  |\n| outer', '<p></p>outer'],
+    [
+      'section\n  p: | inner\n  | outer',
+      'section\n  p\n    | inner\n  | outer',
+      '<section><p>inner</p>outer</section>',
+    ],
+    [
+      'p: | *(inner)\n| outer',
+      'p\n  | *(inner)\n| outer',
+      '<p><strong>inner</strong></p>outer',
+    ],
+    [
+      'mixin wrap(x)\n  p: #{x}\n  | outer\n+wrap(inner)',
+      'mixin wrap(x)\n  p\n    #{x}\n  | outer\n+wrap(inner)',
+      '<p>inner</p>outer',
+    ],
+    [
+      'mixin wrap()\n  block\n+wrap()\n  p: | inner\n  | outer',
+      'mixin wrap()\n  block\n+wrap()\n  p\n    | inner\n  | outer',
+      '<p>inner</p>outer',
+    ],
+  ];
+  for (const [inline, indented, expected] of cases) {
+    assert.strictEqual(pg.render(indented), expected);
+    assert.strictEqual(pg.render(inline), expected);
+  }
+  assert.strictEqual(
+    pg.render('p\n  | first\n  |\n  | third'),
+    '<p>first\n\nthird</p>',
+  );
+});

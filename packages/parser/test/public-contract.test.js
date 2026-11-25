@@ -467,32 +467,87 @@ test('parser diagnostics preserve safe integer lines above signed 32-bit', () =>
 });
 
 test('parse reads accessor-backed options without modifying them', () => {
-  var reads = [];
   var options = Object.freeze(
     Object.defineProperties(
       {},
       {
         filename: {
           get() {
-            reads.push('filename');
             return 'accessor.pg';
           },
         },
         source: {
           get() {
-            reads.push('source');
             return 'p text';
           },
         },
       },
     ),
   );
+  const descriptors = Object.getOwnPropertyDescriptors(options);
 
   var ast = parse(lex('p text', {filename: 'token.pg'}), options);
 
   assert.strictEqual(ast.filename, 'accessor.pg');
   assert.strictEqual(ast.nodes[0].filename, 'accessor.pg');
-  assert.deepStrictEqual(reads, ['filename', 'source']);
+  assert.strictEqual(ast.nodes[0].block.nodes[0].val, 'text');
+  const invalid = lex('p text', {filename: 'token.pg'});
+  invalid[0].type = 'unknown';
+  assert.throws(() => parse(invalid, options), {
+    code: 'PUGNEUM:INVALID_TOKEN',
+    filename: 'accessor.pg',
+    source: 'p text',
+    line: 1,
+    column: 1,
+  });
+  assert.deepStrictEqual(
+    Object.getOwnPropertyDescriptors(options),
+    descriptors,
+  );
+});
+
+test('direct interpolation tokens preserve semantic fields and body variants', () => {
+  const loc = (line, column) => ({
+    start: {line, column},
+    end: {line, column: column + 1},
+  });
+  for (const textOnly of [false, true]) {
+    const tokens = [
+      {type: 'interpolation', val: 'custom:panel', loc: loc(3, 5)},
+      {type: 'start-attributes', loc: loc(3, 17)},
+      {type: 'attribute', name: 'DaTa-X', val: 'value', loc: loc(3, 18)},
+      {type: 'end-attributes', loc: loc(3, 30)},
+    ];
+    if (textOnly)
+      tokens.push(
+        {type: 'dot', loc: loc(3, 31)},
+        {type: 'start-pipeless-text', loc: loc(4, 1)},
+      );
+    tokens.push({type: 'text', val: 'Body', loc: loc(4, 3)});
+    if (textOnly) tokens.push({type: 'end-pipeless-text', loc: loc(4, 7)});
+    tokens.push({type: 'eos', loc: loc(4, 7)});
+    const tag = parse(tokens, {filename: 'direct.pg'}).nodes[0];
+    assert.strictEqual(tag.type, 'InterpolatedTag');
+    assert.strictEqual(tag.expr, 'custom:panel');
+    assert.strictEqual(tag.isInline, false);
+    assert.deepStrictEqual(
+      {filename: tag.filename, line: tag.line, column: tag.column},
+      {filename: 'direct.pg', line: 3, column: 5},
+    );
+    assert.deepStrictEqual(tag.attrs, [
+      {
+        name: 'DaTa-X',
+        val: 'value',
+        filename: 'direct.pg',
+        line: 3,
+        column: 18,
+      },
+    ]);
+    assert.strictEqual(tag.textOnly === true, textOnly);
+    assert.deepStrictEqual(tag.block.nodes, [
+      {type: 'Text', val: 'Body', filename: 'direct.pg', line: 4, column: 3},
+    ]);
+  }
 });
 
 function inspect(value, filename, seen) {

@@ -143,7 +143,15 @@ describe('README examples', () => {
     assert.match(readme, /renders every page and optional feed.*staging/s);
     assert.match(readme, /one rollback-protected regular-file batch/);
     assert.match(readme, /`\.pugneum-manifest\.json`/);
-    assert.match(readme, /Files not listed in the\nmanifest.*are\npreserved/);
+    assert.match(readme, /Files unrelated to the new\nbuild are preserved/);
+    assert.match(
+      readme,
+      /Generated pages and feeds replace existing regular files/,
+    );
+    assert.match(
+      readme,
+      /Asset copying instead refuses to\noverwrite an unmanaged destination/,
+    );
     assert.match(readme, /malformed, unsupported, or\nunsafe manifest aborts/);
   });
 

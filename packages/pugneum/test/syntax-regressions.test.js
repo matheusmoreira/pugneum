@@ -5,6 +5,56 @@ const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const pg = require('../');
 
+test('rich inline wrappers respect each nested construct delimiter grammar', () => {
+  const render = (source) => pg.render(source, {warnings: []});
+  const definitions = 'references\n  r /ref\n';
+  const wrappers = [
+    ['*', 'strong'],
+    ['_', 'em'],
+    ['~', 'del'],
+    ['&', 'ins'],
+    ['^', 'sup'],
+    ['%', 'kbd'],
+    [',', 'sub'],
+    ['@/outer', 'a'],
+  ];
+  for (const [sigil, tag] of wrappers)
+    for (const value of ['(', ')'])
+      for (const inner of [
+        `#(span(title="${value}") hi)`,
+        `!(/image alt)(title="${value}")`,
+        `![r alt](title="${value}")`,
+        `@[r label](title="${value}")`,
+        `@[r literal ${value} here]`,
+      ]) {
+        const source =
+          sigil === '@/outer' ? `@(/outer ${inner})` : `${sigil}(${inner})`;
+        const child = render(definitions + '| ' + inner);
+        const opening = tag === 'a' ? '<a href="/outer">' : `<${tag}>`;
+        const expected = opening + child + `</${tag}> tail`;
+        assert.strictEqual(
+          render(definitions + 'p ' + source + ' tail'),
+          `<p>${expected}</p>`,
+        );
+        assert.strictEqual(
+          render(definitions + 'p.\n  ' + source + ' tail\n  next line'),
+          `<p>${expected}\nnext line</p>`,
+        );
+      }
+  for (const inner of [
+    "don't stop",
+    '`(@[literal)',
+    '!(/img @[literal)',
+    '? (ordinary)',
+    '@(/path@[literal label)',
+  ]) {
+    assert.strictEqual(
+      render('p *(' + inner + ') tail'),
+      '<p><strong>' + render('| ' + inner) + '</strong> tail</p>',
+    );
+  }
+});
+
 test('inline colon expansions retain child expression boundaries', () => {
   for (const value of ['(', ')', '(both)', "don't ("])
     for (const parent of ['span: ', 'span: i: ', 'svg:g: ']) {

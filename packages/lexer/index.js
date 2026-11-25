@@ -463,43 +463,23 @@ function scanExpressionGroup(str, start) {
 lex.scanExpressionGroup = scanExpressionGroup;
 
 /**
- * Find the closing bracket in a text context (inline shorthands).
- * Quotes are literal; backslash escapes brackets.
+ * Find a shorthand boundary using the same contexts as multiline scanning.
+ * Prose quotes remain literal; nested constructs own their delimiters.
  */
-function parseTextUntil(str, end, start) {
-  let depth = 1;
-  let i = start;
-  const open = closingBrackets[end];
-
-  while (i < str.length) {
-    const c = str[i];
-
-    if (c === '\\' && i + 1 < str.length) {
-      const next = str[i + 1];
-      if (next === '\\' || next === open || next === end) {
-        i += 2;
-        continue;
-      }
-    }
-
-    if (c === open) {
-      depth++;
-    } else if (c === end) {
-      depth--;
-      if (depth === 0) {
-        return {end: i, src: str.substring(start, i)};
-      }
-    }
-    i++;
-  }
-
-  throwUnclosed(end, i);
+function parseTextUntil(str, start, sigil) {
+  const frame = textParenFrame(sigil, false);
+  frame.stop = true;
+  const end = scanInlineContexts(str, {stack: [frame]}, start);
+  if (end === -1) throwUnclosed(')', str.length);
+  return {end, src: str.substring(start, end)};
 }
 
 function textParenFrame(sigil, escaped) {
   return {
     kind: 'text-paren',
     depth: 1,
+    rich: !escaped && sigil !== '!' && sigil !== '?' && sigil !== '`',
+    resource: !escaped && sigil === '@' ? 'start' : null,
     trailingAttributes: !escaped && sigil === '!',
     stop: false,
   };
@@ -558,6 +538,53 @@ function scanInlineContexts(str, state, start) {
     }
 
     if (frame.kind === 'text-paren') {
+      // A link's first field is a literal resource. Only its explicit label
+      // admits nested syntax; image alternatives, abbr titles and code remain
+      // literal throughout. Track a quoted URL only to locate its field end.
+      if (frame.resource === 'start') {
+        frame.resource = ch === '"' || ch === "'" ? ch : 'unquoted';
+      } else if (frame.resource === 'unquoted') {
+        if (ch === ' ' || ch === '\t') frame.resource = null;
+      } else if (frame.resource !== null) {
+        if (ch === '\\' && next !== undefined) {
+          i += 2;
+          continue;
+        }
+        if (ch === frame.resource) frame.resource = null;
+      }
+
+      if (frame.rich && frame.resource === null) {
+        if (
+          ch === '\\' &&
+          delimiter === '(' &&
+          parenShorthandBySigil[next] !== undefined
+        ) {
+          state.stack.push(textParenFrame(next, true));
+          i += 3;
+          continue;
+        }
+        if (
+          ch === '\\' &&
+          delimiter === '[' &&
+          bracketShorthandBySigil[next] !== undefined
+        ) {
+          state.stack.push(bracketFrame(next, true, false));
+          i += 3;
+          continue;
+        }
+        if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
+          state.stack.push(
+            ch === '#' ? interpolationFrame() : textParenFrame(ch, false),
+          );
+          i += 2;
+          continue;
+        }
+        if (next === '[' && bracketShorthandBySigil[ch] !== undefined) {
+          state.stack.push(bracketFrame(ch, false, false));
+          i += 2;
+          continue;
+        }
+      }
       if (ch === '\\' && (next === '\\' || next === '(' || next === ')')) {
         i += 2;
       } else if (ch === '(') {
@@ -1925,10 +1952,10 @@ class Lexer {
     return child.input + remainder.slice(childInput.length);
   }
 
-  parseShorthandContent(rest, errorPrefix, errorCode, label) {
+  parseShorthandContent(rest, sigil, errorPrefix, errorCode, label) {
     let range;
     try {
-      range = parseTextUntil(rest, ')', 1);
+      range = parseTextUntil(rest, 1, sigil);
     } catch (ex) {
       if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
         this.error('NO_END_BRACKET', errorPrefix);
@@ -1982,6 +2009,7 @@ class Lexer {
     const rest = value.substring(pos + 1);
     const parsed = this.parseShorthandContent(
       rest,
+      '@',
       'End of line reached with no closing ) for @() link shorthand.',
       'INVALID_LINK',
       '@() link',
@@ -2022,6 +2050,7 @@ class Lexer {
     const rest = value.substring(pos + 1);
     const parsed = this.parseShorthandContent(
       rest,
+      '!',
       'End of line reached with no closing ) for !() image shorthand.',
       'INVALID_IMAGE',
       '!() image',
@@ -2089,6 +2118,7 @@ class Lexer {
     const rest = value.substring(pos + 1);
     const parsed = this.parseShorthandContent(
       rest,
+      '?',
       'End of line reached with no closing ) for ?() abbr shorthand.',
       'INVALID_ABBR',
       '?() abbr',
@@ -2131,7 +2161,7 @@ class Lexer {
     const rest = value.substring(pos + 1);
     let range;
     try {
-      range = parseTextUntil(rest, ')', 1);
+      range = parseTextUntil(rest, 1, sigil);
     } catch (ex) {
       if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
         this.error(
@@ -2158,7 +2188,7 @@ class Lexer {
     const rest = value.substring(pos + 1);
     let range;
     try {
-      range = parseTextUntil(rest, ')', 1);
+      range = parseTextUntil(rest, 1, '`');
     } catch (ex) {
       if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
         this.error(

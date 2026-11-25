@@ -205,3 +205,21 @@ test('fragment and omitted-head insertion precedes raw text without moving the d
     assert.strictEqual((await client(served, p.url)).reloads, 0);
   }
 });
+
+test('requests retain the accepted publication root until another successful publication', async (t) => {
+  const p = await site(t, '<p>Accepted publication</p>');
+  assert.match(await (await fetch(p.url)).text(), /Accepted publication/);
+  const previous = p.root + '-previous';
+  fs.renameSync(p.root, previous);
+  t.after(() => fs.rmSync(previous, {recursive: true, force: true}));
+  fs.mkdirSync(p.root);
+  fs.writeFileSync(
+    path.join(p.root, 'index.html'),
+    '<p>Replacement directory</p>',
+  );
+  assert.strictEqual((await fetch(p.url)).status, 403);
+  p.publish(false);
+  assert.strictEqual((await fetch(p.url)).status, 403);
+  p.publish();
+  assert.match(await (await fetch(p.url)).text(), /Replacement directory/);
+});

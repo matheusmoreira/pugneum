@@ -102,7 +102,7 @@ module.exports = function watch(configuration, options = {}) {
     readyResolve = resolve;
     readyReject = reject;
   });
-  const preview = options.serve ? require('./preview')(port) : null;
+  const preview = options.serve ? require('./preview')(port, fail) : null;
   controller.close = async () => {
     closed = true;
     clearInterval(timer);
@@ -143,31 +143,40 @@ module.exports = function watch(configuration, options = {}) {
     if (changedDuringBuild) schedule();
   }
   function fail(error) {
+    if (closed) return;
     controller.emit('watchError', error);
     readyReject(error);
     controller.close();
   }
-  setImmediate(async () => {
-    try {
-      if (preview) controller.url = await preview.ready;
-      if (closed) return;
-      rebuild();
-      if (closed) return;
-      timer = setInterval(() => {
-        try {
-          const current = fingerprint(targets, outputDirectory);
-          if (current !== last) {
-            last = current;
-            schedule();
+  function start() {
+    setImmediate(() => {
+      try {
+        if (closed) return;
+        rebuild();
+        if (closed) return;
+        timer = setInterval(() => {
+          try {
+            const current = fingerprint(targets, outputDirectory);
+            if (current !== last) {
+              last = current;
+              schedule();
+            }
+          } catch (error) {
+            fail(error);
           }
-        } catch (error) {
-          fail(error);
-        }
-      }, interval);
-      readyResolve(controller);
-    } catch (error) {
-      fail(error);
-    }
-  });
+        }, interval);
+        readyResolve(controller);
+      } catch (error) {
+        fail(error);
+      }
+    });
+  }
+  // Handle the private startup promise before listen can reject on nextTick.
+  if (preview)
+    preview.ready.then((url) => {
+      controller.url = url;
+      start();
+    }, fail);
+  else start();
   return controller;
 };

@@ -73,9 +73,9 @@ const TYPES = {
   '.webm': 'video/webm',
 };
 
-module.exports = function preview(port = 3000) {
+module.exports = function preview(port = 3000, onError = () => {}) {
   const clients = new Set();
-  let root;
+  let files;
   let state = {revision: 0, ok: false, diagnostics: []};
   function send(response) {
     response.write('data: ' + JSON.stringify(state) + '\n\n');
@@ -159,8 +159,7 @@ module.exports = function preview(port = 3000) {
       if (!segments.at(-1)) segments.push('index.html');
       let filename = path.join(...segments);
       let bytes;
-      if (root) {
-        const files = rootedFilesystem(root);
+      if (files) {
         try {
           bytes = files.readFile(filename, {maxBytes: 64 * 1024 * 1024});
         } catch (error) {
@@ -232,10 +231,14 @@ module.exports = function preview(port = 3000) {
       response.end();
     }
   });
+  let listening = false;
   const ready = new Promise((resolve, reject) => {
-    server.once('error', reject);
+    server.on('error', (error) => {
+      if (listening) onError(error);
+      else reject(error);
+    });
     server.listen(port, '127.0.0.1', () => {
-      server.removeListener('error', reject);
+      listening = true;
       resolve(`http://127.0.0.1:${server.address().port}`);
     });
   });
@@ -244,9 +247,9 @@ module.exports = function preview(port = 3000) {
     update(result) {
       if (
         result.outputDirectory &&
-        (result.published || (!root && fs.existsSync(result.outputDirectory)))
+        (result.published || (!files && fs.existsSync(result.outputDirectory)))
       )
-        root = result.outputDirectory;
+        files = rootedFilesystem(result.outputDirectory);
       state = {
         revision: state.revision + (result.published ? 1 : 0),
         ok: result.ok,

@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const {once} = require('node:events');
@@ -48,6 +49,58 @@ async function project(t, source = 'p Initial', serve = false) {
 }
 
 describe('watch and preview', () => {
+  test('an occupied preview port rejects ready and reports watchError exactly once', (t) => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        '-e',
+        `
+      const assert = require('node:assert/strict');
+      const http = require('node:http');
+      const pg = require(process.argv[1]);
+      const server = http.createServer();
+      server.listen(0, '127.0.0.1', async () => {
+        const watcher = pg.watch({}, {serve: true, port: server.address().port});
+        const errors = [];
+        watcher.on('watchError', error => errors.push(error));
+        await assert.rejects(watcher.ready, {code: 'EADDRINUSE'});
+        assert.strictEqual(errors.length, 1);
+        assert.strictEqual(errors[0].code, 'EADDRINUSE');
+        await watcher.close();
+        server.close();
+      });
+    `,
+        require.resolve('../'),
+      ],
+      {encoding: 'utf8', timeout: 5000},
+    );
+    assert.strictEqual(result.status, 0, result.stderr || String(result.error));
+  });
+
+  test('a server error after listening reaches watchError and closes the watcher', async (t) => {
+    const create = http.createServer;
+    let server;
+    const mocked = t.mock.method(http, 'createServer', function () {
+      server = Reflect.apply(create, this, arguments);
+      return server;
+    });
+    const p = await project(t, 'p Initial', true);
+    mocked.mock.restore();
+    assert.ok(server.listenerCount('error') > 0);
+    const error = new Error('Test post-listen server error');
+    const errors = [];
+    p.controller.on('watchError', (value) => errors.push(value));
+    const closed = new Promise((resolve) => server.once('close', resolve));
+    server.emit('error', error);
+    await closed;
+    assert.deepStrictEqual(errors, [error]);
+    let builds = 0;
+    p.controller.on('build', () => builds++);
+    p.write('src/index.pg', 'p No longer watched');
+    await delay(200);
+    assert.strictEqual(builds, 0);
+  });
+
   test('closing before startup or from the first build event releases the process', (t) => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-close-'));
     t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));

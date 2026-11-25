@@ -9,6 +9,31 @@ const rootedFilesystem = require('pugneum-filesystem');
 const pg = require('../');
 const check = require('../lib/check');
 
+test('HTML node allocation is charged even inside inert templates', () => {
+  const bytes = Buffer.from(
+    '<template><img src="missing.png"><div></div></template>',
+  );
+  const run = (compilation) =>
+    check({
+      files: ['index.html'],
+      priorFiles: [],
+      outputDirectory: '/site',
+      stagingFiles: {readFile: () => bytes},
+      compilation,
+    });
+  const limited = pg.createCompilationContext({astNodes: 2});
+  assert.throws(() => run(limited), {
+    code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+    resource: 'astNodes',
+    attempted: 3,
+    limit: 2,
+  });
+  assert.strictEqual(limited.snapshot().used.astNodes, 2);
+  const exact = pg.createCompilationContext({astNodes: 3});
+  assert.deepStrictEqual(run(exact), []);
+  assert.strictEqual(exact.snapshot().used.astNodes, 3);
+});
+
 function site(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-check-work-'));
   t.after(() => fs.rmSync(root, {recursive: true}));

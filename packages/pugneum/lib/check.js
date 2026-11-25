@@ -1,10 +1,28 @@
 'use strict';
 
 const path = require('node:path');
-const {parseDocument} = require('htmlparser2');
+const {Parser, DomHandler} = require('htmlparser2');
 const makeError = require('pugneum-error');
 const readInput = require('./read-input');
 const {destinationKey} = require('./inventory');
+
+class BoundedDomHandler extends DomHandler {
+  constructor(compilation, filename) {
+    super(undefined, {withStartIndices: true});
+    this.compilation = compilation;
+    this.filename = filename;
+  }
+
+  addNode(node) {
+    this.compilation.charge(
+      'astNodes',
+      1,
+      {filename: this.filename},
+      'parsing rendered HTML nodes',
+    );
+    super.addNode(node);
+  }
+}
 
 function srcsetUrls(value) {
   const urls = [];
@@ -142,14 +160,15 @@ module.exports = function checkSite({
       'checking rendered HTML',
     );
     const html = bytes.toString('utf8');
-    const dom = parseDocument(html, {withStartIndices: true});
+    const handler = new BoundedDomHandler(compilation, filename);
+    new Parser(handler).end(html);
+    const dom = handler.root;
     const elements = [];
     const pending = dom.children.slice().reverse();
     const ids = new Map(),
       anchors = new Set();
     while (pending.length) {
       const node = pending.pop();
-      compilation.charge('astNodes', 1, {}, 'checking rendered HTML nodes');
       if (node.attribs) {
         elements.push(node);
         if (node.attribs.id !== undefined && !ids.has(node.attribs.id))

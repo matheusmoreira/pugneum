@@ -714,6 +714,18 @@ describe('rooted atomic publication', () => {
 });
 
 describe('rooted transactional publication', () => {
+  test('writable preflight preserves bytes and creates no destination or artifact', (t) => {
+    const root = temporaryRoot(t);
+    fs.writeFileSync(path.join(root, 'existing'), 'authored');
+    const files = createRootedFilesystem(root);
+    const names = fs.readdirSync(root);
+    for (const name of ['existing', 'absent']) {
+      files.assertWritableFile(name);
+      assert.deepStrictEqual(fs.readdirSync(root), names);
+      assert.strictEqual(files.readFile('existing', 'utf8'), 'authored');
+    }
+  });
+
   test('supports filesystem-valid long names through every publication API', async (t) => {
     for (const name of [
       'a'.repeat(240) + '.html',
@@ -914,6 +926,8 @@ describe('rooted transactional publication', () => {
     const root = temporaryRoot(t);
     const files = createRootedFilesystem(root);
     const originalFsyncSync = fs.fsyncSync;
+    const originalRenameSync = fs.renameSync;
+    const originalUnlinkSync = fs.unlinkSync;
     const stages = [];
     fs.fsyncSync = function (fd) {
       const stat = fs.fstatSync(fd);
@@ -922,13 +936,38 @@ describe('rooted transactional publication', () => {
     t.after(() => {
       fs.fsyncSync = originalFsyncSync;
     });
+    t.mock.method(fs, 'renameSync', function (source, destination) {
+      stages.push('publish:' + path.basename(destination));
+      return Reflect.apply(originalRenameSync, this, arguments);
+    });
+    t.mock.method(fs, 'unlinkSync', function (filename) {
+      if (filename.endsWith('.rollback')) stages.push('cleanup');
+      return Reflect.apply(originalUnlinkSync, this, arguments);
+    });
 
-    files.writeFilesTransaction([
-      {path: 'atom.xml', data: 'new atom'},
-      {path: 'rss.xml', data: 'new rss'},
-    ]);
-
-    assert.deepStrictEqual(stages, ['file', 'file', 'directory', 'directory']);
+    for (const replacing of [false, true]) {
+      stages.length = 0;
+      files.writeFilesTransaction([
+        {path: 'atom.xml', data: 'new atom'},
+        {path: 'rss.xml', data: 'new rss'},
+      ]);
+      const commit = stages.indexOf('directory');
+      assert.deepStrictEqual(stages.slice(0, commit), [
+        'file',
+        'file',
+        'publish:atom.xml',
+        'publish:rss.xml',
+      ]);
+      assert.ok(commit > 0, 'publication requires a directory sync');
+      if (replacing) {
+        assert.ok(stages.indexOf('cleanup') > commit);
+        assert.ok(
+          stages.lastIndexOf('directory') > stages.lastIndexOf('cleanup'),
+        );
+      } else {
+        assert.strictEqual(stages.includes('cleanup'), false);
+      }
+    }
   });
 
   test('stages chunk iterables sequentially without whole-file data', (t) => {

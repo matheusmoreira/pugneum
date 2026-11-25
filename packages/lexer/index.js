@@ -1034,6 +1034,8 @@ class Lexer {
     // and nested inline content are collected in one place.
     this.warnings = options.warnings === undefined ? [] : options.warnings;
     this.interpolated = childContext.interpolated || false;
+    this.boundedText = childContext.boundedText || false;
+    this.referenceText = childContext.referenceText || false;
     this.depth = childContext.depth || 0;
     this.lineno = 1;
     this.colno = 1;
@@ -1677,8 +1679,9 @@ class Lexer {
             };
           }
           if (
-            interpolated &&
-            (next === '(' || next === ')' || next === "'" || next === '"')
+            (interpolated &&
+              (next === '(' || next === ')' || next === "'" || next === '"')) ||
+            (this.referenceText && (next === '[' || next === ']'))
           ) {
             return {pos: i, kind: 'escaped', literal: next, parenDepth};
           }
@@ -1702,7 +1705,11 @@ class Lexer {
             parenDepth,
           };
         }
-        if (next === '[' && bracketShorthandBySigil[ch] !== undefined) {
+        if (
+          !this.referenceText &&
+          next === '[' &&
+          bracketShorthandBySigil[ch] !== undefined
+        ) {
           return {
             pos: i,
             kind: bracketShorthandBySigil[ch],
@@ -1720,7 +1727,7 @@ class Lexer {
         }
       }
 
-      if (interpolated) {
+      if (interpolated && !this.boundedText) {
         if (ch === '(') {
           parenDepth++;
         } else if (ch === ')') {
@@ -1749,6 +1756,11 @@ class Lexer {
       {filename: this.filename, warnings: this.warnings},
       {
         interpolated: options.interpolated,
+        boundedText: options.boundedText,
+        referenceText:
+          options.referenceText === undefined
+            ? this.referenceText
+            : options.referenceText,
         interpolationAllowed: this.interpolationAllowed,
         depth: this.depth + (options.nested ? 1 : 0),
         originalInput: this.originalInput,
@@ -1772,7 +1784,10 @@ class Lexer {
     // Invoke the inline scanner directly: running the normal dispatch loop
     // would reinterpret an authored leading word as a tag. The child retains
     // the original nesting/escaping behavior but exposes only mapped tokens.
-    const child = this.createChildLexer(value, locationMap, options);
+    const child = this.createChildLexer(value, locationMap, {
+      ...options,
+      boundedText: true,
+    });
     child.input = '';
     child.addText('text', value);
     const trailing = child.tokens[child.tokens.length - 1];
@@ -1844,62 +1859,11 @@ class Lexer {
   }
 
   addReferenceText(value) {
-    const sourceMap = this.sourceLocationMap(value);
-    const preparedMap = [sourceMap[0]];
-    let prepared = '';
-
-    for (let i = 0; i < value.length; ) {
-      if (
-        value[i] === '\\' &&
-        (value[i + 1] === '@' ||
-          value[i + 1] === '!' ||
-          value[i + 1] === '^') &&
-        value[i + 2] === '['
-      ) {
-        // Preserve one escape for the child scanner. Treating the authored
-        // backslash separately and then escaping every live-looking opener
-        // would produce two backslashes and reactivate the nested shorthand.
-        prepared += '\\';
-        preparedMap.push(sourceMap[i + 1]);
-        prepared += value[i + 1];
-        preparedMap.push(sourceMap[i + 2]);
-        prepared += '[';
-        preparedMap.push(sourceMap[i + 3]);
-        i += 3;
-        continue;
-      }
-
-      if (
-        value[i] === '\\' &&
-        i + 1 < value.length &&
-        (value[i + 1] === '[' || value[i + 1] === ']' || value[i + 1] === '\\')
-      ) {
-        prepared += value[i + 1];
-        preparedMap.push(sourceMap[i + 2]);
-        i += 2;
-        continue;
-      }
-
-      if (
-        (value[i] === '@' || value[i] === '!' || value[i] === '^') &&
-        value[i + 1] === '['
-      ) {
-        prepared += '\\';
-        preparedMap.push(sourceMap[i]);
-        prepared += value[i];
-        preparedMap.push(sourceMap[i + 1]);
-        prepared += '[';
-        preparedMap.push(sourceMap[i + 2]);
-        i += 2;
-        continue;
-      }
-
-      prepared += value[i];
-      preparedMap.push(sourceMap[i + 1]);
-      i++;
-    }
-
-    this.addMappedText(prepared, preparedMap);
+    // Keep authored bytes intact. The child disables reference recognition in
+    // active text only, so literal code, resources and attributes are untouched.
+    this.addMappedText(value, this.sourceLocationMap(value), {
+      referenceText: true,
+    });
     this.advanceLocation(value);
   }
 
@@ -2252,18 +2216,7 @@ class Lexer {
     this.tokens.push(this.tokEnd(tok));
 
     this.incrementColumn(payloadStart);
-    if (linkText) {
-      const savedInterpolated = this.interpolated;
-      this.interpolated = false;
-      try {
-        // addText can throw (e.g. unclosed inline shorthand in the link text);
-        // restore in finally so the flag does not leak, mirroring the
-        // try/finally-guarded this.input swap for trailing attrs below.
-        this.addReferenceText(linkText);
-      } finally {
-        this.interpolated = savedInterpolated;
-      }
-    }
+    if (linkText) this.addReferenceText(linkText);
 
     tok = this.tok('end-ref-link');
     this.incrementColumn(1); // ]

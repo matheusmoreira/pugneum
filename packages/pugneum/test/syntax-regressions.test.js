@@ -5,6 +5,62 @@ const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const pg = require('../');
 
+test('reference labels decode authored escapes once in their own contexts', () => {
+  const definitions = 'references\n  r /url\n';
+  const render = (source) => pg.render(source, {warnings: []});
+  for (let count = 0; count <= 5; count++)
+    for (const suffix of ['*(bold)', '#{name}', 'path']) {
+      const payload = '\\'.repeat(count) + suffix;
+      const declaration = definitions + 'mixin show(name)\n  p ';
+      assert.strictEqual(
+        render(declaration + '@[r ' + payload + ']\n+show(Value)'),
+        render(declaration + '@(/url ' + payload + ')\n+show(Value)'),
+        JSON.stringify(payload),
+      );
+    }
+  for (const payload of [
+    '`(literal @[x ![x ^[x)',
+    '`(literal \\[x\\])',
+    '#(span(title="\\\\") hi)',
+    '#(span(title="@[x ![x ^[x") hi)',
+    '@(/path@[x label)',
+    '@("/path![x" label)',
+    '!(/image alt @[x ![x ^[x)',
+  ]) {
+    assert.strictEqual(
+      render(definitions + 'p @[r ' + payload + ']'),
+      '<p><a href="/url">' + render('| ' + payload) + '</a></p>',
+    );
+  }
+  for (const sigil of ['@', '!', '^']) {
+    const payload = `${sigil}[missing]`;
+    for (let count = 0; count <= 5; count++) {
+      const source =
+        definitions + 'p @[r ' + '\\'.repeat(count) + payload + '] tail';
+      assert.strictEqual(
+        render(source),
+        '<p><a href="/url">' +
+          '\\'.repeat(Math.floor(count / 2)) +
+          payload +
+          '</a> tail</p>',
+      );
+      assert.deepStrictEqual(lex(source).at(-1).loc.end, {
+        line: 3,
+        column: source.split('\n').at(-1).length + 1,
+      });
+    }
+  }
+  assert.strictEqual(
+    render(definitions + 'p @[r *(@[missing ) text]) end]'),
+    '<p><a href="/url"><strong>@[missing ) text]</strong> end</a></p>',
+  );
+  const neutralized = lex.escapeLiveInterpolations('#{name} \\#{name}');
+  assert.strictEqual(
+    render(definitions + 'p @[r ' + neutralized + ']'),
+    render('p @(/url ' + neutralized + ')'),
+  );
+});
+
 test('rich inline wrappers respect each nested construct delimiter grammar', () => {
   const render = (source) => pg.render(source, {warnings: []});
   const definitions = 'references\n  r /ref\n';

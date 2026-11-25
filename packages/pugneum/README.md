@@ -302,6 +302,8 @@ An optional `assets` array copies files or directories into the same build:
 `"assets": [{"from": "static", "to": "."}, {"from": "styles/main.css",
 "to": "assets/main.css"}]`. Sources resolve from the command's working directory.
 Destinations are relative to `outputDirectory`, use `/`, and cannot escape it.
+File destinations, including feed paths, cannot end in a directory separator.
+Windows drive-relative destinations are also rejected on Windows.
 Directory mappings preserve their descendant paths; `to: "."` for a file uses
 its basename. Configured directory roots may be symlinks, but nested symlinks are
 skipped. Copied file bytes are preserved, including binary assets.

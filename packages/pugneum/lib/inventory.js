@@ -121,7 +121,8 @@ function createClaims() {
     const normalized = path.normalize(filename);
     if (
       !filename ||
-      path.isAbsolute(filename) ||
+      path.parse(normalized).root !== '' ||
+      normalized.endsWith(path.sep) ||
       normalized === '.' ||
       normalized === '..' ||
       normalized.startsWith('..' + path.sep) ||
@@ -140,7 +141,10 @@ function createClaims() {
           `Output collision at ${filename}: ${parent} is a file`,
         );
       directories.add(parent);
-      parent = path.dirname(parent);
+      const ancestor = path.dirname(parent);
+      if (ancestor === parent)
+        throw inputError(`Invalid ${kind} output path: ${filename}`);
+      parent = ancestor;
     }
     claims.set(key, kind);
     return normalized;

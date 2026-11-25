@@ -70,6 +70,59 @@ describe('directory build API', () => {
 });
 
 describe('entry selection and assets', () => {
+  test('rejects file destination aliases without changing published output', (t) => {
+    const p = project(t);
+    p.write('static/file', 'replacement');
+    p.write('site/user.txt', 'authored');
+    assert.strictEqual(p.build().ok, true);
+    const manifest = p.read('site/.pugneum-manifest.json');
+    const configurations = [
+      ...['user.txt/', 'index.html/', '.pugneum-manifest.json/'].map((to) => ({
+        assets: [{from: 'static/file', to}],
+      })),
+      {
+        assets: [
+          {from: 'static/file', to: 'same'},
+          {from: 'static/file', to: 'same/'},
+        ],
+      },
+      ...['index.html/', '.pugneum-manifest.json/', 'user.txt/'].map(
+        (atom) => ({
+          feeds: {url: 'https://example.test/', atom},
+        }),
+      ),
+      {
+        assets: [{from: 'static/file', to: 'feed.xml'}],
+        feeds: {url: 'https://example.test/', atom: 'feed.xml/'},
+      },
+      {
+        feeds: {
+          url: 'https://example.test/',
+          atom: 'same.xml',
+          rss: 'same.xml/',
+        },
+      },
+    ];
+    for (const check of [false, true]) {
+      for (const config of configurations) {
+        const result = p.build(config, {check});
+        assert.strictEqual(result.ok, false, JSON.stringify({config, check}));
+        assert.strictEqual(result.published, false);
+        assert.match(result.diagnostics[0].message, /Invalid .*output path/);
+        assert.strictEqual(p.read('site/user.txt'), 'authored');
+        assert.strictEqual(p.read('site/index.html'), '<p>Hello</p>');
+        assert.strictEqual(p.read('site/.pugneum-manifest.json'), manifest);
+        assert.deepStrictEqual(
+          fs.readdirSync(path.join(p.cwd, 'site')).sort(),
+          ['.pugneum-manifest.json', 'index.html', 'user.txt'],
+        );
+      }
+    }
+    const valid = p.build({assets: [{from: 'static', to: 'assets/'}]});
+    assert.strictEqual(valid.ok, true, JSON.stringify(valid.diagnostics));
+    assert.strictEqual(p.read('site/assets/file'), 'replacement');
+  });
+
   test('excludes pages while retaining includes and retires prior generated fragments', (t) => {
     const p = project(t);
     p.write('src/parts/header.pg', 'h1 Header');

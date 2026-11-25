@@ -2,6 +2,7 @@
 
 const makeError = require('pugneum-error');
 const walk = require('pugneum-walker');
+const diagnostics = require('./diagnostics');
 
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
@@ -57,16 +58,7 @@ class MixinExpander {
   }
 
   locate(node) {
-    const sources = this.options.sources;
-    const filename = node && node.filename;
-    const hasMappedSource =
-      sources && Object.prototype.hasOwnProperty.call(sources, filename);
-    return {
-      line: node && node.line,
-      column: node && node.column,
-      filename,
-      source: hasMappedSource ? sources[filename] : this.options.source || '',
-    };
+    return diagnostics.context(node, diagnostics.sources(this.options));
   }
 
   error(code, message, node) {

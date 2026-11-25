@@ -15,6 +15,57 @@ var link = require('../');
 // containment allows that as long as it stays within this root.
 var basedir = __dirname;
 
+test('mixin diagnostics use only source text belonging to their filename', () => {
+  for (const [body, code] of [
+    ['  +missing', 'PUGNEUM:UNDEFINED_MIXIN'],
+    ['  p @[missing]', 'PUGNEUM:UNDEFINED_REFERENCE'],
+  ]) {
+    const childSource = 'div\n' + body;
+    for (const included of [false, true])
+      for (const mapping of ['absent', 'entry', 'full']) {
+        const entryFilename = `source-${included}-${mapping}-${code}.pg`;
+        const childFilename = 'child-' + entryFilename;
+        const entrySource = included ? 'include child.pg' : childSource;
+        const options = {
+          filename: entryFilename,
+          source: entrySource,
+          warnings: [],
+        };
+        const ast = parse(lex(entrySource, options), options);
+        if (included) {
+          const childOptions = {filename: childFilename, source: childSource};
+          ast.nodes[0].file.ast = parse(
+            lex(childSource, childOptions),
+            childOptions,
+          );
+          ast.nodes[0].file.fullPath = childFilename;
+        }
+        if (mapping !== 'absent')
+          options.sources = {[entryFilename]: entrySource};
+        if (mapping === 'full') options.sources[childFilename] = childSource;
+        assert.throws(
+          () => link(ast, options),
+          (error) => {
+            assert.strictEqual(error.code, code);
+            assert.strictEqual(
+              error.filename,
+              included ? childFilename : entryFilename,
+            );
+            assert.strictEqual(error.line, 2);
+            assert.strictEqual(error.column, code.endsWith('MIXIN') ? 3 : 5);
+            assert.strictEqual(
+              error.source,
+              included && mapping !== 'full' ? '' : childSource,
+            );
+            if (included)
+              assert.ok(!error.message.includes('include child.pg'));
+            return true;
+          },
+        );
+      }
+  }
+});
+
 function loadSource(source, overrides) {
   const options = Object.assign(
     {

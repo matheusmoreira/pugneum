@@ -813,6 +813,11 @@ class Compiler {
         if (block && block.nodes) {
           for (let i = 0; i < block.nodes.length; ++i) {
             const node = block.nodes[i];
+            if (
+              (node.type === 'Comment' || node.type === 'BlockComment') &&
+              !node.buffer
+            )
+              continue;
             if (node.type === 'NamedBlock') {
               if (!(node.name in namedBlocks)) {
                 namedBlocks[node.name] = [];

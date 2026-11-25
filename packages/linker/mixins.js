@@ -325,6 +325,11 @@ class MixinExpander {
       const unnamedNodes = [];
       if (mixin.block && mixin.block.nodes) {
         for (const node of mixin.block.nodes) {
+          if (
+            (node.type === 'Comment' || node.type === 'BlockComment') &&
+            !node.buffer
+          )
+            continue;
           if (node.type === 'NamedBlock') {
             if (!(node.name in namedBlocks)) namedBlocks[node.name] = [];
             namedBlocks[node.name].push(node);

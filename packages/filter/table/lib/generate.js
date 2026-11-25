@@ -252,18 +252,36 @@ function addAlignmentToCellHead(head, align, location) {
   return tag + '(' + result + ')';
 }
 
-function cellColumnSpan(head) {
-  if (head === undefined || head.length === 2) return 1;
-  const attrs = head.slice(3, -1);
-  const colspan = scanRawAttributes(attrs).find(
-    (attr) => attr.name.toLowerCase() === 'colspan',
-  );
-  if (!colspan || !colspan.hasValue) return 1;
+// HTML table placement uses parsed non-negative integers, with defaults and
+// caps, rather than the stricter syntax required of conforming authored values.
+// https://html.spec.whatwg.org/multipage/tables.html#processing-model-1
+function spanValue(source, attributes, name, maximum, allowZero) {
+  const attribute = attributes.find((attr) => attr.name.toLowerCase() === name);
+  if (!attribute || !attribute.hasValue) return 1;
+  let value = source.slice(attribute.valueStart, attribute.valueEnd);
+  const quote = source[attribute.valueStart - 1];
+  if (quote === '"' || quote === "'") {
+    value = value.replace(/\\([\\'"nt])/g, (_, char) =>
+      char === 'n' ? '\n' : char === 't' ? '\t' : char,
+    );
+  } else {
+    value = value.replace(/\\([\\ \t\n\r])/g, '$1');
+  }
+  const integer = /^[ \t\n\r\f]*([+-]?[0-9]+)/.exec(value);
+  if (!integer) return 1;
+  const span = Number(integer[1]);
+  if (span < 0 || (span === 0 && !allowZero)) return 1;
+  return Math.min(maximum, span);
+}
 
-  const value = attrs.slice(colspan.valueStart, colspan.valueEnd);
-  if (!/^[1-9][0-9]*$/.test(value)) return 1;
-  const span = Number(value);
-  return Number.isSafeInteger(span) ? span : 1;
+function cellSpans(head) {
+  const source =
+    head === undefined || head.length === 2 ? '' : head.slice(3, -1);
+  const attributes = scanRawAttributes(source);
+  return {
+    columns: spanValue(source, attributes, 'colspan', 1000, false),
+    rows: spanValue(source, attributes, 'rowspan', 65534, true),
+  };
 }
 
 function hasRawAttribute(attrs, name) {
@@ -372,7 +390,8 @@ function renderSection(
     sectionLocation,
   );
   lines.push(indent + sectionTag + (sectionAttrs || ''));
-  rows.forEach(function (row) {
+  const occupiedUntil = [];
+  rows.forEach(function (row, rowIndex) {
     let trLine = indent + '  tr';
     if (row.trAttrs !== null && row.trAttrs !== '') {
       // The tr(attrs) prefix group is emitted verbatim; a live `#{` crashes.
@@ -387,8 +406,18 @@ function renderSection(
     let columnIndex = 0;
     row.cells.forEach(function (cell) {
       const classified = classifyCell(cell, defaultCellTag);
+      while (occupiedUntil[columnIndex] > rowIndex) columnIndex++;
       const align = columnAlignments[columnIndex] || '';
-      columnIndex += cellColumnSpan(classified.verbatim);
+      const span = cellSpans(classified.verbatim);
+      const endRow = span.rows === 0 ? Infinity : rowIndex + span.rows;
+      for (
+        let column = columnIndex;
+        column < columnIndex + span.columns;
+        column++
+      ) {
+        occupiedUntil[column] = Math.max(occupiedUntil[column] || 0, endRow);
+      }
+      columnIndex += span.columns;
       const source = renderCell(classified, sectionTag, align, row.location);
       lines.push(indent + '    ' + source);
     });
@@ -453,7 +482,15 @@ function generate(parsed, attrs, invocationLocation) {
     if (colgroups !== null) {
       colgroups.forEach(function (colgroup) {
         colgroup.segs.forEach(function (segment) {
-          columnAlignments.push(segment.align);
+          const span = spanValue(
+            segment.attrs,
+            scanRawAttributes(segment.attrs),
+            'span',
+            1000,
+            false,
+          );
+          for (let column = 0; column < span; column++)
+            columnAlignments.push(segment.align);
         });
       });
     }

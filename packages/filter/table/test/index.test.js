@@ -379,6 +379,92 @@ describe('alignment', () => {
       /<td colspan="2" style="text-align:left">merged<\/td><td style="text-align:center">tail<\/td>/,
     );
   });
+
+  test('cell alignment follows occupied columns within each row group', () => {
+    const cases = [
+      [
+        '| td(rowspan=2) left | first |\n| below |\n| reset | tail |',
+        ['left', 'right', 'right', 'left', 'right'],
+      ],
+      [
+        '| td(rowspan=2 colspan=2) wide | first |\n| below |\n| reset | middle | tail |',
+        ['left', 'center', 'center', 'left', 'right', 'center'],
+      ],
+      [
+        '| first | td(rowspan=2) middle | last |\n| next | after |',
+        ['left', 'right', 'center', 'left', 'center'],
+      ],
+      [
+        '| td(rowspan=0) left | first |\n| second |\n| third |\ntbody\n| reset | tail |',
+        ['left', 'right', 'right', 'right', 'left', 'right'],
+      ],
+    ];
+    for (const [body, expected] of cases) {
+      const result = roundTrip('| :--- | ---: | :---: |\n' + body);
+      const cells = collectNodes(result.ast, 'Tag').filter(
+        (node) => node.name === 'td',
+      );
+      assert.deepStrictEqual(
+        cells.map(
+          (node) => node.attrs.find((attr) => attr.name === 'style')?.val,
+        ),
+        expected.map((align) => 'text-align:' + align),
+      );
+    }
+    const result = roundTrip(
+      '| th(rowspan=0) Heading | Other |\n| :--- | ---: |\n| body | tail |',
+    );
+    assert.deepStrictEqual(
+      collectNodes(result.ast, 'Tag')
+        .filter((node) => node.name === 'td')
+        .map((node) => node.attrs.find((attr) => attr.name === 'style').val),
+      ['text-align:left', 'text-align:right'],
+    );
+  });
+
+  test('column span attributes expand alignment using HTML numeric defaults and caps', () => {
+    for (const [raw, span] of [
+      ['2', 2],
+      ['02', 2],
+      ['+2', 2],
+      ['2suffix', 2],
+      [' 2', 2],
+      ['\\t2', 2],
+      ['0', 1],
+      ['-1', 1],
+      ['bad', 1],
+      ['\u00a02', 1],
+      ['1001', 1000],
+      ['99999999999999999999999', 1000],
+    ]) {
+      for (const boundary of ['|', '||']) {
+        const row =
+          '| ' +
+          Array.from({length: span + 2}, (_, i) => 'cell' + i).join(' | ') +
+          ' |';
+        const result = roundTrip(
+          row + `\n| :---(span="${raw}")--- ${boundary} ---: |\n` + row,
+        );
+        for (const tag of ['th', 'td']) {
+          const cells = collectNodes(result.ast, 'Tag').filter(
+            (node) => node.name === tag,
+          );
+          const alignments = cells.map(
+            (node) => node.attrs.find((attr) => attr.name === 'style')?.val,
+          );
+          assert.deepStrictEqual(
+            alignments,
+            [
+              ...Array(span).fill('text-align:left'),
+              'text-align:right',
+              undefined,
+            ],
+            raw,
+          );
+        }
+      }
+    }
+  });
 });
 
 describe('colgroup boundaries', () => {

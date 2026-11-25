@@ -379,11 +379,15 @@ class MixinExpander {
     });
     this.mixinScope = calleeScope;
     try {
+      const discarded = slots.usesNamedBlocks
+        ? discardedMixinBodies(declared.block, this.callStack.at(-1))
+        : undefined;
       return this.expandBlock(
         this.cloneAst(
           declared.block,
           mixin,
           "materializing mixin '" + mixin.name + "'",
+          discarded,
         ),
       ).nodes;
     } finally {
@@ -392,7 +396,7 @@ class MixinExpander {
     }
   }
 
-  cloneAst(value, node, detail) {
+  cloneAst(value, node, detail, discarded) {
     return cloneAst(
       value,
       undefined,
@@ -400,6 +404,7 @@ class MixinExpander {
       this.compilation,
       this.locate(node),
       detail,
+      discarded,
     );
   }
 
@@ -625,6 +630,44 @@ function appendItems(target, items) {
   for (const item of items) target.push(item);
 }
 
+// Select defaults before making per-call owned copies. Capability discovery
+// still sees the complete declaration. Nested calls/declarations and deferred
+// footnotes select their own bodies when they execute in their lexical scope.
+function discardedMixinBodies(block, frame) {
+  const discarded = new WeakSet();
+  const activeSlots = new Set();
+  function inspect(node) {
+    if (
+      node.type === 'Mixin' ||
+      node.type === 'Footnotes' ||
+      node.type === 'BlockComment'
+    )
+      return;
+    if (node.type === 'Given' && !frame.suppliedBlockNames.has(node.name)) {
+      discarded.add(node.block);
+      return;
+    }
+    const contributions =
+      node.type === 'NamedBlock' &&
+      !activeSlots.has(node.name) &&
+      frame.namedBlocks &&
+      frame.namedBlocks[node.name];
+    if (
+      contributions &&
+      contributions.some((part) => part.mode === 'replace')
+    ) {
+      discarded.add(node);
+      return;
+    }
+    if (contributions) activeSlots.add(node.name);
+    if (node.nodes) for (const child of node.nodes) inspect(child);
+    if (node.block) inspect(node.block);
+    if (contributions) activeSlots.delete(node.name);
+  }
+  inspect(block);
+  return discarded;
+}
+
 function createMixinScope(parent) {
   return {bindings: Object.create(null), parent};
 }
@@ -761,6 +804,7 @@ function cloneAst(
   compilation,
   location,
   detail,
+  discarded,
 ) {
   if (value === null || typeof value !== 'object') return value;
   copies = copies || new Map();
@@ -799,12 +843,15 @@ function cloneAst(
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       descriptor.value = cloneAst(
-        descriptor.value,
+        discarded && key === 'nodes' && discarded.has(value)
+          ? []
+          : descriptor.value,
         copies,
         mixinIdentities,
         compilation,
         location,
         detail,
+        discarded,
       );
     }
     Object.defineProperty(copy, key, descriptor);

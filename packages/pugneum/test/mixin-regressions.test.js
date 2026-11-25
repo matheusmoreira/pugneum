@@ -16,6 +16,60 @@ function assertBoth(source, expected) {
   assert.equal(pg.render(source, {...options, warnings: []}), expected);
 }
 
+test('discarded mixin body size does not multiply per-call materialization', () => {
+  for (const mode of ['given', 'replace']) {
+    const costs = [];
+    for (const paragraphs of [0, 200]) {
+      const counts = [];
+      for (const calls of [1, 50]) {
+        const lines = [
+          'mixin card',
+          mode === 'given' ? '  given optional' : '  block content',
+          ...Array(paragraphs).fill('    p Discarded'),
+        ];
+        if (mode === 'given') lines.push('  p Live');
+        for (let i = 0; i < calls; i++) {
+          lines.push('+card');
+          if (mode === 'replace')
+            lines.push(
+              '  append content',
+              '    p Also discarded',
+              '  block content',
+              '    p Live',
+            );
+        }
+        const compilationContext = pg.createCompilationContext();
+        assert.equal(
+          pg.render(lines.join('\n'), {warnings: [], compilationContext}),
+          '<p>Live</p>'.repeat(calls),
+        );
+        counts.push(compilationContext.snapshot().used.materializedNodes);
+      }
+      costs.push(counts[1] - counts[0]);
+    }
+    assert.equal(
+      costs[1],
+      costs[0],
+      mode + ' per-call copies depend on selected content',
+    );
+  }
+});
+
+test('body selection preserves nested-call scope and same-slot recursion guards', () => {
+  assertBoth(
+    'mixin child\n  given slot\n    block slot\nmixin parent\n  given omitted\n    p Hidden\n  +child\n    block slot\n      p Visible\n+parent',
+    '<p>Visible</p>',
+  );
+  assertBoth(
+    'mixin card\n  block slot\n    block slot\n      p Default\n+card\n  append slot\n    p Added',
+    '<p>Default</p><p>Added</p>',
+  );
+  assertBoth(
+    'mixin card\n  given omitted\n    mixin unused\n      p Hidden\n  p Visible\n+card',
+    '<p>Visible</p>',
+  );
+});
+
 test('deferred footnotes retain source-order helper bindings and declaration identity', () => {
   for (const local of [false, true]) {
     for (const deferred of [false, true]) {

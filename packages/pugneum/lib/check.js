@@ -64,6 +64,7 @@ module.exports = function checkSite({
     ...checks,
   };
   const current = new Map(files.map((name) => [destinationKey(name), name]));
+  const existence = new Map([...current.keys()].map((name) => [name, true]));
   const stale = new Set(
     priorFiles
       .filter((name) => !current.has(destinationKey(name)))
@@ -81,6 +82,14 @@ module.exports = function checkSite({
   }
 
   function exists(name) {
+    const key = destinationKey(name);
+    if (existence.has(key)) return existence.get(key);
+    const found = probe(name);
+    existence.set(key, found);
+    return found;
+  }
+
+  function probe(name) {
     const input = reader(name);
     if (!input) return false;
     try {
@@ -223,10 +232,14 @@ module.exports = function checkSite({
     });
     if (!segments.at(-1)) segments.push('index.html');
     let name = path.join(...segments);
-    if (!exists(name) && exists(path.join(name, 'index.html')))
+    let found = exists(name);
+    if (!found && exists(path.join(name, 'index.html'))) {
       name = path.join(name, 'index.html');
+      found = true;
+    }
     return {
       name,
+      found,
       fragment: url.hash.slice(1).split(':~:')[0],
     };
   }
@@ -336,7 +349,7 @@ module.exports = function checkSite({
           continue;
         }
         if (!target) continue;
-        if (!exists(target.name)) {
+        if (!target.found) {
           report(
             document,
             node,

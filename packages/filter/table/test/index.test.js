@@ -602,6 +602,61 @@ describe('table structure', () => {
 });
 
 describe('box drawing normalization', () => {
+  test('structural glyphs preserve attribute, caption and inline payload bytes', () => {
+    const payload = '│ ║ ─ ═ ┼ ╬';
+    for (const delimiter of ['|', '│', '║']) {
+      const row = (cells) =>
+        delimiter + ' ' + cells.join(' ' + delimiter + ' ') + ' ' + delimiter;
+      const body =
+        'caption(title="' +
+        payload +
+        '") Caption | ' +
+        payload +
+        '\n' +
+        row(['───(title="' + payload + '")───', '───']) +
+        '\n' +
+        row([
+          'td(title="' + payload + '") `(code ' + payload + ')',
+          '*(rich ' + payload + ')',
+        ]);
+      const result = roundTrip(body);
+      for (const name of ['caption', 'col', 'td']) {
+        const node = collectNodes(result.ast, 'Tag').find(
+          (node) => node.name === name,
+        );
+        assert.equal(
+          node.attrs.find((attr) => attr.name === 'title').val,
+          payload,
+        );
+      }
+      assert.ok(result.html.includes('Caption | ' + payload + '</caption>'));
+      assert.ok(result.html.includes('<code>code ' + payload + '</code>'));
+      assert.ok(result.html.includes('<strong>rich ' + payload + '</strong>'));
+    }
+  });
+
+  test('delimiter diagnostics retain authored columns after glyph width changes', () => {
+    for (const body of [
+      '║ one ║ two ║ (bad] ║',
+      '| left \\║ right | (bad] |',
+      '║ left \\║ right ║ two ║ (bad] ║',
+      'tr(class="x") | left \\║ right ║ (bad] |',
+    ]) {
+      const source = 'main\n  :table\n      ' + body;
+      assert.throws(
+        () => applyTableSource(source, undefined, 'glyph-map.pg'),
+        (err) => {
+          assert.equal(err.code, 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT');
+          assert.equal(err.filename, 'glyph-map.pg');
+          assert.equal(err.line, 3);
+          assert.equal(err.column, 7 + body.indexOf(']'));
+          assert.equal(err.source, source);
+          return true;
+        },
+      );
+    }
+  });
+
   test('box glyphs inside ASCII-delimited cells remain literal payload', () => {
     var input =
       '| Glyphs |\n| --- |\n| vertical │ horizontal ─═ junctions ┼╬ corners ┌┘ |';

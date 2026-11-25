@@ -14,11 +14,12 @@ function matchAttrGroup(s) {
   return {attrs: s.slice(0, close), rest: s.slice(close)};
 }
 
-function delimiterFailure(message, index, location, offset) {
+function delimiterFailure(message, index, location, offset, columns) {
   if (!location) return null;
   const pinpoint = Object.assign({}, location);
   if (Number.isSafeInteger(pinpoint.column)) {
-    pinpoint.column += (offset || 0) + index;
+    const position = (offset || 0) + index;
+    pinpoint.column += columns ? columns[position] : position;
   }
   throw error('INVALID_TABLE_DELIMITER_CONTEXT', message, pinpoint);
 }
@@ -29,12 +30,18 @@ function delimiterFailure(message, index, location, offset) {
 // consumed; pairs of backslashes remain data and leave the following pipe
 // structural. Delimiter runs are retained so separator rows can distinguish
 // `||` colgroup boundaries while data rows treat either width as one boundary.
-function scanPipeRow(line, location, offset) {
+function scanPipeRow(line, location, offset, columns) {
   const fragments = [''];
   const delimiterWidths = [];
   const {protectedCharacters, failure} = rowContext(line);
   if (failure)
-    return delimiterFailure(failure.message, failure.index, location, offset);
+    return delimiterFailure(
+      failure.message,
+      failure.index,
+      location,
+      offset,
+      columns,
+    );
 
   function append(value) {
     fragments[fragments.length - 1] += value;
@@ -66,6 +73,7 @@ function scanPipeRow(line, location, offset) {
           index,
           location,
           offset,
+          columns,
         );
       }
       delimiterWidths.push(width);
@@ -122,10 +130,10 @@ function parseTrPrefix(line) {
 // Returns {trAttrs: string|null, cells: string[]} or null.
 // In data rows, || is treated as one cell boundary. Separator rows retain its
 // distinct colgroup meaning through the private scan descriptor.
-function parseRow(line, location) {
+function parseRow(line, location, columns) {
   const parsed = parseTrPrefix(line.trim());
   const rowLine = parsed.rest;
-  const scan = scanPipeRow(rowLine, location, parsed.offset);
+  const scan = scanPipeRow(rowLine, location, parsed.offset, columns);
   if (scan === null || scan.delimiterWidths.length === 0) return null;
   const cells = dataCells(scan);
   if (cells.length === 0) return null;
@@ -358,7 +366,7 @@ function parse(lines) {
     }
 
     // Check for pipe row
-    const row = parseRow(line, location);
+    const row = parseRow(line, location, record.offsets);
     if (row === null) {
       throw error(
         'INVALID_TABLE_LINE',

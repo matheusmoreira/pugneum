@@ -16,18 +16,18 @@ function snapshotLocation(value, fallback) {
   };
 }
 
-function lineRecords(text, normalized, bodyOrigin) {
-  const originalLines = text.split('\n');
+function lineRecords(normalized, bodyOrigin) {
   return normalized
-    .split('\n')
-    .map(function (line, index) {
-      const firstContent = originalLines[index].search(/\S/);
+    .map(function ({text, offsets}, index) {
+      const start = Math.max(0, text.search(/\S/));
+      const origin = offsets[start];
       return {
-        text: line.trim(),
+        text: text.trim(),
+        offsets: offsets.slice(start).map((offset) => offset - origin),
         location: {
           filename: bodyOrigin.filename,
           line: bodyOrigin.line + index,
-          column: bodyOrigin.column + Math.max(0, firstContent),
+          column: bodyOrigin.column + origin,
           source: bodyOrigin.source,
         },
       };
@@ -73,7 +73,7 @@ exports.filter = function pugneum_filter_table(text, attributes, context) {
     context && context.body,
     invocationLocation,
   );
-  const lines = lineRecords(text, normalize(text), bodyOrigin);
+  const lines = lineRecords(normalize(text), bodyOrigin);
 
   if (lines.length === 0) {
     // Keep the explanation concise: the stable code already identifies the

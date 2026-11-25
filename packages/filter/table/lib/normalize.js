@@ -1,4 +1,6 @@
 const classifySeparatorLine = require('./parse').classifySeparatorLine;
+const rowContext = require('./row-context');
+const scanExpressionGroup = require('pugneum-lexer').scanExpressionGroup;
 
 const BOX_GLYPHS = new Set('│║─═├┤┼╠╣╬┌┐└┘┬┴╔╗╚╝╦╩');
 
@@ -31,32 +33,53 @@ const ASCII_ROW_SEPARATOR = {...DOUBLE_VERTICAL, '─': '-', '═': '='};
 const OUTER_BORDER =
   /^(?:┌─+(?:┬─+)*┐|└─+(?:┴─+)*┘|╔═+(?:╦═+)*╗|╚═+(?:╩═+)*╝)$/;
 
-function rewriteGlyphs(line, replacements) {
-  let result = '';
-  let i = 0;
+function unchanged(line) {
+  return {
+    text: line,
+    offsets: Array.from({length: line.length + 1}, (_, i) => i),
+  };
+}
 
+function rewriteGlyphs(line, replacements) {
+  const delimiters = new Set('|');
+  for (const [glyph, value] of Object.entries(replacements))
+    if (value.includes('|')) delimiters.add(glyph);
+  const {protectedCharacters} = rowContext(line, delimiters);
+  let text = '';
+  const offsets = [];
+  function append(value, origin) {
+    text += value;
+    for (let n = 0; n < value.length; n++) offsets.push(origin);
+  }
+  let i = 0;
   while (i < line.length) {
+    if (protectedCharacters[i]) {
+      append(line[i], i++);
+      continue;
+    }
     if (line[i] === '\\') {
       const start = i;
       while (line[i] === '\\') i++;
       const count = i - start;
-      const glyph = line[i];
-
-      if (BOX_GLYPHS.has(glyph) && count % 2 === 1) {
-        result += '\\'.repeat(count - 1) + glyph;
-        i++;
-        continue;
-      }
-
-      result += '\\'.repeat(count);
+      const escaped = BOX_GLYPHS.has(line[i]) && count % 2 === 1;
+      for (let n = 0; n < count - (escaped ? 1 : 0); n++)
+        append('\\', start + n);
+      if (escaped) append(line[i], i++);
       continue;
     }
-
-    result += replacements[line[i]] || line[i];
+    append(replacements[line[i]] || line[i], i);
     i++;
   }
+  offsets.push(line.length);
+  return {text, offsets};
+}
 
-  return result;
+function isCaption(line) {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('caption')) return false;
+  const after = trimmed.slice(7);
+  const end = after[0] === '(' ? scanExpressionGroup(after, 0) : 0;
+  return end >= 0 && /^\s/.test(after.slice(end));
 }
 
 function isBoxRow(trimmed) {
@@ -77,16 +100,16 @@ function isBoxSeparatorBorder(trimmed) {
 
 function normalizeLine(line) {
   const trimmed = line.trim();
-  if (OUTER_BORDER.test(trimmed)) return '';
+  if (OUTER_BORDER.test(trimmed)) return {text: '', offsets: [0]};
 
   if (isBoxSeparatorBorder(trimmed)) {
     const candidate = rewriteGlyphs(line, SEPARATOR);
-    if (classifySeparatorLine(candidate)) return candidate;
-    return line;
+    if (classifySeparatorLine(candidate.text)) return candidate;
+    return unchanged(line);
   }
 
   const boxRow = isBoxRow(trimmed);
-  if (!boxRow && !line.includes('|')) return line;
+  if (!boxRow && !line.includes('|')) return unchanged(line);
 
   // Horizontal glyphs are structural only when the complete row is a valid
   // separator. In data rows they remain ordinary payload. A single-line
@@ -97,11 +120,17 @@ function normalizeLine(line) {
     line,
     boxRow ? BOX_ROW_SEPARATOR : ASCII_ROW_SEPARATOR,
   );
-  if (classifySeparatorLine(separatorCandidate)) return separatorCandidate;
+  if (classifySeparatorLine(separatorCandidate.text)) return separatorCandidate;
 
   return rewriteGlyphs(line, rowReplacements);
 }
 
 module.exports = function normalize(text) {
-  return text.split('\n').map(normalizeLine).join('\n');
+  let first = true;
+  return text.split('\n').map((line) => {
+    const record =
+      first && isCaption(line) ? unchanged(line) : normalizeLine(line);
+    if (record.text.trim()) first = false;
+    return record;
+  });
 };

@@ -107,7 +107,12 @@ describe('compilation context', function () {
     assert.strictEqual(context.charge('astNodes', 1), 1);
     assert.strictEqual(context.assertWithin('astNodes', 2), 2);
     assert.strictEqual(context.remaining('astNodes'), 1);
+    var intermediate = context.snapshot();
+    assert.strictEqual(intermediate.used.astNodes, 1);
     assert.strictEqual(context.charge('astNodes', 1), 2);
+    assert.strictEqual(intermediate.used.astNodes, 1);
+    assert.strictEqual(context.snapshot().used.astNodes, 2);
+    assert.strictEqual(context.remaining('astNodes'), 0);
 
     assert.throws(
       function () {
@@ -139,26 +144,38 @@ describe('compilation context', function () {
   });
 
   test('bounds caller-owned and hardened warning collectors', function () {
-    var context = error.createCompilationContext({diagnostics: 1});
+    var context = error.createCompilationContext({diagnostics: 3});
     var warnings = [];
     var seen = new Set();
     Object.defineProperty(warnings, 'push', {
       value: function (warning) {
         if (!seen.has(warning.code)) {
           seen.add(warning.code);
-          Array.prototype.push.call(warnings, warning);
+          Array.prototype.push.call(
+            warnings,
+            Object.assign({}, warning, {msg: 'normalized: ' + warning.msg}),
+          );
         }
         return warnings.length;
       },
     });
     var wrapped = context.wrapWarnings(warnings);
     assert.ok(Array.isArray(wrapped));
-    wrapped.push(error.warning('FIRST', 'first'));
-    assert.strictEqual(warnings.length, 1);
-    assert.strictEqual(wrapped.length, 1);
+    assert.strictEqual(wrapped.push(error.warning('FIRST', 'first')), 1);
+    assert.strictEqual(wrapped.push(error.warning('FIRST', 'duplicate')), 1);
+    assert.strictEqual(wrapped.push(error.warning('SECOND', 'second')), 2);
+    assert.deepStrictEqual(Array.from(wrapped), Array.from(warnings));
+    assert.deepStrictEqual(
+      warnings.map((warning) => [warning.code, warning.msg]),
+      [
+        ['PUGNEUM:FIRST', 'normalized: first'],
+        ['PUGNEUM:SECOND', 'normalized: second'],
+      ],
+    );
+    assert.strictEqual(context.snapshot().used.diagnostics, 3);
     assert.throws(
       function () {
-        wrapped.push(error.warning('SECOND', 'second'));
+        wrapped.push(error.warning('THIRD', 'third'));
       },
       function (failure) {
         return (
@@ -167,7 +184,9 @@ describe('compilation context', function () {
         );
       },
     );
-    assert.strictEqual(warnings.length, 1);
+    assert.strictEqual(warnings.length, 2);
+    assert.strictEqual(wrapped.length, 2);
+    assert.strictEqual(context.snapshot().used.diagnostics, 3);
 
     // Reusing the caller's sink for a separate compilation is legal; only a
     // wrapper already carrying another active context is rejected.

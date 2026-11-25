@@ -1,5 +1,6 @@
 const error = require('pugneum-error');
 const scanParenGroup = require('pugneum-lexer').scanExpressionGroup;
+const rowContext = require('./row-context');
 
 // Match an optional balanced (attrs) group at the start of `s`.
 // Returns {attrs: string, rest: string} where attrs includes the surrounding
@@ -12,9 +13,6 @@ function matchAttrGroup(s) {
   if (close === -1) return {attrs: '', rest: s};
   return {attrs: s.slice(0, close), rest: s.slice(close)};
 }
-
-const delimiterClosers = Object.freeze({'(': ')', '[': ']', '{': '}'});
-const delimiterClosingCharacters = new Set(Object.values(delimiterClosers));
 
 function delimiterFailure(message, index, location, offset) {
   if (!location) return null;
@@ -34,9 +32,9 @@ function delimiterFailure(message, index, location, offset) {
 function scanPipeRow(line, location, offset) {
   const fragments = [''];
   const delimiterWidths = [];
-  const groups = [];
-  let quote = null;
-  let quoteStart = -1;
+  const {protectedCharacters, failure} = rowContext(line);
+  if (failure)
+    return delimiterFailure(failure.message, failure.index, location, offset);
 
   function append(value) {
     fragments[fragments.length - 1] += value;
@@ -47,7 +45,7 @@ function scanPipeRow(line, location, offset) {
 
     if (character === '\\') {
       const next = line[index + 1];
-      if (next === '|' && quote === null && groups.length === 0) {
+      if (next === '|' && !protectedCharacters[index]) {
         append('|');
         index++;
       } else if (next !== undefined) {
@@ -59,46 +57,7 @@ function scanPipeRow(line, location, offset) {
       continue;
     }
 
-    if (quote !== null) {
-      append(character);
-      if (character === quote) quote = null;
-      continue;
-    }
-
-    if (
-      (character === '"' || character === "'") &&
-      (groups.length > 0 || fragments[fragments.length - 1].trim() === '')
-    ) {
-      quote = character;
-      quoteStart = index;
-      append(character);
-      continue;
-    }
-
-    if (Object.prototype.hasOwnProperty.call(delimiterClosers, character)) {
-      groups.push({character, close: delimiterClosers[character], index});
-      append(character);
-      continue;
-    }
-
-    if (delimiterClosingCharacters.has(character)) {
-      if (groups.length > 0) {
-        const group = groups[groups.length - 1];
-        if (character !== group.close) {
-          return delimiterFailure(
-            `Mismatched ${character} in table row; expected ${group.close}`,
-            index,
-            location,
-            offset,
-          );
-        }
-        groups.pop();
-      }
-      append(character);
-      continue;
-    }
-
-    if (character === '|' && groups.length === 0) {
+    if (character === '|' && !protectedCharacters[index]) {
       let width = 1;
       while (line[index + width] === '|') width++;
       if (width > 2) {
@@ -116,24 +75,6 @@ function scanPipeRow(line, location, offset) {
     }
 
     append(character);
-  }
-
-  if (quote !== null) {
-    return delimiterFailure(
-      `Unclosed ${quote} quote in table row`,
-      quoteStart,
-      location,
-      offset,
-    );
-  }
-  if (groups.length > 0) {
-    const group = groups[groups.length - 1];
-    return delimiterFailure(
-      `Unclosed ${group.character} group in table row`,
-      group.index,
-      location,
-      offset,
-    );
   }
 
   return {delimiterWidths, fragments};

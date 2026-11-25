@@ -176,7 +176,7 @@ located `PUGNEUM:INVALID_TAG_NAME` diagnostic.
 
 ### Generated-source grammar helpers
 
-Packages that generate Pugneum source can use two lexer-owned predicates rather
+Packages that generate Pugneum source can use lexer-owned helpers rather
 than maintaining parallel grammar fragments:
 
 - `lex.isValidAttributeName(name)` reports whether `name` is one complete HTML
@@ -189,6 +189,10 @@ than maintaining parallel grammar fragments:
 - `lex.hasLiveInterpolation(source)` reports whether generated source contains
   a live `#{` opener. An even-length run of preceding backslashes leaves an
   opener live; an odd-length run escapes it.
+- `lex.scanInlineGroup(source, start)` returns the offset past a shorthand at
+  `start`, including any permitted appended attributes, or `-1` for an invalid
+  opener or incomplete construct. Rich prose, literal code, resources and
+  attributes follow the same delimiter rules as the lexer.
 - `lex.escapeLiveInterpolations(source)` inserts one backslash before each live
   `#{` opener. It is idempotent and is the supported way for source generators
   to preserve literal interpolation text through re-lexing, including inside

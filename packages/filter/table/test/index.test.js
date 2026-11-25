@@ -763,6 +763,30 @@ describe('section markers', () => {
   });
 });
 
+describe('inline cell contexts', () => {
+  test('rich prose and literal payloads match ordinary inline content', () => {
+    for (const body of [
+      "*(don't stop | keep going)",
+      "@(/target don't stop | continue)",
+      '`([ { " | code)',
+      "?(term don't | expand)",
+      '!(image.png [ " | alt)',
+      '#(span(title="left|right") don\'t | stop)',
+      '*(nested `(a[ | b) and #(i(title=")|") word))',
+    ]) {
+      const direct = render(parse(lex('p ' + body)));
+      const result = roundTrip('| ' + body + ' | tail |');
+      assert.equal(
+        result.html,
+        '<table><tbody><tr><td>' +
+          direct.slice(3, -4) +
+          '</td><td>tail</td></tr></tbody></table>',
+        body,
+      );
+    }
+  });
+});
+
 describe('edge cases', () => {
   test('empty cells', () => {
     var input = '| a |  | c |\n| --- | --- | --- |\n|  | b |  |';

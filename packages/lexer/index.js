@@ -471,6 +471,35 @@ function scanExpressionGroup(str, start) {
 
 lex.scanExpressionGroup = scanExpressionGroup;
 
+// Scan one inline construct, including an immediately appended attribute group
+// where its grammar permits one. Its prose, resource and literal payloads use
+// the same context rules as ordinary lexing.
+function scanInlineGroup(str, start) {
+  if (typeof str !== 'string' || !Number.isSafeInteger(start) || start < 0)
+    return -1;
+  const sigil = str[start];
+  let frame;
+  let attributes = false;
+  if (str[start + 1] === '(' && parenShorthandBySigil[sigil] !== undefined) {
+    frame = sigil === '#' ? interpolationFrame() : textParenFrame(sigil, false);
+    attributes = sigil === '!';
+  } else if (
+    str[start + 1] === '[' &&
+    bracketShorthandBySigil[sigil] !== undefined
+  ) {
+    frame = bracketFrame(sigil, false, true);
+    attributes = sigil === '@' || sigil === '!';
+  } else return -1;
+  frame.stop = true;
+  const end = scanInlineContexts(str, {stack: [frame]}, start + 2);
+  if (end === -1) return -1;
+  return attributes && str[end + 1] === '('
+    ? scanExpressionGroup(str, end + 1)
+    : end + 1;
+}
+
+lex.scanInlineGroup = scanInlineGroup;
+
 /**
  * Find a shorthand boundary using the same contexts as multiline scanning.
  * Prose quotes remain literal; nested constructs own their delimiters.

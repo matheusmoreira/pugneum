@@ -49,6 +49,115 @@ async function project(t, source = 'p Initial', serve = false) {
 }
 
 describe('watch and preview', () => {
+  test('overlapping roots observe source additions, removals and config without output loops', async (t) => {
+    for (const outputDirectory of ['site', 'src', '.']) {
+      await t.test(outputDirectory, async (t) => {
+        const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-overlap-'));
+        fs.mkdirSync(path.join(cwd, 'src'));
+        const write = (name, contents) => {
+          fs.mkdirSync(path.dirname(path.join(cwd, name)), {recursive: true});
+          fs.writeFileSync(path.join(cwd, name), contents);
+        };
+        const config = {inputDirectory: 'src', outputDirectory};
+        write('src/index.pg', 'p Initial');
+        write('pugneum.json', JSON.stringify(config));
+        const watcher = pg.watch(undefined, {
+          cwd,
+          pollInterval: 50,
+          debounce: 10,
+        });
+        t.after(async () => {
+          await watcher.close();
+          fs.rmSync(cwd, {recursive: true, force: true});
+        });
+        await watcher.ready;
+        const next = async (action) => {
+          const event = once(watcher, 'build', {
+            signal: AbortSignal.timeout(2500),
+          });
+          action();
+          assert.strictEqual((await event)[0].ok, true);
+        };
+        await next(() => write('src/index.pg', 'p Edited'));
+        assert.strictEqual(
+          fs.readFileSync(
+            path.join(cwd, outputDirectory, 'index.html'),
+            'utf8',
+          ),
+          '<p>Edited</p>',
+        );
+        await next(() => write('src/new.pg', 'p Added'));
+        assert.strictEqual(
+          fs.readFileSync(path.join(cwd, outputDirectory, 'new.html'), 'utf8'),
+          '<p>Added</p>',
+        );
+        await next(() => fs.unlinkSync(path.join(cwd, 'src/new.pg')));
+        assert.ok(!fs.existsSync(path.join(cwd, outputDirectory, 'new.html')));
+        await next(() => write('src/guide/topic.pg', 'p Nested addition'));
+        assert.strictEqual(
+          fs.readFileSync(
+            path.join(cwd, outputDirectory, 'guide/topic.html'),
+            'utf8',
+          ),
+          '<p>Nested addition</p>',
+        );
+        await next(() =>
+          write('pugneum.json', JSON.stringify({...config, pretty: true})),
+        );
+        let builds = 0;
+        watcher.on('build', () => builds++);
+        write(
+          path.join(outputDirectory, 'index.html'),
+          '<p>Output-only edit</p>',
+        );
+        await delay(250);
+        assert.strictEqual(
+          builds,
+          0,
+          'owned output changes must not feed back',
+        );
+        await next(() => write('src/index.pg', 'p Another source edit'));
+      });
+    }
+  });
+
+  test('a source edit during overlapping publication schedules another build', async (t) => {
+    const p = await project(t);
+    await p.edit(
+      'pugneum.json',
+      JSON.stringify({inputDirectory: 'src', outputDirectory: 'src'}),
+    );
+    const original = fs.writeFileSync;
+    let changed = false;
+    t.mock.method(fs, 'writeFileSync', function (filename, data) {
+      const result = Reflect.apply(original, this, arguments);
+      if (!changed && String(data) === '<p>First edit</p>') {
+        changed = true;
+        original(path.join(p.cwd, 'src/index.pg'), 'p Later edit');
+      }
+      return result;
+    });
+    const final = new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error('follow-up build was missed')),
+        2500,
+      );
+      t.after(() => clearTimeout(timer));
+      p.controller.on('build', (result) => {
+        if (
+          fs.readFileSync(path.join(p.cwd, 'src/index.html'), 'utf8') ===
+          '<p>Later edit</p>'
+        ) {
+          clearTimeout(timer);
+          resolve(result);
+        }
+      });
+    });
+    p.write('src/index.pg', 'p First edit');
+    assert.strictEqual((await final).ok, true);
+    assert.strictEqual(changed, true);
+  });
+
   test('an occupied preview port rejects ready and reports watchError exactly once', (t) => {
     const result = spawnSync(
       process.execPath,

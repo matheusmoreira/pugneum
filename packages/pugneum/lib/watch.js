@@ -16,11 +16,19 @@ function within(root, candidate) {
   );
 }
 
-function fingerprint(targets, outputDirectory) {
+function fingerprint(targets, outputDirectory, watchDirectories) {
   const records = new Map();
   const visited = new Set();
+  const overlap =
+    outputDirectory &&
+    watchDirectories.some((directory) => within(outputDirectory, directory));
+  const excluded = (filename, explicit) =>
+    !explicit &&
+    outputDirectory &&
+    !overlap &&
+    within(outputDirectory, filename);
   function visit(filename, explicit) {
-    if (outputDirectory && within(outputDirectory, filename)) return;
+    if (excluded(filename, explicit)) return;
     const name = path.basename(filename);
     if (
       !explicit &&
@@ -43,12 +51,12 @@ function fingerprint(targets, outputDirectory) {
     if (stat.isSymbolicLink()) return;
     if (stat.isDirectory()) {
       const real = fs.realpathSync(filename);
-      if (outputDirectory && within(outputDirectory, real)) return;
+      if (excluded(real, explicit)) return;
       if (visited.has(real)) return;
       visited.add(real);
       records.set(filename, 'directory');
-      for (const entry of fs.readdirSync(filename).sort())
-        visit(path.join(filename, entry), false);
+      for (const entry of fs.readdirSync(real).sort())
+        visit(path.join(real, entry), false);
     } else
       records.set(
         filename,
@@ -56,9 +64,27 @@ function fingerprint(targets, outputDirectory) {
       );
   }
   for (const target of [...targets].sort()) visit(target, true);
+  return records;
+}
+
+function signature(records, generated, targets) {
   return JSON.stringify(
-    [...records].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    [...records]
+      .filter(([name]) => !generated.has(name) || targets.has(name))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   );
+}
+
+function generatedPaths(result) {
+  const paths = new Set();
+  for (const name of [...result.files, '.pugneum-manifest.json']) {
+    let filename = path.resolve(result.outputDirectory, name);
+    while (filename !== result.outputDirectory) {
+      paths.add(filename);
+      filename = path.dirname(filename);
+    }
+  }
+  return paths;
 }
 
 module.exports = function watch(configuration, options = {}) {
@@ -97,6 +123,8 @@ module.exports = function watch(configuration, options = {}) {
     timer,
     pending,
     closed = false;
+  let watchDirectories = [];
+  let generated = new Set();
   let readyResolve, readyReject;
   controller.ready = new Promise((resolve, reject) => {
     readyResolve = resolve;
@@ -125,7 +153,8 @@ module.exports = function watch(configuration, options = {}) {
     if (closed) return;
     const oldTargets = targets;
     const oldOutput = outputDirectory;
-    const before = fingerprint(oldTargets, oldOutput);
+    const oldDirectories = watchDirectories;
+    const before = fingerprint(oldTargets, oldOutput, oldDirectories);
     const result = build(configuration, {...options, cwd});
     controller.result = result;
     const next = new Set([
@@ -136,8 +165,25 @@ module.exports = function watch(configuration, options = {}) {
     // or temporarily invalid dependency can recover without restarting.
     targets = result.ok ? next : new Set([...targets, ...next]);
     outputDirectory = result.outputDirectory || outputDirectory;
-    const changedDuringBuild = fingerprint(oldTargets, oldOutput) !== before;
-    last = fingerprint(targets, outputDirectory);
+    watchDirectories = result.ok
+      ? result.watchDirectories
+      : [...new Set([...watchDirectories, ...result.watchDirectories])];
+    const previousGenerated = generated;
+    if (result.published) generated = generatedPaths(result);
+    // Exclude both retired and newly generated paths from the before/after
+    // comparison, so a publication does not masquerade as an input edit.
+    const ignored = new Set([...previousGenerated, ...generated]);
+    const changedDuringBuild =
+      signature(
+        fingerprint(oldTargets, oldOutput, oldDirectories),
+        ignored,
+        oldTargets,
+      ) !== signature(before, ignored, oldTargets);
+    last = signature(
+      fingerprint(targets, outputDirectory, watchDirectories),
+      generated,
+      targets,
+    );
     if (preview) preview.update(result);
     controller.emit('build', result);
     if (changedDuringBuild) schedule();
@@ -156,7 +202,11 @@ module.exports = function watch(configuration, options = {}) {
         if (closed) return;
         timer = setInterval(() => {
           try {
-            const current = fingerprint(targets, outputDirectory);
+            const current = signature(
+              fingerprint(targets, outputDirectory, watchDirectories),
+              generated,
+              targets,
+            );
             if (current !== last) {
               last = current;
               schedule();

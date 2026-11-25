@@ -506,7 +506,7 @@ function textParenFrame(sigil, escaped) {
 }
 
 function interpolationFrame() {
-  return {kind: 'interpolation', depth: 0, head: true, stop: false};
+  return {kind: 'interpolation', depth: 0, head: 'start', stop: false};
 }
 
 function bracketFrame(sigil, escaped, stop) {
@@ -608,19 +608,37 @@ function scanInlineContexts(str, state, start) {
         continue;
       }
 
-      if (frame.depth === 0 && frame.head && ch === '(') {
-        state.stack.push(expressionFrame());
-        i++;
-        continue;
+      if (frame.depth === 0 && frame.head !== 'text') {
+        // A colon begins a new child expression. Mixin call heads also permit
+        // horizontal spacing around their name, before the argument list.
+        // Other head whitespace begins prose, whose quotes are ordinary text.
+        if (ch === ':' && next === ' ') {
+          frame.head = 'start';
+          i += 2;
+          continue;
+        }
+        if (ch === '(') {
+          frame.head = 'tag';
+          state.stack.push(expressionFrame());
+          i++;
+          continue;
+        }
+        if (ch === ' ' || ch === '\t' || ch === '\n') {
+          if (frame.head === 'call-name') frame.head = 'call-args';
+          else if (frame.head === 'tag' || ch === '\n') frame.head = 'text';
+          i++;
+          continue;
+        }
+        if (frame.head === 'start') {
+          frame.head = ch === '+' ? 'call-start' : 'tag';
+        } else if (frame.head === 'call-start') {
+          frame.head = 'call-name';
+        } else if (frame.head === 'call-args') {
+          frame.head = 'text';
+        }
       }
 
-      if (frame.depth === 0 && (ch === ' ' || ch === '\t' || ch === '\n')) {
-        frame.head = false;
-        i++;
-        continue;
-      }
-
-      if (!frame.head) {
+      if (frame.head === 'text') {
         if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
           state.stack.push(
             ch === '#' ? interpolationFrame() : textParenFrame(ch, false),

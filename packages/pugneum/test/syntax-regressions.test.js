@@ -5,6 +5,51 @@ const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const pg = require('../');
 
+test('inline colon expansions retain child expression boundaries', () => {
+  for (const value of ['(', ')', '(both)', "don't ("])
+    for (const parent of ['span: ', 'span: i: ', 'svg:g: ']) {
+      const child = `b(title="${value}") hi`;
+      const inline = `#(${parent}${child}) tail`;
+      const content = pg.render(parent + child) + ' tail';
+      assert.strictEqual(pg.render('p ' + inline), `<p>${content}</p>`);
+      assert.strictEqual(
+        pg.render('p.\n  ' + inline + '\n  next line'),
+        `<p>${content}\nnext line</p>`,
+      );
+      const title = lex('p ' + inline).find(
+        (token) => token.type === 'attribute' && token.name === 'title',
+      );
+      assert.strictEqual(title.val, value);
+    }
+  assert.strictEqual(
+    pg.render('p #(span prose: ordinary (text)) tail'),
+    '<p><span>prose: ordinary (text)</span> tail</p>',
+  );
+});
+
+test('inline mixin calls retain allowed head whitespace and quoted arguments', () => {
+  const definition = 'mixin show(x)\n  span #{x}\n';
+  for (const head of ['+show', '+ show', '+show ', '+\tshow\t'])
+    for (const value of ['a)b', 'a(b', '(both)', "don't ("]) {
+      const call = `${head}("${value}")`;
+      const inline = `#(${call}) tail`;
+      const content = pg.render(definition + call) + ' tail';
+      const tokens = lex('p ' + inline);
+      assert.deepStrictEqual(
+        tokens.find((token) => token.type === 'call').args,
+        [value],
+      );
+      assert.strictEqual(
+        pg.render(definition + 'p ' + inline),
+        `<p>${content}</p>`,
+      );
+      assert.strictEqual(
+        pg.render(definition + 'p.\n  ' + inline + '\n  next line'),
+        `<p>${content}\nnext line</p>`,
+      );
+    }
+});
+
 test('quoted boolean attribute names compose with following attributes', () => {
   for (const quote of ['"', "'"])
     for (const separator of [' ', '\t', '\n'])

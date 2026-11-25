@@ -1283,12 +1283,17 @@ const html = pg.render('a(href=‘/docs’) Docs', {
 pg.emitWarnings(warnings);
 ```
 
-`emitWarnings(warnings)` is the stable formatter used by the CLI. It validates
+`emitWarnings(warnings)` formats the flat warning records collected by
+`render` and `renderFile`. It validates
 the complete array before writing anything, deduplicates records by `code`,
-`filename`, `line`, `column`, and formatted `message`, and writes each distinct
+`filename`, `line`, `column`, and full `msg` (falling back to `message` for
+minimal custom records), and writes each distinct
 warning to stderr. It removes a leading `PUGNEUM:` from the displayed header,
 but does not mutate the records. A record requires non-empty string `code` and
-string `message` fields; `filename`, `line`, and `column` are optional.
+string `message` fields; the full string `msg`, `filename`, `line`, and `column`
+are optional. Display clipping does not change warning identity.
+The CLI separately formats the versioned records returned by `build`, using
+their `displayMessage` and nested `location` fields.
 
 For a multi-page build, `createWarningCollector()` returns a mutable array that
 keeps only the first occurrence of each warning identity as records are pushed.

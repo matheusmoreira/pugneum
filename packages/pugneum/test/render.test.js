@@ -2548,6 +2548,42 @@ describe('warnings', () => {
     assert.strictEqual((out.match(/warning DUP/g) || []).length, 1);
   });
 
+  it('keeps distinct accepted warning tuples containing NUL separators', () => {
+    var first = warning({code: 'A\0B', filename: 'C', message: 'same'});
+    var second = warning({code: 'A', filename: 'B\0C', message: 'same'});
+    var warnings = pg.createWarningCollector();
+    warnings.push(first, second, Object.assign({}, first));
+    assert.deepStrictEqual(warnings, [first, second]);
+    var out = captureStderr(() => pg.emitWarnings([first, second, first]));
+    assert.strictEqual((out.match(/warning /g) || []).length, 2);
+  });
+
+  it('retains different full warnings even when their display is clipped identically', () => {
+    var common = 'identifier'.repeat(125);
+    var source = [
+      'mixin pair(id)',
+      '  div(id="#{id}")',
+      '  div(id="#{id}")',
+      '+pair(' + common + 'A)',
+      '+pair(' + common + 'B)',
+    ].join('\n');
+    var ordinary = [];
+    var expected = pg.render(source, {warnings: ordinary});
+    assert.strictEqual(ordinary.length, 2);
+    assert.strictEqual(ordinary[0].message, ordinary[1].message);
+    assert.notStrictEqual(ordinary[0].msg, ordinary[1].msg);
+    var warnings = pg.createWarningCollector();
+    for (var i = 0; i < 2; i++)
+      assert.strictEqual(pg.render(source, {warnings}), expected);
+    assert.strictEqual(warnings.length, 2);
+    assert.deepStrictEqual(
+      warnings.map((entry) => entry.msg),
+      ordinary.map((entry) => entry.msg),
+    );
+    var out = captureStderr(() => pg.emitWarnings([...ordinary, ...ordinary]));
+    assert.strictEqual((out.match(/warning DUPLICATE_ID/g) || []).length, 2);
+  });
+
   it('createWarningCollector deduplicates on insertion in first-seen order', () => {
     var first = warning({code: 'PUGNEUM:FIRST'});
     var duplicate = Object.assign({}, first);

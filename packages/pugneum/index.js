@@ -66,17 +66,15 @@ function renderPugneum(string, options) {
 }
 
 function warningKey(warning) {
-  // Join on NUL: the only separator that cannot appear in a code, filename, or
-  // message, so distinct diagnostics never collide. The message is part of the
-  // identity of "the same warning" — two warnings sharing a code+location but
-  // differing in detail must not collapse into one.
-  return [
+  // Accepted strings may contain any separator. Preserve the full semantic
+  // detail independently of clipping applied to the displayed message.
+  return JSON.stringify([
     warning.code,
     warning.filename,
     warning.line,
     warning.column,
-    warning.message,
-  ].join('\0');
+    warning.msg === undefined ? warning.message : warning.msg,
+  ]);
 }
 
 function validateWarnings(warnings) {
@@ -93,6 +91,7 @@ function validateWarnings(warnings) {
 
     const code = warning.code;
     const message = warning.message;
+    const msg = warning.msg;
     const filename = warning.filename;
     const line = warning.line;
     const column = warning.column;
@@ -104,6 +103,11 @@ function validateWarnings(warnings) {
     if (typeof message !== 'string') {
       throw new TypeError(
         `Expected warning at index ${i} to have a string message`,
+      );
+    }
+    if (msg !== undefined && typeof msg !== 'string') {
+      throw new TypeError(
+        `Expected warning at index ${i} to have a string msg`,
       );
     }
     if (filename !== undefined && typeof filename !== 'string') {
@@ -122,7 +126,7 @@ function validateWarnings(warnings) {
       );
     }
 
-    validated[i] = {code, message, filename, line, column};
+    validated[i] = {code, message, msg, filename, line, column};
   }
   return validated;
 }

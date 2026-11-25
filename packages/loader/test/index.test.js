@@ -690,6 +690,195 @@ describe('path resolution', () => {
 });
 
 describe('library includes', () => {
+  test('exported packages remain available through NODE_PATH fallback', (t) => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'loader-global-package-'),
+    );
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    const modules = path.join(root, 'global');
+    const installed = path.join(modules, 'global-kit');
+    fs.mkdirSync(installed, {recursive: true});
+    fs.writeFileSync(
+      path.join(installed, 'package.json'),
+      JSON.stringify({
+        name: 'original-global-kit',
+        exports: {'./page.pg': './page.pg'},
+      }),
+    );
+    fs.writeFileSync(path.join(installed, 'page.pg'), 'p Global fallback');
+    const result = require('node:child_process').spawnSync(
+      process.execPath,
+      [
+        '-e',
+        'console.log(require(process.argv[1]).resolve("@global-kit/page.pg", process.argv[2]))',
+        require.resolve('../'),
+        path.join(root, 'entry.pg'),
+      ],
+      {
+        env: {...process.env, NODE_PATH: modules},
+        encoding: 'utf8',
+        timeout: 5000,
+      },
+    );
+    assert.strictEqual(result.status, 0, result.stderr || String(result.error));
+    assert.strictEqual(result.stdout.trim(), path.join(installed, 'page.pg'));
+  });
+
+  test('installed aliases use the installation boundary rather than manifest name', (t) => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'loader-package-alias-'),
+    );
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    for (const name of ['alias-kit', '@scope/alias-kit']) {
+      for (const exported of [false, true]) {
+        const project = path.join(root, exported ? 'exports' : 'legacy');
+        const installed = path.join(project, 'node_modules', name);
+        fs.mkdirSync(installed, {recursive: true});
+        fs.writeFileSync(
+          path.join(installed, 'package.json'),
+          JSON.stringify({
+            name: 'original-kit',
+            ...(exported ? {exports: {'./greeting.pg': './greeting.pg'}} : {}),
+          }),
+        );
+        fs.writeFileSync(
+          path.join(installed, 'greeting.pg'),
+          'p Aliased package',
+        );
+        const filename = path.join(project, 'entry.pg');
+        const source = 'include @' + name + '/greeting.pg';
+        assert.strictEqual(
+          require.resolve(name + '/greeting.pg', {paths: [project]}),
+          path.join(installed, 'greeting.pg'),
+        );
+        assert.strictEqual(
+          findNode(load(parseSource(source, filename), {lex, parse}), 'Text')
+            .val,
+          'Aliased package',
+        );
+        assert.throws(
+          () => load.resolve('@' + name + '/missing.pg', filename),
+          {code: 'PUGNEUM:LIBRARY_PATH_UNAVAILABLE'},
+        );
+        if (exported)
+          assert.throws(
+            () => load.resolve('@' + name + '/package.json', filename),
+            {code: 'PUGNEUM:LIBRARY_PATH_UNAVAILABLE'},
+          );
+      }
+    }
+  });
+
+  test('an unavailable template never falls through the selected package installation', (t) => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'loader-package-choice-'),
+    );
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    for (const exported of [false, true]) {
+      const name = 'chosen-' + (exported ? 'exports' : 'legacy');
+      const near = path.join(root, 'project/node_modules', name);
+      const far = path.join(root, 'node_modules', name);
+      for (const directory of [near, far])
+        fs.mkdirSync(directory, {recursive: true});
+      fs.writeFileSync(
+        path.join(near, 'package.json'),
+        JSON.stringify({
+          name,
+          version: '2.0.0',
+          ...(exported
+            ? {
+                exports: {
+                  './present.pg': './present.pg',
+                  './old.pg': './missing.pg',
+                },
+              }
+            : {}),
+        }),
+      );
+      fs.writeFileSync(
+        path.join(far, 'package.json'),
+        JSON.stringify({name, version: '1.0.0'}),
+      );
+      fs.writeFileSync(path.join(near, 'present.pg'), 'p New version');
+      fs.writeFileSync(path.join(far, 'present.pg'), 'p Old version');
+      fs.writeFileSync(path.join(far, 'old.pg'), 'p Obsolete template');
+      const filename = path.join(root, 'project/entry.pg');
+      assert.strictEqual(
+        load.resolve('@' + name + '/present.pg', filename),
+        path.join(near, 'present.pg'),
+      );
+      assert.throws(() => load.resolve('@' + name + '/old.pg', filename), {
+        code: 'PUGNEUM:LIBRARY_PATH_UNAVAILABLE',
+      });
+      fs.rmSync(near, {recursive: true});
+      // A different package absent nearby still uses the ordinary ancestor search.
+      const other = path.join(root, 'node_modules/other-' + name);
+      fs.mkdirSync(other);
+      fs.writeFileSync(
+        path.join(other, 'package.json'),
+        JSON.stringify({name: 'other-' + name}),
+      );
+      fs.writeFileSync(path.join(other, 'page.pg'), 'p Ancestor package');
+      assert.strictEqual(
+        load.resolve('@other-' + name + '/page.pg', filename),
+        path.join(other, 'page.pg'),
+      );
+    }
+  });
+
+  test('repeated package edges reuse installation discovery within each load', (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-package-work-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    const installed = path.join(root, 'node_modules/repeated-kit');
+    fs.mkdirSync(path.join(installed, 'templates/nested'), {recursive: true});
+    fs.writeFileSync(
+      path.join(installed, 'package.json'),
+      JSON.stringify({
+        name: 'repeated-kit',
+        exports: {'./page.pg': './templates/nested/page.pg'},
+      }),
+    );
+    fs.writeFileSync(
+      path.join(installed, 'templates/nested/page.pg'),
+      'p Repeated',
+    );
+    const read = fs.readFileSync;
+    let manifests = 0;
+    let reads = 0;
+    t.mock.method(fs, 'readFileSync', function (filename) {
+      if (
+        typeof filename === 'string' &&
+        filename.startsWith(installed) &&
+        filename.endsWith('package.json')
+      )
+        manifests++;
+      if (filename === path.join(installed, 'templates/nested/page.pg'))
+        reads++;
+      return Reflect.apply(read, this, arguments);
+    });
+    const source = Array(64).fill('include @repeated-kit/page.pg').join('\n');
+    for (let iteration = 0; iteration < 2; iteration++) {
+      manifests = 0;
+      reads = 0;
+      const ast = load(parseSource(source, path.join(root, 'entry.pg')), {
+        lex,
+        parse,
+        dependencyCache: new Map(),
+      });
+      assert.strictEqual(ast.nodes.length, 64);
+      assert.ok(
+        ast.nodes.every(
+          (node) => findNode(node.file.ast, 'Text').val === 'Repeated',
+        ),
+      );
+      assert.strictEqual(reads, 1);
+      assert.ok(
+        manifests <= 3,
+        `package metadata reads scale with edges: ${manifests}`,
+      );
+    }
+  });
+
   test('resolves @-prefixed include from node_modules', () => {
     assert.throws(
       () => require.resolve('@pugneum/mock-lib/package.json'),

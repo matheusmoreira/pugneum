@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const {globalPaths} = require('node:module');
 const walk = require('pugneum-walker');
 const makeError = require('pugneum-error');
 const attributeInterpolationSource = Symbol.for(
@@ -818,50 +819,56 @@ function resolveLibrary(filename, source, options) {
 
   const lookupRoots = libraryLookupRoots(source, options);
   const request = pkg + '/' + subpath;
+  const installed = findInstalledPackage(pkg, lookupRoots, options);
+  if (!installed) {
+    throw makeError(
+      'PACKAGE_NOT_FOUND',
+      'Package not found: ' + pkg + '\n    Install it with: npm install ' + pkg,
+      zeroLoc(),
+    );
+  }
   let target;
   try {
-    target = require.resolve(request, {paths: lookupRoots});
-  } catch (failure) {
-    const installedRoot = findInstalledPackageRoot(pkg, lookupRoots);
-    if (installedRoot) {
-      throw attachCause(
-        makeError(
-          'LIBRARY_PATH_UNAVAILABLE',
-          'Could not resolve library path ' +
-            request +
-            ': ' +
-            thrownDetail(failure),
-          zeroLoc(),
-        ),
-        failure,
-      );
+    if (!installed.inspected) {
+      let manifest;
+      try {
+        manifest = JSON.parse(
+          fs.readFileSync(path.join(installed.root, 'package.json'), 'utf8'),
+        );
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      installed.hasExports = manifest != null && manifest.exports != null;
+      installed.inspected = true;
     }
+    // Node enforces exports for package requests. Legacy paths instead resolve
+    // inside the selected installation, so a missing file cannot fall through
+    // to an older package farther up the module search path.
+    target = installed.hasExports
+      ? require.resolve(request, {
+          paths:
+            installed.lookupRoot === undefined
+              ? lookupRoots
+              : [installed.lookupRoot],
+        })
+      : require.resolve(path.join(installed.root, subpath));
+  } catch (failure) {
     throw attachCause(
       makeError(
-        'PACKAGE_NOT_FOUND',
-        'Package not found: ' +
-          pkg +
-          '\n    Install it with: npm install ' +
-          pkg,
+        'LIBRARY_PATH_UNAVAILABLE',
+        'Could not resolve library path ' +
+          request +
+          ': ' +
+          thrownDetail(failure),
         zeroLoc(),
       ),
       failure,
     );
   }
 
-  const pkgDir =
-    findOwningPackageRoot(target, pkg) ||
-    findInstalledPackageRoot(pkg, lookupRoots);
-  if (!pkgDir) {
-    throw makeError(
-      'LIBRARY_PATH_UNAVAILABLE',
-      'Could not establish package boundary for: ' + request,
-      zeroLoc(),
-    );
-  }
   return assertWithin(
     target,
-    pkgDir,
+    installed.root,
     'Library path escapes package directory: ' + filename,
     options,
   );
@@ -897,53 +904,42 @@ function libraryLookupRoots(source, options) {
   return [...new Set(roots)];
 }
 
-function readPackageName(directory) {
-  try {
-    const manifest = JSON.parse(
-      fs.readFileSync(path.join(directory, 'package.json'), 'utf8'),
-    );
-    return manifest && manifest.name;
-  } catch (_error) {
-    return undefined;
-  }
-}
-
-function findOwningPackageRoot(target, pkg) {
-  let current = path.dirname(target);
-  for (;;) {
-    if (readPackageName(current) === pkg) return current;
-    const parent = path.dirname(current);
-    if (parent === current) return undefined;
-    current = parent;
-  }
-}
-
-function findInstalledPackageRoot(pkg, roots) {
+function findInstalledPackage(pkg, roots, options) {
+  const cache = options[loadState]?.packages;
+  const key = JSON.stringify([pkg, roots]);
+  if (cache?.has(key)) return cache.get(key);
   const packageSegments = pkg.split('/');
-  const checked = new Set();
+  const search = new Map();
   for (const root of roots) {
     let current = path.resolve(root);
     for (;;) {
-      const candidate = path.join(current, 'node_modules', ...packageSegments);
-      if (!checked.has(candidate)) {
-        checked.add(candidate);
-        try {
-          const real = fs.realpathSync(candidate);
-          if (
-            fs.statSync(real).isDirectory() &&
-            readPackageName(real) === pkg
-          ) {
-            return real;
-          }
-        } catch (_error) {
-          // Keep searching the caller-rooted module path.
-        }
-      }
+      if (path.basename(current) !== 'node_modules')
+        search.set(
+          path.join(current, 'node_modules', ...packageSegments),
+          current,
+        );
       const parent = path.dirname(current);
       if (parent === current) break;
       current = parent;
     }
   }
+  for (const directory of globalPaths) {
+    const candidate = path.join(directory, ...packageSegments);
+    if (!search.has(candidate)) search.set(candidate, undefined);
+  }
+  for (const [candidate, lookupRoot] of search) {
+    try {
+      const real = fs.realpathSync(candidate);
+      if (fs.statSync(real).isDirectory()) {
+        const installed = {root: real, lookupRoot};
+        if (cache) cache.set(key, installed);
+        return installed;
+      }
+    } catch (_error) {
+      // Keep searching the caller-rooted module path.
+    }
+  }
+  if (cache) cache.set(key, undefined);
   return undefined;
 }
 
@@ -1080,7 +1076,12 @@ function getOptions(options, entryFilename) {
         : canonicalizeOpaque;
   }
   Object.defineProperty(normalized, loadState, {
-    value: {containmentRoot, realpaths: new Map(), visiting: new Set()},
+    value: {
+      containmentRoot,
+      realpaths: new Map(),
+      visiting: new Set(),
+      packages: new Map(),
+    },
   });
   return normalized;
 }

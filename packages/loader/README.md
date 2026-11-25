@@ -186,6 +186,10 @@ filesystem:
 Lookup starts beside the including source file, then uses `basedir` and the
 normal process/loader fallbacks. This makes a project's installed version take
 precedence over a dependency installed beside the loader.
+The installation key may differ from its manifest's `name`, as with npm aliases.
+Once selected, that installation supplies every requested subpath; a missing
+template does not fall through to another installed version. Discovery is
+reused within one load operation.
 
 The requested file is resolved as a package subpath, so packages may hide
 their `package.json`. If a package declares `exports`, the requested template

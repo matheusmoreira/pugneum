@@ -176,22 +176,37 @@ describe('watch and preview', () => {
       /__pugneum/,
     );
     const initial = await (await fetch(url + '/__pugneum/status')).json();
+    const events = await fetch(url + '/__pugneum/events', {
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.match(events.headers.get('content-type'), /text\/event-stream/);
+    const reader = events.body.getReader();
+    t.after(() => reader.cancel());
+    const decoder = new TextDecoder();
+    let buffered = '';
+    async function nextState() {
+      while (!buffered.includes('\n\n')) {
+        const chunk = await reader.read();
+        assert.strictEqual(chunk.done, false);
+        buffered += decoder.decode(chunk.value, {stream: true});
+      }
+      const end = buffered.indexOf('\n\n');
+      const frame = buffered.slice(0, end);
+      buffered = buffered.slice(end + 2);
+      return JSON.parse(frame.slice('data: '.length));
+    }
+    assert.deepStrictEqual(await nextState(), initial);
     await p.edit('src/index.pg', 'p(');
     assert.match(await (await fetch(url)).text(), /Initial/);
     const failed = await (await fetch(url + '/__pugneum/status')).json();
     assert.strictEqual(failed.ok, false);
     assert.strictEqual(failed.revision, initial.revision);
+    assert.deepStrictEqual(await nextState(), failed);
     await p.edit('src/index.pg', 'p Recovered');
     const recovered = await (await fetch(url + '/__pugneum/status')).json();
     assert.strictEqual(recovered.ok, true);
     assert.ok(recovered.revision > failed.revision);
-    const events = await fetch(url + '/__pugneum/events');
-    assert.match(events.headers.get('content-type'), /text\/event-stream/);
-    const reader = events.body.getReader();
-    assert.match(
-      new TextDecoder().decode((await reader.read()).value),
-      /"ok":true/,
-    );
+    assert.deepStrictEqual(await nextState(), recovered);
     await reader.cancel();
     assert.strictEqual(
       (await fetch(url + '/.pugneum-manifest.json')).status,

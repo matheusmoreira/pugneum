@@ -4,14 +4,15 @@ const http = require('node:http');
 const path = require('node:path');
 const fs = require('node:fs');
 const rootedFilesystem = require('pugneum-filesystem');
+const {Parser} = require('htmlparser2');
 
 const CLIENT = `(() => {
-  let revision;
+  const script = document.currentScript;
+  const revision = Number(script.dataset.revision);
   let panel;
-  new EventSource('/__pugneum/events').onmessage = event => {
+  new EventSource(new URL('/__pugneum/events', script.src)).onmessage = event => {
     const state = JSON.parse(event.data);
-    if (revision !== undefined && state.ok && state.revision !== revision) { location.reload(); return; }
-    revision = state.revision;
+    if (state.ok && state.revision !== revision) { location.reload(); return; }
     if (state.ok) { if (panel) panel.remove(); panel = undefined; return; }
     if (!panel) {
       panel = document.createElement('pre');
@@ -22,7 +23,32 @@ const CLIENT = `(() => {
     panel.textContent = 'Pugneum build failed\\n\\n' + state.diagnostics.map(d => d.displayMessage).join('\\n\\n');
   };
 })();`;
-const SCRIPT = '<script src="/__pugneum/client.js" defer></script>';
+function injectClient(html, script) {
+  let offset = 0;
+  // Insert in the head when present, or before the first content token. Stop
+  // before entering authored raw text or inert content, preserving every byte.
+  const parser = new Parser({
+    onprocessinginstruction(name) {
+      if (name.toLowerCase() === '!doctype') offset = parser.endIndex + 1;
+    },
+    onopentag(name) {
+      if (name === 'html') {
+        offset = parser.endIndex + 1;
+        return;
+      }
+      offset = name === 'head' ? parser.endIndex + 1 : parser.startIndex;
+      parser.pause();
+    },
+    ontext(text) {
+      if (text.trim()) {
+        offset = parser.startIndex;
+        parser.pause();
+      }
+    },
+  });
+  parser.end(html);
+  return html.slice(0, offset) + script + html.slice(offset);
+}
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.htm': 'text/html; charset=utf-8',
@@ -64,6 +90,10 @@ module.exports = function preview(port = 3000) {
       response.end();
       return;
     }
+    const origin = `http://${request.headers.host.split(':')[0]}:${
+      server.address().port
+    }`;
+    const script = `<script src="${origin}/__pugneum/client.js" data-revision="${state.revision}" defer></script>`;
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -167,11 +197,7 @@ module.exports = function preview(port = 3000) {
         'application/octet-stream';
       if (type.startsWith('text/html')) {
         const html = bytes.toString('utf8');
-        bytes = Buffer.from(
-          /<\/body\s*>/i.test(html)
-            ? html.replace(/<\/body\s*>/i, SCRIPT + '$&')
-            : html + SCRIPT,
-        );
+        bytes = Buffer.from(injectClient(html, script));
       }
       response.writeHead(200, {
         'Content-Type': type,
@@ -189,7 +215,7 @@ module.exports = function preview(port = 3000) {
           request.method === 'HEAD'
             ? undefined
             : '<!DOCTYPE html><html lang="en"><head><title>Pugneum preview</title></head><body><p>Waiting for a successful build.</p>' +
-                SCRIPT +
+                script +
                 '</body></html>',
         );
         return;

@@ -1,0 +1,207 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+const {test} = require('node:test');
+const {parseDocument} = require('htmlparser2');
+const preview = require('../lib/preview');
+
+async function site(t, html) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-preview-'));
+  fs.writeFileSync(path.join(root, 'index.html'), html);
+  const server = preview(0);
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(root, {recursive: true, force: true});
+  });
+  const url = await server.ready;
+  const publish = (ok = true, diagnostics = []) =>
+    server.update({outputDirectory: root, published: ok, ok, diagnostics});
+  publish();
+  return {root, server, url, publish};
+}
+
+function elements(html) {
+  const nodes = [];
+  const pending = [...parseDocument(html).children];
+  while (pending.length) {
+    const node = pending.shift();
+    if (node.attribs) nodes.push(node);
+    if (node.children && node.name !== 'template')
+      pending.unshift(...node.children);
+  }
+  return nodes;
+}
+
+async function client(page, url) {
+  const nodes = elements(page);
+  const base = new URL(
+    nodes.find((node) => node.name === 'base')?.attribs.href || url,
+    url,
+  );
+  const script = nodes.find(
+    (node) =>
+      node.name === 'script' &&
+      node.attribs.src?.includes('/__pugneum/client.js'),
+  );
+  assert.ok(script, 'an active preview client exists');
+  const scriptUrl = new URL(script.attribs.src, base);
+  assert.strictEqual(scriptUrl.origin, new URL(url).origin);
+  const response = await fetch(scriptUrl);
+  assert.strictEqual(response.status, 200);
+  const panels = [];
+  const harness = {reloads: 0, panels};
+  vm.runInNewContext(
+    await response.text(),
+    {
+      URL,
+      location: {
+        origin: new URL(url).origin,
+        reload() {
+          harness.reloads++;
+        },
+      },
+      document: {
+        currentScript: {
+          src: scriptUrl.href,
+          dataset: Object.fromEntries(
+            Object.entries(script.attribs)
+              .filter(([key]) => key.startsWith('data-'))
+              .map(([key, value]) => [key.slice(5), value]),
+          ),
+        },
+        createElement(name) {
+          assert.strictEqual(name, 'pre');
+          return {
+            style: {},
+            setAttribute(key, value) {
+              this[key] = value;
+            },
+            remove() {
+              panels.splice(panels.indexOf(this), 1);
+            },
+          };
+        },
+        documentElement: {
+          appendChild(node) {
+            panels.push(node);
+          },
+        },
+      },
+      EventSource: class {
+        constructor(target) {
+          harness.eventUrl = new URL(target, base);
+          harness.source = this;
+        }
+      },
+    },
+    {timeout: 1000},
+  );
+  assert.strictEqual(harness.eventUrl?.href, url + '/__pugneum/events');
+  harness.deliver = (state) =>
+    harness.source.onmessage({data: JSON.stringify(state)});
+  return harness;
+}
+
+test('preview insertion preserves authored HTML and avoids inert and raw-text contexts', async (t) => {
+  for (const body of [
+    '<!-- </body> --><p>Comment</p>',
+    '<script>const tag = "</body>";</script>',
+    '<style>p::before { content: "</body>"; }</style>',
+    '<textarea></body></textarea><title></body></title>',
+    '<xmp></body></xmp><iframe></body></iframe>',
+    '<template><div></body></div></template>',
+    '<p>Ordinary body</p>',
+  ]) {
+    const html =
+      '<!doctype html><html><head><title>Test</title></head><body>' +
+      body +
+      '</body></html>';
+    const p = await site(t, html);
+    const served = await (await fetch(p.url)).text();
+    const scripts = elements(served).filter(
+      (node) =>
+        node.name === 'script' &&
+        node.attribs.src?.includes('/__pugneum/client.js'),
+    );
+    assert.strictEqual(scripts.length, 1, body);
+    const script = scripts[0];
+    // Removing only the inserted element must recover every authored byte.
+    const inserted = served.match(
+      /<script\b[^>]*src="[^"]*\/__pugneum\/client\.js[^\"]*"[^>]*><\/script>/g,
+    );
+    assert.strictEqual(inserted?.length, 1);
+    assert.strictEqual(served.replace(inserted[0], ''), html);
+    assert.ok(script);
+    assert.strictEqual(
+      fs.readFileSync(path.join(p.root, 'index.html'), 'utf8'),
+      html,
+    );
+  }
+});
+
+test('the served client uses the preview origin and displays failure and recovery', async (t) => {
+  for (const base of [
+    'https://example.test/',
+    'https://example.test/blog/',
+    '/local/',
+  ]) {
+    const p = await site(
+      t,
+      '<!doctype html><html><head><base href="' +
+        base +
+        '"></head><body>Page</body></html>',
+    );
+    const page = await (await fetch(p.url)).text();
+    const harness = await client(page, p.url);
+    harness.deliver({revision: 1, ok: true, diagnostics: []});
+    assert.strictEqual(harness.reloads, 0);
+    harness.deliver({
+      revision: 1,
+      ok: false,
+      diagnostics: [{displayMessage: 'Broken template'}],
+    });
+    assert.strictEqual(harness.reloads, 0);
+    assert.strictEqual(harness.panels.length, 1);
+    assert.strictEqual(harness.panels[0].role, 'alert');
+    assert.strictEqual(
+      harness.panels[0].textContent,
+      'Pugneum build failed\n\nBroken template',
+    );
+    harness.deliver({revision: 1, ok: true, diagnostics: []});
+    assert.strictEqual(harness.panels.length, 0);
+    harness.deliver({revision: 2, ok: true, diagnostics: []});
+    assert.strictEqual(harness.reloads, 1);
+  }
+});
+
+test('first event compares the publication against the already delivered page', async (t) => {
+  const p = await site(t, '<p>Revision one</p>');
+  const page = await (await fetch(p.url)).text();
+  fs.writeFileSync(path.join(p.root, 'index.html'), '<p>Revision two</p>');
+  p.publish();
+  const harness = await client(page, p.url);
+  harness.deliver(await (await fetch(p.url + '/__pugneum/status')).json());
+  assert.strictEqual(harness.reloads, 1);
+});
+
+test('fragment and omitted-head insertion precedes raw text without moving the doctype', async (t) => {
+  for (const prefix of [
+    '',
+    '<!-- prolog --><!DOCTYPE html><html>',
+    '<!doctype html><html><body>',
+  ]) {
+    const html =
+      prefix +
+      '<textarea>literal </body></textarea><template><script>inert()</script></template>';
+    const p = await site(t, html);
+    const served = await (await fetch(p.url)).text();
+    const scriptOffset = served.indexOf('<script src=');
+    assert.ok(scriptOffset < served.indexOf('<textarea>'));
+    if (prefix.includes('<!')) assert.ok(scriptOffset > served.indexOf('<!'));
+    assert.strictEqual((await client(served, p.url)).reloads, 0);
+  }
+});

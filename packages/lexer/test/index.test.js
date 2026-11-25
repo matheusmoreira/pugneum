@@ -2197,10 +2197,19 @@ describe('typographic quote warnings in attributes', () => {
     assert.strictEqual(warnings.length, 0);
   });
 
-  test('warnings collector is optional (no throw when omitted)', () => {
-    assert.doesNotThrow(() =>
-      lex('a(href=' + LSQUO + '/x' + RSQUO + ')', {filename: 'smart.pg'}),
+  test('omitting the warnings collector preserves the complete token stream', () => {
+    const source = 'a(href=' + LSQUO + '/x' + RSQUO + ')';
+    const omitted = lex(source, {filename: 'smart.pg'});
+    const warnings = [];
+    const collected = lex(source, {filename: 'smart.pg', warnings});
+    assert.deepStrictEqual(omitted, collected);
+    assert.deepStrictEqual(
+      omitted.map((token) => token.type),
+      ['tag', 'start-attributes', 'attribute', 'end-attributes', 'eos'],
     );
+    assert.strictEqual(omitted[0].val, 'a');
+    assert.strictEqual(attr(omitted, 'href').val, LSQUO + '/x' + RSQUO);
+    assert.strictEqual(warnings.length, 1);
   });
 
   test('warnings from nested inline content propagate to the shared collector', () => {

@@ -106,6 +106,54 @@ describe('complete code examples', () => {
     }
   });
 
+  test('highlighting preserves non-breaking spaces in fragments and line wrappers', () => {
+    const fragments = {
+      prismjs: require('pugneum-filter-prismjs'),
+      'highlight.js': require('pugneum-filter-highlight.js'),
+    };
+    for (const [language, source] of [
+      [
+        'javascript',
+        'const message = "one\u00a0two";\n/* another\u00a0line */\n',
+      ],
+      [
+        'markup',
+        '<p title="one\u00a0two">three\u00a0four &amp;</p>\n<em>next\u00a0line</em>',
+      ],
+    ]) {
+      for (const engine of ['prismjs', 'highlight.js', 'plain']) {
+        const options =
+          engine === 'plain'
+            ? {}
+            : {
+                language:
+                  engine === 'highlight.js' && language === 'markup'
+                    ? 'xml'
+                    : language,
+                engine,
+              };
+        if (engine !== 'plain') {
+          const fragment = fragments[engine].filter(source, {
+            language: options.language,
+          });
+          assert.match(fragment, /<span class=/);
+          assert.strictEqual(
+            parseCode('<pre><code>' + fragment + '</code></pre>').text,
+            source,
+          );
+        }
+        for (const lines of [false, true]) {
+          const html = code.filter(source, {
+            ...options,
+            ...(lines ? {highlight: '1'} : {}),
+          });
+          assert.strictEqual(parseCode(html).text, source);
+          if (lines) assert.ok(parseCode(html).lines.length >= 2);
+        }
+      }
+    }
+  });
+
   test('line selection uses source order and preserves the last selected terminator', () => {
     const html = code.filter('zero\n  one\n  two\n  three\nlast', {
       lines: '4,2-3,3',

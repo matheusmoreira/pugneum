@@ -61,6 +61,20 @@ function loadLanguage(language, context) {
   return grammar;
 }
 
+// Prism's browser-oriented encoder replaces NBSP with ASCII space. Preserve
+// source characters while retaining its token objects, aliases and wrap hooks.
+function encodeTokens(tokens) {
+  if (tokens instanceof Prism.Token) {
+    return new Prism.Token(
+      tokens.type,
+      encodeTokens(tokens.content),
+      tokens.alias,
+    );
+  }
+  if (Array.isArray(tokens)) return tokens.map(encodeTokens);
+  return tokens.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+}
+
 exports.filter = function pugneum_filter_prismjs(text, attributes, context) {
   attributes = normalizeAttributes(attributes, context);
   const {language} = attributes;
@@ -72,5 +86,12 @@ exports.filter = function pugneum_filter_prismjs(text, attributes, context) {
   }
   const normalizedLanguage = language.trim().toLowerCase();
   const grammar = loadLanguage(normalizedLanguage, context);
-  return Prism.highlight(text, grammar, normalizedLanguage);
+  const env = {code: text, grammar, language: normalizedLanguage};
+  Prism.hooks.run('before-tokenize', env);
+  if (!env.grammar) {
+    throw new Error('The language "' + env.language + '" has no grammar.');
+  }
+  env.tokens = Prism.tokenize(env.code, env.grammar);
+  Prism.hooks.run('after-tokenize', env);
+  return Prism.Token.stringify(encodeTokens(env.tokens), env.language);
 };

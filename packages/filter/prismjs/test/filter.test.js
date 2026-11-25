@@ -101,6 +101,22 @@ describe('prismjs filter', () => {
     );
   });
 
+  test('tokenization and wrapping retain bundled grammar hooks', () => {
+    const bundle = require('prism-minmaxed');
+    const encode = bundle.util.encode;
+    for (const [language, source] of [
+      ['php', '<p><?php echo "ok"; ?></p>'],
+      ['jsx', 'const example = <span title="ok">text</span>;'],
+      ['markdown', 'A **strong** word and [link](/path).'],
+    ]) {
+      assert.strictEqual(
+        prism.filter(source, {language}),
+        bundle.highlight(source, bundle.languages[language], language),
+      );
+      assert.strictEqual(bundle.util.encode, encode);
+    }
+  });
+
   test('coded option errors retain the filter invocation location', () => {
     var source = 'pre\n  :prismjs(language)\n    code';
     var options = {filename: 'located.pg', source};

@@ -96,11 +96,15 @@ function isolateCommentBlock(block) {
   });
 }
 
-function walkDocumentContent(ast, before) {
-  return walk(ast, function (node, replace, control) {
-    if (node.type === 'BlockComment') return false;
-    return before(node, replace, control);
-  });
+function walkDocumentContent(ast, before, after) {
+  return walk(
+    ast,
+    function (node, replace, control) {
+      if (node.type === 'BlockComment') return false;
+      return before(node, replace, control);
+    },
+    after,
+  );
 }
 
 function appendReferenceAttributes(target, attrs, reserved, sources) {
@@ -271,14 +275,16 @@ function resolveDocument(ast, options) {
   const features = census.features;
   ast = census.ast;
 
+  const reachableFootnotes = features.footnoteDefinitions
+    ? findReachableFootnoteDefinitions(ast)
+    : [];
   if (features.references) {
-    const reachableFootnotes = features.footnoteDefinitions
-      ? findReachableFootnoteDefinitions(ast)
-      : [];
     ast = resolveReferences(ast, sources, warnings, reachableFootnotes);
   }
-  if (features.toc) ast = resolveToc(ast, sources, warnings);
-  if (features.footnotes) ast = resolveFootnotes(ast, sources, warnings);
+  if (features.toc)
+    ast = resolveToc(ast, sources, warnings, reachableFootnotes);
+  if (features.footnotes)
+    ast = resolveFootnotes(ast, sources, warnings, reachableFootnotes);
 
   if (features.references || features.toc || features.footnotes) {
     lintDocument(ast, sources, warnings);
@@ -454,6 +460,25 @@ function findReachableFootnoteDefinitions(ast) {
   return reachable;
 }
 
+// Endnotes occupy the Footnotes container's document position, in first-use
+// order. Inspect exactly those bodies before materialization so TOC labels do
+// not include generated reference markers and diagnostic order stays stable.
+function walkProjectedDocument(ast, reachableFootnotes, before) {
+  return walkDocumentContent(ast, function (node, replace, control) {
+    if (node.type !== 'Footnotes') return before(node, replace, control);
+    for (const definition of reachableFootnotes) {
+      definition.block = walkDocumentContent(
+        definition.block,
+        function (inner, innerReplace, innerControl) {
+          if (inner.type === 'Footnotes') return false;
+          return before(inner, innerReplace, innerControl);
+        },
+      );
+    }
+    return false;
+  });
+}
+
 // Walk the rendered document while pruning the Footnotes container, then walk
 // only definition bodies that the footnote reachability queue selected. This
 // keeps reference collection, resolution, and unused diagnostics on the same
@@ -626,16 +651,12 @@ function allocateDocumentId(preferred, allocatedIds) {
   return id;
 }
 
-function resolveFootnotes(ast, sources, warnings) {
+function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
   const definitions = Object.create(null);
   const allocatedIds = new Set();
   let footnotesBlockCount = 0;
 
-  // Pass 1: reserve every existing document id, collect definitions, and error
-  // on duplicates and multiple blocks. Reserving in this existing walk keeps
-  // generated footnote anchors from colliding with authored or earlier-pass
-  // ids without adding another whole-document traversal.
-  walkDocumentContent(ast, function (node) {
+  function reserveIds(node) {
     if (node.type === 'Tag') {
       for (const attr of node.attrs || []) {
         if (isStringIdAttribute(attr)) {
@@ -643,39 +664,59 @@ function resolveFootnotes(ast, sources, warnings) {
         }
       }
     }
-    if (node.type === 'Footnotes') {
-      footnotesBlockCount++;
-      if (footnotesBlockCount > 1) {
-        error(
-          'DUPLICATE_FOOTNOTES_BLOCK',
-          'Only one footnotes block is allowed per document',
-          node,
-          sources,
-        );
-      }
-      for (const def of node.definitions) {
-        if (!/^[a-zA-Z0-9_-]+$/.test(def.name)) {
+  }
+
+  // Preserve validation order across all definitions, but reserve IDs only in
+  // the main document and reached bodies. Dead notes cannot rename live anchors.
+  let definitionDepth = 0;
+  walkDocumentContent(
+    ast,
+    function (node) {
+      if (definitionDepth === 0) reserveIds(node);
+      if (node.type === 'Footnotes') {
+        definitionDepth++;
+        footnotesBlockCount++;
+        if (footnotesBlockCount > 1) {
           error(
-            'INVALID_FOOTNOTE_NAME',
-            "Footnote name '" +
-              def.name +
-              "' contains invalid characters (only a-z, A-Z, 0-9, -, _ allowed)",
-            def,
+            'DUPLICATE_FOOTNOTES_BLOCK',
+            'Only one footnotes block is allowed per document',
+            node,
             sources,
           );
         }
-        if (def.name in definitions) {
-          error(
-            'DUPLICATE_FOOTNOTE',
-            "Duplicate footnote '" + def.name + "'",
-            def,
-            sources,
-          );
+        for (const def of node.definitions) {
+          if (!/^[a-zA-Z0-9_-]+$/.test(def.name)) {
+            error(
+              'INVALID_FOOTNOTE_NAME',
+              "Footnote name '" +
+                def.name +
+                "' contains invalid characters (only a-z, A-Z, 0-9, -, _ allowed)",
+              def,
+              sources,
+            );
+          }
+          if (def.name in definitions) {
+            error(
+              'DUPLICATE_FOOTNOTE',
+              "Duplicate footnote '" + def.name + "'",
+              def,
+              sources,
+            );
+          }
+          definitions[def.name] = def;
         }
-        definitions[def.name] = def;
       }
-    }
-  });
+    },
+    function (node) {
+      if (node.type === 'Footnotes') definitionDepth--;
+    },
+  );
+  for (const definition of reachableFootnotes) {
+    walkDocumentContent(definition.block, function (node) {
+      if (node.type === 'Footnotes') return false;
+      reserveIds(node);
+    });
+  }
 
   // Pass 2: resolve all FootnoteRef nodes (assign numbers, replace with sup>a)
   // This includes refs inside definition content blocks.
@@ -844,11 +885,11 @@ function resolveFootnotes(ast, sources, warnings) {
   });
 }
 
-function resolveToc(ast, sources, warnings) {
+function resolveToc(ast, sources, warnings, reachableFootnotes) {
   const headings = [];
 
   // Pass 1: collect headings with IDs
-  walkDocumentContent(ast, function (node) {
+  walkProjectedDocument(ast, reachableFootnotes, function (node) {
     if (node.type === 'Tag') {
       const headingName = asciiLowerCase(node.name);
       if (!/^h[1-6]$/.test(headingName)) return;
@@ -872,26 +913,34 @@ function resolveToc(ast, sources, warnings) {
 
   if (headings.length === 0) {
     // No headings with IDs — remove Toc node (and warn that it produced nothing)
-    return walkDocumentContent(ast, function (node, replace) {
-      if (node.type === 'Toc') {
-        warn(
-          'EMPTY_TOC',
-          'toc has no entries: no headings with an explicit id were found',
-          node,
-          sources,
-          warnings,
-        );
-        replace.final([]);
-      }
-    });
+    return walkProjectedDocument(
+      ast,
+      reachableFootnotes,
+      function (node, replace) {
+        if (node.type === 'Toc') {
+          warn(
+            'EMPTY_TOC',
+            'toc has no entries: no headings with an explicit id were found',
+            node,
+            sources,
+            warnings,
+          );
+          replace.final([]);
+        }
+      },
+    );
   }
 
   // Pass 2: replace Toc nodes with nav structure
-  return walkDocumentContent(ast, function before(node, replace) {
-    if (node.type === 'Toc') {
-      replace.final(buildTocNav(headings, node));
-    }
-  });
+  return walkProjectedDocument(
+    ast,
+    reachableFootnotes,
+    function before(node, replace) {
+      if (node.type === 'Toc') {
+        replace.final(buildTocNav(headings, node));
+      }
+    },
+  );
 }
 
 function extractText(nodes) {

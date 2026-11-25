@@ -582,6 +582,7 @@ class MixinExpander {
   }
 
   expandReachableFootnotes(ast) {
+    if (Object.keys(this.footnoteDefinitions).length === 0) return;
     const names = [];
     const enqueued = Object.create(null);
     const enqueue = (node) => {

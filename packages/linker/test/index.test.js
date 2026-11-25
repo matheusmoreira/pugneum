@@ -928,6 +928,40 @@ function inheritanceProject(depth) {
 }
 
 describe('linker pass and inheritance scaling', () => {
+  test('mixin lowering skips footnote discovery without registered definitions', () => {
+    const instrumented = instrumentLinkerWalks('mixins');
+    const plain = Array(1000).fill('p Plain').join('\n');
+    for (const source of [plain, plain + '\nfootnotes']) {
+      instrumented.reset();
+      const options = {filename: 'plain.pg', source, warnings: []};
+      const ast = parse(lex(source, options), options);
+      instrumented.linker.resolve(ast, options);
+      assert.deepStrictEqual(instrumented.counts, {walks: 0, nodes: 0});
+      assert.deepStrictEqual(options.warnings, []);
+    }
+    instrumented.reset();
+    const undefinedSource = 'p ^[missing]';
+    assert.throws(
+      () =>
+        instrumented.linker.resolve(parse(lex(undefinedSource)), {
+          warnings: [],
+        }),
+      (err) => err.code === 'PUGNEUM:UNDEFINED_FOOTNOTE',
+    );
+    assert.deepStrictEqual(instrumented.counts, {walks: 0, nodes: 0});
+    const source = 'p ^[one]\nfootnotes\n  one First^[two]\n  two Second';
+    const options = {source, warnings: []};
+    const linked = instrumented.linker.resolve(parse(lex(source)), options);
+    assert.ok(instrumented.counts.walks > 0);
+    assert.deepStrictEqual(options.warnings, []);
+    const ids = [];
+    walk(linked, (node) => {
+      if (node.type === 'Tag' && node.name === 'li')
+        ids.push(node.attrs.find((attr) => attr.name === 'id').val);
+    });
+    assert.deepStrictEqual(ids, ['footnote-one', 'footnote-two']);
+  });
+
   test('feature-free resolution combines its census and lints in one walk', () => {
     const instrumented = instrumentLinkerWalks();
     const source = 'p#dup first\nimg#dup(src=/image.png)';

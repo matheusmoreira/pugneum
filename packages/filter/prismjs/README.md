@@ -11,7 +11,7 @@ Syntax highlighting in pugneum templates with prismjs.
 Pugneum filters are applied with a **leading** colon (`:filtername`):
 
 ```
-link(rel="stylesheet", href="/styles/prism-theme.css")
+link(rel="stylesheet" href="/styles/prism-theme.css")
 pre.language-scheme
   code.language-scheme
     :prismjs(language=scheme)

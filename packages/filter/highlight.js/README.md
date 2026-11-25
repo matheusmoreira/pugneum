@@ -13,7 +13,7 @@ auto-resolved name for this package is `highlight.js` (the filterer requires
 `pugneum-filter-<name>`), so invoke it as `:highlight.js`:
 
 ```
-link(rel="stylesheet", href="/styles/highlight-theme.css")
+link(rel="stylesheet" href="/styles/highlight-theme.css")
 pre
   code.hljs.language-scheme
     :highlight.js(language=scheme)

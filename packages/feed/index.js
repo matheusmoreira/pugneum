@@ -135,7 +135,7 @@ function validateOptions(options) {
       buildDate,
       buildEpoch,
       index,
-      selector,
+      selector: selector.toLowerCase(),
       atom,
       rss,
     },

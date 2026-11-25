@@ -316,6 +316,26 @@ describe('resolveRelativeUrls', () => {
 });
 
 describe('end-to-end feed generation', () => {
+  test('matches article selector case consistently in both feed formats', (t) => {
+    var fixture = boundaryFixture(t);
+    var expected;
+    for (var tag of ['article', 'Article', 'ARTICLE']) {
+      fs.writeFileSync(
+        path.join(fixture.input, 'articles', 'post.html'),
+        feedArticle('full body').replace(/article/g, tag),
+      );
+      for (var selector of ['article', 'Article', 'ARTICLE']) {
+        fixture.generate({selector, buildDate: '2026-01-02T00:00:00Z'});
+        var xml = ['atom.xml', 'rss.xml'].map((name) =>
+          fs.readFileSync(path.join(fixture.output, name), 'utf8'),
+        );
+        for (var output of xml) assert.ok(output.includes('full body'));
+        if (expected) assert.deepStrictEqual(xml, expected);
+        expected = xml;
+      }
+    }
+  });
+
   test('generates atom.xml and rss.xml from fixtures', (t) => {
     var output = temporaryDirectory(t, 'pugneum-feed-output-');
 

@@ -867,6 +867,10 @@ function cloneAst(
     location,
     detail,
     extensible: (source) => nodeTypes.has(source),
+    // Nested declarations and call contributions are immutable templates.
+    // Their selected output receives its own copy when that call executes.
+    reference: (source, key) =>
+      key === 'block' && nodeTypes.get(source) === 'Mixin',
     copied(source, copy) {
       const type = nodeTypes.get(source);
       if (type) nodeTypes.set(copy, type);

@@ -157,6 +157,50 @@ test('mixin slot discovery includes deferred footnote bodies', () => {
   }
 });
 
+test('outer calls defer discarded nested declarations and caller contributions', () => {
+  for (const mode of ['given', 'contribution']) {
+    const costs = [];
+    for (const paragraphs of [0, 40]) {
+      const counts = [];
+      for (const calls of [1, 12]) {
+        const lines =
+          mode === 'given'
+            ? [
+                'mixin outer',
+                '  mixin inner',
+                '    given optional',
+                ...Array(paragraphs).fill('      p Discarded'),
+                '    p Live',
+                '  +inner',
+              ]
+            : [
+                'mixin outer',
+                '  mixin inner',
+                '    block slot',
+                '  +inner',
+                '    append slot',
+                ...Array(paragraphs).fill('      p Discarded'),
+                '    block slot',
+                '      p Live',
+              ];
+        lines.push(...Array(calls).fill('+outer'));
+        const compilationContext = pg.createCompilationContext();
+        assert.equal(
+          pg.render(lines.join('\n'), {warnings: [], compilationContext}),
+          '<p>Live</p>'.repeat(calls),
+        );
+        counts.push(compilationContext.snapshot().used.materializedNodes);
+      }
+      costs.push(counts[1] - counts[0]);
+    }
+    assert.equal(
+      costs[1],
+      costs[0],
+      mode + ': repeated calls copied discarded content',
+    );
+  }
+});
+
 test('discarded comment slots cannot consume unnamed caller content', () => {
   const source = 'mixin widget\n  block title\n  :hidden\n+widget\n  p extra';
   for (const wrapper of [false, true]) {

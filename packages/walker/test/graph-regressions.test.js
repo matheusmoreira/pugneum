@@ -11,6 +11,95 @@ function text(val) {
   return {type: 'Text', val};
 }
 
+test('controller attachment edits update every active role of a shared object', () => {
+  for (const reversed of [false, true]) {
+    const shared = {
+      type: 'Tag',
+      name: 'slot',
+      attrs: [],
+      block: block(text('old')),
+    };
+    const original = shared.block;
+    const children = [shared, {type: 'Footnotes', definitions: [shared]}];
+    const ast = block(...(reversed ? children.reverse() : children));
+    const replacement = block(text('new'));
+    walk(
+      ast,
+      (node, replace) => {
+        if (node === original) replace.final(replacement);
+      },
+      {aliasMode: 'per-edge'},
+    );
+    assert.equal(shared.block, replacement);
+  }
+});
+
+test('clone replacement isolation is checked again after the requesting hook', () => {
+  for (const mode of ['final', 'revisit']) {
+    const original = text('source');
+    original.metadata = {label: 'unchanged'};
+    const replacement = text('fresh');
+    assert.throws(
+      () =>
+        walk(
+          original,
+          (node, replace) => {
+            assert.notEqual(
+              node,
+              replacement,
+              'shared metadata must fail before the next hook',
+            );
+            replace[mode](replacement);
+            replacement.metadata = original.metadata;
+          },
+          {clone: true},
+        ),
+      (err) => err.code === 'INVALID_AST' && err.kind === 'ownership',
+    );
+    assert.equal(original.metadata.label, 'unchanged');
+  }
+});
+
+test('binary replacement isolation skips bytes but checks named and symbol metadata', () => {
+  for (const size of [128, 2048, 8192]) {
+    const image = Buffer.alloc(size, 42);
+    const descriptor = Object.getOwnPropertyDescriptor;
+    let byteDescriptors = 0;
+    Object.getOwnPropertyDescriptor = function (value, key) {
+      if (value === image && typeof key === 'string' && /^\d+$/.test(key))
+        byteDescriptors++;
+      return descriptor(value, key);
+    };
+    let result;
+    try {
+      result = walk(
+        text('source'),
+        (node, replace) => replace.final({...text('fresh'), image}),
+        {clone: true},
+      );
+    } finally {
+      Object.getOwnPropertyDescriptor = descriptor;
+    }
+    assert.equal(byteDescriptors, 0);
+    assert.equal(result.image, image);
+    assert.equal(result.image.at(-1), 42);
+  }
+  for (const key of ['metadata', Symbol('metadata')]) {
+    const original = text('source');
+    const image = Buffer.alloc(8);
+    image[key] = original;
+    assert.throws(
+      () =>
+        walk(
+          original,
+          (node, replace) => replace.final({...text('fresh'), image}),
+          {clone: true},
+        ),
+      (err) => err.code === 'INVALID_AST' && err.kind === 'ownership',
+    );
+  }
+});
+
 test('ancestor membership work does not grow with depth at a fixed node count', () => {
   const counts = [];
   for (const depth of [8, 32, 128]) {

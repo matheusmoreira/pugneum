@@ -447,6 +447,12 @@ function assertIsolatedReplacement(replacement, sourceCopies) {
       );
     }
     for (const key of Reflect.ownKeys(value)) {
+      if (
+        types.isTypedArray(value) &&
+        typeof key === 'string' &&
+        /^(0|[1-9]\d*)$/.test(key)
+      )
+        continue;
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (Object.hasOwn(descriptor, 'value')) pending.push(descriptor.value);
     }
@@ -461,6 +467,8 @@ function applyReplacementRequest(
   context,
   attachment,
 ) {
+  if (request && context.sourceCopies)
+    assertIsolatedReplacement(request.value, context.sourceCopies);
   if (!request || request.kind === 'self') {
     return {applied: false};
   }
@@ -672,6 +680,12 @@ function walkRequiredChild(
 function commitAttachment(parent, field, value, context, definition = false) {
   assertStructure(context, parent, true, definition);
   if (parent[field] === value) return;
+  const snapshots = Object.values(context.structures)
+    .map((structures) => structures.get(parent))
+    .filter((snapshot) =>
+      snapshot?.fields?.some((entry) => entry.field === field),
+    );
+  for (const snapshot of snapshots) assertSnapshot(parent, snapshot);
   if (!Reflect.set(parent, field, value) || parent[field] !== value) {
     throw invalidAST(
       'attachment',
@@ -680,12 +694,11 @@ function commitAttachment(parent, field, value, context, definition = false) {
       parent,
     );
   }
-  const snapshot = definition
-    ? context.structures.definitions.get(parent)
-    : context.structures.nodes.get(parent);
-  const entry = snapshot.fields.find((entry) => entry.field === field);
-  entry.value = value;
-  entry.items = Array.isArray(value) ? value.slice() : null;
+  for (const snapshot of snapshots) {
+    const entry = snapshot.fields.find((entry) => entry.field === field);
+    entry.value = value;
+    entry.items = Array.isArray(value) ? value.slice() : null;
+  }
 }
 
 // Only schema-owned edges are guarded. Scalar values, arbitrary metadata, and

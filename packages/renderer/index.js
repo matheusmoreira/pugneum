@@ -115,6 +115,10 @@ function createMixinScope(parent) {
 
 // Keep classification aligned with linker lowering: only Block is transparent.
 function* callerBlockNodes(block) {
+  if (block.type !== 'Block') {
+    yield block;
+    return;
+  }
   for (const node of block.nodes) {
     if (node.type === 'Block') yield* callerBlockNodes(node);
     else yield node;
@@ -935,7 +939,7 @@ class Compiler {
     this.withCallerScope((current) => {
       const target =
         current.namedBlocks !== null ? current.unnamedBlock : current.block;
-      if (target && target.nodes && target.nodes.length) {
+      if (target) {
         this.visit(target);
       }
     });

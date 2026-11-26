@@ -95,6 +95,18 @@ class MixinExpander {
     return block;
   }
 
+  expandBody(body) {
+    if (body == null) return body;
+    if (body.type === 'Block') return this.expandBlock(body);
+    return {
+      type: 'Block',
+      nodes: this.expandNode(body),
+      filename: body.filename,
+      line: body.line,
+      column: body.column,
+    };
+  }
+
   expandNodes(nodes) {
     const expanded = [];
     for (const node of nodes) appendItems(expanded, this.expandNode(node));
@@ -120,7 +132,7 @@ class MixinExpander {
       case 'Tag':
       case 'InterpolatedTag':
       case 'Filter':
-        this.expandBlock(node.block);
+        node.block = this.expandBody(node.block);
         break;
       case 'ReferenceLink':
       case 'ReferenceImage':
@@ -151,7 +163,7 @@ class MixinExpander {
         // An unbuffered comment is discarded without visiting its body. A
         // buffered comment uses the ordinary compiler state while producing
         // its local string, so preserve that behavior before semantic isolation.
-        if (node.buffer) this.expandBlock(node.block);
+        if (node.buffer) node.block = this.expandBody(node.block);
         break;
       case 'NamedBlock':
         return this.expandNamedBlock(node);
@@ -337,7 +349,7 @@ class MixinExpander {
     if (slots.usesNamedBlocks) {
       namedBlocks = Object.create(null);
       const unnamedNodes = [];
-      if (mixin.block && mixin.block.nodes) {
+      if (mixin.block) {
         for (const node of callerBlockNodes(mixin.block)) {
           if (
             (node.type === 'Comment' || node.type === 'BlockComment') &&
@@ -382,7 +394,7 @@ class MixinExpander {
       const discarded = slots.usesNamedBlocks
         ? discardedMixinBodies(declared.block, this.callStack.at(-1))
         : undefined;
-      return this.expandBlock(
+      return this.expandBody(
         this.cloneAst(
           declared.block,
           mixin,
@@ -431,10 +443,10 @@ class MixinExpander {
     return this.withCallerScope((current) => {
       const target =
         current.namedBlocks !== null ? current.unnamedBlock : current.block;
-      return target && target.nodes
+      return target
         ? this.expandNodes(
             this.cloneAst(
-              target.nodes,
+              target.type === 'Block' ? target.nodes : [target],
               mixinBlock,
               'materializing an unnamed mixin block',
             ),
@@ -694,6 +706,10 @@ function snapshotMixinScope(scope, copies) {
 // Includes and structured filters introduce transparent Block wrappers. Tags
 // and nested calls remain content owned by their enclosing caller fragment.
 function* callerBlockNodes(block) {
+  if (block.type !== 'Block') {
+    yield block;
+    return;
+  }
   for (const node of block.nodes) {
     if (node.type === 'Block') yield* callerBlockNodes(node);
     else yield node;

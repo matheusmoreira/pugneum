@@ -16,6 +16,63 @@ function assertBoth(source, expected) {
   assert.equal(pg.render(source, {...options, warnings: []}), expected);
 }
 
+test('scalar node bodies retain their content through resolution and rendering', () => {
+  const text = (val) => ({type: 'Text', val});
+  const tag = () => ({type: 'Tag', name: 'p', attrs: [], block: text('hello')});
+  const cases = [
+    [[tag()], '<p>hello</p>'],
+    [
+      [{type: 'InterpolatedTag', expr: 'b', attrs: [], block: text('hello')}],
+      '<b>hello</b>',
+    ],
+    [
+      [{type: 'BlockComment', val: '', buffer: true, block: text('hello')}],
+      '<!--hello-->',
+    ],
+    [
+      [
+        {type: 'Mixin', name: 'm', call: false, args: [], block: tag()},
+        {type: 'Mixin', name: 'm', call: true, args: []},
+      ],
+      '<p>hello</p>',
+    ],
+    [
+      [
+        {
+          type: 'Mixin',
+          name: 'm',
+          call: false,
+          args: [],
+          block: {type: 'MixinBlock'},
+        },
+        {
+          type: 'Mixin',
+          name: 'm',
+          call: true,
+          args: [],
+          block: text('supplied'),
+        },
+      ],
+      'supplied',
+    ],
+  ];
+  for (const [nodes, expected] of cases) {
+    assert.equal(
+      render({type: 'Block', nodes: structuredClone(nodes)}, {warnings: []}),
+      expected,
+    );
+    assert.equal(
+      pg.render(':generated', {
+        warnings: [],
+        filters: {
+          generated: {type: 'syntax', filter: () => structuredClone(nodes)},
+        },
+      }),
+      expected,
+    );
+  }
+});
+
 test('discarded mixin body size does not multiply per-call materialization', () => {
   for (const mode of ['given', 'replace']) {
     const costs = [];

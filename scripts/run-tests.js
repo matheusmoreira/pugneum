@@ -56,6 +56,7 @@ function runRepositoryTests(roots, timeout) {
   }
 
   var counts = {tests: 0, suites: 0};
+  var fileSet = new Set(files);
   var stream = run({
     files,
     concurrency: true,
@@ -70,8 +71,18 @@ function runRepositoryTests(roots, timeout) {
       (data.todo !== undefined && data.todo !== false)
     )
       return false;
-    if (data.details && data.details.type === 'suite') counts.suites += 1;
-    else counts.tests += 1;
+    const fileWrapper =
+      !data.entryFile &&
+      data.nesting === 0 &&
+      data.line === 1 &&
+      data.column === 1 &&
+      data.name === data.file &&
+      fileSet.has(data.file);
+    if (!fileWrapper) {
+      if (data.details && data.details.type === 'suite') counts.suites += 1;
+      else counts.tests += 1;
+    }
+    // A child process failure still fails the run, even without test bodies.
     return true;
   }
 

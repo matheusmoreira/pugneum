@@ -112,19 +112,32 @@ describe('repository test runner', () => {
       ["describe('fixture', () => { test.todo('todo'); });", false],
       ["describe.skip('fixture', () => { test('skip', () => {}); });", false],
       ["describe('fixture', () => { test('pass', () => {}); });", true],
+      [['', "describe('empty suite', () => {});"], false],
+      [['', "describe('fixture', () => { test('pass', () => {}); });"], true],
+      [
+        [
+          "throw new Error('file load failed');",
+          "describe('fixture', () => { test('pass', () => {}); });",
+        ],
+        false,
+        true,
+      ],
       [
         "describe('fixture', () => { test('pass', () => {}); test.skip('skip'); test.todo('todo', () => { throw Error('pending'); }); test('context skip', t => t.skip('')); });",
         true,
       ],
     ];
-    for (const [body, succeeds] of fixtures) {
+    for (const [body, succeeds, fileFailure] of fixtures) {
       const root = fs.mkdtempSync(
         path.join(os.tmpdir(), 'pugneum-execution-runner-'),
       );
       t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-      fs.writeFileSync(
-        path.join(root, 'fixture.test.js'),
-        "const {describe, test} = require('node:test');\n" + body,
+      const bodies = Array.isArray(body) ? body : [body];
+      bodies.forEach((content, index) =>
+        fs.writeFileSync(
+          path.join(root, `fixture-${index}.test.js`),
+          "const {describe, test} = require('node:test');\n" + content,
+        ),
       );
       const launcher = path.join(root, 'run.js');
       fs.writeFileSync(
@@ -143,10 +156,13 @@ describe('repository test runner', () => {
       const output = result.stdout + result.stderr;
       assert.strictEqual(result.status, succeeds ? 0 : 1, body + '\n' + output);
       if (succeeds)
-        assert.match(
+        assert.ok(
+          output.includes(
+            `[test-runner] verified 1 tests in 1 suites across ${bodies.length} files`,
+          ),
           output,
-          /\[test-runner\] verified 1 tests in 1 suites across 1 files/,
         );
+      else if (fileFailure) assert.match(output, /file load failed/);
       else {
         assert.match(output, /without running any (tests|suites)/);
         assert.doesNotMatch(output, /\[test-runner\] verified/);

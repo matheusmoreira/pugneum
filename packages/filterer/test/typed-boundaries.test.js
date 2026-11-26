@@ -630,36 +630,60 @@ test('a failed outer callback restores descendants finalized for serialization',
   assert.deepEqual(ast, original);
 });
 
-test('large mixed and homogeneous bodies keep exact typed segment order', () => {
+test('large mixed and homogeneous bodies keep exact typed segment order with linear copying', () => {
   for (const mixed of [false, true]) {
-    const count = 256;
-    const outer = parseSource(':outer').nodes[0];
-    const expected = [];
-    for (let i = 0; i < count; i++) {
-      const inner = parseSource(mixed && i % 2 ? ':verbatim' : ':text')
-        .nodes[0];
-      inner.block = {
-        type: 'Block',
-        nodes: [{type: 'Text', val: '<b>' + i + '&amp;'}],
+    for (const count of [64, 128]) {
+      const outer = parseSource(':outer').nodes[0];
+      const expected = [];
+      for (let i = 0; i < count; i++) {
+        const inner = parseSource(mixed && i % 2 ? ':verbatim' : ':text')
+          .nodes[0];
+        inner.block = {
+          type: 'Block',
+          nodes: [{type: 'Text', val: '<b>' + i + '&amp;'}],
+        };
+        (outer.block ||= {type: 'Block', nodes: []}).nodes.push(inner);
+        expected.push(
+          mixed && i % 2 ? '<b>' + i + '&amp;' : '&lt;b&gt;' + i + '&amp;amp;',
+        );
+      }
+      const html = expected.join('');
+      let copiedSegments = 0;
+      const concat = Array.prototype.concat;
+      Array.prototype.concat = function (...values) {
+        if (
+          this[0] &&
+          Object.hasOwn(this[0], 'value') &&
+          ['text', 'html', null].includes(this[0].type)
+        )
+          copiedSegments += this.length;
+        return Reflect.apply(concat, this, values);
       };
-      (outer.block ||= {type: 'Block', nodes: []}).nodes.push(inner);
-      expected.push(
-        mixed && i % 2 ? '<b>' + i + '&amp;' : '&lt;b&gt;' + i + '&amp;amp;',
-      );
-    }
-    const html = expected.join('');
-    const ast = applyFilters(
-      {type: 'Block', nodes: [outer]},
-      {
-        outer: {
-          type: 'html',
-          filter(input) {
-            assert.equal(input, html);
-            return input;
+      let ast;
+      try {
+        [{type: 'text', value: 'control'}].concat([]);
+        assert.equal(copiedSegments, 1);
+        copiedSegments = 0;
+        ast = applyFilters(
+          {type: 'Block', nodes: [outer]},
+          {
+            outer: {
+              type: 'html',
+              filter(input) {
+                assert.equal(input, html);
+                return input;
+              },
+            },
           },
-        },
-      },
-    );
-    assert.equal(render(ast), html);
+        );
+      } finally {
+        Array.prototype.concat = concat;
+      }
+      assert.ok(
+        copiedSegments <= count * 4,
+        `${count} segments recopied ${copiedSegments} prior segments`,
+      );
+      assert.equal(render(ast), html);
+    }
   }
 });

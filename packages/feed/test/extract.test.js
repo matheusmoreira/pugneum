@@ -42,6 +42,29 @@ describe('index page extraction', () => {
     }
   });
 
+  test('consumes one leading HTML byte-order mark and preserves marks in content', () => {
+    for (const head of [
+      '<title>Doc\uFEFFument</title>',
+      '<head><title>Doc\uFEFFument</title></head>',
+    ]) {
+      const html =
+        '\uFEFF<!doctype html>' +
+        head +
+        '<article>Article\uFEFF text</article>';
+      assert.equal(
+        extract.indexPage('virtual', () => html).title,
+        'Doc\uFEFFument',
+      );
+      const article = extract.articlePage('virtual', 'article', () => html);
+      assert.equal(article.title, 'Doc\uFEFFument');
+      assert.equal(article.content, 'Article&#xfeff; text');
+      assert.equal(
+        extract.indexPage('virtual', () => '\uFEFF' + html).title,
+        null,
+      );
+    }
+  });
+
   test('prunes templates only in HTML namespaces including integration points', () => {
     var html =
       '<html><head><title>Site</title></head><body>' +

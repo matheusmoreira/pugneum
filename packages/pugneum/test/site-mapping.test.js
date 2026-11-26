@@ -4,9 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const {once} = require('node:events');
 const {describe, test} = require('node:test');
 const pg = require('../');
+const preview = require('../lib/preview');
 
 function project(t) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-site-mount-'));
@@ -19,6 +21,34 @@ function project(t) {
 }
 
 describe('site mounting across build, check, feeds and preview', () => {
+  test('Windows asset mappings accept slash-separated destinations and reject drive and stream names', () => {
+    const context = {
+      module: {exports: {}},
+      require: (name) => (name === 'node:path' ? path.win32 : require(name)),
+    };
+    vm.runInNewContext(
+      fs.readFileSync(require.resolve('../lib/config'), 'utf8'),
+      context,
+    );
+    const configure = (to) =>
+      context.module.exports.readConfiguration(
+        {
+          inputDirectory: 'src',
+          outputDirectory: 'site',
+          assets: [{from: 'input', to}],
+        },
+        'C:\\project',
+      );
+    for (const name of [
+      'A:file',
+      'nested/name:stream',
+      'nested\\asset',
+      '/file',
+    ])
+      assert.throws(() => configure(name), {code: 'PUGNEUM:CLI_INPUT_ERROR'});
+    assert.equal(configure('nested/asset').assets[0].to, 'nested/asset');
+  });
+
   test(
     'native POSIX filenames work across generated URLs, feeds, checks and preview',
     {skip: path.sep !== '/'},
@@ -26,6 +56,8 @@ describe('site mounting across build, check, feeds and preview', () => {
       const p = project(t);
       const filenames = ['post\\name', 'content:page'];
       const links = filenames.map((name) => encodeURIComponent(name) + '.html');
+      const assets = ['a:asset.txt', 'asset\\name.txt'];
+      p.write('static/input.txt', 'Copied asset');
       p.write(
         'src/index.pg',
         'head\n  title Site\n' +
@@ -36,7 +68,10 @@ describe('site mounting across build, check, feeds and preview', () => {
                 href +
                 '#body") Post',
             )
-            .join('\n'),
+            .join('\n') +
+          assets
+            .map((name) => '\na(href="' + encodeURIComponent(name) + '") Asset')
+            .join(''),
       );
       for (const name of filenames)
         p.write(
@@ -47,6 +82,7 @@ describe('site mounting across build, check, feeds and preview', () => {
         inputDirectory: 'src',
         outputDirectory: 'site',
         siteUrl: 'https://example.test/blog/',
+        assets: assets.map((to) => ({from: 'static/input.txt', to})),
         feeds: {
           author: 'Author',
           description: 'Description',
@@ -70,6 +106,13 @@ describe('site mounting across build, check, feeds and preview', () => {
           assert.equal(page.status, 200);
           assert.match(await page.text(), /NATIVE_FILENAME_BODY/);
         }
+        for (const asset of assets) {
+          const response = await fetch(
+            new URL(encodeURIComponent(asset), watcher.url),
+          );
+          assert.equal(response.status, 200);
+          assert.equal(await response.text(), 'Copied asset');
+        }
         for (const filename of [config.feeds.atom, config.feeds.rss]) {
           const response = await fetch(
             new URL(encodeURIComponent(filename), watcher.url),
@@ -89,6 +132,83 @@ describe('site mounting across build, check, feeds and preview', () => {
       }
     },
   );
+
+  test('feed article content, checked links and preview use the final route URL', async (t) => {
+    const p = project(t);
+    const config = {
+      inputDirectory: 'src',
+      outputDirectory: 'site',
+      siteUrl: 'https://example.test/blog//',
+      extensionless: true,
+      feeds: {index: 'news.html', author: 'Author', description: 'News'},
+      assets: [{from: 'static/asset.txt', to: 'asset.txt'}],
+    };
+    const entries = [
+      ['/blog/?view=root#body', '/blog//', 'asset.txt'],
+      ['a//post.html?view=file#body', '/blog//a/post.html', '../asset.txt'],
+      ['a//post?view=short#body', '/blog//a/post', '../asset.txt'],
+      ['a///guide?view=index#body', '/blog//a/guide/', '../../asset.txt'],
+    ];
+    p.write(
+      'src/news.pg',
+      'head\n  title News\n' +
+        entries
+          .map(
+            ([href]) =>
+              'article(data-published-at="2026-01-01")\n  a(href="' +
+              href +
+              '") Read',
+          )
+          .join('\n'),
+    );
+    for (const [name, href] of [
+      ['index', 'asset.txt'],
+      ['a/post', '../asset.txt'],
+      ['a/guide/index', '../../asset.txt'],
+    ]) {
+      p.write(
+        'src/' + name + '.pg',
+        'article#body\n  a(href="' + href + '") Asset',
+      );
+    }
+    p.write('static/asset.txt', 'Shared asset');
+    const checked = pg.build(config, {cwd: p.cwd, check: true});
+    assert.equal(checked.ok, true, JSON.stringify(checked.diagnostics));
+    assert.deepEqual(checked.diagnostics, []);
+    const built = pg.build(config, {cwd: p.cwd});
+    assert.equal(built.ok, true, JSON.stringify(built.diagnostics));
+    const server = preview(0);
+    t.after(() => server.close());
+    await server.ready;
+    server.update(built);
+    const news = await (await fetch(new URL('news.html', server.url))).text();
+    for (const [href, pathname, asset] of entries) {
+      assert.ok(news.includes('href="' + href + '"'));
+      const authored = new URL(href, server.url);
+      const redirect = await fetch(authored, {redirect: 'manual'});
+      assert.equal(redirect.status, 308);
+      assert.equal(
+        redirect.headers.get('location'),
+        pathname + authored.search,
+      );
+      const page = await fetch(authored);
+      assert.equal(page.status, 200);
+      assert.equal(new URL(page.url).pathname, pathname);
+      assert.ok((await page.text()).includes('href="' + asset + '"'));
+      const linked = new URL(asset, page.url);
+      assert.equal(linked.pathname, '/blog//asset.txt');
+      assert.equal(await (await fetch(linked)).text(), 'Shared asset');
+    }
+    for (const name of ['atom.xml', 'rss.xml']) {
+      const xml = await (await fetch(new URL(name, server.url))).text();
+      assert.equal(
+        xml.split(config.siteUrl + 'asset.txt').length - 1,
+        entries.length,
+      );
+      for (const [href] of entries)
+        assert.ok(xml.includes(new URL(href, config.siteUrl).href));
+    }
+  });
 
   test('directory article URLs select their index and use its public content base', (t) => {
     const p = project(t);

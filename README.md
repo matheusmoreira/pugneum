@@ -325,7 +325,8 @@ An optional `assets` array copies files or directories into the same build:
 "to": "assets/main.css"}]`. Sources resolve from the command's working directory.
 Destinations are relative to `outputDirectory`, use `/`, and cannot escape it.
 File destinations, including feed paths, cannot end in a directory separator.
-Windows drive-relative destinations are also rejected on Windows.
+Backslashes and colons are literal destination-name characters on POSIX;
+Windows backslashes, colons, and drive-relative destinations are rejected.
 Directory mappings preserve their descendant paths; `to: "."` for a file uses
 its basename. Configured directory roots may be symlinks, but nested symlinks are
 skipped. Copied file bytes are preserved, including binary assets.
@@ -410,7 +411,10 @@ with `--port=0`. The server listens only on localhost. Stop with Ctrl+C.
 Preview mounts the output at the pathname of `siteUrl`: for
 `https://example.com/blog/`, its address is `http://127.0.0.1:3000/blog/`.
 The default mount is `/`. Paths outside a configured mount return 404;
-`/blog` redirects to `/blog/`. Page and asset paths use the same mapping as
+`/blog` redirects to `/blog/`. Repeated path separators after the configured
+mount redirect to the corresponding single separators, so relative links use
+the same document URL as feed content and output checks. Separators belonging
+to the configured mount remain intact. Page and asset paths use the same mapping as
 checks and feeds. Authored absolute production URLs, including an absolute
 HTML `<base>`, still point at production; preview does not rewrite them.
 

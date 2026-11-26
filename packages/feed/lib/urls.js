@@ -155,3 +155,4 @@ function isAsciiWhitespace(character) {
 exports.resolveDocumentBase = resolveDocumentBase;
 exports.resolveRelativeUrls = resolveRelativeUrls;
 exports.rewriteRelativeUrls = rewriteRelativeUrls;
+exports.trimAsciiWhitespace = trimAsciiWhitespace;

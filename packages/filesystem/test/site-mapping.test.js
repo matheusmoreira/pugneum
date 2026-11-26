@@ -153,4 +153,48 @@ describe('public output-root mapping', () => {
     const encoded = createSiteMapping('https://example.test/what%3F%23/');
     assert.equal(encoded.path(encoded.url('post.html')), 'post.html');
   });
+
+  test('document URLs retain query, fragment and encoded names across route aliases', () => {
+    const site = createSiteMapping('https://example.test//blog//');
+    for (const [requested, file, directory, expected] of [
+      ['//%62log/', '', true, '//blog//'],
+      ['//blog////', '', true, '//blog//'],
+      [
+        '//%62log//a///p%6Fst',
+        path.join('a', 'post'),
+        false,
+        '//%62log//a/p%6Fst',
+      ],
+      ['//blog//a///guide', path.join('a', 'guide'), true, '//blog//a/guide/'],
+      ['//blog//guide///', 'guide' + path.sep, true, '//blog//guide/'],
+    ]) {
+      const url = 'https://example.test' + requested + '?q#part';
+      const location = site.locate(url);
+      assert.equal(location.path, file);
+      assert.equal(location.href, url);
+      assert.equal(
+        location.documentUrl(directory).href,
+        'https://example.test' + expected + '?q#part',
+      );
+    }
+    const emptyQuery = site.locate(site.href + 'a//post?');
+    assert.equal(emptyQuery.documentUrl().href, site.href + 'a/post?');
+  });
+
+  test('only a nonblank usable HTML base supplies a homepage', () => {
+    const document = 'https://example.test/blog/index.html';
+    for (const base of [undefined, '', ' ', '\t\n\f\r ']) {
+      assert.deepEqual(createSiteMapping.resolveDocumentBase(base, document), {
+        url: document,
+        authored: false,
+      });
+    }
+    assert.deepEqual(
+      createSiteMapping.resolveDocumentBase('\u00a0', document),
+      {
+        url: 'https://example.test/blog/%C2%A0',
+        authored: true,
+      },
+    );
+  });
 });

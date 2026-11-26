@@ -173,6 +173,14 @@ native path components; encoded backslashes and colons cannot name output files.
 Directory URLs cannot contain credentials, query, or fragment. This helper does
 no IO; use the rooted APIs to verify containment and file type.
 
+`site.locate(absoluteUrl)` returns `null` outside the mount, or a record with
+the same native `path`, the resolved authored `href`, and
+`documentUrl(directory = false)`. This method returns a fresh URL describing
+the served document: repeated separators after the mount collapse, directory
+indexes receive a trailing slash, and root aliases use the configured mount.
+Query, fragment, and ordinary percent-encoded segment spellings are retained.
+Pass the selected candidate's `directory` flag after checking the filesystem.
+
 ### Published file lookup
 
 `require('pugneum-filesystem/site-mapping').fileCandidates(filename, extensionless = false)`
@@ -190,7 +198,7 @@ errors other than missing files or incompatible file types.
 
 `require('pugneum-filesystem/site-mapping').resolveDocumentBase(baseHref, documentUrl)`
 returns `{url, authored}`. A usable authored base resolves against the document
-URL and sets `authored` to `true`; absent, empty, malformed, or opaque bases fall back
+URL and sets `authored` to `true`; absent, empty, ASCII-whitespace-only, malformed, or opaque bases fall back
 to the document URL with `authored: false`. The flag lets metadata consumers
 default to the document's directory when an authored base cannot be used.
 

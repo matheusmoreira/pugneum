@@ -145,6 +145,45 @@ describe('feed output-root URLs', () => {
     assert.ok(atom.includes('https://example.test/blog/image.png'));
   });
 
+  test('an ASCII-whitespace-only base uses the containing directory as feed home', (t) => {
+    const p = fixture(t);
+    p.write('list/index.html', index(['post.html'], '<base href=" \t \n ">'));
+    p.write('list/post.html', article('Article body'));
+    const options = {feeds: {index: 'list/index.html'}};
+    const result = p.generate({...options, siteUrl: 'https://example.test/b/'});
+    assert.ok(result.atom.includes('<id>https://example.test/b/list/</id>'));
+    assert.ok(result.rss.includes('<link>https://example.test/b/list/</link>'));
+    for (const xml of Object.values(result)) {
+      assert.ok(xml.includes('https://example.test/b/list/post.html'));
+      assert.ok(xml.includes('https://example.test/b/list/image.png'));
+    }
+    assert.throws(() => p.generate(options), {
+      code: 'PUGNEUM:FEED_MISSING_URL',
+    });
+  });
+
+  test('reads titles from BOM-prefixed index and article HTML with omitted head tags', (t) => {
+    const p = fixture(t);
+    p.write(
+      'index.html',
+      '\uFEFF<!doctype html><title>Feed Title</title><meta name="description" content="News">' +
+        '<meta name="author" content="Editor"><body><article data-published-at="2026-01-01">' +
+        '<a href="post.html">Link label</a></article>',
+    );
+    p.write(
+      'post.html',
+      '\uFEFF<!doctype html><title>Article Title</title><article>Published body</article>',
+    );
+    for (const xml of Object.values(
+      p.generate({siteUrl: 'https://example.test/'}),
+    )) {
+      assert.ok(xml.includes('Feed Title'));
+      assert.ok(xml.includes('Article Title'));
+      assert.ok(xml.includes('Published body'));
+      assert.ok(!xml.includes('Link label'));
+    }
+  });
+
   test('article URLs outside the mount do not map to output files', (t) => {
     for (const href of [
       '/post.html',

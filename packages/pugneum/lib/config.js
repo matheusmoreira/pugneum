@@ -119,11 +119,10 @@ function readConfiguration(configuration, cwd) {
         !mapping.from ||
         typeof mapping.to !== 'string' ||
         !mapping.to ||
-        mapping.to.includes('\\') ||
+        (path.sep === '\\' && /[\\:]/.test(mapping.to)) ||
         mapping.to.includes('\0') ||
         mapping.from.includes('\0') ||
         mapping.to.startsWith('/') ||
-        /^[A-Za-z]:/.test(mapping.to) ||
         mapping.to.split('/').includes('..'),
     )
   ) {

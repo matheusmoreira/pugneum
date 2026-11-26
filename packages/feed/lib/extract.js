@@ -2,7 +2,11 @@ const fs = require('fs');
 const htmlparser2 = require('htmlparser2');
 const DomUtils = htmlparser2.DomUtils;
 const {parseAuthoredDate} = require('./date');
-const {resolveDocumentBase, rewriteRelativeUrls} = require('./urls');
+const {
+  resolveDocumentBase,
+  rewriteRelativeUrls,
+  trimAsciiWhitespace,
+} = require('./urls');
 
 // htmlparser2 retains template children in its tree. Extraction sees only the
 // live document, while serialization of a selected article keeps all markup.
@@ -49,9 +53,13 @@ function findHtmlElement(dom, name, predicate = () => true) {
       return node;
 }
 
+function readDocument(filename, readFile) {
+  const html = (readFile || fs.readFileSync)(filename, 'utf8');
+  return htmlparser2.parseDocument(html.replace(/^\uFEFF/, ''));
+}
+
 exports.indexPage = function indexPage(indexPath, readFile) {
-  const html = (readFile || fs.readFileSync)(indexPath, 'utf8');
-  const dom = htmlparser2.parseDocument(html);
+  const dom = readDocument(indexPath, readFile);
   const metaMap = extractMetaMap(dom);
 
   const url = extractBaseHref(dom);
@@ -70,8 +78,7 @@ exports.articlePage = function articlePage(
   readFile,
   articleUrl,
 ) {
-  const html = (readFile || fs.readFileSync)(filePath, 'utf8');
-  const dom = htmlparser2.parseDocument(html);
+  const dom = readDocument(filePath, readFile);
   const metaMap = extractMetaMap(dom);
 
   const title = extractTitle(dom);
@@ -94,7 +101,7 @@ function extractBaseHref(dom) {
     'base',
     (element) => element.attribs.href !== undefined,
   );
-  return base ? base.attribs.href : null;
+  return base ? trimAsciiWhitespace(base.attribs.href) : null;
 }
 
 // htmlparser2 does not synthesize omitted head tags. Recognize the document's

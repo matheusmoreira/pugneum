@@ -258,9 +258,8 @@ function rethrowFilesystemBoundary(error, message, includeNonRegular) {
 const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const ABSOLUTE_URL_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 
-// An article href has two identities: its canonical public URL and the compiled
-// HTML file used to enrich that entry. Resolve them together so URL-only search
-// and hash components can never leak into filesystem lookup.
+// The feed entry retains its authored public URL. Its article content uses the
+// document URL served for the selected file or directory index.
 function resolveArticleLocation(href, baseUrl, site) {
   if (typeof href !== 'string') {
     throwInvalidArticleUrl(href, 'href must be a string');
@@ -276,19 +275,19 @@ function resolveArticleLocation(href, baseUrl, site) {
   const rawPath = rawArticlePath(href);
   validateArticlePathSegments(rawPath, href);
 
-  let articlePath;
+  let location;
   try {
-    articlePath = site.path(publicUrl);
+    location = site.locate(publicUrl);
   } catch (_) {
     throwInvalidArticleUrl(href, 'path cannot be mapped to an output file');
   }
-  if (articlePath === null) {
+  if (location === null) {
     throwInvalidArticleUrl(
       href,
       'href must resolve inside the published output directory',
     );
   }
-  return {path: articlePath, url: publicUrl.href};
+  return location;
 }
 
 function rawArticlePath(href) {
@@ -432,10 +431,9 @@ module.exports = function generateFeeds(options) {
   const entries = [];
   const articleCache = new Map();
   const articlePaths = new Map();
-  function readArticle(articlePath, articleUrl) {
+  function readArticle(articlePath, contentUrl) {
     // A fragment identifies an entry but cannot change the article's parsed
     // content or the base of its relative URLs. Keep pathname/query identity.
-    const contentUrl = new URL(articleUrl);
     contentUrl.hash = '';
     const identity = articlePath + '\0' + contentUrl.href;
     if (!articleCache.has(identity)) {
@@ -457,11 +455,11 @@ module.exports = function generateFeeds(options) {
         );
     let missing;
     for (const resolved of candidates) {
-      const contentUrl = new URL(location.url);
-      if (resolved.directory && !contentUrl.pathname.endsWith('/'))
-        contentUrl.pathname += '/';
       try {
-        const article = readArticle(resolved.path, contentUrl.href);
+        const article = readArticle(
+          resolved.path,
+          location.documentUrl(resolved.directory),
+        );
         articlePaths.set(candidate, resolved);
         return article;
       } catch (error) {
@@ -517,7 +515,7 @@ module.exports = function generateFeeds(options) {
     }
 
     entries.push({
-      url: articleLocation.url,
+      url: articleLocation.href,
       title: articleData.title || entry.title,
       published: entry.published,
       publishedEpoch: entry.publishedEpoch,

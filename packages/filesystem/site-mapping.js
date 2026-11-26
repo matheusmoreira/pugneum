@@ -45,9 +45,55 @@ module.exports = function createSiteMapping(siteUrl) {
   root.pathname =
     '/' + prefix.map(encodeURIComponent).join('/') + (prefix.length ? '/' : '');
 
+  function locate(value) {
+    const url = new URL(value);
+    if (
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.origin !== root.origin ||
+      url.username ||
+      url.password
+    )
+      return null;
+    const segments = url.pathname.slice(1).split('/');
+    if (segments.length < prefix.length) return null;
+    // An outside-mount suffix need not be a valid native filename here.
+    try {
+      if (
+        prefix.some(
+          (part, index) => part !== decodeURIComponent(segments[index]),
+        )
+      )
+        return null;
+    } catch (_) {
+      return null;
+    }
+    const suffix = segments.slice(prefix.length).filter(Boolean);
+    const filenames = suffix.map(decodeSegment);
+    if (filenames.some(invalidFilenameSegment))
+      throw new TypeError('Invalid output path');
+    const relative = filenames.join(path.sep);
+    const trailingSlash = relative !== '' && url.pathname.endsWith('/');
+    // Preserve encoded names and empty segments belonging to the mount.
+    // A root alias always redirects to the configured mount itself.
+    return {
+      path: trailingSlash ? relative + path.sep : relative,
+      href: url.href,
+      documentUrl(directory = false) {
+        const document = new URL(url);
+        document.pathname = relative
+          ? '/' +
+            segments.slice(0, prefix.length).concat(suffix).join('/') +
+            (trailingSlash || directory ? '/' : '')
+          : root.pathname;
+        return document;
+      },
+    };
+  }
+
   return Object.freeze({
     href: root.href,
     pathname: root.pathname,
+    locate,
     url(filename) {
       if (typeof filename !== 'string' || path.parse(filename).root !== '')
         throw new TypeError('Expected a relative output path');
@@ -60,35 +106,7 @@ module.exports = function createSiteMapping(siteUrl) {
       return url;
     },
     path(value) {
-      const url = new URL(value);
-      if (
-        !['http:', 'https:'].includes(url.protocol) ||
-        url.origin !== root.origin ||
-        url.username ||
-        url.password
-      )
-        return null;
-      const segments = url.pathname.slice(1).split('/');
-      if (segments.length < prefix.length) return null;
-      // Outside-mount paths do not name files in this tree, even when their
-      // suffixes would not be valid native filenames here.
-      try {
-        if (
-          prefix.some(
-            (part, index) => part !== decodeURIComponent(segments[index]),
-          )
-        )
-          return null;
-      } catch (_) {
-        return null;
-      }
-      const filenames = segments.slice(prefix.length).map(decodeSegment);
-      if (filenames.some(invalidFilenameSegment))
-        throw new TypeError('Invalid output path');
-      const relative = filenames.filter(Boolean).join(path.sep);
-      return relative && url.pathname.endsWith('/')
-        ? relative + path.sep
-        : relative;
+      return locate(value)?.path ?? null;
     },
   });
 };
@@ -116,7 +134,7 @@ module.exports.resolveDocumentBase = function resolveDocumentBase(
   baseHref,
   documentUrl,
 ) {
-  if (baseHref) {
+  if (baseHref && !/^[\t\n\f\r ]+$/.test(baseHref)) {
     try {
       const url = new URL(baseHref, documentUrl);
       new URL('.', url);

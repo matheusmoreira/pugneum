@@ -170,23 +170,25 @@ module.exports = function preview(port = 3000, onError = () => {}) {
       return;
     }
     try {
-      const relative = mount.path(url);
-      if (relative === null) {
+      const location = mount.locate(url);
+      if (location === null) {
         response.writeHead(404);
         response.end();
         return;
       }
-      if (!relative && url.pathname !== mount.pathname) {
+      function redirect(target) {
         response.writeHead(308, {
           Location:
-            (mount.pathname.startsWith('//') ? origin : '') +
-            mount.pathname +
-            url.search,
+            (target.pathname.startsWith('//') ? origin : '') +
+            target.href.slice(target.origin.length),
         });
         response.end();
+      }
+      if (!location.path && url.pathname !== mount.pathname) {
+        redirect(location.documentUrl());
         return;
       }
-      const segments = relative.split(path.sep);
+      const segments = location.path.split(path.sep);
       if (segments.some((part) => part.startsWith('.'))) {
         response.writeHead(403);
         response.end();
@@ -205,21 +207,15 @@ module.exports = function preview(port = 3000, onError = () => {}) {
       if (files) {
         let missing;
         for (const candidate of createSiteMapping.fileCandidates(
-          relative,
+          location.path,
           extensionless,
         )) {
           filename = candidate.path;
           try {
-            if (candidate.directory && !url.pathname.endsWith('/')) {
+            const documentUrl = location.documentUrl(candidate.directory);
+            if (documentUrl.pathname !== url.pathname) {
               files.statFile(filename, {maxBytes: 64 * 1024 * 1024});
-              response.writeHead(308, {
-                Location:
-                  (url.pathname.startsWith('//') ? origin : '') +
-                  url.pathname +
-                  '/' +
-                  url.search,
-              });
-              response.end();
+              redirect(documentUrl);
               return;
             }
             bytes = loadFile();

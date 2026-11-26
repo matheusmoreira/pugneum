@@ -69,8 +69,8 @@ Without `siteUrl`, the output mount defaults to `/`. Its origin is inferred from
 an absolute HTML `<base href>`, then from `feeds.url` if no such base exists;
 neither value's pathname becomes a mount. Set `siteUrl` explicitly for subdirectory
 deployments. If no absolute public URL can be determined, generation fails.
-`siteUrl` also lets an index without `<base>` or `feeds.url` use its own public
-directory as the feed home.
+With `siteUrl` set and `feeds.url` omitted, an absent, empty, or ASCII-whitespace-only
+`<base href>` defaults the feed home to the index's public directory.
 
 Configured Atom/RSS output names remain literal filesystem paths, while
 URL-delimiter characters in those names are percent-encoded in public self
@@ -167,7 +167,10 @@ Setting `feeds.url` changes metadata, not this document resolution.
 
 Directory URLs read the directory's `index.html`, including the output root.
 A slashless directory link uses the slash-terminated URL as the base for its
-article content, as a preview redirect would. A slash after a regular filename
+article content. Preview and feeds collapse repeated separators after the mount
+prefix and use the configured mount pathname for aliases of the output root.
+The public entry link preserves its authored pathname, query, and fragment.
+A slash after a regular filename
 does not select that file. Top-level `extensionless` defaults to `false`.
 Set `"extensionless": true` to try the path plus `.html` after an exact file
 and directory index are both absent. This also supports dotted slugs such as
@@ -195,14 +198,13 @@ dated entries, entry links, and article bodies. SVG titles are not document
 titles. Template markup inside the selected article remains part of its stored
 content, with the same URL rewriting as the surrounding article.
 
-Relative URLs in entry content are rewritten to absolute URLs against the
-article's effective document base: the first `<base href>` in that page when
-usable, or its canonical public entry URL otherwise. This keeps root-relative,
+Relative URLs in entry content are rewritten to absolute URLs. The article's
+first `<base href>` supplies the base when it supports relative URLs. Otherwise,
+the base is the document URL served by preview. This keeps root-relative,
 document-relative, parent-relative, and query-only `href`/`src`/`poster`/`srcset`
 values on `a`/`img`/`source`/`video`/`audio`/`iframe` meaningful in a feed reader.
 Fragment-only, already-absolute, protocol-relative, and explicit-scheme values
-are left unchanged. An invalid or non-hierarchical article base falls back to
-the entry URL.
+are left unchanged.
 `srcset` candidate tokenization preserves comma-bearing data URLs and paths,
 empty candidates, descriptors, and spacing; only relative URL tokens are
 rewritten according to the same relative-URL policy.

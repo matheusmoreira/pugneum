@@ -408,6 +408,13 @@ function prepareLink(ast, options) {
       compilationContext: compilation,
       maxDepth: walk.MAX_AST_DEPTH,
       [Symbol.for('pugneum.collectValidatedTypes')]: nodeTypes,
+      [Symbol.for('pugneum.collectValidatedObjects')]: {
+        add(record) {
+          // A null role marks structural records whose owned copies may need
+          // phase annotations, without interpreting their application metadata.
+          if (!nodeTypes.has(record)) nodeTypes.set(record, null);
+        },
+      },
     });
   } catch (failure) {
     if (!failure || failure.code !== 'INVALID_AST') throw failure;

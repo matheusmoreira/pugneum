@@ -15,6 +15,36 @@ var link = require('../');
 // containment allows that as long as it stays within this root.
 var basedir = __dirname;
 
+test('owned structural records accept phase annotations while metadata stays sealed', () => {
+  const source =
+    'mixin item(value)\n  p(title="#{value}") ^[note]\n  footnotes\n    note body\n+item(hello)';
+  for (const harden of [Object.preventExtensions, Object.seal]) {
+    for (const staged of [false, true]) {
+      const ast = parse(lex(source));
+      const attr = ast.nodes[0].block.nodes[0].attrs[0];
+      const definition = ast.nodes[0].block.nodes[1].definitions[0];
+      const metadata = Object.freeze({label: 'application value'});
+      attr.metadata = metadata;
+      harden(attr);
+      harden(definition);
+      const before = Object.getOwnPropertyDescriptors(attr);
+      const options = {warnings: []};
+      const result = staged
+        ? link.resolve(link.assemble(ast, options), options)
+        : link(ast, options);
+      const html = require('pugneum-renderer')(result);
+      assert.match(html, /title="hello"/);
+      assert.match(html, /body/);
+      const copiedAttr = result.nodes[0].attrs[0];
+      assert.notEqual(copiedAttr, attr);
+      assert.notEqual(copiedAttr.metadata, metadata);
+      assert.ok(Object.isFrozen(copiedAttr.metadata));
+      assert.deepEqual(Object.getOwnPropertyDescriptors(attr), before);
+      assert.equal(Object.isExtensible(definition), false);
+    }
+  }
+});
+
 test('assembly and mixin copies preserve native metadata graphs independently', () => {
   const ast = parse(lex('mixin item\n  p hello\n+item\n+item'));
   const bytes = new ArrayBuffer(8);

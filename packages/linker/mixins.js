@@ -873,7 +873,7 @@ function cloneAst(
       key === 'block' && nodeTypes.get(source) === 'Mixin',
     copied(source, copy) {
       const type = nodeTypes.get(source);
-      if (type) nodeTypes.set(copy, type);
+      if (nodeTypes.has(source)) nodeTypes.set(copy, type);
       if (type === 'Mixin' && source.call === false)
         mixinIdentities.set(copy, mixinIdentity(mixinIdentities, source));
     },

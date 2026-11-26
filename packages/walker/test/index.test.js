@@ -822,7 +822,7 @@ describe('child dispatch coverage', function () {
   });
 });
 
-test('required child types are rechecked after before-hook mutation', function () {
+test('direct child replacement is rejected after before-hook mutation', function () {
   var include = {
     type: 'Include',
     block: {type: 'Block', nodes: []},
@@ -841,10 +841,10 @@ test('required child types are rechecked after before-hook mutation', function (
       return (
         err.name === 'ASTValidationError' &&
         err.code === 'INVALID_AST' &&
-        err.kind === 'shape' &&
+        err.kind === 'structural-mutation' &&
         err.path === '$.block' &&
         err.message ===
-          'Invalid AST at $.block: expected a Block node on Include'
+          'Invalid AST at $.block: structural edits during a walk require replace.final() or replace.revisit()'
       );
     },
   );

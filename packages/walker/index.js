@@ -3,6 +3,7 @@ const {types} = require('node:util');
 const AST_SCHEMA_VERSION = 1;
 const activeParentSeeds = new WeakMap();
 const collectValidatedObjects = Symbol('collectValidatedObjects');
+const observeStructure = Symbol('observeStructure');
 const validateDependencyASTs = Symbol('validateDependencyASTs');
 const collectValidatedTypes = Symbol.for('pugneum.collectValidatedTypes');
 // The parser permits 256 nested expressions. Each nested element contributes
@@ -68,6 +69,8 @@ walkAST.MAX_AST_DEPTH = MAX_AST_DEPTH;
  *   - `replace.final(value)` substitutes a node or splice without visiting it.
  * Arrays are permitted only when `replace.arrayAllowed` is true. The phase and
  * callback return value never change the requested replacement lifecycle.
+ * Direct value edits are allowed. Structural edits (node types, owned child
+ * attachments and node/record lists) must use these controllers.
  *
  * Input contract: `ast` must be well-formed parser output (a single node, not a
  * bare array). Reachable structure and cycles are validated before hooks run.
@@ -101,25 +104,28 @@ function walkAST(ast, before, after, options) {
   context.control = createTraversalControl(context);
   context.ownedObjects =
     context.aliasMode === 'reject' ? new WeakSet() : undefined;
+  context.structures = {nodes: new WeakMap(), definitions: new WeakMap()};
   validateAST(ast, {
     allowAliases: context.aliasMode === 'per-edge',
     [collectValidatedObjects]: context.clone ? undefined : context.ownedObjects,
     compilationContext: context.compilationContext,
     maxDepth: context.maxDepth,
     [validateDependencyASTs]: context.includeDependencies,
+    [observeStructure]: context.clone
+      ? undefined
+      : structuralObserver(context, context.structures),
   });
   if (context.clone) {
     context.sourceCopies = new Map();
     ast = cloneGraph(ast, {copies: context.sourceCopies});
-    if (context.ownedObjects) {
-      validateAST(ast, {
-        allowAliases: false,
-        compilationContext: context.compilationContext,
-        maxDepth: context.maxDepth,
-        [collectValidatedObjects]: context.ownedObjects,
-        [validateDependencyASTs]: context.includeDependencies,
-      });
-    }
+    validateAST(ast, {
+      allowAliases: context.aliasMode === 'per-edge',
+      compilationContext: context.compilationContext,
+      maxDepth: context.maxDepth,
+      [collectValidatedObjects]: context.ownedObjects,
+      [validateDependencyASTs]: context.includeDependencies,
+      [observeStructure]: structuralObserver(context, context.structures),
+    });
   }
 
   let result;
@@ -152,14 +158,15 @@ function walkAST(ast, before, after, options) {
     }
   }
 
-  // Hooks may mutate arbitrary fields directly. Recheck the successful result
-  // so a hook cannot silently publish malformed or multiply-owned output.
+  // Check pruned/stopped branches too. Direct value edits are allowed, but
+  // owned attachments must still match the last controller-managed structure.
   validateAST(result, {
     allowAliases: context.aliasMode === 'per-edge',
     allowRootArray: Array.isArray(result),
     compilationContext: context.compilationContext,
     maxDepth: context.maxDepth,
     [validateDependencyASTs]: context.includeDependencies,
+    [observeStructure]: structuralObserver(context),
   });
   return result;
 }
@@ -171,6 +178,7 @@ function setParents(target, values) {
 
 function walkNode(ast, before, after, context, attachment) {
   if (context.stopped) return ast;
+  assertStructure(context, ast);
 
   const parents = context.parents;
   const currentDepth = Math.max(0, parents.length - context.parentSeedLength);
@@ -213,6 +221,7 @@ function walkNode(ast, before, after, context, attachment) {
           ast,
           'nodes',
           walkAndMergeNodes(ast.nodes, before, after, context, null),
+          context,
         );
         break;
       case 'Filter':
@@ -249,6 +258,7 @@ function walkNode(ast, before, after, context, attachment) {
             context,
             'IncludeFilter',
           ),
+          context,
         );
         walkRequiredChild(ast, 'file', 'FileReference', before, after, context);
         break;
@@ -267,7 +277,15 @@ function walkNode(ast, before, after, context, attachment) {
           'an array',
         );
         for (const def of ast.definitions) {
-          walkRequiredChild(def, 'block', 'Block', before, after, context);
+          walkRequiredChild(
+            def,
+            'block',
+            'Block',
+            before,
+            after,
+            context,
+            true,
+          );
         }
         break;
       case 'Given':
@@ -351,6 +369,13 @@ function invokeHook(
     if (request) {
       throw new Error('a hook may request only one replacement');
     }
+    assertStructure(context, ast);
+    // Check ancestor pointers and list lengths without rescanning their wide
+    // lists for every child replacement. Full member checks happen on commit.
+    for (const ancestor of context.ancestors.keys()) {
+      if (context.structures.nodes.has(ancestor))
+        assertStructure(context, ancestor, false);
+    }
     if (context.sourceCopies)
       assertIsolatedReplacement(replacement, context.sourceCopies);
     if (isSelfReplacement(ast, replacement, attachment.arrayAllowed)) {
@@ -385,6 +410,7 @@ function invokeHook(
 
   try {
     const result = hook(ast, replace, context.control);
+    assertStructure(context, ast);
     return {request, result};
   } finally {
     active = false;
@@ -438,6 +464,11 @@ function applyReplacementRequest(
   if (!request || request.kind === 'self') {
     return {applied: false};
   }
+  for (const snapshots of Object.values(request.ownership.structures)) {
+    for (const [value, snapshot] of snapshots) assertSnapshot(value, snapshot);
+  }
+  if (request.ownership.roots)
+    assertList(request.value, request.ownership.roots, '$', ast);
   updateOwnership(context, request.ownership);
   if (request.kind === 'revisit') {
     if (context.stopped) {
@@ -481,6 +512,7 @@ function validateReplacement(
   }
   let outgoing;
   let incoming;
+  const structures = {nodes: new Map(), definitions: new Map()};
   let forbiddenNodes = forbiddenReplacementNodes;
   if (context.ownedObjects) {
     outgoing = collectASTObjects(ast, context, currentDepth);
@@ -501,8 +533,15 @@ function validateReplacement(
     maxDepth: context.maxDepth - currentDepth,
     [collectValidatedObjects]: incoming,
     [validateDependencyASTs]: context.includeDependencies,
+    [observeStructure]: structuralObserver(context, structures),
   });
-  if (attachment.expectedType === null) return {incoming, outgoing};
+  const ownership = {
+    incoming,
+    outgoing,
+    structures,
+    roots: isArray ? replacement.slice() : null,
+  };
+  if (attachment.expectedType === null) return ownership;
   const roots = isArray ? replacement : [replacement];
   for (let index = 0; index < roots.length; index++) {
     if (roots[index].type !== attachment.expectedType) {
@@ -515,7 +554,7 @@ function validateReplacement(
       );
     }
   }
-  return {incoming, outgoing};
+  return ownership;
 }
 
 function collectASTObjects(ast, context, currentDepth) {
@@ -525,6 +564,7 @@ function collectASTObjects(ast, context, currentDepth) {
     maxDepth: context.maxDepth - currentDepth,
     [collectValidatedObjects]: objects,
     [validateDependencyASTs]: context.includeDependencies,
+    [observeStructure]: structuralObserver(context),
   });
   return objects;
 }
@@ -546,12 +586,19 @@ function createObjectCollection() {
 }
 
 function updateOwnership(context, ownership) {
-  if (!context.ownedObjects || !ownership) return;
-  for (const value of ownership.outgoing.values) {
-    context.ownedObjects.delete(value);
+  if (context.ownedObjects) {
+    for (const value of ownership.outgoing.values) {
+      context.ownedObjects.delete(value);
+      context.structures.nodes.delete(value);
+      context.structures.definitions.delete(value);
+    }
+    for (const value of ownership.incoming.values) {
+      context.ownedObjects.add(value);
+    }
   }
-  for (const value of ownership.incoming.values) {
-    context.ownedObjects.add(value);
+  for (const kind of ['nodes', 'definitions']) {
+    for (const [value, snapshot] of ownership.structures[kind])
+      context.structures[kind].set(value, snapshot);
   }
 }
 
@@ -599,6 +646,7 @@ function walkRequiredChild(
   before,
   after,
   context,
+  definition = false,
 ) {
   const child = parent[field];
   const valid =
@@ -616,10 +664,13 @@ function walkRequiredChild(
       arrayAllowed: false,
       expectedType,
     }),
+    context,
+    definition,
   );
 }
 
-function commitAttachment(parent, field, value) {
+function commitAttachment(parent, field, value, context, definition = false) {
+  assertStructure(context, parent, true, definition);
   if (parent[field] === value) return;
   if (!Reflect.set(parent, field, value) || parent[field] !== value) {
     throw invalidAST(
@@ -629,6 +680,139 @@ function commitAttachment(parent, field, value) {
       parent,
     );
   }
+  const snapshot = definition
+    ? context.structures.definitions.get(parent)
+    : context.structures.nodes.get(parent);
+  const entry = snapshot.fields.find((entry) => entry.field === field);
+  entry.value = value;
+  entry.items = Array.isArray(value) ? value.slice() : null;
+}
+
+// Only schema-owned edges are guarded. Scalar values, arbitrary metadata, and
+// untraversed dependency ASTs remain editable. Definition records own a block
+// even though they do not receive hooks themselves.
+const typeFields = ['type'];
+const dependencyFields = ['type', 'ast'];
+const mixinCallFields = ['type', 'call', 'block', 'attrs'];
+const mixinDefinitionFields = [...mixinCallFields, 'args'];
+const definitionFields = ['block'];
+const nodeStructureFields = {
+  Block: ['type', 'nodes'],
+  NamedBlock: ['type', 'nodes'],
+  Include: ['type', 'block', 'file'],
+  Extends: ['type', 'file'],
+  RawInclude: ['type', 'filters', 'file'],
+  Footnotes: ['type', 'definitions'],
+  References: ['type', 'definitions'],
+  Filter: ['type', 'block', 'attrs'],
+  Tag: ['type', 'block', 'attrs'],
+  InterpolatedTag: ['type', 'block', 'attrs'],
+  ReferenceLink: ['type', 'block', 'attrs'],
+  ReferenceImage: ['type', 'block', 'attrs'],
+  IncludeFilter: ['type', 'attrs'],
+  BlockComment: ['type', 'block'],
+  FootnoteRef: ['type', 'block'],
+  Given: ['type', 'block'],
+};
+
+function structuralFields(node, includeDependencies) {
+  if (node.type === 'FileReference' && includeDependencies)
+    return dependencyFields;
+  if (node.type === 'Mixin')
+    return node.call ? mixinCallFields : mixinDefinitionFields;
+  return nodeStructureFields[node.type] || typeFields;
+}
+
+function structuralObserver(context, snapshots) {
+  function observe(node, path, fields, kind) {
+    const current = context.structures[kind].get(node);
+    if (context.ownedObjects?.has(node) && current)
+      assertSnapshot(node, current);
+    let snapshot = snapshots[kind].get(node);
+    if (!snapshot) {
+      snapshot = {path, type: undefined, fields: null};
+      snapshots[kind].set(node, snapshot);
+    }
+    for (const field of fields) {
+      if (field === 'type') {
+        snapshot.type = node.type;
+        continue;
+      }
+      if (!snapshot.fields) snapshot.fields = [];
+      if (snapshot.fields.some((entry) => entry.field === field)) continue;
+      const value = node[field];
+      snapshot.fields.push({
+        field,
+        value,
+        items: Array.isArray(value) ? value.slice() : null,
+      });
+    }
+  }
+  return {
+    node(node, path) {
+      if (snapshots)
+        observe(
+          node,
+          path,
+          structuralFields(node, context.includeDependencies),
+          'nodes',
+        );
+      else assertStructure(context, node);
+    },
+    definition(node, path) {
+      if (snapshots) observe(node, path, definitionFields, 'definitions');
+      else assertStructure(context, node, true, true);
+    },
+  };
+}
+
+function assertStructure(
+  context,
+  node,
+  checkMembers = true,
+  definition = false,
+) {
+  const snapshot = definition
+    ? context.structures.definitions.get(node)
+    : context.structures.nodes.get(node);
+  if (!snapshot) throw structuralMutation(node, '$');
+  assertSnapshot(node, snapshot, checkMembers);
+}
+
+function assertSnapshot(node, snapshot, checkMembers = true) {
+  if (snapshot.type !== undefined && node.type !== snapshot.type)
+    throw structuralMutation(node, snapshot.path + '.type');
+  if (!snapshot.fields) return;
+  for (const {field, value, items} of snapshot.fields) {
+    if (node[field] !== value || (items && value.length !== items.length))
+      throw structuralMutation(node, snapshot.path + '.' + field);
+    if (items && checkMembers) {
+      for (let index = 0; index < items.length; index++) {
+        if (value[index] !== items[index])
+          throw structuralMutation(
+            node,
+            snapshot.path + '.' + field + '[' + index + ']',
+          );
+      }
+    }
+  }
+}
+
+function assertList(values, expected, path, node) {
+  if (values.length !== expected.length) throw structuralMutation(node, path);
+  for (let index = 0; index < expected.length; index++) {
+    if (values[index] !== expected[index])
+      throw structuralMutation(node, path + '[' + index + ']');
+  }
+}
+
+function structuralMutation(node, path) {
+  return invalidAST(
+    'structural-mutation',
+    path,
+    'structural edits during a walk require replace.final() or replace.revisit()',
+    node,
+  );
 }
 
 function walkOptionalChild(
@@ -810,8 +994,7 @@ function isNode(value) {
   return value != null && typeof value === 'object' && !Array.isArray(value);
 }
 
-// Hooks can mutate nodes directly after the initial graph preflight. Keep the
-// remaining dispatch guards on the same stable, located schema-error path.
+// Keep dispatch guards on the same stable, located schema-error path.
 function assertField(node, field, ok, expected) {
   if (!ok) {
     throw invalidField(node, field, '$', expected);
@@ -831,6 +1014,7 @@ function validateAST(ast, options) {
   const compilationContext = options.compilationContext;
   const typeCollector = options[collectValidatedTypes];
   const objectCollector = options[collectValidatedObjects];
+  const structureObserver = options[observeStructure];
   const forbiddenNodes = options.forbiddenNodes;
   const maxDepth = options.maxDepth === undefined ? Infinity : options.maxDepth;
 
@@ -891,6 +1075,7 @@ function validateAST(ast, options) {
     forbiddenNodes,
     validateDependencyASTs: options[validateDependencyASTs] !== false,
     recordObjects,
+    structureObserver,
   };
   const stack = [];
   for (let index = roots.length - 1; index >= 0; index--) {
@@ -1008,6 +1193,7 @@ function validateAST(ast, options) {
       }
     }
 
+    if (structureObserver) structureObserver.node(node, entry.path);
     if (typeCollector) typeCollector.set(node, type);
     if (objectCollector) objectCollector.add(node);
     active.add(node);
@@ -1329,6 +1515,8 @@ function validateFootnoteDefinitions(node, path, children, state) {
       state,
       node,
     );
+    if (state.structureObserver)
+      state.structureObserver.definition(definition, definitionPath);
     validateLocation(definition, definitionPath);
     if (typeof definition.name !== 'string') {
       throw invalidAST(

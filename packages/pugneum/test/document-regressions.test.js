@@ -192,11 +192,10 @@ test('static InterpolatedTag elements share Tag document semantics', () => {
     ['PUGNEUM:DUPLICATE_ID', 'PUGNEUM:IMG_WITHOUT_ALT'],
   );
   for (const syntaxFilter of [false, true]) {
-    const ast = walk(parse(lex(source)), (node) => {
+    const ast = walk(parse(lex(source)), (node, replace) => {
       if (node.type === 'Tag') {
-        node.type = 'InterpolatedTag';
-        node.expr = node.name;
-        delete node.name;
+        const {name, ...fields} = node;
+        replace.revisit({...fields, type: 'InterpolatedTag', expr: name});
       }
     });
     let actual;

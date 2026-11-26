@@ -65,12 +65,50 @@ the `IncludeFilter` list of a `RawInclude`. A hook may request at most one
 replacement. Replacing a node with itself (or the one-member splice `[node]`)
 is a terminating no-op.
 
+During a walk, use these controllers for **structural edits**: changing a node's
+`type` (or a mixin's `call` discriminator), replacing child attachments such as
+`block`, or replacing, adding, removing, or reordering members of owned lists.
+Owned lists include `nodes`, `filters`, `attrs`, `definitions`, and mixin
+definition parameters. A footnote definition's `block` is also an attachment.
+`FileReference.ast` belongs to the walk only with `includeDependencies: true`.
+
+Ordinary values remain directly editable: for example, `Text.val`, `Tag.name`,
+an existing attribute's `val`, and source-location or application metadata.
+The normal schema checks still apply to the resulting values. AST construction
+outside a walk is unaffected.
+
+To remove or move siblings, replace their common parent with a new child list.
+The replacement can reuse objects from the outgoing subtree:
+
+```js
+// Change [A, B, C] to [C, B], retaining B and C's identities.
+ast = walk(ast, (node, replace) => {
+  if (node === ast) {
+    replace.final({...node, nodes: [node.nodes[2], node.nodes[1]]});
+  }
+});
+```
+
+Build replacement structures before submitting them to a controller; their
+structure must stay unchanged for the rest of that callback. A self-replacement
+does not authorize direct structural edits. Once a controller removes a subtree,
+it can be edited and subsequently transferred back through another controller.
+Nested read-only walks are supported, but a nested walk must not structurally
+change a subtree still attached to an outer walk; use the outer controller.
+
+Structural guards check at traversal, hook, replacement, attachment, and final
+validation boundaries. Detected direct changes throw `INVALID_AST` with
+`kind: 'structural-mutation'`. These checks do not intercept assignments or undo
+them; changes through captured references can be diagnosed at a later boundary.
+The discard-only rule for failed in-place walks below applies here too.
+
 Every scalar replacement and every member of an array replacement is
 recursively validated before the current tree is changed. Unknown or malformed
 nodes, wrong node types for typed attachment slots, structural aliases or
 cycles, and invalid collection members throw an
 `ASTValidationError`; a rejected replacement leaves the original position
-unchanged. A replacement also cannot insert one of the current node's ancestors
+unchanged when the hook follows the structural-edit contract. A replacement also
+cannot insert one of the current node's ancestors
 and thereby create a cycle at attachment time. Changing `replace.arrayAllowed`
 cannot grant array-replacement permission because permission is held in the
 walk's private traversal state.

@@ -257,6 +257,7 @@ test('an open preview page follows successful mount changes with its relative pa
     ['/blog/', '/%62log/guide/page.html', '/new/'],
     ['/blog/', '/blog/guide/page.html', '/'],
     ['/a&b/', '/a&b/guide/page.html', '/café/'],
+    ['//news/', '//news/guide/page.html', '//blog/'],
   ]) {
     const p = await site(t, '<p>Index</p>');
     fs.mkdirSync(path.join(p.root, 'guide'));
@@ -281,7 +282,7 @@ test('an open preview page follows successful mount changes with its relative pa
     publish(after, true);
     harness.deliver(await (await fetch(p.url + '/__pugneum/status')).json());
     assert.deepEqual(harness.redirects, [
-      new URL(after + 'guide/page.html?view=full#section', p.url).href,
+      new URL(p.url + after + 'guide/page.html?view=full#section').href,
     ]);
     assert.equal(harness.reloads, 0);
   }
@@ -321,6 +322,48 @@ test('requests retain the accepted publication root until another successful pub
   assert.strictEqual((await fetch(p.url)).status, 403);
   p.publish();
   assert.match(await (await fetch(p.url)).text(), /Replacement directory/);
+});
+
+test('directory redirects validate the index without reading its body', async (t) => {
+  const p = await site(t, '<p>Index</p>');
+  fs.mkdirSync(path.join(p.root, 'guide'));
+  const filename = path.join(p.root, 'guide', 'index.html');
+  fs.writeFileSync(filename, '<p>Guide</p>');
+  const identity = fs.statSync(filename);
+  let reads = 0;
+  const read = fs.readSync;
+  t.mock.method(fs, 'readSync', function (fd) {
+    const stat = fs.fstatSync(fd);
+    if (stat.dev === identity.dev && stat.ino === identity.ino) reads++;
+    return Reflect.apply(read, this, arguments);
+  });
+  for (const mount of ['/', '//news/', '/blog//']) {
+    p.server.update({
+      outputDirectory: p.root,
+      siteUrl: 'https://example.test' + mount,
+      published: true,
+      ok: true,
+      diagnostics: [],
+    });
+    for (const method of ['GET', 'HEAD']) {
+      const response = await fetch(p.url + mount + 'guide?view=full', {
+        method,
+        redirect: 'manual',
+      });
+      assert.equal(response.status, 308);
+      assert.equal(
+        new URL(response.headers.get('location'), p.url).href,
+        p.url + mount + 'guide/?view=full',
+      );
+      assert.equal(reads, 0);
+    }
+  }
+  const page = await fetch(p.url + '/blog//guide/');
+  assert.match(await page.text(), /Guide/);
+  assert.ok(reads > 0);
+  const root = await fetch(p.url + '/blog/', {redirect: 'manual'});
+  assert.equal(root.status, 308);
+  assert.equal(root.headers.get('location'), '/blog//');
 });
 
 test('non-HTML HEAD validates metadata without reading the asset body', async (t) => {

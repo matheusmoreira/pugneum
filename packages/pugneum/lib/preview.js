@@ -19,7 +19,8 @@ const CLIENT = `(() => {
         const parts = location.pathname.split('/');
         const prefix = mount.split('/').slice(0, -1);
         const inside = prefix.every((part, i) => decodeURIComponent(parts[i] || '') === decodeURIComponent(part));
-        const target = new URL(state.mountPath, location.href);
+        const target = new URL(location.href);
+        target.pathname = state.mountPath;
         if (inside) target.pathname += parts.slice(prefix.length).join('/');
         target.search = location.search;
         target.hash = location.hash;
@@ -121,7 +122,9 @@ module.exports = function preview(port = 3000, onError = () => {}) {
     }
     let url;
     try {
-      url = new URL(request.url, 'http://127.0.0.1');
+      if (!request.url.startsWith('/'))
+        throw new TypeError('Expected a request path');
+      url = new URL('http://127.0.0.1' + request.url);
     } catch (_) {
       response.writeHead(400);
       response.end();
@@ -172,8 +175,13 @@ module.exports = function preview(port = 3000, onError = () => {}) {
         response.end();
         return;
       }
-      if (!relative && !url.pathname.endsWith('/')) {
-        response.writeHead(308, {Location: url.pathname + '/' + url.search});
+      if (!relative && url.pathname !== mount.pathname) {
+        response.writeHead(308, {
+          Location:
+            (mount.pathname.startsWith('//') ? origin : '') +
+            mount.pathname +
+            url.search,
+        });
         response.end();
         return;
       }
@@ -209,14 +217,19 @@ module.exports = function preview(port = 3000, onError = () => {}) {
           )
             throw error;
           filename = path.join(filename, 'index.html');
-          bytes = loadFile();
           if (!url.pathname.endsWith('/')) {
+            files.statFile(filename, {maxBytes: 64 * 1024 * 1024});
             response.writeHead(308, {
-              Location: url.pathname + '/' + url.search,
+              Location:
+                (url.pathname.startsWith('//') ? origin : '') +
+                url.pathname +
+                '/' +
+                url.search,
             });
             response.end();
             return;
           }
+          bytes = loadFile();
         }
       } else if (!state.ok) {
         filename = 'index.html';

@@ -69,8 +69,8 @@ test('plain filter input has one preflight and one postflight validation', () =>
     walk.validate = validate;
   }
   assert.equal(calls, 2);
-  // Each schema pass charges the two nodes and their child array; ownership
-  // and transformation each visit the two nodes once.
-  assert.equal(compilationContext.snapshot().used.astNodes, 10);
+  // Each schema pass charges the two nodes and their child array. The
+  // preflight also records ownership; transformation visits each node once.
+  assert.equal(compilationContext.snapshot().used.astNodes, 8);
   assert.equal(root.nodes[0].val, 'kept');
 });

@@ -718,86 +718,6 @@ function parsePugneum(result, name, node, options, sourceState, mixinContext) {
   return {ast: parse(tokens, reopts), filename};
 }
 
-// Snapshot structural ownership before filters run so a plugin cannot insert
-// an existing surrounding/sibling node or reuse one result object at multiple
-// invocations. This collector is deliberately tolerant rather than a second
-// input validator: direct filterer callers historically pass post-loader
-// RawInclude.file records without a `type`, and the RawInclude handler consumes
-// those records before the walker would descend into them. Generated output is
-// still subjected to the strict shared schema below.
-function collectOwnedNodes(ast, ownedNodes, compilation) {
-  const pending = Array.isArray(ast) ? ast.slice() : [ast];
-  while (pending.length > 0) {
-    const node = pending.pop();
-    if (node == null || typeof node !== 'object' || ownedNodes.has(node)) {
-      continue;
-    }
-    compilation.charge(
-      'astNodes',
-      1,
-      {
-        column: node.column,
-        filename: node.filename,
-        line: node.line,
-      },
-      'indexing filter input ownership',
-    );
-    ownedNodes.add(node);
-
-    switch (node.type) {
-      case 'Block':
-      case 'NamedBlock':
-        pushAll(node.nodes);
-        break;
-      case 'Filter':
-      case 'Mixin':
-      case 'Tag':
-      case 'InterpolatedTag':
-      case 'BlockComment':
-      case 'ReferenceLink':
-      case 'ReferenceImage':
-      case 'FootnoteRef':
-      case 'Given':
-        push(node.block);
-        break;
-      case 'Include':
-        push(node.block);
-        push(node.file);
-        break;
-      case 'Extends':
-        push(node.file);
-        break;
-      case 'RawInclude':
-        pushAll(node.filters);
-        push(node.file);
-        break;
-      case 'Footnotes':
-        for (const definition of node.definitions || []) {
-          push(definition);
-          push(definition && definition.block);
-        }
-        break;
-      case 'References':
-        pushAll(node.definitions);
-        break;
-      case 'FileReference':
-        push(node.ast);
-        break;
-    }
-    pushAll(node.attrs);
-    if (node.type === 'Mixin' && !node.call) pushAll(node.args);
-  }
-
-  function push(value) {
-    if (value != null && typeof value === 'object') pending.push(value);
-  }
-
-  function pushAll(values) {
-    if (!Array.isArray(values)) return;
-    for (const value of values) push(value);
-  }
-}
-
 function enterFilter(node, name, options, context) {
   const location = nodeLocation(node, options);
   const cycleStart = context.filterStack.findIndex(
@@ -989,13 +909,13 @@ function applyFilters(ast, filters, options, context) {
     if (options.warnings !== undefined) {
       options.warnings = compilation.wrapWarnings(options.warnings);
     }
+    const ownedNodes = new WeakSet();
     walk.validate(ast, {
       allowAliases: false,
       compilationContext: compilation,
       maxDepth: walk.MAX_AST_DEPTH,
+      [Symbol.for('pugneum.collectValidatedObjects')]: ownedNodes,
     });
-    const ownedNodes = new WeakSet();
-    collectOwnedNodes(ast, ownedNodes, compilation);
     context = {
       baseDepth: 0,
       compilation,

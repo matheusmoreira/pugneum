@@ -8,6 +8,25 @@ const render = require('pugneum-renderer');
 const link = require('pugneum-linker');
 const {parseSource} = require('./helpers');
 
+test('ownership follows schema roles without reading record type metadata', () => {
+  const ast = parseSource(
+    'mixin card(value)\n  p(title="x") hi\nfootnotes\n  note body\nreferences\n  link /target',
+  );
+  const records = [
+    ast.nodes[0].args[0],
+    ast.nodes[0].block.nodes[0].attrs[0],
+    ast.nodes[1].definitions[0],
+    ast.nodes[2].definitions[0],
+  ];
+  for (const record of records)
+    Object.defineProperty(record, 'type', {
+      get() {
+        assert.fail('record metadata was interpreted as a node discriminator');
+      },
+    });
+  assert.equal(applyFilters(ast), ast);
+});
+
 test('identity chains preserve body origins while transformed inputs get their own source', () => {
   for (const innerType of ['html', 'text']) {
     for (const chain of ['', ':inner', ':inner:inner']) {

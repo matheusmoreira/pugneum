@@ -60,12 +60,12 @@ function escapeAttrValue(val) {
 // Parentheses and commas have structural meaning in the generated Pugneum
 // group even though HTML itself permits them in an attribute name. All other
 // validity comes from the lexer's exported canonical HTML-name predicate.
-function isValidGeneratedAttributeName(name) {
-  return (
-    lex.isValidAttributeName(name) &&
-    !/[(),]/.test(name) &&
-    (!/[\[\]{}]/.test(name) || name.match(/\\*$/)[0].length % 2 === 0)
-  );
+function generatedAttributeName(name) {
+  if (!lex.isValidAttributeName(name) || /[(),]/.test(name)) return null;
+  if (lex.isUnquotedAttributeName(name)) return name;
+  // Quoted names retain their literal bytes. An odd terminal backslash would
+  // escape the closing quote, so it cannot represent the requested name.
+  return name.match(/\\*$/)[0].length % 2 === 0 ? '"' + name + '"' : null;
 }
 
 // Scan the raw contents of one Pugneum (...) attribute group. Attribute values
@@ -325,7 +325,8 @@ function formatAttrs(attrs, location) {
     // containing `)` or whitespace, reachable via programmatic filterOptions)
     // would break out of the attribute group and inject Pugneum. Reject it
     // rather than emit un-lexable source.
-    if (!isValidGeneratedAttributeName(key)) {
+    const name = generatedAttributeName(key);
+    if (name === null) {
       throw error(
         'INVALID_TABLE_ATTRIBUTE_NAME',
         'invalid table filter attribute name: ' + JSON.stringify(key),
@@ -333,7 +334,6 @@ function formatAttrs(attrs, location) {
       );
     }
     const val = attrs[key];
-    const name = /[\[\]{}]/.test(key) ? '"' + key + '"' : key;
     if (val === true) {
       pairs.push(name);
     } else {

@@ -96,6 +96,10 @@ function isValidAttributeName(name) {
 // lexer function so packages do not maintain subtly different deny lists.
 lex.isValidAttributeName = isValidAttributeName;
 
+lex.isUnquotedAttributeName = function isUnquotedAttributeName(name) {
+  return isValidAttributeName(name) && !/[(),]/.test(name) && !isNesting(name);
+};
+
 function assertInterpolationSource(source) {
   if (typeof source !== 'string') {
     throw new TypeError('Expected interpolation source to be a string');

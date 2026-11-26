@@ -188,6 +188,9 @@ than maintaining parallel grammar fragments:
 
 - `lex.isValidAttributeName(name)` reports whether `name` is one complete HTML
   attribute-name token accepted by the lexer.
+- `lex.isUnquotedAttributeName(name)` additionally checks whether that complete
+  name can be emitted unquoted in a Pugneum attribute group, including its bracket
+  nesting and delimiter rules. Balanced brackets do not themselves require quotes.
 - `lex.scanExpressionGroup(source, start)` scans a `(` at the zero-based
   `start` offset with the lexer's attribute/expression rules. It returns the
   offset just past the matching `)`, or `-1` when the offset is not an opener or

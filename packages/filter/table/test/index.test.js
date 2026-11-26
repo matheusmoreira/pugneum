@@ -1402,6 +1402,29 @@ describe('formatAttrs serialization', () => {
 });
 
 describe('grammar-boundary value preservation', () => {
+  test('balanced attribute names can remain unquoted with terminal backslashes', () => {
+    for (const key of ['data[]\\', 'data{}\\', 'data[{x}]\\', 'data[\\]\\'])
+      for (const value of [true, 'target']) {
+        const result = roundTrip('| x |', {[key]: value});
+        const node = collectNodes(result.ast, 'Tag').find(
+          (node) => node.name === 'table',
+        );
+        assert.deepEqual(
+          node.attrs.map(({name, val}) => ({name, val})),
+          [{name: key, val: value}],
+        );
+        const spelling = key + (value === true ? '' : '=target');
+        assert.equal(
+          render(applyTableSource(':table(' + spelling + ')\n  | x |')),
+          result.html,
+        );
+      }
+    for (const key of ['data[}\\', 'data]x[\\'])
+      assert.throws(() => tableFilter.filter('| x |', {[key]: true}), {
+        code: 'PUGNEUM:INVALID_TABLE_ATTRIBUTE_NAME',
+      });
+  });
+
   test('quoted table attribute names retain brackets through generated source', () => {
     for (const key of ['data[', 'data]', 'data{', 'data}']) {
       for (const value of [true, 'target']) {

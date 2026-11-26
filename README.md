@@ -686,6 +686,14 @@ it can have backlinks with no live target. Authors who want literal markers
 should escape them as `\^[name]` or use the `:text` filter for the whole body.
 `script.` bodies are already literal and do not participate in footnote resolution.
 
+HTML `template` elements also use the page-wide footnote scope. Their definitions
+and references share the same namespace as the surrounding page, and only one
+`footnotes` block is allowed across the assembled document. A reference or backlink
+crossing into stored template content has no live target until that content is
+inserted into the page. Inserting copies can duplicate generated IDs. Authors
+are responsible for these fragment-lifecycle and ID limitations; templates do
+not currently receive independent footnote scopes.
+
 ## Table filter
 
 The `:table` filter parses pipe-delimited table syntax and
@@ -739,6 +747,11 @@ The ToC appears where the `toc` keyword is placed. A heading is included when
 it has an explicit, usable string `id`, whether written with `#id` shorthand or
 an `id="..."` attribute. Empty IDs and IDs made only of ASCII whitespace are
 excluded.
+
+Headings inside HTML `template`, `script`, `style`, `title`, and `textarea`
+elements are excluded from the page's heading list. A `toc` inside an HTML
+`template` still uses that page-wide list; it does not build a separate table
+of contents from the stored fragment's headings.
 
 ## Template inheritance
 

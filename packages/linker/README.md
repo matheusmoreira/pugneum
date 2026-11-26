@@ -186,6 +186,15 @@ marker as `\^[name]` or use `:text` for literal body content. The lexer treats
 `script.` bodies as literal input, so they introduce no footnote references;
 non-dot scripts still compile normally.
 
+HTML `template` elements retain page-wide footnote and TOC resolution. Footnote
+names and the one-`footnotes`-block limit are shared with the surrounding page.
+A `toc` inside a template uses the page's live heading list, excluding stored
+headings even when they belong to that same template. References and backlinks
+crossing into template contents have no live target until the contents are
+inserted into the page; inserting copies can duplicate generated IDs. Managing
+these limitations is the author's responsibility. Templates do not currently
+establish independent footnote or TOC scopes.
+
 `BlockComment` descendants are outside that document-global scope because the
 renderer serializes a buffered body into one HTML comment string (and discards
 an unbuffered body). Headings, IDs, images, references, footnotes, and `toc`

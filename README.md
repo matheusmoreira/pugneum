@@ -680,6 +680,12 @@ one or more ASCII letters, digits, hyphens, or underscores; definitions and
 references use exactly the same grammar, without surrounding or internal
 whitespace.
 
+Footnote resolution is document-wide, including references inside `textarea`.
+Generated anchor markup there becomes text in the control, so endnotes outside
+it can have backlinks with no live target. Authors who want literal markers
+should escape them as `\^[name]` or use the `:text` filter for the whole body.
+`script.` bodies are already literal and do not participate in footnote resolution.
+
 ## Table filter
 
 The `:table` filter parses pipe-delimited table syntax and

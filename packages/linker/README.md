@@ -178,6 +178,14 @@ Running after the filterer is also what lets references, footnotes, and `toc`
 emitted by a `pugneum`-type filter (e.g. a `:table` cell) resolve against the
 document's blocks.
 
+`textarea` retains ordinary inline processing, including in pipeless text.
+Its generated markup is text in the output control. A footnote reference there
+can therefore produce endnotes elsewhere in the document with a backlink that
+has no live target. Avoiding this is the author's responsibility: escape the
+marker as `\^[name]` or use `:text` for literal body content. The lexer treats
+`script.` bodies as literal input, so they introduce no footnote references;
+non-dot scripts still compile normally.
+
 `BlockComment` descendants are outside that document-global scope because the
 renderer serializes a buffered body into one HTML comment string (and discards
 an unbuffered body). Headings, IDs, images, references, footnotes, and `toc`

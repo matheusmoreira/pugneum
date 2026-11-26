@@ -18,6 +18,7 @@ module.exports.decodeSource = decodeSource;
 // overflowing the native call stack with an uncatchable RangeError.
 const DEFAULT_MAX_LOAD_DEPTH = 256;
 const loadState = Symbol('pugneumLoaderState');
+const observeDependencyPath = Symbol.for('pugneum.observeDependencyPath');
 
 // Resolve/resolveLibrary throw before they have access to the AST node, so
 // they cannot supply a real source location. load()'s catch re-stamps the
@@ -281,9 +282,17 @@ function loadAST(ast, options, depth) {
             'Include path escapes project root: ' + filePath,
             options,
           );
+        } else if (options.resolve !== resolve) {
+          options[observeDependencyPath]?.(filePath);
         }
         if (structured || options.dependencyCache) {
           canonical = canonicalIdentity(filePath, options);
+          if (
+            options.canonicalize === canonicalizeFilesystem &&
+            canonical !== filePath
+          ) {
+            options[observeDependencyPath]?.(canonical);
+          }
         }
       } catch (ex) {
         throw wrapLoadFailure(ex, options, node);
@@ -702,11 +711,13 @@ function realpathBoundary(candidate, options) {
 // Containment is checked against real (symlink-resolved) paths so a symlink
 // inside the boundary cannot be used to escape it.
 function assertWithin(candidate, baseDir, message, options) {
+  options?.[observeDependencyPath]?.(candidate);
   const resolved = realpathBoundary(candidate, options);
   const base = realpathBoundary(baseDir, options);
   if (!isWithin(resolved, base)) {
     throw makeError('PATH_ESCAPE', message, zeroLoc());
   }
+  if (resolved !== candidate) options?.[observeDependencyPath]?.(resolved);
   return resolved;
 }
 
@@ -777,6 +788,7 @@ function resolve(filename, source, options) {
     );
   }
 
+  options[observeDependencyPath]?.(resolved);
   return resolved;
 }
 
@@ -848,9 +860,13 @@ function resolveLibrary(filename, source, options) {
       zeroLoc(),
     );
   }
+  const observe = options[observeDependencyPath];
   let target;
   try {
     if (!installed.inspected) {
+      // This spelling also records the symlinks used to reach the selected
+      // installation. The watch can poll this file without scanning the package.
+      observe?.(path.join(installed.directory, 'package.json'));
       let manifest;
       try {
         manifest = JSON.parse(
@@ -865,14 +881,20 @@ function resolveLibrary(filename, source, options) {
     // Node enforces exports for package requests. Legacy paths instead resolve
     // inside the selected installation, so a missing file cannot fall through
     // to an older package farther up the module search path.
-    target = installed.hasExports
-      ? require.resolve(request, {
-          paths:
-            installed.lookupRoot === undefined
-              ? lookupRoots
-              : [installed.lookupRoot],
-        })
-      : require.resolve(path.join(installed.root, subpath));
+    if (installed.hasExports) {
+      // Native export resolution returns the selected real file. An exported
+      // subpath can be virtual, and Node can retain earlier package metadata,
+      // so a fresh manifest cannot establish the lexical target it selected.
+      target = require.resolve(request, {
+        paths:
+          installed.lookupRoot === undefined
+            ? lookupRoots
+            : [installed.lookupRoot],
+      });
+    } else {
+      observe?.(path.join(installed.directory, subpath));
+      target = require.resolve(path.join(installed.root, subpath));
+    }
   } catch (failure) {
     throw attachCause(
       makeError(
@@ -952,7 +974,7 @@ function findInstalledPackage(pkg, roots, options) {
     try {
       const real = fs.realpathSync(candidate);
       if (fs.statSync(real).isDirectory()) {
-        const installed = {root: real, lookupRoot};
+        const installed = {root: real, directory: candidate, lookupRoot};
         if (cache) cache.set(key, installed);
         return installed;
       }

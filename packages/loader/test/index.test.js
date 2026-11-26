@@ -687,9 +687,116 @@ describe('path resolution', () => {
         !/^0(?:\n|:)/.test(err.message),
     );
   });
+
+  test('observes lexical and canonical includes before read and retains missing lookups', (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-observe-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    const filename = path.join(root, 'index.pg');
+    const observe = Symbol.for('pugneum.observeDependencyPath');
+    for (const ext of ['pg', 'txt']) {
+      const alias = path.join(root, 'alias.' + ext);
+      const actual = path.join(root, 'actual.' + ext);
+      fs.writeFileSync(actual, 'p content');
+      fs.symlinkSync(actual, alias, 'file');
+      const seen = [];
+      const cache = new Map();
+      const source = 'include alias.' + ext;
+      const options = {
+        lex,
+        parse,
+        dependencyCache: cache,
+        [observe]: (file) => seen.push(file),
+        read(file) {
+          assert.deepEqual(seen, [alias, actual]);
+          assert.equal(file, actual);
+          return fs.readFileSync(file);
+        },
+      };
+      for (let pass = 0; pass < 2; pass++) {
+        seen.length = 0;
+        load(parseSource(source, filename), options);
+        assert.deepEqual(seen, [alias, actual]);
+        assert.deepEqual([...cache.keys()], [actual]);
+      }
+    }
+    const seen = [];
+    const missing = path.join(root, 'missing.pg');
+    assert.throws(
+      () =>
+        load(parseSource('include missing.pg', filename), {
+          lex,
+          parse,
+          [observe]: (file) => seen.push(file),
+        }),
+      {code: 'PUGNEUM:LOAD_ERROR'},
+    );
+    assert.deepEqual(seen, [missing]);
+  });
 });
 
 describe('library includes', () => {
+  test('observes selected package manifest and resource spellings through installation aliases', (t) => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'loader-library-observe-'),
+    );
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    const filename = path.join(root, 'entry.pg');
+    const modules = path.join(root, 'node_modules');
+    fs.mkdirSync(modules);
+    for (const exported of [false, true]) {
+      const name = exported ? 'mapped-kit' : 'legacy-kit';
+      const installation = path.join(modules, name);
+      const actualRoot = path.join(root, name);
+      const actual = path.join(actualRoot, 'actual.pg');
+      const route = exported ? 'template file.pg' : 'page.pg';
+      fs.mkdirSync(actualRoot);
+      fs.symlinkSync(actualRoot, installation, 'dir');
+      fs.writeFileSync(actual, 'p selected');
+      fs.symlinkSync(actual, path.join(actualRoot, route), 'file');
+      fs.writeFileSync(
+        path.join(actualRoot, 'package.json'),
+        JSON.stringify({
+          name,
+          ...(exported && {
+            exports: {
+              './page.pg': './template%20file.pg',
+              './missing.pg': './absent.pg',
+            },
+          }),
+        }),
+      );
+      const seen = [];
+      const options = {
+        [Symbol.for('pugneum.observeDependencyPath')]: (file) =>
+          seen.push(file),
+      };
+      const manifest = path.join(installation, 'package.json');
+      assert.equal(
+        load.resolve('@' + name + '/page.pg', filename, options),
+        actual,
+      );
+      assert.ok(seen.includes(manifest));
+      assert.ok(seen.includes(actual));
+      if (exported) {
+        assert.ok(!seen.includes(path.join(installation, 'page.pg')));
+      } else {
+        assert.ok(seen.includes(path.join(installation, route)));
+      }
+
+      seen.length = 0;
+      assert.throws(
+        () => load.resolve('@' + name + '/missing.pg', filename, options),
+        {
+          code: 'PUGNEUM:LIBRARY_PATH_UNAVAILABLE',
+        },
+      );
+      assert.ok(seen.includes(manifest));
+      if (!exported)
+        assert.ok(seen.includes(path.join(installation, 'missing.pg')));
+      assert.ok(!seen.includes(installation));
+    }
+  });
+
   test('exported packages remain available through NODE_PATH fallback', (t) => {
     const root = fs.mkdtempSync(
       path.join(os.tmpdir(), 'loader-global-package-'),

@@ -29,6 +29,39 @@ function project(t) {
 }
 
 describe('directory build API', () => {
+  test('postpublication cleanup warnings cannot retroactively fail a committed build', (t) => {
+    const p = project(t);
+    assert.equal(p.build().ok, true);
+    const rm = fs.rmSync;
+    t.mock.method(fs, 'rmSync', (filename, options) => {
+      if (path.basename(String(filename)).includes('.pugneum-stage-'))
+        throw new Error('cleanup-only failure');
+      return rm(filename, options);
+    });
+    p.write('src/index.pg', 'p Published');
+    const result = p.build({warningsAsErrors: true});
+    assert.equal(result.ok, true);
+    assert.equal(result.published, true);
+    assert.equal(result.exitCode, 0);
+    assert.equal(p.read('site/index.html'), '<p>Published</p>');
+    assert.deepEqual(
+      result.diagnostics.map((d) => [d.code, d.severity]),
+      [['PUGNEUM:STAGING_CLEANUP_FAILED', 'warning']],
+    );
+
+    p.write('src/index.pg', 'img(src=/missing.png)');
+    const blocked = p.build({warningsAsErrors: true});
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.published, false);
+    assert.equal(blocked.exitCode, 6);
+    assert.equal(p.read('site/index.html'), '<p>Published</p>');
+    assert.ok(
+      blocked.diagnostics.some(
+        (d) => d.code === 'PUGNEUM:IMG_WITHOUT_ALT' && d.severity === 'error',
+      ),
+    );
+  });
+
   test('public warning formatting preserves versioned build locations and multiplicity', (t) => {
     const p = project(t);
     p.write('src/index.pg', 'img(src=/one.png)');

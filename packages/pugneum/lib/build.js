@@ -673,7 +673,10 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     );
     state.published = true;
   } finally {
-    removeStagingDirectory(stagingDirectory, warnings);
+    removeStagingDirectory(
+      stagingDirectory,
+      state.published ? state.postPublicationWarnings : warnings,
+    );
   }
 }
 
@@ -689,6 +692,7 @@ module.exports = function build(configuration, options = {}) {
     files: [],
     failures: [],
     extraDiagnostics: [],
+    postPublicationWarnings: [],
     published: false,
     dependencies: new Set(),
   };
@@ -720,6 +724,13 @@ module.exports = function build(configuration, options = {}) {
       ...state.extraDiagnostics,
     ],
     state.policy,
+  );
+  // Publication is already committed. Housekeeping warnings remain visible,
+  // but cannot retroactively turn success into a failed-build result.
+  diagnostics.push(
+    ...state.postPublicationWarnings.map((warning) =>
+      diagnostic(warning, 'warning'),
+    ),
   );
   const status = exitCode(diagnostics);
   return {

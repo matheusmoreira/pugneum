@@ -350,6 +350,11 @@ and `duplicates` fields in a `checks` object.
 build. Use `--warnings-as-errors=IMG_WITHOUT_ALT,DUPLICATE_ID` for selected codes,
 or set `warningsAsErrors` in configuration to a boolean or array of codes. The
 CLI flag overrides configuration. A warning failure prevents publication.
+After publication commits, `STAGING_CLEANUP_FAILED` is a nonblocking housekeeping
+warning, including with `warningsAsErrors`. The build remains `ok: true`,
+`published: true`, with exit status `0`; the warning identifies the staging
+directory that could not be removed. Prepublication warnings still follow the
+configured warning policy.
 
 `--diagnostics=json` writes one versioned build-result object to stdout, including
 on argument, configuration, or compilation failure. The default `text` format

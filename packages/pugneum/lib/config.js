@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const createSiteMapping = require('pugneum-filesystem/site-mapping');
 
 function inputError(message, cause) {
   const error = new Error(message, cause ? {cause} : undefined);
@@ -73,17 +74,7 @@ function readConfiguration(configuration, cwd) {
   let siteUrl;
   if (configuration.siteUrl !== undefined) {
     try {
-      if (typeof configuration.siteUrl !== 'string') throw new Error();
-      siteUrl = new URL(configuration.siteUrl);
-      if (
-        !['http:', 'https:'].includes(siteUrl.protocol) ||
-        siteUrl.username ||
-        siteUrl.password ||
-        siteUrl.search ||
-        siteUrl.hash
-      )
-        throw new Error();
-      if (!siteUrl.pathname.endsWith('/')) siteUrl.pathname += '/';
+      siteUrl = createSiteMapping(configuration.siteUrl);
     } catch (_) {
       throw inputError(
         '"siteUrl" must be an absolute HTTP(S) directory URL without credentials, query, or fragment',

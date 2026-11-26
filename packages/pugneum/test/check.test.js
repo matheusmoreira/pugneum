@@ -29,6 +29,24 @@ function project(t, config = {}) {
 }
 
 describe('check mode', () => {
+  test('checks equivalent encoded mounts against the same output root', (t) => {
+    const p = project(t, {siteUrl: 'https://example.test/%62log/'});
+    p.write('src/post.pg', 'h1#heading Post');
+    p.write(
+      'src/index.pg',
+      '| <a href="post.html#heading">Relative</a><a href="/blog/post.html#heading">Root</a><a href="https://example.test/%62log/post.html#heading">Absolute</a><a href="/blogger/unmanaged.html">Outside mount</a>',
+    );
+    assert.deepEqual(p.build().diagnostics, []);
+    p.write(
+      'src/index.pg',
+      '| <a href="/blog/missing.html">Missing</a><a href="/%62log/post.html#missing">Missing fragment</a>',
+    );
+    assert.deepEqual(
+      p.build().diagnostics.map((entry) => entry.code),
+      ['PUGNEUM:BROKEN_LINK', 'PUGNEUM:BROKEN_FRAGMENT'],
+    );
+  });
+
   test('checks SVG resource hrefs in their namespace and honors href precedence', (t) => {
     const p = project(t, {assets: [{from: 'static', to: '.'}]});
     p.write('static/present.png', 'image');

@@ -72,6 +72,7 @@ const packages = Object.freeze([
     'README.md',
     'index.js',
     'package.json',
+    'site-mapping.js',
   ]),
   packagePolicy(
     'packages/pugneum',

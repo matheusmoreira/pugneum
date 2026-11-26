@@ -9,7 +9,8 @@
     "atomic"
   ],
   "files": [
-    "index.js"
+    "index.js",
+    "site-mapping.js"
   ],
   "repository": {
     "type": "git",

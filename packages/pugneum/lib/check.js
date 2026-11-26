@@ -3,6 +3,7 @@
 const path = require('node:path');
 const {Parser, DomHandler} = require('htmlparser2');
 const makeError = require('pugneum-error');
+const createSiteMapping = require('pugneum-filesystem/site-mapping');
 const readInput = require('./read-input');
 const {destinationKey} = require('./inventory');
 
@@ -107,7 +108,7 @@ module.exports = function checkSite({
   const current = new Map(files.map((name) => [destinationKey(name), name]));
   const documents = new Map();
   const diagnostics = [];
-  const base = new URL(siteUrl || 'https://pugneum.invalid/');
+  const site = createSiteMapping(siteUrl || 'https://pugneum.invalid/');
 
   function reader(name) {
     const key = destinationKey(name);
@@ -120,10 +121,7 @@ module.exports = function checkSite({
   }
 
   function documentUrl(name) {
-    return new URL(
-      name.split(path.sep).map(encodeURIComponent).join('/'),
-      base,
-    );
+    return site.url(name);
   }
 
   function loadDocument(name) {
@@ -235,29 +233,9 @@ module.exports = function checkSite({
 
   function localTarget(value, document) {
     const url = new URL(value, document.effectiveBase);
-    if (
-      !['http:', 'https:'].includes(url.protocol) ||
-      url.origin !== base.origin ||
-      url.username ||
-      url.password
-    )
-      return null;
-    if (!url.pathname.startsWith(base.pathname)) return null;
-    const raw = url.pathname.slice(base.pathname.length);
-    const segments = raw.split('/').map((segment) => {
-      const decoded = decodeURIComponent(segment);
-      if (
-        decoded.includes('/') ||
-        decoded.includes('\\') ||
-        decoded.includes('\0') ||
-        decoded === '..' ||
-        decoded === '.'
-      )
-        throw new Error('Invalid local URL path');
-      return decoded;
-    });
-    if (!segments.at(-1)) segments.push('index.html');
-    let name = path.join(...segments);
+    let name = site.path(url);
+    if (name === null) return null;
+    if (!name || name.endsWith(path.sep)) name = path.join(name, 'index.html');
     let found = exists(name);
     if (!found && exists(path.join(name, 'index.html'))) {
       name = path.join(name, 'index.html');

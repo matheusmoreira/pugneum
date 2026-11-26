@@ -118,7 +118,7 @@ const expectedReleaseManifests = Object.freeze({
   'packages/filesystem': {
     name: 'pugneum-filesystem',
     version: '1.0.0',
-    files: ['index.js'],
+    files: ['index.js', 'site-mapping.js'],
   },
   'packages/pugneum': {
     name: 'pugneum',

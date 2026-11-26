@@ -244,6 +244,17 @@ function smokeLeaves() {
   }
 
   const createRootedFilesystem = require('pugneum-filesystem');
+  const site = require('pugneum-filesystem/site-mapping')(
+    'https://example.test/blog/',
+  );
+  assert.strictEqual(
+    site.url('post.html').href,
+    'https://example.test/blog/post.html',
+  );
+  assert.strictEqual(
+    site.path('https://example.test/%62log/post.html'),
+    'post.html',
+  );
   const sandbox = fs.mkdtempSync(
     path.join(os.tmpdir(), 'pugneum-fs-consumer-'),
   );

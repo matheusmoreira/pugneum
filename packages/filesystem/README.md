@@ -149,6 +149,27 @@ create entries inside it are therefore part of the trust boundary. Atomic
 publication is safe for a hard-linked destination: renaming replaces only the
 destination name and never truncates the inode referenced by its other names.
 
+## Public URL mapping
+
+`require('pugneum-filesystem/site-mapping')` creates a pure mapping between an
+output directory and its public HTTP(S) directory URL:
+
+```js
+const createSiteMapping = require('pugneum-filesystem/site-mapping');
+const site = createSiteMapping('https://example.com/blog/');
+site.url('articles/post.html'); // URL: https://example.com/blog/articles/post.html
+site.path('https://example.com/blog/articles/post.html?q#id'); // articles/post.html
+```
+
+The frozen mapping exposes normalized `href` and `pathname` strings. `url` accepts
+a relative native filesystem path and returns a fresh URL with literal filename
+segments encoded. `path` accepts an absolute URL and returns a decoded native
+relative path, or `null` for another origin or a path outside the mount. The root
+itself maps to an empty string. Query and fragment do not affect file lookup.
+Equivalent percent encodings match; malformed escapes and encoded separators or
+NUL throw. Directory URLs cannot contain credentials, query, or fragment. This
+helper does no IO; use the rooted APIs to verify containment and file type.
+
 ## License
 
 MIT

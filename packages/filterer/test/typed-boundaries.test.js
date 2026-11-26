@@ -167,6 +167,7 @@ test('early serialization explains dependence on an enclosing mixin', () => {
 
 test('self-contained and escaped mixin call arguments can cross string boundaries', () => {
   for (const [generated, expected] of [
+    ['mixin local(arg)\n  p #{arg}\n+local(#{value})', '<p>#{value}</p>'],
     [
       'mixin local(arg)\n  p #{arg}\nmixin wrapper(value)\n  +local(#{value})\n+wrapper(owned)',
       '<p>owned</p>',
@@ -178,6 +179,36 @@ test('self-contained and escaped mixin call arguments can cross string boundarie
       outer: {type: 'html', filter: (input) => input},
     });
     assert.equal(render(ast), expected);
+  }
+});
+
+test('early mixin serialization preserves escaped argument evaluation context', () => {
+  const pg = require('pugneum');
+  for (const slashes of [1, 3, 5]) {
+    const generated =
+      'mixin local(arg)\n  p #{arg}\n+local(' +
+      '\\'.repeat(slashes) +
+      '#{value})';
+    const filters = {
+      generated: {type: 'pugneum', filter: () => generated},
+      outer: {type: 'html', filter: (input) => input},
+    };
+    for (const wrapper of [
+      (body) => body,
+      (body) => 'mixin wrapper(value)\n  ' + body + '\n+wrapper(bound)',
+    ]) {
+      const direct = pg.render(wrapper(':generated'), {filters, warnings: []});
+      assert.equal(
+        pg.render(wrapper(':outer:generated'), {filters, warnings: []}),
+        direct,
+      );
+      assert.equal(
+        direct,
+        '<p>' +
+          '\\'.repeat(wrapper(':x') === ':x' ? slashes : (slashes - 1) / 2) +
+          '#{value}</p>',
+      );
+    }
   }
 });
 

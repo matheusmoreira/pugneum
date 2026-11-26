@@ -817,7 +817,8 @@ class Compiler {
       );
 
       const args =
-        this.callStack.length === 0
+        this.callStack.length === 0 &&
+        !this.options[Symbol.for('pugneum.enclosingMixinCall')]
           ? rawArgs
           : rawArgs.map((argument) =>
               this.resolveInterpolatedValue(String(argument), mixin),

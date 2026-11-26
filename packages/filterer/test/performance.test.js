@@ -5,6 +5,56 @@ const {test} = require('node:test');
 const applyFilters = require('../');
 const walk = require('pugneum-walker');
 
+test('generated and serialized filter context work stays linear with depth', () => {
+  const {parseSource} = require('./helpers');
+  const render = require('pugneum-renderer');
+  for (const source of [':generated', ':outer:generated']) {
+    const measurements = [];
+    for (const depth of [4, 16, 64]) {
+      let typeReads = 0;
+      let shiftedSlots = 0;
+      const owned = new WeakSet();
+      const branches = [];
+      for (let count = 0; count < 256 / depth; count++) {
+        let nodes = [];
+        for (let level = 0; level < depth; level++) {
+          const block = {
+            nodes,
+            get type() {
+              typeReads++;
+              return 'Block';
+            },
+          };
+          owned.add(block);
+          nodes = [block];
+        }
+        branches.push(...nodes);
+      }
+      const unshift = Array.prototype.unshift;
+      Array.prototype.unshift = function (...values) {
+        if (owned.has(values[0])) shiftedSlots += this.length;
+        return Reflect.apply(unshift, this, values);
+      };
+      let output;
+      try {
+        output = applyFilters(parseSource(source), {
+          generated: {type: 'syntax', filter: () => branches},
+          outer: {type: 'html', filter: (input) => input},
+        });
+      } finally {
+        Array.prototype.unshift = unshift;
+      }
+      measurements.push(typeReads);
+      assert.equal(shiftedSlots, 0);
+      assert.equal(render(output), '');
+    }
+    assert.ok(
+      Math.max(...measurements) <= Math.min(...measurements) * 1.1,
+      source + ': ' + measurements.join(', '),
+    );
+  }
+});
+
 test('ordinary filter traversal work depends on node count, not ancestry', () => {
   const measurements = [];
   for (const depth of [4, 16, 64]) {

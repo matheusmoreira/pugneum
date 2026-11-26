@@ -52,8 +52,7 @@ const documentResolutionTypes = new Set([
 ]);
 
 // Inspect a validated generated tree once for post-assembly ownership and
-// collect the records that need invocation provenance. The walker exposes
-// nearest-parent-first ancestry during `before`, so a NamedBlock remains legal
+// collect the records that need invocation provenance. A NamedBlock remains legal
 // only under a Mixin (definition or call), while Given/MixinBlock/Variable
 // retain the parser's mixin-context restrictions.
 function normalizeMixinContext(value) {
@@ -69,25 +68,38 @@ function normalizeMixinContext(value) {
   return value.slice();
 }
 
+function trackMixinContext(initial = []) {
+  const kinds = initial.slice();
+  let definitions = kinds.filter((kind) => kind === 'def').length;
+  return {
+    get nearest() {
+      return kinds.at(-1);
+    },
+    get insideDefinition() {
+      return definitions > 0;
+    },
+    enter(node) {
+      if (node.type !== 'Mixin') return;
+      const kind = node.call ? 'call' : 'def';
+      kinds.push(kind);
+      if (kind === 'def') definitions++;
+    },
+    leave(node) {
+      if (node.type === 'Mixin' && kinds.pop() === 'def') definitions--;
+    },
+  };
+}
+
 function inspectGeneratedAst(ast, inheritedMixinContext, compilation) {
   const root = generatedRoot(ast);
-  const parents = [];
+  const mixins = trackMixinContext(inheritedMixinContext);
   const records = [];
   let unsupported = null;
   walk(
     root,
     function (node, replace, control) {
-      let nearestMixinKind = inheritedMixinContext.at(-1);
-      let foundGeneratedMixin = false;
-      let insideMixinDefinition = inheritedMixinContext.includes('def');
-      for (const parent of parents) {
-        if (parent.type !== 'Mixin') continue;
-        if (!foundGeneratedMixin) {
-          nearestMixinKind = parent.call ? 'call' : 'def';
-          foundGeneratedMixin = true;
-        }
-        if (parent.call === false) insideMixinDefinition = true;
-      }
+      const nearestMixinKind = mixins.nearest;
+      const insideMixinDefinition = mixins.insideDefinition;
       const insideMixin = nearestMixinKind !== undefined;
 
       if (
@@ -108,8 +120,10 @@ function inspectGeneratedAst(ast, inheritedMixinContext, compilation) {
         records.push(definition);
       }
       if (node.type === 'Mixin' && !node.call) records.push(...node.args);
+      mixins.enter(node);
     },
-    {compilationContext: compilation, parents},
+    (node) => mixins.leave(node),
+    {compilationContext: compilation},
   );
   return {records, unsupported};
 }
@@ -961,6 +975,7 @@ function applyFilters(ast, filters, options, context) {
             options,
             context,
             resolved.type,
+            mixinContext,
           );
           const text = transitionFilterInput(body, resolved.type);
           const filterContext = createFilterContext(
@@ -1171,7 +1186,7 @@ function appendTypedValue(segments, value) {
   }
 }
 
-function getBodyAsTypedValue(node, options, context, targetType) {
+function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
   if (!node.block) return {type: null, value: ''};
   if (node.block.nodes.some((child) => child.type !== 'Text')) {
     // Siblings share one lexical scope. Consume top-level text at its typed
@@ -1181,7 +1196,7 @@ function getBodyAsTypedValue(node, options, context, targetType) {
       return {
         type: 'Text',
         val: transitionFilterInput(
-          bodyNodeToTypedValue(child, node, options, context),
+          bodyNodeToTypedValue(child, node, options, context, mixinContext),
           targetType,
         ),
         filename: child.filename,
@@ -1189,13 +1204,19 @@ function getBodyAsTypedValue(node, options, context, targetType) {
         column: child.column,
       };
     });
-    return bodyNodeToTypedValue({type: 'Block', nodes}, node, options, context);
+    return bodyNodeToTypedValue(
+      {type: 'Block', nodes},
+      node,
+      options,
+      context,
+      mixinContext,
+    );
   }
   const segments = [];
   for (const child of node.block.nodes) {
     appendTypedValue(
       segments,
-      bodyNodeToTypedValue(child, node, options, context),
+      bodyNodeToTypedValue(child, node, options, context, mixinContext),
     );
   }
   return segments.length === 0
@@ -1205,7 +1226,13 @@ function getBodyAsTypedValue(node, options, context, targetType) {
     : {segments};
 }
 
-function bodyNodeToTypedValue(node, invocation, options, context) {
+function bodyNodeToTypedValue(
+  node,
+  invocation,
+  options,
+  context,
+  mixinContext,
+) {
   if (node.type === 'Text') {
     const value = {type: node[filterOutputType] || null, value: node.val || ''};
     // This node is consumed as a typed segment, not inserted in the document.
@@ -1220,7 +1247,8 @@ function bodyNodeToTypedValue(node, invocation, options, context) {
   // than letting the renderer fail on an unresolved implementation detail.
   let unresolved = null;
   let externalContext = null;
-  const parents = [];
+  const enclosingDefinition = mixinContext.includes('def');
+  const mixins = trackMixinContext();
   walk(
     node,
     function (candidate, replace, control) {
@@ -1230,19 +1258,19 @@ function bodyNodeToTypedValue(node, invocation, options, context) {
         control.stop();
         return;
       }
-      const mixins = parents.filter((parent) => parent.type === 'Mixin');
-      const insideDefinition = mixins.some((mixin) => !mixin.call);
+      const insideDefinition = mixins.insideDefinition;
       if (
         ((candidate.type === 'Variable' || candidate.type === 'MixinBlock') &&
           !insideDefinition) ||
-        (candidate.type === 'Given' && (!mixins[0] || mixins[0].call)) ||
-        (candidate.type === 'NamedBlock' && mixins.length === 0)
+        (candidate.type === 'Given' && mixins.nearest !== 'def') ||
+        (candidate.type === 'NamedBlock' && mixins.nearest === undefined)
       )
         externalContext = candidate;
       if (!insideDefinition) {
         if (
           candidate.type === 'Mixin' &&
           candidate.call &&
+          enclosingDefinition &&
           candidate.args.some(hasInterpolation)
         )
           externalContext = candidate;
@@ -1256,8 +1284,10 @@ function bodyNodeToTypedValue(node, invocation, options, context) {
         }
       }
       if (externalContext) control.stop();
+      else mixins.enter(candidate);
     },
-    {parents, compilationContext: context.compilation},
+    (candidate) => mixins.leave(candidate),
+    {compilationContext: context.compilation},
   );
   if (externalContext) {
     throw error(
@@ -1281,6 +1311,9 @@ function bodyNodeToTypedValue(node, invocation, options, context) {
   return {
     type: 'html',
     value: render(node, {
+      // No enclosing bindings are needed at this point, but escaped call
+      // arguments still follow their eventual mixin evaluation context.
+      [Symbol.for('pugneum.enclosingMixinCall')]: enclosingDefinition,
       compilationContext: options && options.compilationContext,
       warnings: options && options.warnings,
       filename: (options && options.filename) || node.filename,

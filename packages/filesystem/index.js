@@ -1168,8 +1168,11 @@ module.exports = function createRootedFilesystem(root) {
         throw new Error('directory publication has already been attempted');
       const source = resolveRequest(sourcePath, false);
       if (
-        source.relative === destination.relative ||
-        path.dirname(source.relative) !== path.dirname(destination.relative)
+        path.relative(source.physicalPath, destination.physicalPath) === '' ||
+        path.relative(
+          path.dirname(source.physicalPath),
+          path.dirname(destination.physicalPath),
+        ) !== ''
       )
         throw new TypeError(
           'staging and output must be distinct sibling directories',
@@ -1231,6 +1234,8 @@ module.exports = function createRootedFilesystem(root) {
         throw error;
       }
       verifyDirectory(targetPath, existing);
+      if (existing && sameIdentity(sourceStat, existing))
+        throw new TypeError('staging and output must be distinct directories');
       // Staging roots are private while being populated. Publish with the
       // destination's basic permissions, or normal mkdir permissions initially.
       fs.chmodSync(
@@ -1295,14 +1300,22 @@ module.exports = function createRootedFilesystem(root) {
         if (handle)
           syncDirectory(handle.fd === undefined ? rootHandle.fd : handle.fd);
       } catch (recoveryError) {
+        const retainedPath = existing
+          ? oldMoved
+            ? recoveryPath
+            : destination.physicalPath
+          : undefined;
         failure = writeFailed(
           destination.requestedPath,
           new AggregateError([error, recoveryError]),
-          `Directory publication failed and recovery was incomplete; previous output retained at: ${
-            recoveryPath || destination.requestedPath
-          }`,
+          'Directory publication failed and recovery was incomplete' +
+            (retainedPath
+              ? `; previous output ${
+                  oldMoved ? 'retained' : 'restored'
+                } at: ${retainedPath}`
+              : ''),
         );
-        failure.recoveryPath = recoveryPath;
+        failure.recoveryPath = retainedPath;
       }
     } finally {
       if (committed) oldMoved = false;

@@ -152,6 +152,31 @@ test('unrecoverable rollback retains and identifies the previous tree', (t) => {
   );
 });
 
+test('a rollback sync failure identifies the restored output rather than a removed backup', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Node does not open directory handles on Windows');
+    return;
+  }
+  const p = fixture(t);
+  const publish = p.files.prepareDirectoryReplacement('site');
+  t.mock.method(fs, 'fsyncSync', () => {
+    throw ioFailure('directory sync failed');
+  });
+  assert.throws(
+    () => publish('stage'),
+    (error) => {
+      assert.equal(error.code, rooted.ERROR_CODES.WRITE_FAILED);
+      assert.equal(error.recoveryPath, p.site);
+      assert.equal(
+        fs.readFileSync(path.join(error.recoveryPath, 'old.html'), 'utf8'),
+        'old site',
+      );
+      return true;
+    },
+  );
+  assert.deepEqual(fs.readdirSync(p.root).sort(), ['site', 'stage']);
+});
+
 test('backup cleanup failure reports committed output without claiming publication failed', (t) => {
   const p = fixture(t);
   const publish = p.files.prepareDirectoryReplacement('site');
@@ -209,6 +234,11 @@ test('publication paths must be distinct siblings inside the checked root', (t) 
   assert.throws(() => publish('../stage'), {
     code: rooted.ERROR_CODES.PATH_ESCAPE,
   });
+  if (fs.existsSync(path.join(p.root, 'SITE')))
+    assert.throws(
+      () => publish('SITE'),
+      (error) => /distinct/.test((error.cause || error).message),
+    );
   assert.equal(
     fs.readFileSync(path.join(p.site, 'old.html'), 'utf8'),
     'old site',

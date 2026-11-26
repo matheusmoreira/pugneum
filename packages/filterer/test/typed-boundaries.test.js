@@ -497,6 +497,34 @@ test('structured serialization finalizes nested text results exactly once', () =
   }
 });
 
+test('included text retains its type across a containing filter boundary', () => {
+  for (const type of ['text', 'html']) {
+    const source = 'include:text data.txt';
+    const loader = require('pugneum-loader');
+    const loaded = loader(parseSource(source, {filename: '/entry.pg'}), {
+      lex: require('pugneum-lexer'),
+      parse: require('pugneum-parser'),
+      read: () => Buffer.from('x&y'),
+      resolve: () => '/data.txt',
+    });
+    const outer = parseSource(':outer').nodes[0];
+    outer.block = loaded;
+    const result = applyFilters(
+      {type: 'Block', nodes: [outer]},
+      {
+        outer: {
+          type,
+          filter(input) {
+            assert.equal(input, type === 'text' ? 'x&y' : 'x&amp;y');
+            return input;
+          },
+        },
+      },
+    );
+    assert.equal(render(result), 'x&amp;y');
+  }
+});
+
 test('all generated body descendants execute inside-out in source order', () => {
   for (const variant of ['first', 'last', 'tag', 'block']) {
     const order = [];

@@ -975,6 +975,7 @@ function applyFilters(ast, filters, options, context) {
   const rootCall = !context;
   if (!context) {
     options = Object.assign({}, options || {});
+    if (options.filename === undefined && ast) options.filename = ast.filename;
     const retained = ast && ast[sourceRegistry];
     if (retained && retained !== options.sources) {
       const origins = Object.assign(
@@ -1131,8 +1132,8 @@ function applyFilters(ast, filters, options, context) {
           }
           rememberNode(node, context);
           node.type = 'Text';
-          node.val =
-            typed.type === 'text' ? escapeFilterText(typed.value) : typed.value;
+          node.val = typed.value;
+          setFilterOutputType(node, typed.type, context);
           context.inputOrigins.set(node, {value: node.val});
           delete node.filters;
           delete node.file;

@@ -516,8 +516,8 @@ function textParenFrame(sigil, escaped) {
   return {
     kind: 'text-paren',
     depth: 1,
-    rich: !escaped && sigil !== '!' && sigil !== '?' && sigil !== '`',
-    resource: !escaped && sigil === '@' ? 'start' : null,
+    rich: escaped || (sigil !== '!' && sigil !== '?' && sigil !== '`'),
+    resource: !escaped && ['@', '!', '?'].includes(sigil) ? 'start' : null,
     trailingAttributes: !escaped && sigil === '!',
     stop: false,
   };
@@ -527,9 +527,10 @@ function interpolationFrame() {
   return {kind: 'interpolation', depth: 0, head: 'start', stop: false};
 }
 
-function bracketFrame(sigil, escaped, stop) {
+function bracketFrame(sigil, escaped, stop, literal = false) {
   return {
     kind: 'bracket',
+    rich: !literal && (escaped || sigil !== '!'),
     trailingAttributes: !escaped && !stop && (sigil === '@' || sigil === '!'),
     stop,
   };
@@ -580,7 +581,16 @@ function scanInlineContexts(str, state, start) {
       // admits nested syntax; image alternatives, abbr titles and code remain
       // literal throughout. Track a quoted URL only to locate its field end.
       if (frame.resource === 'start') {
-        frame.resource = ch === '"' || ch === "'" ? ch : 'unquoted';
+        if (/[ \t\r\n]/.test(ch)) {
+          i++;
+          continue;
+        }
+        if (ch === '"' || ch === "'") {
+          frame.resource = ch;
+          i++;
+          continue;
+        }
+        frame.resource = 'unquoted';
       } else if (frame.resource === 'unquoted') {
         if (ch === ' ' || ch === '\t') frame.resource = null;
       } else if (frame.resource !== null) {
@@ -589,6 +599,8 @@ function scanInlineContexts(str, state, start) {
           continue;
         }
         if (ch === frame.resource) frame.resource = null;
+        i++;
+        continue;
       }
 
       if (frame.rich && frame.resource === null) {
@@ -737,14 +749,18 @@ function scanInlineContexts(str, state, start) {
     }
 
     if (ch === '\\') {
-      if (delimiter === '(' && parenShorthandBySigil[next] !== undefined) {
+      if (
+        frame.rich &&
+        delimiter === '(' &&
+        parenShorthandBySigil[next] !== undefined
+      ) {
         state.stack.push(textParenFrame(next, true));
         i += 3;
       } else if (
         delimiter === '[' &&
         bracketShorthandBySigil[next] !== undefined
       ) {
-        state.stack.push(bracketFrame(next, true, false));
+        state.stack.push(bracketFrame(next, true, false, !frame.rich));
         i += 3;
       } else {
         i += next === undefined ? 1 : 2;
@@ -752,7 +768,7 @@ function scanInlineContexts(str, state, start) {
       continue;
     }
 
-    if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
+    if (frame.rich && next === '(' && parenShorthandBySigil[ch] !== undefined) {
       state.stack.push(
         ch === '#' ? interpolationFrame() : textParenFrame(ch, false),
       );
@@ -761,7 +777,7 @@ function scanInlineContexts(str, state, start) {
     }
 
     if (next === '[' && bracketShorthandBySigil[ch] !== undefined) {
-      state.stack.push(bracketFrame(ch, false, false));
+      state.stack.push(bracketFrame(ch, false, false, !frame.rich));
       i += 2;
       continue;
     }
@@ -788,8 +804,8 @@ function scanInlineContexts(str, state, start) {
  * @param {number} start - The index to start scanning from
  * @returns {{end: number, src: string} | null}
  */
-function parseBracketContent(str, start) {
-  const state = {stack: [bracketFrame(null, false, true)]};
+function parseBracketContent(str, start, sigil = '@') {
+  const state = {stack: [bracketFrame(sigil, false, true)]};
   const end = scanInlineContexts(str, state, start);
   return end === -1 ? null : {end, src: str.substring(start, end)};
 }
@@ -1994,6 +2010,8 @@ class Lexer {
       range = parseTextUntil(rest, 1, sigil);
     } catch (ex) {
       if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
+        if (readLeadingField(rest.slice(1)).unclosed)
+          this.error(errorCode, `Unclosed quote in ${label} URL.`);
         this.error('NO_END_BRACKET', errorPrefix);
       }
       throw ex;
@@ -2314,7 +2332,7 @@ class Lexer {
     let tok;
 
     const inner = value.substring(pos + 2); // after ![
-    const result = parseBracketContent(inner, 0);
+    const result = parseBracketContent(inner, 0, '!');
     if (!result) {
       this.error(
         'NO_END_BRACKET',

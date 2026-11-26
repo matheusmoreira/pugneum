@@ -1616,8 +1616,9 @@ describe('context-aware reference shorthand boundaries', () => {
     {open: '![', start: 'start-ref-image'},
   ];
 
-  function assertBoundedPayload(payload) {
+  function assertBoundedPayload(payload, richOnly = false) {
     families.forEach(({open, start}) => {
+      if (richOnly && open === '![') return;
       const source = 'p ' + open + 'ref ' + payload + '] tail';
       const tokens = lex(source, {filename: 'boundary.pg'});
 
@@ -1638,7 +1639,7 @@ describe('context-aware reference shorthand boundaries', () => {
   });
 
   test('code spans protect shorthand-looking brackets', () => {
-    assertBoundedPayload('`(literal @[x)');
+    assertBoundedPayload('`(literal @[x)', true);
   });
 
   test('escaped bracket openers retain their matching literal close', () => {
@@ -1657,7 +1658,9 @@ describe('context-aware reference shorthand boundaries', () => {
   });
 
   test('parenthesized shorthands protect literal closing brackets', () => {
-    assertBoundedPayload('*(literal ] text) end');
+    assertBoundedPayload('*(literal ] text) end', true);
+    // Image alternatives are literal: escape a closing bracket explicitly.
+    assertBoundedPayload('*(literal \\] text) end');
   });
 
   test('multiline escaped brackets do not end the outer shorthand early', () => {

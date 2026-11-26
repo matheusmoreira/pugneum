@@ -269,6 +269,68 @@ test('rich inline wrappers respect each nested construct delimiter grammar', () 
   }
 });
 
+test('escaped openers leave independent nested markup active inside rich wrappers', () => {
+  for (const sigil of ['*', '@', '!', '?', '#']) {
+    for (const punctuation of ['(', ')']) {
+      const inner = `\\${sigil}(lit #(span(title="${punctuation}") one))`;
+      const expected =
+        '<strong>before ' +
+        pg.render('| ' + inner, {warnings: []}) +
+        ' after</strong> tail';
+      assert.equal(pg.render('| *(before ' + inner + ' after) tail'), expected);
+      assert.equal(
+        pg.render('p.\n  *(before ' + inner + ' after) tail\n  next'),
+        '<p>' + expected + '\nnext</p>',
+      );
+    }
+  }
+});
+
+test('quoted resource punctuation remains literal during boundary discovery', () => {
+  for (const sigil of ['@', '!']) {
+    for (const quote of ['"', "'"]) {
+      for (const url of ['/a)b', '/a(b', '/a([b']) {
+        const inline = `${sigil}(${quote}${url}${quote} label)`;
+        const expected =
+          sigil === '@'
+            ? `<a href="${url}">label</a>`
+            : `<img src="${url}" alt="label">`;
+        assert.equal(pg.render('| ' + inline), expected);
+        assert.equal(
+          pg.render('| *(' + inline + ')'),
+          '<strong>' + expected + '</strong>',
+        );
+        assert.equal(
+          pg.render('p.\n  ' + inline + '\n  next'),
+          '<p>' + expected + '\nnext</p>',
+        );
+      }
+    }
+  }
+});
+
+test('reference-image alternatives do not require literal shorthand parentheses to balance', () => {
+  const definitions = 'references\n  image /logo\n';
+  for (const alt of [
+    'Press *( now',
+    'Press #( now',
+    'Press @( now',
+    'literal @[name *( now] end',
+  ]) {
+    const inline = `![image ${alt}]`;
+    const expected = `<img src="/logo" alt="${alt}">`;
+    assert.equal(pg.render(definitions + '| ' + inline), expected);
+    assert.equal(
+      pg.render(definitions + '| *(' + inline + ')'),
+      '<strong>' + expected + '</strong>',
+    );
+    assert.equal(
+      pg.render(definitions + 'p.\n  ' + inline + '\n  next'),
+      '<p>' + expected + '\nnext</p>',
+    );
+  }
+});
+
 test('inline colon expansions retain child expression boundaries', () => {
   for (const value of ['(', ')', '(both)', "don't ("])
     for (const parent of ['span: ', 'span: i: ', 'svg:g: ']) {

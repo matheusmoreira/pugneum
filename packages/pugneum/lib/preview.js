@@ -186,9 +186,7 @@ module.exports = function preview(port = 3000, onError = () => {}) {
         return;
       }
       const segments = relative.split(path.sep);
-      if (
-        segments.some((part) => part.startsWith('.') || /[\\/\0:]/.test(part))
-      ) {
+      if (segments.some((part) => part.startsWith('.'))) {
         response.writeHead(403);
         response.end();
         return;

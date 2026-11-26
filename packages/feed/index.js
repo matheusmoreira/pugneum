@@ -324,7 +324,7 @@ function validateArticlePathSegments(rawPath, href) {
     } catch (error) {
       throwInvalidArticleUrl(href, 'path contains malformed percent encoding');
     }
-    if (decoded.includes('/') || decoded.includes('\\')) {
+    if (decoded.includes('/') || decoded.includes(path.sep)) {
       throwArticlePathTraversal(href);
     }
     if (decoded.includes('\0')) {

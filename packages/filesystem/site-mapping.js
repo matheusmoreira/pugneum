@@ -4,9 +4,23 @@ const path = require('node:path');
 
 function decodeSegment(segment) {
   const decoded = decodeURIComponent(segment);
-  if (/[\\/\0]/.test(decoded) || decoded === '.' || decoded === '..')
+  if (
+    decoded.includes('/') ||
+    decoded.includes(path.sep) ||
+    decoded.includes('\0') ||
+    decoded === '.' ||
+    decoded === '..'
+  )
     throw new TypeError('Invalid URL path segment');
   return decoded;
+}
+
+function invalidFilenameSegment(segment) {
+  return (
+    segment === '..' ||
+    segment.includes('\0') ||
+    (path.sep === '\\' && segment.includes(':'))
+  );
 }
 
 // The public directory URL of a physical output root. This only maps names;
@@ -39,7 +53,7 @@ module.exports = function createSiteMapping(siteUrl) {
         throw new TypeError('Expected a relative output path');
       const normalized = path.normalize(filename);
       const segments = normalized === '.' ? [] : normalized.split(path.sep);
-      if (segments.some((part) => part === '..' || part.includes('\0')))
+      if (segments.some(invalidFilenameSegment))
         throw new TypeError('Invalid output path');
       const url = new URL(root.href);
       url.pathname += segments.map(encodeURIComponent).join('/');
@@ -68,11 +82,10 @@ module.exports = function createSiteMapping(siteUrl) {
       } catch (_) {
         return null;
       }
-      const relative = segments
-        .slice(prefix.length)
-        .map(decodeSegment)
-        .filter(Boolean)
-        .join(path.sep);
+      const filenames = segments.slice(prefix.length).map(decodeSegment);
+      if (filenames.some(invalidFilenameSegment))
+        throw new TypeError('Invalid output path');
+      const relative = filenames.filter(Boolean).join(path.sep);
       return relative && url.pathname.endsWith('/')
         ? relative + path.sep
         : relative;

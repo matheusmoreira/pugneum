@@ -7,24 +7,54 @@ const vm = require('node:vm');
 const {describe, test} = require('node:test');
 const createSiteMapping = require('../site-mapping');
 
+function mappingFor(nativePath) {
+  const context = vm.createContext({
+    module: {exports: {}},
+    URL,
+    require: (name) => (name === 'node:path' ? nativePath : require(name)),
+  });
+  vm.runInContext(
+    fs.readFileSync(require.resolve('../site-mapping'), 'utf8'),
+    context,
+  );
+  return context.module.exports;
+}
+
 describe('public output-root mapping', () => {
   test('rejects Windows drive-relative filenames before URL generation', () => {
-    const context = vm.createContext({
-      module: {exports: {}},
-      URL,
-      require: (name) => (name === 'node:path' ? path.win32 : require(name)),
-    });
-    vm.runInContext(
-      fs.readFileSync(require.resolve('../site-mapping'), 'utf8'),
-      context,
-    );
-    const site = context.module.exports('https://example.test/');
+    const site = mappingFor(path.win32)('https://example.test/');
     for (const filename of ['C:feed.xml', 'C:', 'C:\\feed.xml', '\\feed.xml'])
       assert.throws(() => site.url(filename), /relative output path/);
     assert.equal(
       site.url('feeds\\atom.xml').href,
       'https://example.test/feeds/atom.xml',
     );
+    assert.equal(
+      site.path('https://example.test/feeds/atom.xml'),
+      'feeds\\atom.xml',
+    );
+    for (const filename of ['feeds\\atom:alternate.xml', 'feeds\\C:atom.xml'])
+      assert.throws(() => site.url(filename), /Invalid output path/);
+    for (const suffix of [
+      'feeds%5Catom.xml',
+      'feeds/atom%3Aalternate.xml',
+      'feeds/C%3Aatom.xml',
+    ])
+      assert.throws(() => site.path(site.href + suffix), /Invalid/);
+  });
+
+  test('round-trips POSIX backslashes and colons as literal filename characters', () => {
+    const site = mappingFor(path.posix)('https://example.test/blog/');
+    for (const [filename, suffix] of [
+      ['a\\b.html', 'a%5Cb.html'],
+      ['content:page.html', 'content%3Apage.html'],
+      ['dir\\/file:name.html', 'dir%5C/file%3Aname.html'],
+    ]) {
+      assert.equal(site.url(filename).href, site.href + suffix);
+      assert.equal(site.path(site.href + suffix), filename);
+    }
+    const mount = mappingFor(path.posix)('https://example.test/mount%5Cname/');
+    assert.equal(mount.path(mount.url('post.html')), 'post.html');
   });
 
   test('both output layouts identify the same public article', () => {
@@ -99,7 +129,7 @@ describe('public output-root mapping', () => {
       assert.throws(() => createSiteMapping(root));
     }
     const site = createSiteMapping('https://example.test/');
-    for (const suffix of ['bad%2fpath', 'bad%5cpath', 'bad%00path', 'bad%xx']) {
+    for (const suffix of ['bad%2fpath', 'bad%00path', 'bad%xx']) {
       assert.throws(() => site.path(site.href + suffix));
     }
     for (const filename of [

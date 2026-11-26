@@ -160,7 +160,9 @@ prefix is removed and the pathname is percent-decoded for file lookup; query
 and fragment remain only in the public entry URL. Parent references such as
 `../post.html` follow ordinary URL resolution and must remain inside the mount.
 External origins, paths outside the mount, non-local schemes, malformed escapes,
-backslashes, and encoded path separators are rejected before article reads.
+raw backslashes, and encoded native path separators are rejected before article
+reads. On POSIX, `%5C` and `%3A` name literal backslashes and colons in filenames;
+on Windows, backslashes separate path components and colons cannot name files.
 Setting `feeds.url` changes metadata, not this document resolution.
 
 Directory URLs read the directory's `index.html`, including the output root.

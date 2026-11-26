@@ -1182,7 +1182,9 @@ describe('article URL to filesystem mapping', () => {
 
   [
     ['an encoded forward slash', 'articles%2fpost.html'],
-    ['an encoded backslash', 'articles%5cpost.html'],
+    ...(path.sep === '\\'
+      ? [['an encoded backslash', 'articles%5cpost.html']]
+      : []),
   ].forEach(([label, href]) => {
     test('rejects ' + label + ' before filesystem lookup', (t) => {
       var fixture = boundaryFixture(t);

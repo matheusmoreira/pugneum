@@ -19,6 +19,77 @@ function project(t) {
 }
 
 describe('site mounting across build, check, feeds and preview', () => {
+  test(
+    'native POSIX filenames work across generated URLs, feeds, checks and preview',
+    {skip: path.sep !== '/'},
+    async (t) => {
+      const p = project(t);
+      const filenames = ['post\\name', 'content:page'];
+      const links = filenames.map((name) => encodeURIComponent(name) + '.html');
+      p.write(
+        'src/index.pg',
+        'head\n  title Site\n' +
+          links
+            .map(
+              (href) =>
+                'article(data-published-at="2026-01-01")\n  a(href="' +
+                href +
+                '#body") Post',
+            )
+            .join('\n'),
+      );
+      for (const name of filenames)
+        p.write(
+          'src/' + name + '.pg',
+          'article#body\n  p NATIVE_FILENAME_BODY',
+        );
+      const config = {
+        inputDirectory: 'src',
+        outputDirectory: 'site',
+        siteUrl: 'https://example.test/blog/',
+        feeds: {
+          author: 'Author',
+          description: 'Description',
+          atom: 'feed\\name.xml',
+          rss: 'feed:name.xml',
+        },
+      };
+      const checked = pg.build(config, {cwd: p.cwd, check: true});
+      assert.equal(checked.ok, true, JSON.stringify(checked.diagnostics));
+      assert.deepEqual(checked.diagnostics, []);
+      const watcher = pg.watch(config, {cwd: p.cwd, serve: true, port: 0});
+      try {
+        await watcher.ready;
+        assert.equal(
+          watcher.result.ok,
+          true,
+          JSON.stringify(watcher.result.diagnostics),
+        );
+        for (const href of links) {
+          const page = await fetch(new URL(href, watcher.url));
+          assert.equal(page.status, 200);
+          assert.match(await page.text(), /NATIVE_FILENAME_BODY/);
+        }
+        for (const filename of [config.feeds.atom, config.feeds.rss]) {
+          const response = await fetch(
+            new URL(encodeURIComponent(filename), watcher.url),
+          );
+          assert.equal(response.status, 200);
+          const contents = await response.text();
+          assert.equal(
+            (contents.match(/NATIVE_FILENAME_BODY/g) || []).length,
+            2,
+          );
+          assert.ok(contents.includes('/blog/' + encodeURIComponent(filename)));
+          for (const href of links)
+            assert.ok(contents.includes('/blog/' + href + '#body'));
+        }
+      } finally {
+        await watcher.close();
+      }
+    },
+  );
+
   test('directory article URLs select their index and use its public content base', (t) => {
     const p = project(t);
     p.write(

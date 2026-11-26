@@ -166,9 +166,12 @@ a relative native filesystem path and returns a fresh URL with literal filename
 segments encoded. `path` accepts an absolute URL and returns a decoded native
 relative path, or `null` for another origin or a path outside the mount. The root
 itself maps to an empty string. Query and fragment do not affect file lookup.
-Equivalent percent encodings match; malformed escapes and encoded separators or
-NUL throw. Directory URLs cannot contain credentials, query, or fragment. This
-helper does no IO; use the rooted APIs to verify containment and file type.
+Equivalent percent encodings match; malformed escapes, encoded native path
+separators, and NUL throw. On POSIX, backslashes and colons are literal filename
+characters and round-trip as `%5C` and `%3A`. On Windows, backslashes separate
+native path components; encoded backslashes and colons cannot name output files.
+Directory URLs cannot contain credentials, query, or fragment. This helper does
+no IO; use the rooted APIs to verify containment and file type.
 
 ### Document bases
 

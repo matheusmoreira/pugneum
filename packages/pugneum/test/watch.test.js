@@ -49,8 +49,8 @@ async function project(t, source = 'p Initial', serve = false) {
 }
 
 describe('watch and preview', () => {
-  test('overlapping roots observe source additions, removals and config without output loops', async (t) => {
-    for (const outputDirectory of ['site', 'src', '.']) {
+  test('separate and nested outputs observe source changes without output loops', async (t) => {
+    for (const outputDirectory of ['site', 'src/site']) {
       await t.test(outputDirectory, async (t) => {
         const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-overlap-'));
         fs.mkdirSync(path.join(cwd, 'src'));
@@ -121,11 +121,11 @@ describe('watch and preview', () => {
     }
   });
 
-  test('a source edit during overlapping publication schedules another build', async (t) => {
+  test('a source edit during staged publication schedules another build', async (t) => {
     const p = await project(t);
     await p.edit(
       'pugneum.json',
-      JSON.stringify({inputDirectory: 'src', outputDirectory: 'src'}),
+      JSON.stringify({inputDirectory: 'src', outputDirectory: 'src/site'}),
     );
     const original = fs.writeFileSync;
     let changed = false;
@@ -145,7 +145,7 @@ describe('watch and preview', () => {
       t.after(() => clearTimeout(timer));
       p.controller.on('build', (result) => {
         if (
-          fs.readFileSync(path.join(p.cwd, 'src/index.html'), 'utf8') ===
+          fs.readFileSync(path.join(p.cwd, 'src/site/index.html'), 'utf8') ===
           '<p>Later edit</p>'
         ) {
           clearTimeout(timer);

@@ -103,7 +103,6 @@ test('stored HTML preserves compilation without contributing live headings or ID
     assert.deepEqual(
       check({
         files: ['index.html'],
-        priorFiles: [],
         outputDirectory: '/virtual',
         compilation: pg.createCompilationContext(),
         stagingFiles: {readFile: () => result.html},

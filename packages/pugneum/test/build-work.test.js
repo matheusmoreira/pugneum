@@ -8,7 +8,7 @@ const {test} = require('node:test');
 const rootedFilesystem = require('pugneum-filesystem');
 const pg = require('../');
 
-test('sibling assets and pages prepare their parent once per phase and build', (t) => {
+test('sibling assets and pages prepare their staging parent once per build', (t) => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-build-work-'));
   t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
   fs.mkdirSync(path.join(cwd, 'src/group'), {recursive: true});
@@ -86,8 +86,8 @@ test('sibling assets and pages prepare their parent once per phase and build', (
     assert.strictEqual(dependencyReads, 1);
     assert.strictEqual(
       calls.size,
-      2,
-      'one private staging parent and one publication parent',
+      1,
+      'one private staging parent; publication moves the complete tree',
     );
     assert.ok([...calls.values()].every((count) => count === 1));
   }

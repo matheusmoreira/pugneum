@@ -764,16 +764,34 @@ function smokeCliFilesystemBoundaries() {
     );
     const outside = path.join(project.root, 'outside-output');
     fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'sentinel'), 'keep');
     makeDirectoryLink(outside, path.join(project.outputDirectory, 'redirect'));
 
     const result = runCli(project);
     assert.ifError(result.error);
-    assert.notStrictEqual(
+    assert.strictEqual(
       result.status,
       0,
-      'CLI rejects a linked output parent',
+      'CLI replaces the old output tree without following its nested links',
     );
     assert.ok(!fs.existsSync(path.join(outside, 'page.html')));
+    assert.strictEqual(
+      fs.readFileSync(path.join(outside, 'sentinel'), 'utf8'),
+      'keep',
+    );
+    assert.strictEqual(
+      fs
+        .lstatSync(path.join(project.outputDirectory, 'redirect'))
+        .isSymbolicLink(),
+      false,
+    );
+    assert.strictEqual(
+      fs.readFileSync(
+        path.join(project.outputDirectory, 'redirect/page.html'),
+        'utf8',
+      ),
+      '<p>redirected</p>',
+    );
   } finally {
     fs.rmSync(project.root, {recursive: true, force: true});
   }
@@ -868,6 +886,11 @@ function smokeFacade(feedPresent) {
   for (const enabled of feedPresent ? [true] : [false, true]) {
     const project = makeCliProject(enabled);
     try {
+      fs.writeFileSync(
+        path.join(project.outputDirectory, 'hand-added.txt'),
+        'old',
+      );
+      fs.mkdirSync(path.join(project.outputDirectory, 'empty'));
       const result = runCli(project, undefined, ['--diagnostics=json']);
       assert.strictEqual(
         result.status,
@@ -877,6 +900,10 @@ function smokeFacade(feedPresent) {
       const report = JSON.parse(result.stdout);
       assert.ok(report.ok);
       assert.ok(report.published);
+      assert.ok(
+        !fs.existsSync(path.join(project.outputDirectory, 'hand-added.txt')),
+      );
+      assert.ok(!fs.existsSync(path.join(project.outputDirectory, 'empty')));
       assert.ok(
         fs.existsSync(path.join(project.outputDirectory, 'index.html')),
       );

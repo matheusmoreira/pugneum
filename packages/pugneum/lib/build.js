@@ -13,7 +13,7 @@ const {
   isExcluded,
   assetInventory,
   createClaims,
-  destinationKey,
+  isBuildArtifact,
 } = require('./inventory');
 const filesystemErrors = createRootedFilesystem.ERROR_CODES;
 const pgExtension = /\.pg$/;
@@ -24,7 +24,6 @@ const OUTPUT_MANIFEST = '.pugneum-manifest.json';
 const OUTPUT_MANIFEST_VERSION = 1;
 const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 const MAX_MANIFEST_FILES = 1000000;
-const STAGED_FILE_CHUNK_BYTES = 64 * 1024;
 
 function isPugneum(file) {
   return pgExtension.test(file);
@@ -64,7 +63,7 @@ function processDirectory(
     for (let i = 0; i < entries.length; ++i) {
       const entry = entries[i];
 
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink() || isBuildArtifact(entry.name)) continue;
 
       if (entry.isDirectory()) {
         processDirectory(
@@ -178,7 +177,7 @@ function rethrowFeedError(error) {
 
 function createStagingDirectory(outputDirectory) {
   const parent = path.dirname(outputDirectory);
-  const basename = path.basename(outputDirectory) || 'root';
+  const basename = path.basename(outputDirectory).slice(0, 64) || 'root';
   return fs.mkdtempSync(path.join(parent, `.${basename}.pugneum-stage-`));
 }
 
@@ -269,48 +268,6 @@ function validateManifestFiles(files) {
   });
 }
 
-function readOutputManifest(outputFiles) {
-  let source;
-  try {
-    source = outputFiles.readFile(OUTPUT_MANIFEST, {
-      encoding: 'utf8',
-      maxBytes: MAX_MANIFEST_BYTES,
-    });
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    if (error.code === filesystemErrors.LIMIT_EXCEEDED) {
-      throw outputError(
-        `Invalid Pugneum output manifest '${OUTPUT_MANIFEST}': file exceeds ${MAX_MANIFEST_BYTES} bytes`,
-        error,
-      );
-    }
-    rethrowOutputBoundary(error, OUTPUT_MANIFEST);
-  }
-
-  let manifest;
-  try {
-    manifest = JSON.parse(source);
-  } catch (error) {
-    throw outputError(
-      `Invalid Pugneum output manifest '${OUTPUT_MANIFEST}': ${errorMessage(
-        error,
-      )}`,
-      error,
-    );
-  }
-  if (
-    manifest === null ||
-    typeof manifest !== 'object' ||
-    Array.isArray(manifest) ||
-    manifest.version !== OUTPUT_MANIFEST_VERSION
-  ) {
-    throw outputError(
-      `Invalid Pugneum output manifest '${OUTPUT_MANIFEST}': expected version ${OUTPUT_MANIFEST_VERSION}`,
-    );
-  }
-  return validateManifestFiles(manifest.files);
-}
-
 function serializeOutputManifest(files, compilation) {
   const source =
     JSON.stringify(
@@ -333,29 +290,6 @@ function serializeOutputManifest(files, compilation) {
   return source;
 }
 
-function* stagedFileChunks(filename) {
-  let fd;
-  try {
-    fd = fs.openSync(
-      filename,
-      fs.constants.O_RDONLY |
-        (fs.constants.O_NOFOLLOW || 0) |
-        (fs.constants.O_NONBLOCK || 0),
-    );
-    if (!fs.fstatSync(fd).isFile()) {
-      throw outputError(`Staged output is not a regular file: ${filename}`);
-    }
-    const buffer = Buffer.allocUnsafe(STAGED_FILE_CHUNK_BYTES);
-    let bytesRead;
-    do {
-      bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null);
-      if (bytesRead > 0) yield buffer.subarray(0, bytesRead);
-    } while (bytesRead > 0);
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
-  }
-}
-
 function prepareParents(files) {
   const prepared = new Set();
   return (filename) => {
@@ -366,35 +300,21 @@ function prepareParents(files) {
   };
 }
 
-function publishStagedBuild(stagingDirectory, outputFiles, compilation) {
-  const files = collectStagedFiles(stagingDirectory);
-  const priorFiles = readOutputManifest(outputFiles);
-  const current = new Set(files.map(manifestKey));
-  const stale = priorFiles
-    .filter((filename) => !current.has(manifestKey(filename)))
-    .sort();
-  const manifest = serializeOutputManifest(files, compilation);
+function containsPath(directory, filename) {
+  const relative = path.relative(directory, filename);
+  return (
+    relative === '' ||
+    (!path.isAbsolute(relative) &&
+      relative !== '..' &&
+      !relative.startsWith('..' + path.sep))
+  );
+}
 
-  try {
-    const prepare = prepareParents(outputFiles);
-    for (let i = 0; i < files.length; i++) {
-      prepare(files[i]);
-    }
-    const transaction = files.map((filename) => ({
-      path: filename,
-      chunks: stagedFileChunks(path.join(stagingDirectory, filename)),
-    }));
-    for (let i = 0; i < stale.length; i++) {
-      transaction.push({path: stale[i], remove: true});
-    }
-    transaction.push({
-      path: OUTPUT_MANIFEST,
-      data: manifest,
-      options: {encoding: 'utf8'},
-    });
-    outputFiles.writeFilesTransaction(transaction);
-  } catch (error) {
-    rethrowOutputBoundary(error, error.path || OUTPUT_MANIFEST);
+function assertOutsideOutput(outputDirectory, filename, kind) {
+  if (containsPath(outputDirectory, canonicalPath(filename))) {
+    throw outputError(
+      `The disposable output directory must not contain ${kind}: ${filename}`,
+    );
   }
 }
 
@@ -407,6 +327,27 @@ function canonicalPath(filename) {
       canonicalPath(path.dirname(filename)),
       path.basename(filename),
     );
+  }
+}
+
+function resolveOutputDirectory(directory) {
+  try {
+    const resolved = canonicalPath(directory);
+    if (fs.existsSync(resolved) && !fs.statSync(resolved).isDirectory()) {
+      const error = new Error('output is not a directory');
+      error.code = 'ENOTDIR';
+      throw error;
+    }
+    return resolved;
+  } catch (error) {
+    if (['EEXIST', 'ELOOP', 'ENOTDIR'].includes(error.code)) {
+      const failure = new Error(`Expected directory: '${directory}'`, {
+        cause: error,
+      });
+      failure.code = 'ENOTDIR';
+      throw failure;
+    }
+    throw error;
   }
 }
 
@@ -449,13 +390,25 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   const resolvedInputDir = fs.realpathSync(inputDirectory);
   const inputFiles = createRootedFilesystem(resolvedInputDir);
   const resolvedOutputDir = path.resolve(outputDirectory);
-  const realOutputDir = options.check
-    ? canonicalPath(resolvedOutputDir)
-    : prepareOutputDirectory(resolvedOutputDir);
-  const outputFiles = fs.existsSync(realOutputDir)
-    ? createRootedFilesystem(realOutputDir)
-    : null;
+  const realOutputDir = resolveOutputDirectory(resolvedOutputDir);
   state.outputDirectory = realOutputDir;
+  assertOutsideOutput(realOutputDir, cwd, 'the working directory');
+  assertOutsideOutput(realOutputDir, resolvedInputDir, 'the input directory');
+  assertOutsideOutput(
+    realOutputDir,
+    baseDirectory,
+    'the include base directory',
+  );
+  for (const filename of state.dependencies)
+    assertOutsideOutput(realOutputDir, filename, 'the configuration file');
+  for (const mapping of assets)
+    assertOutsideOutput(
+      realOutputDir,
+      path.resolve(cwd, mapping.from),
+      'an asset source',
+    );
+  for (const target of config.watchTargets)
+    assertOutsideOutput(realOutputDir, target, 'a watch input');
   state.watchDirectories.push(resolvedInputDir, canonicalPath(baseDirectory));
   const outputRelativeToInput = path.relative(resolvedInputDir, realOutputDir);
   const nestedOutputDir =
@@ -493,25 +446,14 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     );
   for (const asset of copied)
     asset.destination = claim(asset.destination, 'asset');
-  const priorFiles = new Set(
-    (outputFiles ? readOutputManifest(outputFiles) : []).map(destinationKey),
-  );
-  for (const asset of copied) {
-    if (!outputFiles) continue;
-    try {
-      outputFiles.assertWritableFile(asset.destination);
-    } catch (error) {
-      if (error.code !== 'ENOENT')
-        rethrowOutputBoundary(error, asset.destination);
-    }
-    if (
-      !priorFiles.has(destinationKey(asset.destination)) &&
-      fs.existsSync(path.join(realOutputDir, asset.destination))
-    ) {
-      throw outputError(
-        `Refusing to overwrite an unmanaged asset: ${asset.destination}`,
-      );
-    }
+  let publish;
+  if (!options.check) {
+    const parent = prepareOutputDirectory(path.dirname(realOutputDir));
+    if (parent !== path.dirname(realOutputDir))
+      throw outputError('Output parent changed while preparing publication');
+    publish = createRootedFilesystem(parent).prepareDirectoryReplacement(
+      path.basename(realOutputDir),
+    );
   }
 
   let stagingDirectory;
@@ -614,7 +556,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
               manifestKey(OUTPUT_MANIFEST)
           ) {
             throw outputError(
-              `Invalid feed output '${filename}': expected a canonical descendant path other than the ownership manifest`,
+              `Invalid feed output '${filename}': expected a canonical descendant path other than the output inventory manifest`,
             );
           }
         }
@@ -641,13 +583,31 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     }
 
     state.files = collectStagedFiles(stagingDirectory);
+    for (const filename of pgOptions.dependencyCache.keys())
+      assertOutsideOutput(
+        realOutputDir,
+        filename,
+        'a loaded source dependency',
+      );
+    const manifest = serializeOutputManifest(
+      state.files,
+      pgOptions.compilationContext,
+    );
+    try {
+      stagingFiles.writeFileAtomic(OUTPUT_MANIFEST, manifest, {
+        encoding: 'utf8',
+      });
+    } catch (error) {
+      throw outputError(
+        `Could not stage output inventory: ${errorMessage(error)}`,
+        error,
+      );
+    }
     if (options.check && checks !== false) {
       state.extraDiagnostics = require('./check')({
         files: state.files,
         stagingFiles,
-        outputFiles,
         outputDirectory: realOutputDir,
-        priorFiles: [...priorFiles],
         compilation: pgOptions.compilationContext,
         siteUrl,
         checks,
@@ -663,15 +623,26 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     )
       return;
 
-    // Nothing under the published output root changes until page rendering and
-    // optional feed generation have both completed. The final transaction also
-    // replaces the ownership manifest and removes only its now-stale paths.
-    publishStagedBuild(
-      stagingDirectory,
-      outputFiles,
-      pgOptions.compilationContext,
-    );
+    // Publish one complete inventory. Old contents and their manifest do not
+    // participate in the next site; the prepared operation can restore them.
+    let publication;
+    try {
+      publication = publish(path.basename(stagingDirectory));
+    } catch (error) {
+      throw outputError(
+        `Could not publish output transaction: ${realOutputDir}. ${errorMessage(
+          error,
+        )}`,
+        error,
+      );
+    }
     state.published = true;
+    if (publication.cleanupError) {
+      state.postPublicationWarnings.push({
+        code: 'PUGNEUM:OUTPUT_CLEANUP_FAILED',
+        message: errorMessage(publication.cleanupError),
+      });
+    }
   } finally {
     removeStagingDirectory(
       stagingDirectory,

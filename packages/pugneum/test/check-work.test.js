@@ -16,7 +16,6 @@ test('HTML node allocation is charged even inside inert templates', () => {
   const run = (compilation) =>
     check({
       files: ['index.html'],
-      priorFiles: [],
       outputDirectory: '/site',
       stagingFiles: {readFile: () => bytes},
       compilation,
@@ -44,31 +43,26 @@ function site(t) {
       fs.mkdirSync(path.dirname(path.join(root, name)), {recursive: true});
       fs.writeFileSync(path.join(root, name), text);
     },
-    run(files, priorFiles = []) {
-      const probes = new Map();
+    run(files) {
       let reads = 0;
       const input = {
         readFile(name, options) {
-          if (options.maxBytes === 0)
-            probes.set(name, (probes.get(name) || 0) + 1);
-          else reads++;
+          reads++;
           return actual.readFile(name, options);
         },
       };
       const diagnostics = check({
         files,
-        priorFiles,
         stagingFiles: input,
-        outputFiles: input,
         outputDirectory: root,
         compilation: pg.createCompilationContext(),
       });
-      return {diagnostics, probes, reads};
+      return {diagnostics, reads};
     },
   };
 }
 
-test('repeated navigation probes scale with unique targets per check', (t) => {
+test('repeated navigation reads scale with unique documents per check', (t) => {
   const p = site(t);
   const files = Array.from({length: 60}, (_, i) => `page-${i}.html`);
   const navigation = files
@@ -79,13 +73,9 @@ test('repeated navigation probes scale with unique targets per check', (t) => {
   const result = p.run(files);
   assert.deepStrictEqual(result.diagnostics, []);
   assert.strictEqual(result.reads, files.length);
-  assert.ok(
-    [...result.probes.values()].reduce((sum, count) => sum + count, 0) <=
-      files.length,
-  );
 });
 
-test('existence caching retains unmanaged, missing, stale and directory semantics', (t) => {
+test('link targets come exclusively from each check’s current inventory', (t) => {
   const p = site(t);
   p.write(
     'index.html',
@@ -97,19 +87,17 @@ test('existence caching retains unmanaged, missing, stale and directory semantic
   p.write('manual.css', 'body{}');
   p.write('stale.html', '<p>Retired</p>');
   const files = ['index.html', path.join('guide', 'index.html')];
-  const first = p.run(files, ['stale.html']);
-  assert.strictEqual(first.diagnostics.length, 20);
+  const first = p.run(files);
+  assert.strictEqual(first.diagnostics.length, 30);
   assert.ok(
     first.diagnostics.every((entry) => entry.code === 'PUGNEUM:BROKEN_LINK'),
   );
   assert.strictEqual(first.reads, 2);
-  assert.ok([...first.probes.values()].every((count) => count <= 1));
-  fs.unlinkSync(path.join(p.root, 'manual.css'));
-  const second = p.run(files, ['stale.html']);
+  const second = p.run(files.concat('manual.css'));
   assert.strictEqual(
     second.diagnostics.length,
-    30,
-    'existence state must not survive a check pass',
+    20,
+    'newly inventoried assets must be recognized in the next check',
   );
   assert.strictEqual(second.reads, 2);
 });

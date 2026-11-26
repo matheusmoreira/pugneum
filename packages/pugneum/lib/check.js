@@ -91,9 +91,7 @@ function elementNamespace(node, namespaces) {
 module.exports = function checkSite({
   files,
   stagingFiles,
-  outputFiles,
   outputDirectory,
-  priorFiles,
   compilation,
   siteUrl,
   checks,
@@ -107,12 +105,6 @@ module.exports = function checkSite({
     ...checks,
   };
   const current = new Map(files.map((name) => [destinationKey(name), name]));
-  const existence = new Map([...current.keys()].map((name) => [name, true]));
-  const stale = new Set(
-    priorFiles
-      .filter((name) => !current.has(destinationKey(name)))
-      .map(destinationKey),
-  );
   const documents = new Map();
   const diagnostics = [];
   const base = new URL(siteUrl || 'https://pugneum.invalid/');
@@ -120,42 +112,11 @@ module.exports = function checkSite({
   function reader(name) {
     const key = destinationKey(name);
     if (current.has(key)) return {files: stagingFiles, name: current.get(key)};
-    if (!stale.has(key) && outputFiles) return {files: outputFiles, name};
     return null;
   }
 
   function exists(name) {
-    const key = destinationKey(name);
-    if (existence.has(key)) return existence.get(key);
-    const found = probe(name);
-    existence.set(key, found);
-    return found;
-  }
-
-  function probe(name) {
-    const input = reader(name);
-    if (!input) return false;
-    try {
-      input.files.readFile(input.name, {maxBytes: 0});
-      return true;
-    } catch (error) {
-      if (
-        error.code === 'PUGNEUM:FILESYSTEM_LIMIT_EXCEEDED' ||
-        error.maxBytes === 0
-      )
-        return true;
-      if (
-        [
-          'ENOENT',
-          'ENOTDIR',
-          'PUGNEUM:FILESYSTEM_NOT_REGULAR_FILE',
-          'PUGNEUM:FILESYSTEM_NOT_DIRECTORY',
-          'PUGNEUM:FILESYSTEM_PATH_ESCAPE',
-        ].includes(error.code)
-      )
-        return false;
-      throw error;
-    }
+    return current.has(destinationKey(name));
   }
 
   function documentUrl(name) {

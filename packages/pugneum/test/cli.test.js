@@ -201,8 +201,8 @@ function writeFeedLoadFailure(directory) {
   return preload;
 }
 
-function writeManifestCommitFailure(directory) {
-  const preload = path.join(directory, 'fail-manifest-commit.cjs');
+function writeDirectoryCommitFailure(directory) {
+  const preload = path.join(directory, 'fail-directory-commit.cjs');
   fs.writeFileSync(
     preload,
     [
@@ -212,10 +212,10 @@ function writeManifestCommitFailure(directory) {
       'let failed = false;',
       'fs.renameSync = function (source, destination) {',
       '  if (!failed &&',
-      `      path.basename(destination) === '${OUTPUT_MANIFEST}' &&`,
-      "      path.basename(source).endsWith('.temporary')) {",
+      "      path.basename(destination) === 'out' &&",
+      "      path.basename(source).includes('.pugneum-stage-')) {",
       '    failed = true;',
-      "    const error = new Error('injected manifest commit failure');",
+      "    const error = new Error('injected directory commit failure');",
       "    error.code = 'EIO';",
       '    throw error;',
       '  }',
@@ -687,10 +687,8 @@ describe('CLI', () => {
     assert.ok(fs.existsSync(path.join(tmp, 'out', 'ok.html')));
   });
 
-  test('refuses to write through a symlinked output subdirectory', (t) => {
-    // A pre-existing symlink as an intermediate output component must not let a
-    // lexically-valid write land outside the output tree (CWE-59). The realpath
-    // re-check on the created parent dir catches it.
+  test('replaces a symlinked old output subdirectory without following it', (t) => {
+    // Rebuilding the root must not write through or delete a symlink target.
     const tmp = makeTemporaryDirectory(t);
     fs.mkdirSync(path.join(tmp, 'src', 'sub'), {recursive: true});
     fs.mkdirSync(path.join(tmp, 'out'));
@@ -707,16 +705,18 @@ describe('CLI', () => {
       return;
     }
     writeConfiguration(tmp);
-    const result = runExpectFail([], {cwd: tmp});
-    assert.strictEqual(result.status, 1);
-    assert.match(result.stderr, /escapes output directory/);
+    const result = spawnCli([], {cwd: tmp});
+    assert.strictEqual(result.status, 0);
+    assert.equal(
+      fs.readFileSync(path.join(tmp, 'out/sub/evil.html'), 'utf8'),
+      '<p>pwned</p>',
+    );
     // Nothing was written through the symlink.
     assert.ok(!fs.existsSync(path.join(tmp, 'secret', 'evil.html')));
   });
 
-  test('refuses to clobber a file through a symlinked output filename', (t) => {
-    // The output filename itself being a symlink would truncate the symlink's
-    // target outside the tree; the lstat check on the final component refuses.
+  test('replaces a symlinked old output filename without changing its target', (t) => {
+    // The previous entry is discarded with its tree; its target stays intact.
     const tmp = makeTemporaryDirectory(t);
     fs.mkdirSync(path.join(tmp, 'src'));
     fs.mkdirSync(path.join(tmp, 'out'));
@@ -733,9 +733,12 @@ describe('CLI', () => {
       return;
     }
     writeConfiguration(tmp);
-    const result = runExpectFail([], {cwd: tmp});
-    assert.strictEqual(result.status, 1);
-    assert.match(result.stderr, /escapes output directory/);
+    const result = spawnCli([], {cwd: tmp});
+    assert.strictEqual(result.status, 0);
+    assert.equal(
+      fs.readFileSync(path.join(tmp, 'out/target.html'), 'utf8'),
+      '<p>overwrite</p>',
+    );
     // The target file outside the tree was not clobbered.
     assert.strictEqual(
       fs.readFileSync(path.join(tmp, 'important.conf'), 'utf8'),
@@ -743,7 +746,7 @@ describe('CLI', () => {
     );
   });
 
-  test('atomically replaces a hard-linked output name without mutating its other name', (t) => {
+  test('rebuilds a hard-linked output name without mutating its other name', (t) => {
     const tmp = makeTemporaryDirectory(t);
     fs.mkdirSync(path.join(tmp, 'src'));
     fs.mkdirSync(path.join(tmp, 'out'));
@@ -776,7 +779,7 @@ describe('CLI', () => {
     );
   });
 
-  test('rejects a FIFO output without blocking', (t) => {
+  test('replaces an old FIFO output without opening it', (t) => {
     if (process.platform === 'win32') {
       t.skip('Windows named pipes are not filesystem FIFO entries');
       return;
@@ -799,9 +802,9 @@ describe('CLI', () => {
     const result = spawnCli([], {cwd: tmp, timeout: 2000});
 
     assert.ifError(result.error);
-    assert.strictEqual(result.status, 1);
-    assert.match(result.stderr, /Output path escapes output directory/);
-    assert.ok(fs.lstatSync(fifo).isFIFO());
+    assert.strictEqual(result.status, 0);
+    assert.ok(fs.lstatSync(fifo).isFile());
+    assert.equal(fs.readFileSync(fifo, 'utf8'), '<p>replacement</p>');
   });
 
   test('a later template failure leaves every published page and manifest unchanged', (t) => {
@@ -877,7 +880,7 @@ describe('CLI', () => {
     assertNoStagingDirectory(project.tmp);
   });
 
-  test('a successful build removes only stale manifest-owned pages and feeds', (t) => {
+  test('a successful build contains only the current pages and feeds', (t) => {
     const project = makeFeedProject(t, {url: 'https://example.test/'});
     const asset = path.join(project.outputDirectory, 'site.css');
     fs.writeFileSync(asset, 'user asset');
@@ -897,7 +900,7 @@ describe('CLI', () => {
     );
     assert.ok(!fs.existsSync(path.join(project.outputDirectory, 'atom.xml')));
     assert.ok(!fs.existsSync(path.join(project.outputDirectory, 'rss.xml')));
-    assert.strictEqual(fs.readFileSync(asset, 'utf8'), 'user asset');
+    assert.equal(fs.existsSync(asset), false);
     assert.deepStrictEqual(readOutputManifest(project.outputDirectory), {
       version: 1,
       files: ['about.html', 'index.html'],
@@ -905,7 +908,7 @@ describe('CLI', () => {
     assertNoStagingDirectory(project.tmp);
   });
 
-  test('an invalid ownership manifest aborts without replacing it or output', (t) => {
+  test('an obsolete malformed manifest is replaced with the new inventory', (t) => {
     const tmp = makeTemporaryDirectory(t);
     fs.mkdirSync(path.join(tmp, 'src'));
     fs.mkdirSync(path.join(tmp, 'out'));
@@ -913,20 +916,18 @@ describe('CLI', () => {
     writeConfiguration(tmp);
     run([], {cwd: tmp});
     const outputPath = path.join(tmp, 'out', 'page.html');
-    const oldOutput = fs.readFileSync(outputPath, 'utf8');
     const invalidManifest = '{not valid json';
     fs.writeFileSync(path.join(tmp, 'out', OUTPUT_MANIFEST), invalidManifest);
     fs.writeFileSync(path.join(tmp, 'src', 'page.pg'), 'p new');
 
-    const result = runExpectFail([], {cwd: tmp});
+    const result = spawnCli([], {cwd: tmp});
 
-    assert.strictEqual(result.status, 1);
-    assert.match(result.stderr, /Invalid Pugneum output manifest/);
-    assert.strictEqual(fs.readFileSync(outputPath, 'utf8'), oldOutput);
-    assert.strictEqual(
-      fs.readFileSync(path.join(tmp, 'out', OUTPUT_MANIFEST), 'utf8'),
-      invalidManifest,
-    );
+    assert.strictEqual(result.status, 0);
+    assert.strictEqual(fs.readFileSync(outputPath, 'utf8'), '<p>new</p>');
+    assert.deepEqual(readOutputManifest(path.join(tmp, 'out')), {
+      version: 1,
+      files: ['page.html'],
+    });
     assertNoStagingDirectory(tmp);
   });
 
@@ -938,20 +939,18 @@ describe('CLI', () => {
     fs.writeFileSync(path.join(tmp, 'sentinel.txt'), 'outside');
     writeConfiguration(tmp);
     run([], {cwd: tmp});
-    const oldOutput = fs.readFileSync(path.join(tmp, 'out', 'page.html'));
     fs.writeFileSync(
       path.join(tmp, 'out', OUTPUT_MANIFEST),
       JSON.stringify({version: 1, files: ['../sentinel.txt']}),
     );
     fs.writeFileSync(path.join(tmp, 'src', 'page.pg'), 'p new');
 
-    const result = runExpectFail([], {cwd: tmp});
+    const result = spawnCli([], {cwd: tmp});
 
-    assert.strictEqual(result.status, 1);
-    assert.match(result.stderr, /canonical descendant path/);
-    assert.deepStrictEqual(
-      fs.readFileSync(path.join(tmp, 'out', 'page.html')),
-      oldOutput,
+    assert.strictEqual(result.status, 0);
+    assert.equal(
+      fs.readFileSync(path.join(tmp, 'out', 'page.html'), 'utf8'),
+      '<p>new</p>',
     );
     assert.strictEqual(
       fs.readFileSync(path.join(tmp, 'sentinel.txt'), 'utf8'),
@@ -960,7 +959,7 @@ describe('CLI', () => {
     assertNoStagingDirectory(tmp);
   });
 
-  test('the ownership manifest name is reserved from feed output', (t) => {
+  test('the output inventory manifest name is reserved from feed output', (t) => {
     const project = makeFeedProject(t, {
       url: 'https://example.test/',
       atom: OUTPUT_MANIFEST,
@@ -975,7 +974,7 @@ describe('CLI', () => {
     assertNoStagingDirectory(project.tmp);
   });
 
-  test('a final manifest commit failure rolls back writes and stale removals', (t) => {
+  test('a directory promotion failure restores the complete previous tree', (t) => {
     const tmp = makeTemporaryDirectory(t);
     fs.mkdirSync(path.join(tmp, 'src'));
     fs.mkdirSync(path.join(tmp, 'out'));
@@ -990,7 +989,7 @@ describe('CLI', () => {
     fs.writeFileSync(path.join(tmp, 'src', 'page.pg'), 'p new page');
     fs.unlinkSync(path.join(tmp, 'src', 'stale.pg'));
     fs.writeFileSync(path.join(tmp, 'src', 'fresh.pg'), 'p fresh');
-    const preload = writeManifestCommitFailure(tmp);
+    const preload = writeDirectoryCommitFailure(tmp);
 
     const result = spawnCli([], {cwd: tmp, preload});
 
@@ -1231,37 +1230,27 @@ describe('CLI', () => {
     assert.strictEqual(fs.readFileSync(reads.result, 'utf8'), '1');
   });
 
-  test('emits earlier warnings when a later output boundary fails', (t) => {
-    if (process.platform === 'win32') {
-      t.skip('Windows named pipes are not filesystem FIFO entries');
-      return;
-    }
-
+  test('emits earlier warnings when directory publication fails', (t) => {
     const tmp = makeTemporaryDirectory(t);
     fs.mkdirSync(path.join(tmp, 'src'));
     fs.mkdirSync(path.join(tmp, 'out'));
     fs.writeFileSync(
-      path.join(tmp, 'src', 'a.pg'),
+      path.join(tmp, 'src/a.pg'),
       'a(href=‘/warning’) warning link',
     );
-    fs.writeFileSync(path.join(tmp, 'src', 'z.pg'), 'p blocked');
-    const fifo = path.join(tmp, 'out', 'z.html');
-    const mkfifo = spawnSync('mkfifo', [fifo], {encoding: 'utf8'});
-    if (mkfifo.error && mkfifo.error.code === 'ENOENT') {
-      t.skip('mkfifo is unavailable on this runner');
-      return;
-    }
-    assert.ifError(mkfifo.error);
-    assert.strictEqual(mkfifo.status, 0, mkfifo.stderr);
+    fs.writeFileSync(path.join(tmp, 'src/z.pg'), 'p blocked');
+    fs.writeFileSync(path.join(tmp, 'out/z.html'), 'previous');
     writeConfiguration(tmp);
-    const preload = writeAscendingDirectoryOrder(tmp);
-
+    const preload = writeDirectoryCommitFailure(tmp);
     const result = spawnCli([], {cwd: tmp, preload});
-
     assert.strictEqual(result.status, 1);
     assert.match(result.stderr, /TYPOGRAPHIC_QUOTE_DELIMITER/);
-    assert.match(result.stderr, /Output path escapes output directory/);
+    assert.match(result.stderr, /Could not publish output transaction/);
     assert.doesNotMatch(result.stderr, /\n\s+at /);
+    assert.equal(
+      fs.readFileSync(path.join(tmp, 'out/z.html'), 'utf8'),
+      'previous',
+    );
   });
 
   test('clean templates produce no warning output', (t) => {

@@ -1,0 +1,291 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {test} = require('node:test');
+const pg = require('../');
+
+function project(t) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-disposable-'));
+  t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
+  function write(name, data) {
+    const filename = path.join(cwd, name);
+    fs.mkdirSync(path.dirname(filename), {recursive: true});
+    fs.writeFileSync(filename, data);
+  }
+  write('src/index.pg', 'p Hello');
+  write('static/value', 'asset');
+  return {
+    cwd,
+    write,
+    site: path.join(cwd, 'site'),
+    read: (name) => fs.readFileSync(path.join(cwd, name), 'utf8'),
+    build: (config = {}, options = {}) =>
+      pg.build(
+        {inputDirectory: 'src', outputDirectory: 'site', ...config},
+        {cwd, ...options},
+      ),
+  };
+}
+
+function snapshot(root) {
+  const result = [];
+  function visit(directory) {
+    for (const entry of fs
+      .readdirSync(directory, {withFileTypes: true})
+      .sort((a, b) => a.name.localeCompare(b.name))) {
+      const filename = path.join(directory, entry.name);
+      result.push([
+        path.relative(root, filename),
+        entry.isDirectory() ? 'directory' : fs.readFileSync(filename, 'base64'),
+      ]);
+      if (entry.isDirectory()) visit(filename);
+    }
+  }
+  visit(root);
+  return result;
+}
+
+function success(result) {
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+}
+
+test('each rebuild matches fresh output across file, subtree and empty inventories', (t) => {
+  const reused = project(t);
+  for (const destination of [
+    'assets/logo',
+    'assets/logo/icon.svg',
+    null,
+    'assets/logo',
+  ]) {
+    const config = {
+      assets: destination ? [{from: 'static/value', to: destination}] : [],
+    };
+    if (fs.existsSync(reused.site)) {
+      reused.write('site/hand-added', 'discard');
+      fs.mkdirSync(path.join(reused.site, 'untracked/empty'), {
+        recursive: true,
+      });
+    }
+    success(reused.build(config));
+    const fresh = project(t);
+    success(fresh.build(config));
+    assert.deepEqual(snapshot(reused.site), snapshot(fresh.site));
+  }
+  fs.unlinkSync(path.join(reused.cwd, 'src/index.pg'));
+  success(reused.build());
+  assert.deepEqual(fs.readdirSync(reused.site), ['.pugneum-manifest.json']);
+  assert.deepEqual(
+    JSON.parse(reused.read('site/.pugneum-manifest.json')).files,
+    [],
+  );
+});
+
+test('check uses the complete staged tree across old topology conflicts without publishing', (t) => {
+  const p = project(t);
+  success(p.build({assets: [{from: 'static/value', to: 'asset'}]}));
+  const before = snapshot(p.site);
+  const identity = fs.statSync(p.site).ino;
+  p.write('src/index.pg', 'a(href="asset/value.txt") Asset');
+  const config = {assets: [{from: 'static/value', to: 'asset/value.txt'}]};
+  const result = p.build(config, {check: true});
+  success(result);
+  assert.equal(result.published, false);
+  assert.deepEqual(result.diagnostics, []);
+  assert.equal(fs.statSync(p.site).ino, identity);
+  assert.deepEqual(snapshot(p.site), before);
+  success(p.build(config));
+  assert.equal(p.read('site/asset/value.txt'), 'asset');
+});
+
+test('a failed first compilation leaves output absent', (t) => {
+  const p = project(t);
+  p.write('src/index.pg', 'p(');
+  assert.equal(p.build().ok, false);
+  assert.equal(fs.existsSync(p.site), false);
+  assert.deepEqual(fs.readdirSync(p.cwd).sort(), ['src', 'static']);
+});
+
+test('manifest staging failure retains every prior output entry', (t) => {
+  const p = project(t);
+  success(p.build());
+  p.write('site/manual', 'previous manual file');
+  const before = snapshot(p.site);
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (source, destination) => {
+    if (path.basename(destination) === '.pugneum-manifest.json')
+      throw Object.assign(new Error('inventory write failed'), {code: 'EIO'});
+    return rename(source, destination);
+  });
+  p.write('src/index.pg', 'p New');
+  const result = p.build();
+  assert.equal(result.ok, false);
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.published, false);
+  assert.match(
+    result.diagnostics[0].message,
+    /Could not stage output inventory/,
+  );
+  assert.deepEqual(snapshot(p.site), before);
+});
+
+test('output inventory limits keep their compilation diagnostic in build and check modes', (t) => {
+  const p = project(t);
+  p.write('site/manual', 'previous site');
+  const before = snapshot(p.site);
+  for (const check of [false, true]) {
+    const result = p.build(
+      {compilationLimits: {outputBytes: Buffer.byteLength('<p>Hello</p>')}},
+      {check},
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.published, false);
+    assert.equal(
+      result.diagnostics[0].code,
+      'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+    );
+    assert.match(
+      result.diagnostics[0].message,
+      /serializing the output manifest/,
+    );
+    assert.deepEqual(snapshot(p.site), before);
+  }
+});
+
+test('directory promotion failure restores the prior root and removes staging', (t) => {
+  const p = project(t);
+  success(p.build());
+  p.write('site/manual', 'keep on failure');
+  fs.mkdirSync(path.join(p.site, 'empty'));
+  const before = snapshot(p.site);
+  const identity = fs.statSync(p.site).ino;
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (source, destination) => {
+    if (
+      path.basename(source).includes('.pugneum-stage-') &&
+      path.basename(destination) === 'site'
+    )
+      throw Object.assign(new Error('promotion failed'), {code: 'EIO'});
+    return rename(source, destination);
+  });
+  p.write('src/index.pg', 'p New');
+  const result = p.build();
+  assert.equal(result.ok, false);
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.published, false);
+  assert.equal(fs.statSync(p.site).ino, identity);
+  assert.deepEqual(snapshot(p.site), before);
+  assert.deepEqual(fs.readdirSync(p.cwd).sort(), ['site', 'src', 'static']);
+});
+
+test('postpublication backup cleanup failures remain warnings under warningsAsErrors', (t) => {
+  const p = project(t);
+  success(p.build());
+  const rm = fs.rmSync;
+  t.mock.method(fs, 'rmSync', (filename, options) => {
+    if (path.basename(filename).endsWith('.directory-rollback'))
+      throw Object.assign(new Error('backup busy'), {code: 'EIO'});
+    return rm(filename, options);
+  });
+  p.write('src/index.pg', 'p New');
+  const result = p.build({warningsAsErrors: true});
+  success(result);
+  assert.equal(result.published, true);
+  assert.equal(p.read('site/index.html'), '<p>New</p>');
+  assert.deepEqual(
+    result.diagnostics.map((d) => [d.code, d.severity]),
+    [['PUGNEUM:OUTPUT_CLEANUP_FAILED', 'warning']],
+  );
+  const backup = fs
+    .readdirSync(p.cwd)
+    .find((name) => name.endsWith('.directory-rollback'));
+  assert.equal(
+    p.read(path.join(backup, 'previous/index.html')),
+    '<p>Hello</p>',
+  );
+});
+
+test('disposable output cannot contain source roots, assets or configuration', (t) => {
+  const p = project(t);
+  p.write('site/source.css', 'keep');
+  const configurations = [
+    {outputDirectory: 'src'},
+    {outputDirectory: '.'},
+    {baseDirectory: 'site'},
+    {assets: [{from: 'site/source.css', to: 'copied.css'}]},
+    {assets: [{from: 'site', to: '.'}]},
+    {watchTargets: ['site/source.css']},
+  ];
+  for (const check of [false, true]) {
+    for (const config of configurations) {
+      const result = p.build(config, {check});
+      assert.equal(result.ok, false, JSON.stringify(config));
+      assert.equal(result.exitCode, 1);
+      assert.match(
+        result.diagnostics[0].message,
+        /disposable output directory must not contain/,
+      );
+      assert.equal(p.read('src/index.pg'), 'p Hello');
+      assert.equal(p.read('site/source.css'), 'keep');
+    }
+    p.write(
+      'site/config.json',
+      JSON.stringify({inputDirectory: 'src', outputDirectory: 'site'}),
+    );
+    const result = pg.build('site/config.json', {cwd: p.cwd, check});
+    assert.equal(result.ok, false);
+    assert.match(result.diagnostics[0].message, /configuration file/);
+  }
+});
+
+test('loaded include dependencies inside disposable output prevent publication', (t) => {
+  const p = project(t);
+  p.write('site/old.pg', 'p Existing source');
+  p.write('src/index.pg', 'include ../site/old.pg');
+  for (const check of [false, true]) {
+    const result = p.build({baseDirectory: '.'}, {check});
+    assert.equal(result.ok, false);
+    assert.match(result.diagnostics[0].message, /loaded source dependency/);
+    assert.equal(p.read('site/old.pg'), 'p Existing source');
+    assert.equal(fs.existsSync(path.join(p.site, 'index.html')), false);
+  }
+});
+
+test('private staging and backup leftovers are excluded from page and asset inventories', (t) => {
+  const p = project(t);
+  for (const name of [
+    '.site.pugneum-stage-leftover',
+    '.pugneum.7.aaaa-bbbb.directory-rollback',
+  ]) {
+    p.write(`src/${name}/bad.pg`, 'p(');
+    p.write(`static/${name}/old.txt`, 'obsolete');
+  }
+  const result = p.build({assets: [{from: 'static', to: 'assets'}]});
+  success(result);
+  assert.deepEqual(result.files, [path.join('assets', 'value'), 'index.html']);
+});
+
+test('a configured symlinked output root keeps the link and replaces its target tree', (t) => {
+  const p = project(t);
+  p.write('site/old', 'old');
+  const alias = path.join(p.cwd, 'alias');
+  try {
+    fs.symlinkSync(
+      p.site,
+      alias,
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+  } catch (error) {
+    if (['EACCES', 'EPERM', 'ENOTSUP'].includes(error.code))
+      return t.skip('symlinks unavailable');
+    throw error;
+  }
+  const identity = fs.statSync(p.site).ino;
+  success(p.build({outputDirectory: 'alias'}));
+  assert.equal(fs.lstatSync(alias).isSymbolicLink(), true);
+  assert.notEqual(fs.statSync(p.site).ino, identity);
+  assert.equal(fs.existsSync(path.join(p.site, 'old')), false);
+  assert.equal(p.read('alias/index.html'), '<p>Hello</p>');
+});

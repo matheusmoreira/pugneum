@@ -358,13 +358,13 @@ describe('entry selection and assets', () => {
     assert.deepStrictEqual(result.files, ['index.html']);
   });
 
-  test('adopts generated page destinations while preserving unrelated files', (t) => {
+  test('replaces prior output with the complete generated inventory', (t) => {
     const p = project(t);
     p.write('site/index.html', 'previous page without a manifest');
     p.write('site/manual.css', 'authored');
     assert.strictEqual(p.build().ok, true);
     assert.strictEqual(p.read('site/index.html'), '<p>Hello</p>');
-    assert.strictEqual(p.read('site/manual.css'), 'authored');
+    assert.equal(fs.existsSync(path.join(p.cwd, 'site/manual.css')), false);
     assert.deepStrictEqual(
       JSON.parse(p.read('site/.pugneum-manifest.json')).files,
       ['index.html'],
@@ -374,8 +374,8 @@ describe('entry selection and assets', () => {
   test('rejects file destination aliases without changing published output', (t) => {
     const p = project(t);
     p.write('static/file', 'replacement');
-    p.write('site/user.txt', 'authored');
     assert.strictEqual(p.build().ok, true);
+    p.write('site/user.txt', 'authored');
     const manifest = p.read('site/.pugneum-manifest.json');
     const configurations = [
       ...['user.txt/', 'index.html/', '.pugneum-manifest.json/'].map((to) => ({
@@ -439,7 +439,7 @@ describe('entry selection and assets', () => {
     assert.ok(!fs.existsSync(path.join(p.cwd, 'site/parts/header.html')));
   });
 
-  test('copies binary assets, tracks ownership, and removes only stale owned assets', (t) => {
+  test('copies binary assets and removes obsolete and undeclared output', (t) => {
     const p = project(t);
     const bytes = Buffer.from([0, 255, 13, 10, 128]);
     p.write('static/images/pixel.bin', bytes);
@@ -455,7 +455,7 @@ describe('entry selection and assets', () => {
     fs.unlinkSync(path.join(p.cwd, 'static/site.css'));
     assert.strictEqual(p.build(config).ok, true);
     assert.ok(!fs.existsSync(path.join(p.cwd, 'site/assets/site.css')));
-    assert.strictEqual(p.read('site/unmanaged.txt'), 'keep');
+    assert.equal(fs.existsSync(path.join(p.cwd, 'site/unmanaged.txt')), false);
   });
 
   test('prevents page, asset, reserved, and ancestor output collisions', (t) => {
@@ -476,16 +476,15 @@ describe('entry selection and assets', () => {
     assert.match(result.diagnostics[0].message, /collision/);
   });
 
-  test('preserves unmanaged asset destinations and rejects escaping configuration', (t) => {
+  test('replaces prior asset destinations and rejects escaping configuration', (t) => {
     const p = project(t);
     p.write('static/style.css', 'new');
     p.write('site/style.css', 'authored');
     const result = p.build({
       assets: [{from: 'static/style.css', to: 'style.css'}],
     });
-    assert.strictEqual(result.ok, false);
-    assert.match(result.diagnostics[0].message, /unmanaged asset/);
-    assert.strictEqual(p.read('site/style.css'), 'authored');
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(p.read('site/style.css'), 'new');
     for (const config of [
       {exclude: ['../escape']},
       {exclude: '**/*.pg'},

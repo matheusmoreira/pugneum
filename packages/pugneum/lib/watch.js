@@ -5,6 +5,7 @@ const path = require('node:path');
 const {EventEmitter} = require('node:events');
 const build = require('./build');
 const {inputError} = require('./config');
+const {isBuildArtifact} = require('./inventory');
 
 function within(root, candidate) {
   const relative = path.relative(root, candidate);
@@ -32,9 +33,7 @@ function fingerprint(targets, outputDirectory, watchDirectories) {
     const name = path.basename(filename);
     if (
       !explicit &&
-      (name === '.git' ||
-        name === 'node_modules' ||
-        /^\..+\.pugneum-stage-/.test(name))
+      (name === '.git' || name === 'node_modules' || isBuildArtifact(name))
     )
       return;
     if (records.size > 1000000)

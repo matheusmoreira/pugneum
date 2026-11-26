@@ -264,23 +264,30 @@ the output directory is inside the input tree, that output subtree is excluded
 from traversal. A `.pg` entry must be a regular file; a special file such as a
 FIFO is rejected without being opened.
 
-Directory publication is transactional across pages and feeds. Pugneum first
-renders every page and optional feed into a private sibling staging directory;
-the published output remains untouched until all generation succeeds. It then
-commits the complete file set through one rollback-protected regular-file batch.
-A later commit failure restores replaced and removed files, removes fresh
-destinations, and leaves the previous manifest unchanged.
+`outputDirectory` is a **dedicated, disposable build result**. Every successful
+build replaces its complete tree, including hand-added files and empty folders.
+Keep CSS, JavaScript, images, and other source assets elsewhere and declare them
+through `assets`. Output must not contain the working directory, input directory,
+include base directory, configuration file, asset sources, watch inputs, or loaded
+source dependencies. Output nested inside the input tree remains supported. An
+explicit symlinked output root retains the link and replaces its target tree.
 
-Successful builds write `.pugneum-manifest.json`, a reserved, versioned list of
-paths owned by Pugneum. On the next successful build, paths that disappeared
-from that list are removed in the same transaction. Files unrelated to the new
-build are preserved. Generated pages and feeds replace existing regular files
-at their configured destinations even when no earlier manifest owns them; those
-destinations become owned by the new build. Asset copying instead refuses to
-overwrite an unmanaged destination, as described below.
-Missing manifest paths are harmless; a malformed, unsupported, or
-unsafe manifest aborts publication rather than guessing which files are owned.
-The manifest and staged files are bounded by the shared compilation limits.
+Pugneum assembles all pages, copied assets, and optional feeds in a private sibling
+staging directory. The previous site remains untouched until generation succeeds.
+Publication moves the previous directory into a private backup and moves staging
+into its place, restoring the previous tree if publication fails. The portable
+operation uses two renames: there is a brief interval when the output pathname
+is absent. It is not an atomic directory exchange or a crash-recovery protocol;
+an interrupted publication may require restoring its retained backup. An
+unrecoverable rollback error identifies the backup path. Normal build failures
+retain the previous output. When output does not yet exist, a failed build leaves
+it absent.
+
+Successful builds write `.pugneum-manifest.json`, a reserved, versioned inventory
+of the newly generated paths. Previous manifests are not read or used to select
+deletions; even a malformed old manifest is replaced with the fresh inventory.
+The manifest and staged files remain bounded by the shared compilation limits.
+Private staging and rollback directories are excluded from page and asset scans.
 
 `pugneum --help` (or `-h`) prints usage, and `pugneum --version` (or `-v`)
 prints the installed version. Successful compilation is silent except for
@@ -323,10 +330,11 @@ its basename. Configured directory roots may be symlinks, but nested symlinks ar
 skipped. Copied file bytes are preserved, including binary assets.
 
 Copied files participate in the shared compilation limits, publication transaction,
-and ownership manifest. Successful builds remove stale owned pages and assets;
-failed builds preserve the previous output. Destination collisions between pages,
-assets, feeds, or the reserved manifest fail the build. Copying over an existing
-unmanaged file is rejected; files unrelated to a mapping remain untouched.
+and output inventory. Deleted source assets disappear from the next successful
+build; failed builds preserve the previous output. Destination collisions between
+current pages, assets, feeds, or the reserved manifest fail the build. Old output
+contents do not block a new inventory, including changes between files and folders.
+Asset mappings do not provide ordered overlays or overwrite other current outputs.
 
 ### Checking a site
 
@@ -339,9 +347,9 @@ run after all pages compile successfully.
 Document checks cover local `href`, `src`, `poster`, and image/source `srcset`
 URLs, HTML fragment targets, explicit form labels, `aria-labelledby`, and
 `aria-describedby`. Raw HTML and HTML-producing filters participate. Copied HTML
-is checked too. Preserved unmanaged files are available as link targets, while
-stale generated files scheduled for deletion are not. Directory URLs resolve to
-`index.html`; custom host rewrites are not inferred. Remote URLs are never fetched,
+is checked too. Only the staged pages, feeds, and declared assets are available as
+link targets; old or hand-added output files cannot satisfy links. Directory URLs
+resolve to `index.html`; custom host rewrites are not inferred. Remote URLs are never fetched,
 and CSS/JavaScript contents are not crawled. Inert `template` contents are skipped.
 
 Set `siteUrl` to the public site's absolute HTTP(S) directory URL, for example
@@ -361,11 +369,11 @@ and `duplicates` fields in a `checks` object.
 build. Use `--warnings-as-errors=IMG_WITHOUT_ALT,DUPLICATE_ID` for selected codes,
 or set `warningsAsErrors` in configuration to a boolean or array of codes. The
 CLI flag overrides configuration. A warning failure prevents publication.
-After publication commits, `STAGING_CLEANUP_FAILED` is a nonblocking housekeeping
-warning, including with `warningsAsErrors`. The build remains `ok: true`,
-`published: true`, with exit status `0`; the warning identifies the staging
-directory that could not be removed. Prepublication warnings still follow the
-configured warning policy.
+After publication commits, `STAGING_CLEANUP_FAILED` and `OUTPUT_CLEANUP_FAILED`
+are nonblocking housekeeping warnings, including with `warningsAsErrors`. The
+build remains `ok: true`, `published: true`, with exit status `0`; cleanup warnings
+identify the staging or backup artifact that could not be removed. Prepublication
+warnings still follow the configured warning policy.
 
 `--diagnostics=json` writes one versioned build-result object to stdout, including
 on argument, configuration, or compilation failure. The default `text` format
@@ -385,7 +393,7 @@ with `--port=0`. The server listens only on localhost. Stop with Ctrl+C.
 
 The watcher polls file identities, sizes, and timestamps every 250 ms and
 debounces edits before a complete build. Each build has fresh caches, diagnostics,
-and resource counters. Output and staging changes do not trigger rebuilds.
+and resource counters. Output, staging, and rollback changes do not trigger rebuilds.
 Changes under the input/base directories are observed, including excluded
 fragments, as are loaded package dependencies and configured assets. Recursive
 scans skip `.git`, `node_modules`, and nested symlinks; an explicitly observed
@@ -1244,7 +1252,7 @@ compilation limits.
 Its result contains `schemaVersion: 1`, `ok`, `published`, `exitCode`, `files`,
 and `diagnostics`; successful results also contain the canonical
 `outputDirectory`. `files` lists generated paths relative to that directory,
-excluding the ownership manifest. Diagnostics use the versioned JSON records
+excluding the output inventory manifest. Diagnostics use the versioned JSON records
 described below. Expected configuration, compilation, and publication failures
 are returned in this result; an invalid build options argument throws `TypeError`.
 

@@ -54,6 +54,13 @@ function isExcluded(filename, patterns) {
   return patterns.some((pattern) => matches(pattern, filename));
 }
 
+function isBuildArtifact(name) {
+  return (
+    /^\..+\.pugneum-stage-/.test(name) ||
+    /^\.pugneum\.\d+\.[0-9a-f-]+\.directory-rollback$/.test(name)
+  );
+}
+
 function assetInventory(mappings, cwd, outputDirectory) {
   const files = [];
   function add(root, relative, destination) {
@@ -91,7 +98,7 @@ function assetInventory(mappings, cwd, outputDirectory) {
         for (const entry of fs
           .readdirSync(directory, {withFileTypes: true})
           .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-          if (entry.isSymbolicLink()) continue;
+          if (entry.isSymbolicLink() || isBuildArtifact(entry.name)) continue;
           const child = path.join(relative, entry.name);
           if (entry.isDirectory()) visit(child);
           else if (entry.isFile())
@@ -151,4 +158,10 @@ function createClaims() {
   };
 }
 
-module.exports = {isExcluded, assetInventory, createClaims, destinationKey};
+module.exports = {
+  isExcluded,
+  assetInventory,
+  createClaims,
+  destinationKey,
+  isBuildArtifact,
+};

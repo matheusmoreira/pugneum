@@ -207,7 +207,7 @@ describe('check mode', () => {
     assert.deepStrictEqual(result.diagnostics, []);
   });
 
-  test('uses preserved assets but excludes stale owned outputs from the future site', (t) => {
+  test('excludes undeclared assets and stale outputs from the future site', (t) => {
     const p = project(t);
     p.write('src/old.pg', 'h1#old Old');
     assert.strictEqual(p.build({check: false}).ok, true);
@@ -221,8 +221,14 @@ describe('check mode', () => {
       'link(rel=stylesheet href=manual.css)\na(href="old.html#old") Stale',
     );
     const result = p.build();
-    assert.strictEqual(result.diagnostics.length, 1);
-    assert.strictEqual(result.diagnostics[0].code, 'PUGNEUM:BROKEN_LINK');
+    assert.deepEqual(
+      result.diagnostics.map((d) => d.code),
+      ['PUGNEUM:BROKEN_LINK', 'PUGNEUM:BROKEN_LINK'],
+    );
+    assert.equal(
+      fs.readFileSync(path.join(p.cwd, 'site/manual.css'), 'utf8'),
+      'body{}',
+    );
     assert.deepStrictEqual(
       fs.readFileSync(path.join(p.cwd, 'site/.pugneum-manifest.json')),
       manifest,

@@ -139,20 +139,21 @@ describe('README examples', () => {
     assert.match(readme, /`PUGNEUM:COMPILATION_LIMIT_EXCEEDED`/);
   });
 
-  test('documents transactional directory publication and ownership', () => {
-    assert.match(readme, /renders every page and optional feed.*staging/s);
-    assert.match(readme, /one rollback-protected regular-file batch/);
+  test('documents disposable directory publication and its failure boundary', () => {
+    assert.match(readme, /dedicated, disposable build result/);
+    assert.match(
+      readme,
+      /all pages, copied assets, and optional feeds.*staging/s,
+    );
+    assert.match(readme, /operation uses two renames/);
     assert.match(readme, /`\.pugneum-manifest\.json`/);
-    assert.match(readme, /Files unrelated to the new\nbuild are preserved/);
     assert.match(
       readme,
-      /Generated pages and feeds replace existing regular files/,
+      /replaces its complete tree, including hand-added files/,
     );
-    assert.match(
-      readme,
-      /Asset copying instead refuses to\noverwrite an unmanaged destination/,
-    );
-    assert.match(readme, /malformed, unsupported, or\nunsafe manifest aborts/);
+    assert.match(readme, /restoring the previous tree if publication fails/);
+    assert.match(readme, /Previous manifests are not read or used to select/);
+    assert.match(readme, /old or hand-added output files cannot satisfy links/);
   });
 
   test('every Pugneum fence compiles', () => {

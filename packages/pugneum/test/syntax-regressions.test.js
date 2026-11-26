@@ -309,6 +309,24 @@ test('quoted resource punctuation remains literal during boundary discovery', ()
   }
 });
 
+test('colon expansions folded across lines retain later pipeless newlines and spans', () => {
+  for (const punctuation of ['(', ')']) {
+    const child = `b(title="${punctuation}") here) end`;
+    const source = 'p.\n  #(span:\n    ' + child + '\n  NEW-LINE\n  another';
+    const control = 'p.\n  #(span: ' + child + '\n  NEW-LINE\n  another';
+    assert.equal(pg.render(source), pg.render(control));
+    assert.equal(
+      pg.render(source),
+      `<p><span><b title="${punctuation}">here</b></span> end\nNEW-LINE\nanother</p>`,
+    );
+    const token = lex(source).find(
+      (token) => token.type === 'text' && token.val === 'NEW-LINE',
+    );
+    assert.deepEqual(token.loc.start, {line: 4, column: 3});
+    assert.deepEqual(token.loc.end, {line: 4, column: 11});
+  }
+});
+
 test('reference-image alternatives do not require literal shorthand parentheses to balance', () => {
   const definitions = 'references\n  image /logo\n';
   for (const alt of [

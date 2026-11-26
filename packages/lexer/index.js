@@ -680,6 +680,14 @@ function scanInlineContexts(str, state, start) {
     }
 
     if (frame.kind === 'interpolation') {
+      if (frame.pendingColon) {
+        frame.pendingColon = false;
+        if (ch === ' ' || ch === '\t') {
+          frame.head = 'start';
+          i++;
+          continue;
+        }
+      }
       if (ch === '\\') {
         i += next === undefined ? 1 : 2;
         continue;
@@ -689,7 +697,15 @@ function scanInlineContexts(str, state, start) {
         // A colon begins a new child expression. Mixin call heads also permit
         // horizontal spacing around their name, before the argument list.
         // Other head whitespace begins prose, whose quotes are ordinary text.
-        if (ch === ':' && next === ' ') {
+        if (
+          ch === ':' &&
+          (next === ' ' || next === '\t' || next === undefined)
+        ) {
+          if (next === undefined) {
+            frame.pendingColon = true;
+            i++;
+            continue;
+          }
           frame.head = 'start';
           i += 2;
           continue;

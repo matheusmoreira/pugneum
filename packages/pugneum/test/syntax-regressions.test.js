@@ -25,13 +25,17 @@ test('authored Unicode spaces are not discarded as void-tag formatting', () => {
 
 test('BOM-prefixed entries and dependencies retain physical diagnostic columns', () => {
   for (const included of [false, true]) {
-    for (const input of [
-      'given slot',
-      'p #{value}',
-      '+missing',
-      'p @[missing]',
-      'a(href=‘/path’) text',
-      'img',
+    for (const [input, code, html] of [
+      ['given slot', 'GIVEN_OUTSIDE_MIXIN'],
+      ['p #{value}', 'VARIABLE_OUTSIDE_MIXIN'],
+      ['+missing', 'UNDEFINED_MIXIN'],
+      ['p @[missing]', 'UNDEFINED_REFERENCE'],
+      [
+        'a(href=‘/path’) text',
+        'TYPOGRAPHIC_QUOTE_DELIMITER',
+        '<a href="‘/path’">text</a>',
+      ],
+      ['img', 'IMG_WITHOUT_ALT', '<img>'],
     ]) {
       const diagnostics = [];
       for (const bom of ['', '\uFEFF']) {
@@ -43,12 +47,20 @@ test('BOM-prefixed entries and dependencies retain physical diagnostic columns',
           options.read = () => Buffer.from(source);
         }
         let diagnostic;
-        try {
+        const render = () =>
           pg.render(included ? 'include child.pg' : source, options);
-        } catch (err) {
-          diagnostic = err;
+        if (html === undefined) {
+          assert.throws(render, (error) => {
+            assert.equal(error.code, 'PUGNEUM:' + code);
+            diagnostic = error;
+            return true;
+          });
+        } else {
+          assert.equal(render(), html);
+          assert.equal(warnings.length, 1);
+          diagnostic = warnings[0];
+          assert.equal(diagnostic.code, 'PUGNEUM:' + code);
         }
-        diagnostic ||= warnings[0];
         assert.ok(diagnostic, input);
         assert.equal(diagnostic.source, source);
         assert.equal(

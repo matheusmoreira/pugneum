@@ -93,6 +93,10 @@ function walkAST(ast, before, after, options) {
   options = normalizeOptions(options);
   assertRootNode(ast);
   const context = createWalkContext(options);
+  context.ancestors = new Map();
+  for (const parent of context.parentSeed || context.parents) {
+    if (isNode(parent)) addAncestor(context, parent);
+  }
   context.stopped = false;
   context.control = createTraversalControl(context);
   context.ownedObjects =
@@ -170,14 +174,10 @@ function walkNode(ast, before, after, context, attachment) {
 
   const parents = context.parents;
   const currentDepth = Math.max(0, parents.length - context.parentSeedLength);
-  // Capture ancestry at callback creation. The public `parents` array is a
-  // traversal aid and may be shared by callers, but replacement safety must
-  // not depend on its later contents. Installing an ancestor at this position
-  // would create a cycle only after the replacement was attached.
-  const forbiddenReplacementNodes = new WeakSet();
-  for (const parent of parents) {
-    if (isNode(parent)) forbiddenReplacementNodes.add(parent);
-  }
+  // Controllers are synchronous and expire with their callback. Private active
+  // membership remains stable for that lifetime, independently of public
+  // parent-array edits or a nested traversal's temporary parent view.
+  const forbiddenReplacementNodes = context.ancestors;
 
   if (before) {
     const hook = invokeHook(
@@ -202,6 +202,7 @@ function walkNode(ast, before, after, context, attachment) {
 
   if (context.parentsAreNearestFirst) parents.unshift(ast);
   else parents.push(ast);
+  addAncestor(context, ast);
 
   try {
     switch (ast.type) {
@@ -295,6 +296,7 @@ function walkNode(ast, before, after, context, attachment) {
         );
     }
   } finally {
+    removeAncestor(context, ast);
     if (context.parentsAreNearestFirst) parents.shift();
     else parents.pop();
   }
@@ -319,6 +321,16 @@ function walkNode(ast, before, after, context, attachment) {
     if (replacement.applied) return replacement.value;
   }
   return ast;
+}
+
+function addAncestor(context, node) {
+  context.ancestors.set(node, (context.ancestors.get(node) || 0) + 1);
+}
+
+function removeAncestor(context, node) {
+  const remaining = context.ancestors.get(node) - 1;
+  if (remaining) context.ancestors.set(node, remaining);
+  else context.ancestors.delete(node);
 }
 
 function invokeHook(

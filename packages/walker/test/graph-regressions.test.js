@@ -11,6 +11,59 @@ function text(val) {
   return {type: 'Text', val};
 }
 
+test('ancestor membership work does not grow with depth at a fixed node count', () => {
+  const counts = [];
+  for (const depth of [8, 32, 128]) {
+    const ast = block();
+    for (let i = 0; i < 4096 / depth; i++) {
+      let node = text('leaf');
+      for (let d = 1; d < depth; d++) node = block(node);
+      ast.nodes.push(node);
+    }
+    const add = WeakSet.prototype.add;
+    let additions = 0,
+      visits = 0;
+    WeakSet.prototype.add = function (value) {
+      additions++;
+      return add.call(this, value);
+    };
+    try {
+      assert.equal(
+        walk(ast, () => {
+          visits++;
+        }),
+        ast,
+      );
+    } finally {
+      WeakSet.prototype.add = add;
+    }
+    assert.equal(visits, 4097);
+    counts.push(additions);
+  }
+  assert.ok(counts[2] <= counts[0] * 1.05, JSON.stringify(counts));
+});
+
+test('private active ancestry preserves duplicate seeds and rejects ancestors after reentry', () => {
+  const seed = block();
+  const parents = [seed, seed];
+  const ast = block(text('leaf'));
+  assert.throws(
+    () =>
+      walk(
+        ast,
+        (node, replace) => {
+          if (node.type !== 'Text') return;
+          walk(block(text('inner')), null, {parents});
+          assert.deepEqual(parents, [ast, seed, seed]);
+          replace.final(seed);
+        },
+        {parents},
+      ),
+    (err) => err.code === 'INVALID_AST' && err.kind === 'ownership',
+  );
+  assert.deepEqual(parents, [seed, seed]);
+});
+
 test('clone transactions reject source-owned replacement ingress before visiting it', () => {
   for (const mode of ['final', 'revisit']) {
     for (const nested of ['root', 'child', 'metadata', 'map', 'view']) {

@@ -156,6 +156,13 @@ The linker also resolves:
 
 ### Scope of references and footnotes
 
+Live heading/ID and image-alt accounting respects HTML namespaces and stored
+content boundaries. Descendants of HTML `template`, `script`, `style`, `title`
+and `textarea` do not contribute TOC targets or live ID/image diagnostics;
+the outer element's own ID still does. Foreign elements with those names keep
+their namespace semantics, including HTML integration points. Stored markup,
+mixin expansion and reference-link resolution are preserved.
+
 Reference (`@[name]`, `![name]`), footnote (`^[name]`), and `toc` resolution
 runs as a single pass over the **fully assembled document** — after `extends`
 and `include` are spliced in and filters have run. Resolution is therefore

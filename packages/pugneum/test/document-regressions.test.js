@@ -26,6 +26,80 @@ function tocEntries(document) {
   );
 }
 
+test('stored HTML preserves compilation without contributing live headings or IDs', () => {
+  const check = require('../lib/check');
+  for (const name of [
+    'template',
+    'TEMPLATE',
+    'script(type=text/x-template)',
+    'textarea',
+    'style',
+    'title',
+  ]) {
+    const source = [
+      'toc',
+      'h2#live Live',
+      name,
+      '  h2#hidden Hidden',
+      '  p#live Stored',
+      'template',
+      '  p#live Another fragment',
+    ].join('\n');
+    const result = compile(source);
+    assert.deepEqual(tocEntries(result.document), [['#live', 'Live']]);
+    assert.deepEqual(result.warnings, []);
+    assert.ok(result.html.includes('<h2 id="hidden">Hidden</h2>'));
+    assert.deepEqual(
+      check({
+        files: ['index.html'],
+        priorFiles: [],
+        outputDirectory: '/virtual',
+        compilation: pg.createCompilationContext(),
+        stagingFiles: {readFile: () => result.html},
+        checks: {images: false},
+      }),
+      [],
+    );
+  }
+  const expanded = compile(
+    'references\n  docs /docs\nmixin content\n  p @[docs Link]\ntemplate\n  +content',
+  );
+  assert.equal(
+    expanded.html,
+    '<template><p><a href="/docs">Link</a></p></template>',
+  );
+  assert.deepEqual(expanded.warnings, []);
+});
+
+test('outer stored element IDs remain live while foreign elements keep their namespace', () => {
+  for (const source of [
+    'p#same Live\ntemplate#same\n  p#same Stored',
+    'p#same Live\nsvg\n  template\n    g#same',
+  ]) {
+    assert.deepEqual(
+      compile(source).warnings.map((w) => w.code),
+      ['PUGNEUM:DUPLICATE_ID'],
+    );
+  }
+  for (const source of [
+    'p#same Live\nsvg\n  foreignObject\n    template\n      p#same Stored',
+    'p#same Live\nmath\n  annotation-xml(encoding="TEXT/HTML")\n    template\n      p#same Stored',
+  ]) {
+    assert.deepEqual(compile(source).warnings, []);
+  }
+  assert.deepEqual(compile('svg\n  img\n  h2#foreign Heading').warnings, []);
+  assert.deepEqual(
+    tocEntries(
+      compile('toc\nsvg\n  h2#foreign Heading\nh2#live Live').document,
+    ),
+    [['#live', 'Live']],
+  );
+  const anchors = compile(
+    'p ^[a]\ntemplate\n  p#footnote-a Stored\nfootnotes\n  a Note',
+  );
+  assert.match(anchors.html, /<li id="footnote-a" role="doc-endnote">/);
+});
+
 test('TOC line breaks preserve HTML text boundaries without spacing adjacent inline elements', () => {
   for (const name of ['br', 'BR', 'Br']) {
     const result = compile(`toc\nh2#heading First#(${name})Second`);

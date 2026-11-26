@@ -29,11 +29,24 @@ function staticElementName(node) {
   return typeof name === 'string' ? asciiLowerCase(name) : null;
 }
 
-const htmlContext = {namespace: 'html', name: null};
+const htmlContext = {
+  namespace: 'html',
+  name: null,
+  live: true,
+  childrenLive: true,
+};
+const storedHtmlElements = new Set([
+  'template',
+  'script',
+  'style',
+  'textarea',
+  'title',
+]);
 
 function elementContext(node, parent) {
   const name = staticElementName(node);
-  if (name === null) return parent;
+  const live = parent.childrenLive;
+  if (name === null) return parent.live === live ? parent : {...parent, live};
   let namespace = parent.namespace;
   if (
     namespace === 'svg' &&
@@ -57,7 +70,14 @@ function elementContext(node, parent) {
     if (textIntegration || annotationIntegration) namespace = 'html';
   }
   if (namespace === 'html' && ['svg', 'math'].includes(name)) namespace = name;
-  return {namespace, name, attrs: node.attrs};
+  return {
+    namespace,
+    name,
+    attrs: node.attrs,
+    live,
+    childrenLive:
+      live && !(namespace === 'html' && storedHtmlElements.has(name)),
+  };
 }
 
 function resolvedReferenceUrl(definition, use, sources) {
@@ -196,7 +216,15 @@ function isUsableIdAttribute(attribute) {
   );
 }
 
-function lintNode(node, sources, warnings, seenIds, report = warn) {
+function lintNode(
+  node,
+  sources,
+  warnings,
+  seenIds,
+  report = warn,
+  context = htmlContext,
+) {
+  if (!context.live) return;
   const name = staticElementName(node);
   if (name === null) return;
   const attrs = node.attrs || [];
@@ -216,7 +244,11 @@ function lintNode(node, sources, warnings, seenIds, report = warn) {
       }
     }
   }
-  if (name === 'img' && !attrs.some((a) => asciiLowerCase(a.name) === 'alt')) {
+  if (
+    context.namespace === 'html' &&
+    name === 'img' &&
+    !attrs.some((a) => asciiLowerCase(a.name) === 'alt')
+  ) {
     report(
       'IMG_WITHOUT_ALT',
       'img has no alt attribute (use alt="" for purely decorative images)',
@@ -230,8 +262,8 @@ function lintNode(node, sources, warnings, seenIds, report = warn) {
 // Whole-document lints. Run once by link() on the final, fully assembled tree.
 function lintDocument(ast, sources, warnings) {
   const seenIds = Object.create(null);
-  walkDocumentContent(ast, function (node) {
-    lintNode(node, sources, warnings, seenIds);
+  walkDocumentContent(ast, function (node, replace, control, context) {
+    lintNode(node, sources, warnings, seenIds, warn, context);
   });
 }
 
@@ -252,12 +284,7 @@ function censusDocumentSemantics(ast, sources) {
     lintWarnings.push({code, message, node});
   }
 
-  ast = walk(ast, function (node) {
-    if (node.type === 'BlockComment') {
-      node.block = isolateCommentBlock(node.block);
-      return false;
-    }
-
+  ast = walkDocumentContent(ast, function (node, replace, control, context) {
     switch (node.type) {
       case 'References':
       case 'ReferenceLink':
@@ -279,7 +306,7 @@ function censusDocumentSemantics(ast, sources) {
     if (features.references || features.toc || features.footnotes) {
       lintWarnings.length = 0;
     } else {
-      lintNode(node, sources, null, seenIds, deferWarning);
+      lintNode(node, sources, null, seenIds, deferWarning, context);
     }
   });
 
@@ -711,7 +738,8 @@ function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
   const allocatedIds = new Set();
   let footnotesBlockCount = 0;
 
-  function reserveIds(node) {
+  function reserveIds(node, context) {
+    if (!context.live) return;
     if (staticElementName(node) !== null) {
       for (const attr of node.attrs || []) {
         if (isStringIdAttribute(attr)) {
@@ -726,8 +754,8 @@ function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
   let definitionDepth = 0;
   walkDocumentContent(
     ast,
-    function (node) {
-      if (definitionDepth === 0) reserveIds(node);
+    function (node, replace, control, context) {
+      if (definitionDepth === 0) reserveIds(node, context);
       if (node.type === 'Footnotes') {
         definitionDepth++;
         footnotesBlockCount++;
@@ -767,10 +795,13 @@ function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
     },
   );
   for (const definition of reachableFootnotes) {
-    walkDocumentContent(definition.block, function (node) {
-      if (node.type === 'Footnotes') return false;
-      reserveIds(node);
-    });
+    walkDocumentContent(
+      definition.block,
+      function (node, replace, control, context) {
+        if (node.type === 'Footnotes') return false;
+        reserveIds(node, context);
+      },
+    );
   }
 
   // Pass 2: resolve all FootnoteRef nodes (assign numbers, replace with sup>a)
@@ -948,6 +979,7 @@ function resolveToc(ast, sources, warnings, reachableFootnotes) {
     ast,
     reachableFootnotes,
     function (node, replace, control, context) {
+      if (!context.live || context.namespace !== 'html') return;
       const headingName = staticElementName(node);
       if (headingName !== null) {
         if (!/^h[1-6]$/.test(headingName)) return;
@@ -1017,6 +1049,7 @@ function extractText(nodes, html = false, inheritedContext = htmlContext) {
   while (pending.length > 0) {
     const {node, parent} = pending.pop();
     const context = elementContext(node, parent);
+    if (html && !context.live) continue;
     if (node.type === 'BlockComment') continue;
     if (node.type === 'Text') {
       text += node.val;
@@ -1030,7 +1063,7 @@ function extractText(nodes, html = false, inheritedContext = htmlContext) {
       text += ' ';
       continue;
     }
-    if (staticElementName(node) === 'img') {
+    if (context.namespace === 'html' && staticElementName(node) === 'img') {
       const alt = node.attrs.find(function (attr) {
         return asciiLowerCase(attr.name) === 'alt';
       });

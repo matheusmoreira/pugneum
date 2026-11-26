@@ -4,13 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const {globalPaths} = require('node:module');
 const walk = require('pugneum-walker');
+const cloneGraph = require('pugneum-walker/clone-graph');
 const makeError = require('pugneum-error');
-const attributeInterpolationSource = Symbol.for(
-  'pugneum.attributeInterpolationSource',
-);
-const attributeInterpolationValue = Symbol.for(
-  'pugneum.attributeInterpolationValue',
-);
 
 module.exports = load;
 module.exports.resolve = resolve;
@@ -123,36 +118,7 @@ function captureWarnings(warnings, emitted) {
   });
 }
 
-// structuredClone deliberately copies only enumerable string-keyed fields.
-// Attribute interpolation provenance is private parser metadata, so restore
-// that symbol on the cloned graph without exposing it in the public AST shape.
-function transferAttributeInterpolationSources(source, target) {
-  const pending = [[source, target]];
-  const seen = new WeakSet();
-
-  while (pending.length > 0) {
-    const [current, copy] = pending.pop();
-    if (current === null || typeof current !== 'object' || seen.has(current)) {
-      continue;
-    }
-    seen.add(current);
-
-    for (const key of [
-      attributeInterpolationSource,
-      attributeInterpolationValue,
-    ]) {
-      const descriptor = Object.getOwnPropertyDescriptor(current, key);
-      if (descriptor) Object.defineProperty(copy, key, descriptor);
-    }
-
-    for (const key of Object.keys(current)) {
-      const child = current[key];
-      if (child !== null && typeof child === 'object') {
-        pending.push([child, copy[key]]);
-      }
-    }
-  }
-}
+const dependencyAttachments = new Set(['ast', 'raw', 'str', 'fullPath']);
 
 function cloneAST(ast, compilation) {
   if (compilation) {
@@ -161,9 +127,13 @@ function cloneAST(ast, compilation) {
       maxDepth: walk.MAX_AST_DEPTH,
     });
   }
-  const copy = structuredClone(ast);
-  transferAttributeInterpolationSources(ast, copy);
-  return copy;
+  return cloneGraph(ast, {
+    property(source, key) {
+      // Loading reconstructs these fields. In particular, never evaluate or
+      // copy a stale lazy text view or enumerate an obsolete binary payload.
+      return source.type !== 'FileReference' || !dependencyAttachments.has(key);
+    },
+  });
 }
 
 function mixinContextAt(options, parents) {

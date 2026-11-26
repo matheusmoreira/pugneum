@@ -40,6 +40,12 @@ var load = require('pugneum-loader');
 Loads all dependencies of the pugneum AST. Returns a new AST (the input is
 cloned, so callers must use the return value).
 
+Reloading an already-loaded AST rebuilds each dependency's `ast`, `raw`, `str`
+and `fullPath` attachments from the resolver/reader (or dependency cache).
+It does not evaluate the input's lazy text views, copy obsolete payloads, or
+change the input's source registry. Other metadata and private interpolation
+provenance are copied with their property descriptors.
+
 `options` may contain the following properties:
 
  - `lex` (function): **(required)** pugneum lexer to use

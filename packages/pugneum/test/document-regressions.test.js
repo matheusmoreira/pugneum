@@ -267,6 +267,31 @@ test('footnote ID allocation preserves the container document context', () => {
   }
 });
 
+test('mixin-produced comment content stays local before document registration', () => {
+  for (const [body, local] of [
+    ['p ^[note]', '<p>^[note]</p>'],
+    ['p @[missing Label]', '<p>Label</p>'],
+    ['p ![missing alt]', '<p>alt</p>'],
+    ['toc', ''],
+    ['footnotes\n  note Hidden', ''],
+    ['references\n  missing /hidden', ''],
+  ]) {
+    const source =
+      'mixin hidden\n' +
+      body
+        .split('\n')
+        .map((line) => '  ' + line)
+        .join('\n') +
+      '\n// comment\n  #(+hidden)\np visible\nfootnotes\n  note Note';
+    const {html, warnings} = compile(source);
+    assert.equal(html, '<!-- comment' + local + '--><p>visible</p>');
+    assert.deepEqual(
+      warnings.map((warning) => warning.code),
+      ['PUGNEUM:UNUSED_FOOTNOTE'],
+    );
+  }
+});
+
 test('TOC and author ID reservation exclude unused footnotes', () => {
   const dead = compile('toc\nfootnotes\n  dead #(h2#dead Dead)');
   assert.equal(dead.html, '');

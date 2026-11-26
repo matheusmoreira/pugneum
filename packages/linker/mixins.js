@@ -20,6 +20,14 @@ const mixinBindingScope = Symbol.for('pugneum.mixinBindingScope');
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const attributeVariableNameCharacter = /[-a-zA-Z_?]/;
 const MAX_MIXIN_DEPTH = 256;
+const commentLocalTypes = new Set([
+  'ReferenceLink',
+  'ReferenceImage',
+  'FootnoteRef',
+  'References',
+  'Footnotes',
+  'Toc',
+]);
 
 module.exports = expandMixinInstances;
 expandMixinInstances.resolveRetainedInterpolation =
@@ -54,6 +62,7 @@ class MixinExpander {
     this.callStack = [];
     this.footnoteDefinitions = Object.create(null);
     this.expandedFootnotes = new WeakSet();
+    this.commentDepth = 0;
     this.finished = false;
   }
 
@@ -114,6 +123,10 @@ class MixinExpander {
   }
 
   expandNode(node) {
+    // Calls may introduce these nodes after the authored comment was isolated.
+    // Lower them locally before they can register document definitions.
+    if (this.commentDepth && commentLocalTypes.has(node.type))
+      return this.expandNode(this.isolateCommentBlock(node));
     this.compilation.charge(
       'astNodes',
       1,
@@ -163,7 +176,14 @@ class MixinExpander {
         // An unbuffered comment is discarded without visiting its body. A
         // buffered comment uses the ordinary compiler state while producing
         // its local string, so preserve that behavior before semantic isolation.
-        if (node.buffer) node.block = this.expandBody(node.block);
+        if (node.buffer) {
+          this.commentDepth++;
+          try {
+            node.block = this.expandBody(node.block);
+          } finally {
+            this.commentDepth--;
+          }
+        }
         break;
       case 'NamedBlock':
         return this.expandNamedBlock(node);

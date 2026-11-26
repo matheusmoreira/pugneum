@@ -115,6 +115,7 @@ function inspectGeneratedAst(ast, inheritedMixinContext, compilation) {
       for (const definition of node.definitions || []) {
         records.push(definition);
       }
+      if (node.type === 'Mixin' && !node.call) records.push(...node.args);
     },
     {compilationContext: compilation, parents},
   );
@@ -792,6 +793,7 @@ function collectOwnedNodes(ast, ownedNodes, compilation) {
         break;
     }
     pushAll(node.attrs);
+    if (node.type === 'Mixin' && !node.call) pushAll(node.args);
   }
 
   function push(value) {
@@ -1301,19 +1303,19 @@ function bodyNodeToTypedValue(node, invocation, options, context) {
       )
         externalContext = candidate;
       if (!insideDefinition) {
+        if (
+          candidate.type === 'Mixin' &&
+          candidate.call &&
+          candidate.args.some(hasInterpolation)
+        )
+          externalContext = candidate;
         for (const attr of candidate.attrs || []) {
           const source =
             attr.val === attr[attributeInterpolationValue] &&
             typeof attr[attributeInterpolationSource] === 'string'
               ? attr[attributeInterpolationSource]
               : attr.val;
-          if (
-            typeof source === 'string' &&
-            Array.from(source.matchAll(/(\\*)#\{[-a-zA-Z_?]+\}/g)).some(
-              (match) => match[1].length % 2 === 0,
-            )
-          )
-            externalContext = attr;
+          if (hasInterpolation(source)) externalContext = attr;
         }
       }
       if (externalContext) control.stop();
@@ -1349,6 +1351,15 @@ function bodyNodeToTypedValue(node, invocation, options, context) {
       sources: options && options.sources,
     }),
   };
+}
+
+function hasInterpolation(source) {
+  return (
+    typeof source === 'string' &&
+    Array.from(source.matchAll(/(\\*)#\{[-a-zA-Z_?]+\}/g)).some(
+      (match) => match[1].length % 2 === 0,
+    )
+  );
 }
 
 function getAttributes(node, options) {

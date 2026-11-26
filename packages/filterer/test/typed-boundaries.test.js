@@ -79,6 +79,7 @@ test('early serialization explains dependence on an enclosing mixin', () => {
       'p(title="#{value}") attr',
       'block',
       'given slot\n  p given',
+      'mixin local(arg)\n  p #{arg}\n+local(#{value})',
     ]) {
       const filters = {
         generated: {
@@ -143,6 +144,64 @@ test('early serialization explains dependence on an enclosing mixin', () => {
     outer: {type: 'html', filter: (input) => input},
   });
   assert.equal(render(ast), '<p title="owned">owned</p>');
+});
+
+test('self-contained and escaped mixin call arguments can cross string boundaries', () => {
+  for (const [generated, expected] of [
+    [
+      'mixin local(arg)\n  p #{arg}\nmixin wrapper(value)\n  +local(#{value})\n+wrapper(owned)',
+      '<p>owned</p>',
+    ],
+    ['mixin local(arg)\n  p #{arg}\n+local(\\#{value})', '<p>\\#{value}</p>'],
+  ]) {
+    const ast = applyFilters(parseSource(':outer:generated'), {
+      generated: {type: 'pugneum', filter: () => generated},
+      outer: {type: 'html', filter: (input) => input},
+    });
+    assert.equal(render(ast), expected);
+  }
+});
+
+test('syntax parameter ownership fails at its producer before later callbacks', () => {
+  for (const existing of [false, true]) {
+    const shared = {name: 'value'};
+    const mixin = (name) => ({
+      type: 'Mixin',
+      name,
+      call: false,
+      args: [shared],
+      block: {type: 'Block', nodes: []},
+    });
+    const source = (existing ? '' : ':first\n') + ':produce\n:later';
+    const options = {filename: 'owner.pg', source};
+    const ast = parseSource(source, options);
+    if (existing) ast.nodes.unshift(mixin('a'));
+    const original = structuredClone(ast);
+    assert.throws(
+      () =>
+        applyFilters(
+          ast,
+          {
+            first: {type: 'syntax', filter: () => [mixin('a')]},
+            produce: {type: 'syntax', filter: () => [mixin('b')]},
+            later: {
+              type: 'text',
+              filter() {
+                assert.fail('later callback ran');
+              },
+            },
+          },
+          options,
+        ),
+      (err) => {
+        assert.equal(err.code, 'PUGNEUM:INVALID_FILTER_OUTPUT');
+        assert.equal(err.filename, 'owner.pg');
+        assert.equal(err.line, existing ? 1 : 2);
+        return true;
+      },
+    );
+    assert.deepEqual(ast, original);
+  }
 });
 
 test('generated source registries survive standalone stages with optional or frozen maps', () => {

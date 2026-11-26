@@ -234,6 +234,88 @@ test('generated source carrier is restored on failed repeated filtering', () => 
   assert.deepEqual(ast, before);
 });
 
+test('extending a populated frozen registry owns and retains warning origins', () => {
+  const options = {filename: 'entry.pg', source: ':generated', sources: {}};
+  const first = applyFilters(
+    parseSource(options.source, options),
+    {
+      generated: {type: 'pugneum', filter: () => 'p first'},
+    },
+    options,
+  );
+  const registry = Object.freeze(applyFilters.sources(first));
+  const originKey = Symbol.for('pugneum.generatedSourceOrigins');
+  const oldOrigins = {...registry[originKey]};
+  const second = applyFilters(
+    parseSource(options.source, options),
+    {
+      generated: {
+        type: 'pugneum',
+        filter: () => 'mixin unused\n  p hidden\np visible',
+      },
+    },
+    {...options, sources: registry},
+  );
+  const warnings = [];
+  assert.equal(
+    render(link.resolve(second, {filename: 'entry.pg', warnings})),
+    '<p>visible</p>',
+  );
+  assert.equal(
+    warnings.filter((item) => item.code === 'PUGNEUM:UNUSED_MIXIN').length,
+    1,
+  );
+  assert.notEqual(applyFilters.sources(second)[originKey], registry[originKey]);
+  assert.deepEqual({...registry[originKey]}, oldOrigins);
+});
+
+test('syntax filter diagnostics use only source text belonging to their filename', () => {
+  for (const filename of ['library.pg', 'entry.pg', '']) {
+    for (const mapped of [undefined, '', 'library text']) {
+      const source = 'p ordinary entry\n:generated';
+      const options = {filename: 'entry.pg', source, sources: {}};
+      if (mapped !== undefined)
+        options.sources[filename || 'entry.pg'] = mapped;
+      assert.throws(
+        () =>
+          applyFilters(
+            parseSource(source, options),
+            {
+              generated: {
+                type: 'syntax',
+                filter: () => [
+                  {
+                    type: 'Filter',
+                    name: 'bad',
+                    attrs: [],
+                    filename,
+                    line: 1,
+                    column: 1,
+                  },
+                ],
+              },
+              bad: null,
+            },
+            options,
+          ),
+        (err) => {
+          assert.equal(err.code, 'PUGNEUM:INVALID_FILTER_DESCRIPTOR');
+          assert.equal(err.filename, filename || 'entry.pg');
+          assert.equal(
+            err.source,
+            mapped !== undefined
+              ? mapped
+              : filename === 'library.pg'
+              ? ''
+              : source,
+          );
+          return true;
+        },
+      );
+    }
+  }
+});
+
 test('explicit downstream sources override retained generated text', () => {
   const options = {filename: 'entry.pg', source: ':generated', warnings: []};
   const ast = applyFilters(

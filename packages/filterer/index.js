@@ -262,6 +262,7 @@ function rollbackFilterPass(context) {
 function registerGeneratedSource(result, name, invocation, options, state) {
   let sources = options.sources;
   let origins;
+  let copiedSources = false;
   if (
     sources == null ||
     (typeof sources !== 'object' && typeof sources !== 'function')
@@ -272,10 +273,11 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     origins = sources[generatedSourceOrigins];
     sources = Object.assign(Object.create(null), sources);
     options.sources = sources;
+    copiedSources = true;
   }
 
   origins = origins || sources[generatedSourceOrigins];
-  if (origins == null || !Object.isExtensible(origins)) {
+  if (copiedSources || origins == null || !Object.isExtensible(origins)) {
     origins = Object.assign(Object.create(null), origins || null);
     state.originDescriptors.push({
       sources,
@@ -324,9 +326,11 @@ function nodeLocation(node, options) {
   const sources = options && options.sources;
   const filename = node ? node.filename : '';
   const source =
-    (sources && filename && sources[filename]) ||
-    (options && options.source) ||
-    '';
+    sources && Object.hasOwn(sources, filename)
+      ? sources[filename]
+      : options && (!filename || filename === options.filename)
+      ? options.source || ''
+      : '';
   return {
     line: node ? node.line : 0,
     column: node ? node.column : 0,

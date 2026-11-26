@@ -49,6 +49,66 @@ async function project(t, source = 'p Initial', serve = false) {
 }
 
 describe('watch and preview', () => {
+  test('initial and newly configured roots retain edits made during compilation', async (t) => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-new-roots-'));
+    const config = path.join(cwd, 'pugneum.json');
+    for (const root of ['first', 'second']) {
+      fs.mkdirSync(path.join(cwd, root));
+      fs.writeFileSync(path.join(cwd, root, 'index.pg'), 'p ' + root);
+    }
+    const configure = (root) =>
+      fs.writeFileSync(
+        config,
+        JSON.stringify({inputDirectory: root, outputDirectory: 'site'}),
+      );
+    configure('first');
+    const write = fs.writeFileSync;
+    const changed = new Set();
+    t.mock.method(fs, 'writeFileSync', function (filename, data) {
+      const result = Reflect.apply(write, this, arguments);
+      for (const root of ['first', 'second'])
+        if (!changed.has(root) && data === `<p>${root}</p>`) {
+          changed.add(root);
+          write(path.join(cwd, root, 'index.pg'), `p ${root} edited`);
+        }
+      return result;
+    });
+    const watcher = pg.watch(undefined, {cwd, pollInterval: 50, debounce: 10});
+    t.after(async () => {
+      await watcher.close();
+      fs.rmSync(cwd, {recursive: true, force: true});
+    });
+    function edited(root) {
+      return new Promise((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(new Error(`missed ${root} edit`)),
+          2500,
+        );
+        const listener = (result) => {
+          if (
+            result.ok &&
+            fs.readFileSync(path.join(cwd, 'site/index.html'), 'utf8') ===
+              `<p>${root} edited</p>`
+          ) {
+            clearTimeout(timeout);
+            watcher.off('build', listener);
+            resolve();
+          }
+        };
+        watcher.on('build', listener);
+        t.after(() => {
+          clearTimeout(timeout);
+          watcher.off('build', listener);
+        });
+      });
+    }
+    await edited('first');
+    const next = edited('second');
+    configure('second');
+    await next;
+    assert.deepEqual([...changed], ['first', 'second']);
+  });
+
   test('ordinary files with staging-like names remain watched', async (t) => {
     const p = await project(t);
     for (const [name, content] of [

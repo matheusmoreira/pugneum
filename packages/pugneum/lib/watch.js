@@ -150,8 +150,23 @@ module.exports = function watch(configuration, options = {}) {
     const oldTargets = targets;
     const oldOutput = outputDirectory;
     const oldDirectories = watchDirectories;
-    const before = fingerprint(oldTargets, oldOutput, oldDirectories);
-    const result = build(configuration, {...options, cwd});
+    const snapshots = [];
+    const observed = new Set();
+    function capture(names, output, directories) {
+      const targets = new Set(names.filter((name) => !observed.has(name)));
+      if (!targets.size) return;
+      for (const name of targets) observed.add(name);
+      snapshots.push({
+        targets,
+        output,
+        directories,
+        before: fingerprint(targets, output, directories),
+      });
+    }
+    capture([...oldTargets], oldOutput, oldDirectories);
+    // Configuration roots and newly resolved dependencies are captured before
+    // their contents can be read by this build, including the initial build.
+    const result = build(configuration, {...options, cwd}, capture);
     controller.result = result;
     const next = new Set([
       ...(result.dependencies || []),
@@ -169,12 +184,14 @@ module.exports = function watch(configuration, options = {}) {
     // Exclude both retired and newly generated paths from the before/after
     // comparison, so a publication does not masquerade as an input edit.
     const ignored = new Set([...previousGenerated, ...generated]);
-    const changedDuringBuild =
-      signature(
-        fingerprint(oldTargets, oldOutput, oldDirectories),
-        ignored,
-        oldTargets,
-      ) !== signature(before, ignored, oldTargets);
+    const changedDuringBuild = snapshots.some(
+      ({targets, output, directories, before}) =>
+        signature(
+          fingerprint(targets, output, directories),
+          ignored,
+          targets,
+        ) !== signature(before, ignored, targets),
+    );
     last = signature(
       fingerprint(targets, outputDirectory, watchDirectories),
       generated,

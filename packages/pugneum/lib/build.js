@@ -456,6 +456,12 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   for (const target of config.watchTargets)
     assertOutsideOutput(realOutputDir, target, 'a watch input');
   state.watchDirectories.push(resolvedInputDir, canonicalPath(baseDirectory));
+  if (state.observeInputs)
+    state.observeInputs(
+      state.watchDirectories,
+      realOutputDir,
+      state.watchDirectories,
+    );
   const outputRelativeToInput = path.relative(resolvedInputDir, realOutputDir);
   const nestedOutputDir =
     outputRelativeToInput &&
@@ -699,7 +705,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   }
 }
 
-module.exports = function build(configuration, options = {}) {
+module.exports = function build(configuration, options = {}, observeInputs) {
   if (!options || typeof options !== 'object' || Array.isArray(options))
     throw new TypeError('Build options must be an object');
   const cwd = path.resolve(options.cwd || process.cwd());
@@ -714,7 +720,15 @@ module.exports = function build(configuration, options = {}) {
     postPublicationWarnings: [],
     published: false,
     dependencies: new Set(),
+    observeInputs,
   };
+  if (observeInputs) {
+    pgOptions.resolve = (...args) => {
+      const filename = require('pugneum-loader').resolve(...args);
+      observeInputs([filename], state.outputDirectory, state.watchDirectories);
+      return filename;
+    };
+  }
   if (configuration === undefined || typeof configuration === 'string')
     state.dependencies.add(path.resolve(cwd, configuration || 'pugneum.json'));
   try {

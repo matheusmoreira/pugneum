@@ -253,6 +253,53 @@ test('loaded include dependencies inside disposable output prevent publication',
   }
 });
 
+test('source paths cannot depend on links inside disposable output', (t) => {
+  const p = project(t);
+  fs.mkdirSync(p.site);
+  const link = (target, name, directory = true) =>
+    fs.symlinkSync(
+      path.join(p.cwd, target),
+      path.join(p.cwd, name),
+      directory ? (process.platform === 'win32' ? 'junction' : 'dir') : 'file',
+    );
+  try {
+    link('src', 'site/input');
+    link('site', 'alias');
+    link('site/input', 'indirect');
+    link('static', 'site/assets');
+    p.write(
+      'config.json',
+      JSON.stringify({inputDirectory: 'src', outputDirectory: 'site'}),
+    );
+    link('config.json', 'site/config.json', false);
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code))
+      return t.skip('symlinks unavailable');
+    throw error;
+  }
+  for (const check of [false, true]) {
+    for (const config of [
+      {inputDirectory: 'site/input'},
+      {inputDirectory: 'alias/input'},
+      {inputDirectory: 'indirect'},
+      {baseDirectory: 'alias/input'},
+      {assets: [{from: 'alias/assets', to: 'assets'}]},
+      {watchTargets: ['alias/input/index.pg']},
+    ]) {
+      const result = p.build(config, {check});
+      assert.equal(result.ok, false, JSON.stringify(config));
+      assert.match(
+        result.diagnostics[0].message,
+        /disposable output directory must not contain/,
+      );
+    }
+    const result = pg.build('alias/config.json', {cwd: p.cwd, check});
+    assert.equal(result.ok, false);
+    assert.match(result.diagnostics[0].message, /configuration file/);
+  }
+  assert.equal(p.read('site/input/index.pg'), 'p Hello');
+});
+
 test('private staging and backup leftovers are excluded from page and asset inventories', (t) => {
   const p = project(t);
   for (const name of [

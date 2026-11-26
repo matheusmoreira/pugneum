@@ -320,10 +320,45 @@ function containsPath(directory, filename) {
 }
 
 function assertOutsideOutput(outputDirectory, filename, kind) {
-  if (containsPath(outputDirectory, canonicalPath(filename))) {
-    throw outputError(
-      `The disposable output directory must not contain ${kind}: ${filename}`,
-    );
+  function check(candidate) {
+    if (containsPath(outputDirectory, candidate))
+      throw outputError(
+        `The disposable output directory must not contain ${kind}: ${filename}`,
+      );
+  }
+  check(canonicalPath(filename));
+  // Every link used to reach a source must survive publication too. Checking
+  // only the final realpath misses a link stored inside disposable output.
+  let pending = path.resolve(filename);
+  for (let links = 0; ; links++) {
+    check(pending);
+    const root = path.parse(pending).root;
+    const parts = pending.slice(root.length).split(path.sep);
+    let current = root;
+    let followed = false;
+    for (let index = 0; index < parts.length; index++) {
+      current = path.join(current, parts[index]);
+      check(current);
+      let stat;
+      try {
+        stat = fs.lstatSync(current);
+      } catch (error) {
+        if (error.code === 'ENOENT') return;
+        throw error;
+      }
+      if (stat.isSymbolicLink()) {
+        if (links >= 40)
+          throw outputError(`Too many source symlinks: ${filename}`);
+        pending = path.resolve(
+          path.dirname(current),
+          fs.readlinkSync(current),
+          ...parts.slice(index + 1),
+        );
+        followed = true;
+        break;
+      }
+    }
+    if (!followed) return;
   }
 }
 
@@ -404,7 +439,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   const realOutputDir = resolveOutputDirectory(resolvedOutputDir);
   state.outputDirectory = realOutputDir;
   assertOutsideOutput(realOutputDir, cwd, 'the working directory');
-  assertOutsideOutput(realOutputDir, resolvedInputDir, 'the input directory');
+  assertOutsideOutput(realOutputDir, inputDirectory, 'the input directory');
   assertOutsideOutput(
     realOutputDir,
     baseDirectory,

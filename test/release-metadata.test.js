@@ -95,6 +95,7 @@ const expectedReleaseManifests = Object.freeze({
     devDependencies: {
       'pugneum-filter-highlight.js': '^2.0.0',
       'pugneum-linker': '^2.0.0',
+      'pugneum-loader': '^3.0.0',
     },
   },
   'packages/renderer': {

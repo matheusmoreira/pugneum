@@ -645,6 +645,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       );
     }
     state.published = true;
+    stagingDirectory = undefined;
     if (publication.cleanupError) {
       state.postPublicationWarnings.push({
         code: 'PUGNEUM:OUTPUT_CLEANUP_FAILED',

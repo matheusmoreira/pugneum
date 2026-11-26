@@ -132,7 +132,10 @@ describe('directory build API', () => {
     assert.equal(p.build().ok, true);
     const rm = fs.rmSync;
     t.mock.method(fs, 'rmSync', (filename, options) => {
-      if (path.basename(String(filename)).includes('.pugneum-stage-'))
+      if (
+        path.basename(String(filename)).includes('directory-rollback') &&
+        fs.existsSync(filename)
+      )
         throw new Error('cleanup-only failure');
       return rm(filename, options);
     });
@@ -144,7 +147,7 @@ describe('directory build API', () => {
     assert.equal(p.read('site/index.html'), '<p>Published</p>');
     assert.deepEqual(
       result.diagnostics.map((d) => [d.code, d.severity]),
-      [['PUGNEUM:STAGING_CLEANUP_FAILED', 'warning']],
+      [['PUGNEUM:OUTPUT_CLEANUP_FAILED', 'warning']],
     );
 
     p.write('src/index.pg', 'img(src=/missing.png)');

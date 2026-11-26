@@ -1120,6 +1120,225 @@ module.exports = function createRootedFilesystem(root) {
     if (failure && !publicationComplete) throw failure;
   }
 
+  function directoryState(resolved, filename) {
+    try {
+      const stat = fs.lstatSync(filename);
+      if (stat.isSymbolicLink()) throw pathEscaped(resolved.requestedPath);
+      if (!stat.isDirectory()) throw notDirectory(resolved.requestedPath);
+      return stat;
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
+  function syncDirectory(fd) {
+    if (fd === undefined) return;
+    try {
+      fs.fsyncSync(fd);
+    } catch (error) {
+      if (!['EBADF', 'EINVAL', 'ENOTSUP'].includes(error.code)) throw error;
+    }
+  }
+
+  // Capture the old directory before generation begins. No handle is retained
+  // while the caller builds its replacement; publication reopens and checks the
+  // root, parent and destination identities before moving either tree.
+  function prepareDirectoryReplacement(destinationPath) {
+    const destination = resolveRequest(destinationPath, false);
+    let rootHandle, handle, parent, existing;
+    try {
+      rootHandle = openRoot(destinationPath);
+      parent = prepareParent(destination, rootHandle);
+      handle = openParent(destination, parent, rootHandle);
+      existing = directoryState(
+        destination,
+        path.join(handle.basePath, path.basename(destination.relative)),
+      );
+    } finally {
+      try {
+        if (handle) closeParent(handle);
+      } finally {
+        closeRoot(rootHandle);
+      }
+    }
+    let used = false;
+    return function publishDirectory(sourcePath) {
+      if (used)
+        throw new Error('directory publication has already been attempted');
+      const source = resolveRequest(sourcePath, false);
+      if (
+        source.relative === destination.relative ||
+        path.dirname(source.relative) !== path.dirname(destination.relative)
+      )
+        throw new TypeError(
+          'staging and output must be distinct sibling directories',
+        );
+      used = true;
+      return replacePreparedDirectory(source, destination, parent, existing);
+    };
+  }
+
+  function replacePreparedDirectory(
+    source,
+    destination,
+    expectedParent,
+    existing,
+  ) {
+    let rootHandle, handle, parent, sourceStat, sourcePath, targetPath;
+    let backupPath, backupStat, backupFd, previousPath, recoveryPath;
+    let oldMoved = false,
+      newMoved = false,
+      committed = false;
+    let failure, cleanupError;
+
+    function verifyParent() {
+      if (!handle.descriptorBacked)
+        verifyParentByName(destination, parent, rootHandle);
+    }
+    function verifyDirectory(filename, expected) {
+      const current = directoryState(destination, filename);
+      if (
+        expected === null
+          ? current !== null
+          : !current || !sameIdentity(current, expected)
+      )
+        throw changedDestination();
+    }
+    function removeBackup() {
+      if (!backupPath || oldMoved) return;
+      verifyParent();
+      verifyDirectory(backupPath, backupStat);
+      fs.rmSync(backupPath, {recursive: true, maxRetries: 2, retryDelay: 10});
+      backupPath = undefined;
+    }
+
+    try {
+      rootHandle = openRoot(destination.requestedPath);
+      parent = prepareParent(destination, rootHandle);
+      if (!sameIdentity(parent.expectedStat, expectedParent.expectedStat))
+        throw changedDestination();
+      handle = openParent(destination, parent, rootHandle);
+      sourcePath = path.join(handle.basePath, path.basename(source.relative));
+      targetPath = path.join(
+        handle.basePath,
+        path.basename(destination.relative),
+      );
+      sourceStat = directoryState(source, sourcePath);
+      if (!sourceStat) {
+        const error = new Error('staging directory does not exist');
+        error.code = 'ENOENT';
+        throw error;
+      }
+      verifyDirectory(targetPath, existing);
+      // Staging roots are private while being populated. Publish with the
+      // destination's basic permissions, or normal mkdir permissions initially.
+      fs.chmodSync(
+        sourcePath,
+        existing ? existing.mode & 0o777 : 0o777 & ~process.umask(),
+      );
+      if (existing) {
+        const backupName = privateSiblingName('directory-rollback');
+        backupPath = path.join(handle.basePath, backupName);
+        fs.mkdirSync(backupPath, {mode: 0o700});
+        backupStat = fs.lstatSync(backupPath);
+        let backupBase = backupPath;
+        if (process.platform !== 'win32') {
+          backupFd = fs.openSync(
+            backupPath,
+            openFlags(fs.constants.O_RDONLY, [
+              fs.constants.O_DIRECTORY,
+              fs.constants.O_NOFOLLOW,
+            ]),
+          );
+          if (!sameIdentity(backupStat, fs.fstatSync(backupFd)))
+            throw changedDestination();
+          const descriptor = descriptorPath(backupFd);
+          if (descriptor) backupBase = descriptor.path;
+        }
+        previousPath = path.join(backupBase, 'previous');
+        recoveryPath = path.join(
+          parent.expectedRealpath,
+          backupName,
+          'previous',
+        );
+        verifyParent();
+        verifyDirectory(targetPath, existing);
+        fs.renameSync(targetPath, previousPath);
+        oldMoved = true;
+      }
+      verifyParent();
+      verifyDirectory(sourcePath, sourceStat);
+      verifyDirectory(targetPath, null);
+      fs.renameSync(sourcePath, targetPath);
+      newMoved = true;
+      syncDirectory(backupFd);
+      syncDirectory(handle.fd === undefined ? rootHandle.fd : handle.fd);
+      committed = true;
+    } catch (error) {
+      failure = writeFailed(destination.requestedPath, error);
+      try {
+        if (newMoved) {
+          verifyParent();
+          verifyDirectory(targetPath, sourceStat);
+          verifyDirectory(sourcePath, null);
+          fs.renameSync(targetPath, sourcePath);
+          newMoved = false;
+        }
+        if (oldMoved) {
+          verifyParent();
+          verifyDirectory(previousPath, existing);
+          verifyDirectory(targetPath, null);
+          fs.renameSync(previousPath, targetPath);
+          oldMoved = false;
+        }
+        if (handle)
+          syncDirectory(handle.fd === undefined ? rootHandle.fd : handle.fd);
+      } catch (recoveryError) {
+        failure = writeFailed(
+          destination.requestedPath,
+          new AggregateError([error, recoveryError]),
+          `Directory publication failed and recovery was incomplete; previous output retained at: ${
+            recoveryPath || destination.requestedPath
+          }`,
+        );
+        failure.recoveryPath = recoveryPath;
+      }
+    } finally {
+      if (committed) oldMoved = false;
+      try {
+        removeBackup();
+      } catch (error) {
+        cleanupError = writeFailed(
+          destination.requestedPath,
+          error,
+          `Could not remove directory publication backup: ${
+            recoveryPath || backupPath
+          }`,
+        );
+      }
+      for (const close of [
+        () => {
+          if (backupFd !== undefined) fs.closeSync(backupFd);
+        },
+        () => {
+          if (handle) closeParent(handle);
+        },
+        () => closeRoot(rootHandle),
+      ]) {
+        try {
+          close();
+        } catch (error) {
+          cleanupError =
+            cleanupError || writeFailed(destination.requestedPath, error);
+        }
+      }
+    }
+    if (!committed) throw failure || cleanupError;
+    // Once committed, housekeeping cannot turn the new site into a failed call.
+    return {cleanupError};
+  }
+
   return Object.freeze({
     root: realRoot,
     readFile,
@@ -1128,6 +1347,7 @@ module.exports = function createRootedFilesystem(root) {
     assertWritableFile,
     writeFileAtomic,
     writeFilesTransaction,
+    prepareDirectoryReplacement,
   });
 };
 

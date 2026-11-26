@@ -1,6 +1,6 @@
 # pugneum-filesystem
 
-Rooted regular-file reads and atomic publication for Pugneum packages.
+Rooted file reads and transactional publication for Pugneum packages.
 
 ```js
 const rootedFilesystem = require('pugneum-filesystem');
@@ -32,7 +32,9 @@ The returned frozen object exposes:
 - `writeFileAtomic(relative, data, options)`, which publishes one regular file;
   and
 - `writeFilesTransaction(files)`, which stages and publishes a set of distinct
-  regular-file writes and removals with rollback on failure.
+  regular-file writes and removals with rollback on failure; and
+- `prepareDirectoryReplacement(destination)`, which snapshots an existing or
+  absent directory destination and returns a one-use publication function.
 
 The module also exports `ERROR_CODES` and `RootedFilesystemError`. Callers
 should route failures by the stable codes `PATH_ESCAPE`, `NOT_REGULAR_FILE`,
@@ -88,6 +90,37 @@ supplies `path`, `options`, and either whole-file `data` or an iterable of
 already absent path is a checked no-op. Chunk iterables are consumed one file
 at a time, allowing large outputs to be staged without retaining every
 complete document in memory.
+
+For a wholly disposable output directory, prepare its replacement before building:
+
+```js
+const parent = rootedFilesystem('build');
+const publish = parent.prepareDirectoryReplacement('site');
+// Populate and finish writing build/staged-site using the usual rooted APIs.
+const {cleanupError} = publish('staged-site');
+```
+
+The staging and destination paths must name distinct sibling directories inside
+the root. Their parent must already exist. Preparation does not change the
+destination. Publication rechecks the parent and the destination identity, moves
+the old tree into a private backup, and moves staging into its place. Every old
+entry is replaced, including files absent from the new tree. Staging is consumed
+on success; the destination retains its previous basic permission bits, or uses
+ordinary directory creation permissions when first created. Symlink entries cannot
+serve as the staging or destination directory; a configured symlinked root follows
+the ordinary root policy above.
+
+Failure before commit restores the previous tree and staging where possible.
+An unrecoverable rollback throws `WRITE_FAILED`, names the retained previous tree
+in its message, and exposes its `recoveryPath`. After commit, backup cleanup or
+handle-close failures return a `cleanupError` instead of reporting publication as
+failed. The caller should surface that error as a housekeeping warning.
+
+This is a rollback-protected pair of renames, not an atomic directory exchange.
+There is a brief interval when the destination pathname is absent. An interrupted
+process or system crash can leave the private backup requiring recovery; this API
+does not provide crash recovery. Stage on the destination's filesystem and finish
+writing staged content before publication.
 
 ## Concurrency and platform boundary
 

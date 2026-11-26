@@ -81,6 +81,14 @@ function elementContext(node, parent) {
   };
 }
 
+// Reached definitions render below these generated elements, not directly
+// beneath the authored footnotes container. Follow the same namespace changes.
+function footnoteBodyContext(context) {
+  for (const name of ['section', 'ol', 'li'])
+    context = elementContext({type: 'Tag', name}, context);
+  return context;
+}
+
 function resolvedReferenceUrl(definition, use, sources) {
   const environment = use[mixinEnvironment];
   return resolveRetainedInterpolation(
@@ -549,7 +557,7 @@ function visitProjectedDocument(ast, reachableFootnotes, visit) {
           return visit(inner, innerContext);
         },
         null,
-        context,
+        footnoteBodyContext(context),
       );
     }
     return false;
@@ -783,7 +791,7 @@ function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
             );
           }
           definitions[def.name] = def;
-          definitionContexts.set(def, context);
+          definitionContexts.set(def, footnoteBodyContext(context));
         }
       }
     },

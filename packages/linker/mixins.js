@@ -211,6 +211,9 @@ class MixinExpander {
               mixinCallStack,
               this.callStack.map((frame) => ({
                 ...frame,
+                namedBlocks:
+                  frame.namedBlocks &&
+                  Object.assign(Object.create(null), frame.namedBlocks),
                 callerScope: snapshotMixinScope(frame.callerScope, scopeCopies),
                 calleeScope: snapshotMixinScope(frame.calleeScope, scopeCopies),
               })),
@@ -581,37 +584,52 @@ class MixinExpander {
     };
   }
 
-  containsUnnamedSlot(node) {
+  containsUnnamedSlot(node, insideComment = this.commentDepth > 0) {
     if (!node) return false;
     if (
       (node.type === 'Comment' || node.type === 'BlockComment') &&
       !node.buffer
     )
       return false;
+    if (node.type === 'BlockComment') insideComment = true;
+    if (insideComment && node.type === 'FootnoteRef') return false;
+    if (insideComment && ['References', 'Footnotes', 'Toc'].includes(node.type))
+      return node.block ? this.containsUnnamedSlot(node.block, true) : false;
     if (node.type === 'MixinBlock') return true;
     if (node.type === 'Mixin' && node.call === false) return false;
     if (node.nodes) {
       for (const child of node.nodes) {
-        if (this.containsUnnamedSlot(child)) return true;
+        if (this.containsUnnamedSlot(child, insideComment)) return true;
       }
     }
     if (
       node.type === 'Footnotes' &&
       node.definitions.some((definition) =>
-        this.containsUnnamedSlot(definition.block),
+        this.containsUnnamedSlot(definition.block, insideComment),
       )
     )
       return true;
-    return node.block ? this.containsUnnamedSlot(node.block) : false;
+    return node.block
+      ? this.containsUnnamedSlot(node.block, insideComment)
+      : false;
   }
 
-  collectNamedBlockNames(node, names) {
+  collectNamedBlockNames(node, names, insideComment = this.commentDepth > 0) {
     if (!node) return;
     if (
       (node.type === 'Comment' || node.type === 'BlockComment') &&
       !node.buffer
     )
       return;
+    if (node.type === 'BlockComment') insideComment = true;
+    if (insideComment && node.type === 'FootnoteRef') return;
+    if (
+      insideComment &&
+      ['References', 'Footnotes', 'Toc'].includes(node.type)
+    ) {
+      if (node.block) this.collectNamedBlockNames(node.block, names, true);
+      return;
+    }
     if (node.type === 'NamedBlock' || node.type === 'Given') {
       names.add(node.name);
     }
@@ -622,18 +640,20 @@ class MixinExpander {
         // executes in this enclosing caller and may forward our own slots.
         if (contribution.type === 'NamedBlock') {
           for (const child of contribution.nodes)
-            this.collectNamedBlockNames(child, names);
-        } else this.collectNamedBlockNames(contribution, names);
+            this.collectNamedBlockNames(child, names, insideComment);
+        } else this.collectNamedBlockNames(contribution, names, insideComment);
       }
       return;
     }
     if (node.nodes) {
-      for (const child of node.nodes) this.collectNamedBlockNames(child, names);
+      for (const child of node.nodes)
+        this.collectNamedBlockNames(child, names, insideComment);
     }
-    if (node.block) this.collectNamedBlockNames(node.block, names);
+    if (node.block)
+      this.collectNamedBlockNames(node.block, names, insideComment);
     if (node.type === 'Footnotes')
       for (const definition of node.definitions)
-        this.collectNamedBlockNames(definition.block, names);
+        this.collectNamedBlockNames(definition.block, names, insideComment);
   }
 
   expandReachableFootnotes(ast) {

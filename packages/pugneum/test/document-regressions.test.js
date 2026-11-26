@@ -267,6 +267,30 @@ test('footnote ID allocation preserves the container document context', () => {
   }
 });
 
+test('projected footnotes include their generated wrapper namespace transitions', () => {
+  for (const child of ['mglyph', 'malignmark']) {
+    const heading = compile(
+      'toc\np ^[note]\nmath\n  mtext\n    footnotes\n      note #(' +
+        child +
+        ' #(h2#topic Heading))',
+    );
+    assert.deepEqual(tocEntries(heading.document), [['#topic', 'Heading']]);
+    assert.ok(
+      !heading.warnings.some((warning) => warning.code === 'PUGNEUM:EMPTY_TOC'),
+    );
+    const stored = compile(
+      'p ^[note]\nmath\n  mtext\n    footnotes\n      note #(' +
+        child +
+        ' #(template #(span#footnote-reference-note Stored)))',
+    );
+    assert.match(
+      stored.html,
+      /id="footnote-reference-note" role="doc-noteref"/,
+    );
+    assert.doesNotMatch(stored.html, /id="footnote-reference-note-2"/);
+  }
+});
+
 test('mixin-produced comment content stays local before document registration', () => {
   for (const [body, local] of [
     ['p ^[note]', '<p>^[note]</p>'],

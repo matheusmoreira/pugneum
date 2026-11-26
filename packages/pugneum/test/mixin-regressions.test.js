@@ -298,6 +298,102 @@ test('discarded comment slots cannot consume unnamed caller content', () => {
   }
 });
 
+test('comment-local footnote declarations cannot advertise mixin slots', () => {
+  for (const named of [false, true]) {
+    const slot = named
+      ? {type: 'NamedBlock', name: 'ghost', mode: 'replace', nodes: []}
+      : {type: 'MixinBlock'};
+    const source =
+      'mixin card\n  block title\n  :generated\n+card\n' +
+      (named ? '  block ghost\n    p supplied' : '  p supplied');
+    assert.throws(
+      () =>
+        pg.render(source, {
+          warnings: [],
+          filters: {
+            generated: {
+              type: 'syntax',
+              filter: () => [
+                {
+                  type: 'BlockComment',
+                  buffer: true,
+                  val: ' note',
+                  block: {
+                    type: 'Block',
+                    nodes: [
+                      {
+                        type: 'Footnotes',
+                        definitions: [
+                          {
+                            name: 'unused',
+                            block: {type: 'Block', nodes: [slot]},
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        }),
+      {
+        code: named
+          ? 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'
+          : 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+      },
+    );
+  }
+});
+
+test('deferred footnotes snapshot effective slots while retaining supplied names', () => {
+  for (const mode of ['append', 'prepend']) {
+    const source =
+      'mixin card\n  block slot\n    p ^[note]\n    :generated\n+card\n  ' +
+      mode +
+      ' slot\n    p contribution';
+    const html = pg.render(source, {
+      warnings: [],
+      filters: {
+        generated: {
+          type: 'syntax',
+          filter: () => [
+            {
+              type: 'Footnotes',
+              definitions: [
+                {
+                  name: 'note',
+                  block: {
+                    type: 'Block',
+                    nodes: [
+                      {
+                        type: 'NamedBlock',
+                        name: 'slot',
+                        mode: 'replace',
+                        nodes: [{type: 'Text', val: 'default'}],
+                      },
+                      {
+                        type: 'Given',
+                        name: 'slot',
+                        block: {
+                          type: 'Block',
+                          nodes: [{type: 'Text', val: 'present'}],
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    assert.equal((html.match(/<p>contribution<\/p>/g) || []).length, 1);
+    assert.match(html, /defaultpresent/);
+  }
+});
+
 test('body selection preserves nested-call scope and same-slot recursion guards', () => {
   assertBoth(
     'mixin child\n  given slot\n    block slot\nmixin parent\n  given omitted\n    p Hidden\n  +child\n    block slot\n      p Visible\n+parent',

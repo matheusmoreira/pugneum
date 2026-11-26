@@ -131,7 +131,7 @@ use these generous local-build defaults, also exported as the frozen
 | --- | ---: | --- |
 | `sourceBytes` | 67,108,864 | Entry, dependency, feed, and copied asset input bytes; rendered HTML re-read by output checks |
 | `dependencyFiles` | 4,096 | Followed include/extends edges, including cache hits |
-| `astNodes` | 2,000,000 | AST validation, traversal, and collection entries |
+| `astNodes` | 2,000,000 | AST validation, traversal, collection entries, and output-checker DOM nodes |
 | `materializedNodes` | 1,000,000 | Owned, inherited, yielded, and mixin-expanded copies |
 | `filterInvocations` | 10,000 | Filter callback calls |
 | `filterDepth` | 64 | Simultaneously active generated-filter chain |
@@ -139,7 +139,7 @@ use these generous local-build defaults, also exported as the frozen
 | `mixinInvocations` | 100,000 | Linker and direct-render mixin calls |
 | `diagnostics` | 10,000 | Attempted warning insertions and output-check diagnostics, including checker errors |
 | `feedEntries` | 10,000 | Discovered feed entries |
-| `outputBytes` | 268,435,456 | Rendered HTML, serialized Atom/RSS, and copied asset bytes |
+| `outputBytes` | 268,435,456 | Rendered HTML, serialized Atom/RSS, copied assets, and the output manifest |
 
 ```js
 var pugneumError = require('pugneum-error');

@@ -169,8 +169,8 @@ around attributes—throws `PUGNEUM:NON_ASCII_WHITESPACE`; the same code points
 remain ordinary data inside text and quoted attribute values.
 
 Every `tag` token value begins with an ASCII letter. Later characters may be
-ASCII letters, digits, underscores, hyphens, or colons, with a hyphen or colon
-only between word characters. The same rule applies inside `#(...)` and after
+ASCII letters, digits, underscores, hyphens, or colons. Hyphen and colon runs
+are allowed internally; names end in a letter, digit, or underscore. The same rule applies inside `#(...)` and after
 the keyword-escape backslash. A digit- or underscore-led candidate throws the
 located `PUGNEUM:INVALID_TAG_NAME` diagnostic.
 

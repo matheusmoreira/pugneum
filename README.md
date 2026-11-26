@@ -148,7 +148,8 @@ inserted with `#(+mixin(args))`. Escape `#(` as `\#(` for literal output.
 
 All block and inline tag names must begin with an ASCII letter. Their remaining
 characters may be ASCII letters, digits, underscores, hyphens, or colons, with
-a hyphen or colon only between word characters. Names such as `x-card` and
+hyphen and colon runs allowed internally; names end in a letter, digit, or
+underscore. Names such as `x-card` and
 `svg:path` are valid; digit- or underscore-led names fail with
 `PUGNEUM:INVALID_TAG_NAME` instead of producing markup that browsers do not
 parse as the requested element.
@@ -1330,7 +1331,7 @@ diagnostics, feed entries, and final HTML/feed bytes. A limit failure has code
 Directory builds also charge copied assets to both `sourceBytes` and
 `outputBytes`. Output checks charge rendered HTML they re-read to `sourceBytes`
 and each checker warning or error to `diagnostics`. See the
-[complete resource table](../error/README.md#errorcreatecompilationcontextlimits)
+[complete resource table](https://github.com/matheusmoreira/pugneum/blob/master/packages/error/README.md#errorcreatecompilationcontextlimits)
 for defaults and consumers.
 
 ### Diagnostics
@@ -1341,7 +1342,7 @@ expose `filename`, `line`, `column`, the plain `msg`, and a non-enumerable
 `source`. Source-byte failures additionally expose a zero-based `byteOffset`.
 Lines and columns are one-based; columns count UTF-16 source units, including
 a leading BOM. They are independent of UTF-8 byte offsets and displayed caret
-widths, as illustrated in the [diagnostic contract](../error/README.md#errorcode-message-options).
+widths, as illustrated in the [diagnostic contract](https://github.com/matheusmoreira/pugneum/blob/master/packages/error/README.md#errorcode-message-options).
 Diagnostic JSON uses `schemaVersion: 2` and retains severity, short and display
 messages, and location. Compilation-limit errors also retain
 `details: {resource, attempted, limit}` in direct serialization, build/check

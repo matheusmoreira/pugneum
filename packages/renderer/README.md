@@ -76,7 +76,8 @@ error. Established specialized diagnostics such as `INVALID_TAG_NAME` and
 
 `Tag.name` and `InterpolatedTag.expr` must use the lexer-supported name syntax:
 an ASCII-letter start, followed by ASCII letters, digits, underscores, hyphens,
-or colons, with a hyphen or colon only between word characters. The renderer
+or colons. Hyphen and colon runs are allowed internally; names end in a
+letter, digit, or underscore. The renderer
 checks this again for direct and generated AST callers and throws a located
 `PUGNEUM:INVALID_TAG_NAME` before writing malformed markup.
 

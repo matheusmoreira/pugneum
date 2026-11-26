@@ -44,7 +44,7 @@ source string
   → renderer   generates HTML string from final AST
 ```
 
-Orchestrated in `packages/pugneum/lib/compile.js`: the shared entry compiler runs the entire pipeline for strings, files, and directory builds. `packages/pugneum/index.js` exposes the public render functions, `emitWarnings`, and the `warningKey` dedup helper. Resolution deliberately happens after filtering so Pugneum-producing filters participate in the document-global reference, footnote, and TOC pass.
+Orchestrated in `packages/pugneum/lib/compile.js`: the shared entry compiler runs the entire pipeline for strings, files, and directory builds. `packages/pugneum/index.js` exposes the public render functions, `createWarningCollector`, and `emitWarnings`. Warning deduplication uses the private `warningKey` helper. Resolution deliberately happens after filtering so Pugneum-producing filters participate in the document-global reference, footnote, and TOC pass.
 
 Cross-cutting packages:
 - **walker** — depth-first AST traversal with before/after hooks, used by loader, linker, and filterer

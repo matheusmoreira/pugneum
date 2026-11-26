@@ -169,4 +169,33 @@ describe('repository test runner', () => {
       }
     }
   });
+
+  test('relative roots do not count an empty file as an executed test', (t) => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'pugneum-relative-runner-'),
+    );
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    fs.writeFileSync(path.join(root, 'empty.test.js'), '');
+    fs.writeFileSync(
+      path.join(root, 'suite.test.js'),
+      "require('node:test').describe('empty suite', () => {});",
+    );
+    const launcher = path.join(root, 'run.js');
+    fs.writeFileSync(
+      launcher,
+      `require(${JSON.stringify(
+        require.resolve('../scripts/run-tests'),
+      )}).runRepositoryTests(['.']);`,
+    );
+    const env = {...process.env};
+    delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.execPath, [launcher], {
+      cwd: root,
+      env,
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /without running any tests/);
+  });
 });

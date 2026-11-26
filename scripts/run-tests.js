@@ -28,7 +28,7 @@ function discoverTestFiles(roots) {
   }
 
   roots.forEach((root) => {
-    if (fs.existsSync(root)) visit(root);
+    if (fs.existsSync(root)) visit(path.resolve(root));
   });
 
   return files.sort((left, right) => left.localeCompare(right));

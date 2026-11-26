@@ -2464,9 +2464,9 @@ class Lexer {
 
   text() {
     const tok =
-      this.scan(/^(?:\| ?| )([^\n]+)/, 'text') ||
-      this.scan(/^( )/, 'text') ||
-      this.scan(/^\|( ?)/, 'text');
+      this.scan(/^(?:\|[ \t]?|[ \t])([^\n]+)/, 'text') ||
+      this.scan(/^([ \t])/, 'text') ||
+      this.scan(/^\|([ \t]?)/, 'text');
     if (tok) {
       this.addText('text', tok.val);
       return true;
@@ -2964,7 +2964,7 @@ class Lexer {
    */
 
   doctype() {
-    const tok = this.scan(/^doctype html(?=[ \t]*(?:\n|$))/, 'text');
+    const tok = this.scan(/^doctype[ \t]+html(?=[ \t]*(?:\n|$))/, 'text');
     if (tok) {
       tok.val = '<!DOCTYPE html>';
       this.tokens.push(this.tokEnd(tok));
@@ -3301,6 +3301,7 @@ class Lexer {
       }
     } else {
       // was a boolean attribute (ex: `input(disabled)`)
+      this.rejectNonAsciiStructuralWhitespace(str[i]);
       if (quotedName && i === nameEnd && str[i]) {
         this.error(
           'MALFORMED_ATTRIBUTE',
@@ -3487,7 +3488,7 @@ class Lexer {
    */
 
   colon() {
-    const tok = this.scan(/^: +/, ':');
+    const tok = this.scan(/^:[ \t]+/, ':');
     if (tok) {
       this.tokens.push(this.tokEnd(tok));
       return true;
@@ -3550,6 +3551,7 @@ class Lexer {
       case '(':
         return this.attrs() || this.fail();
       case ' ':
+      case '\t':
       case '|':
         return this.text() || this.fail();
       case '/':

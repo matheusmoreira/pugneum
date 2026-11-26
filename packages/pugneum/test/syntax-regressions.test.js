@@ -420,6 +420,54 @@ test('quoted boolean attribute names compose with following attributes', () => {
   });
 });
 
+test('horizontal separators agree across expansion, doctype and text boundaries', () => {
+  for (const separator of ['\t', ' \t', '\t ', '  ']) {
+    for (const [source, expected] of [
+      ['doctype' + separator + 'html', '<!DOCTYPE html>'],
+      ['span:' + separator + 'b test', '<span><b>test</b></span>'],
+      [
+        '| #(span:' + separator + 'b(title=")") test) end',
+        '<span><b title=")">test</b></span> end',
+      ],
+      [
+        'p.\n  #(span:' + separator + 'b(title=")") test) end',
+        '<p><span><b title=")">test</b></span> end</p>',
+      ],
+      [
+        'p.\n  #(span:' + separator + '\n    b(title=")") test) end',
+        '<p><span><b title=")">test</b></span> end</p>',
+      ],
+    ])
+      assert.equal(pg.render(source), expected, JSON.stringify(source));
+  }
+  for (const [source, expected] of [
+    ['p\tHello', '<p>Hello</p>'],
+    ['p \tHello', '<p>\tHello</p>'],
+    ['p\t Hello', '<p> Hello</p>'],
+    ['|\tHello', 'Hello'],
+  ]) {
+    // One separator is structural; additional whitespace remains text data.
+    assert.equal(pg.render(source), expected);
+  }
+  assert.equal(
+    pg.render(':table\n  | td\tDemo | next |'),
+    '<table><tbody><tr><td>Demo</td><td>next</td></tr></tbody></table>',
+  );
+});
+
+test('quoted boolean names retain the dedicated Unicode separator diagnostic', () => {
+  for (const quote of ['"', "'"])
+    for (const separator of ['\u00a0', '\u2003', '\u202f'])
+      assert.throws(
+        () =>
+          pg.render(
+            'input(' + quote + 'disabled' + quote + separator + 'id=x)',
+          ),
+        (error) =>
+          error.code === 'PUGNEUM:NON_ASCII_WHITESPACE' && error.column === 17,
+      );
+});
+
 test('horizontal tabs separate directive keywords from their operands', () => {
   for (const source of [
     'include child.pg',

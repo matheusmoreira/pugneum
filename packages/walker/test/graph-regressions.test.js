@@ -226,6 +226,42 @@ test('unsupported native clone values fail before hooks instead of publishing un
   }
 });
 
+test('native errors retain captured stacks, assigned stacks, causes and custom accessors', () => {
+  function parseTemplate() {
+    return new TypeError('recorded failure', {
+      cause: new Error('original cause'),
+    });
+  }
+  const error = parseTemplate();
+  const cloned = walk({...text('root'), metadata: error}, null, {
+    clone: true,
+  }).metadata;
+  assert.ok(cloned instanceof TypeError);
+  assert.notEqual(cloned, error);
+  assert.notEqual(cloned.cause, error.cause);
+  assert.equal(cloned.stack, error.stack);
+  assert.equal(cloned.cause.stack, error.cause.stack);
+  assert.match(cloned.stack, /parseTemplate/);
+  error.stack = 'assigned application stack';
+  assert.equal(
+    walk({...text('root'), metadata: error}, null, {clone: true}).metadata
+      .stack,
+    error.stack,
+  );
+  let calls = 0;
+  const custom = new Error('custom');
+  const get = () => {
+    calls++;
+    return 'custom stack';
+  };
+  Object.defineProperty(custom, 'stack', {get, configurable: true});
+  const copied = walk({...text('root'), metadata: custom}, null, {
+    clone: true,
+  }).metadata;
+  assert.equal(calls, 0);
+  assert.equal(Object.getOwnPropertyDescriptor(copied, 'stack').get, get);
+});
+
 test('reentrant callbacks see active ancestry and restore suspended outer frames', () => {
   for (const throws of [false, true]) {
     const seed = {type: 'Comment', val: 'seed', buffer: false};

@@ -397,6 +397,13 @@ change. `pugneum --serve` also serves a local preview at `http://127.0.0.1:3000`
 choose another port with `--port=4000` or let the operating system select one
 with `--port=0`. The server listens only on localhost. Stop with Ctrl+C.
 
+Preview mounts the output at the pathname of `siteUrl`: for
+`https://example.com/blog/`, its address is `http://127.0.0.1:3000/blog/`.
+The default mount is `/`. Paths outside a configured mount return 404;
+`/blog` redirects to `/blog/`. Page and asset paths use the same mapping as
+checks and feeds. Authored absolute production URLs, including an absolute
+HTML `<base>`, still point at production; preview does not rewrite them.
+
 The watcher polls file identities, sizes, and timestamps every 250 ms and
 debounces edits before a complete build. Each build has fresh caches, diagnostics,
 and resource counters. Output, staging, and rollback changes do not trigger rebuilds.
@@ -407,10 +414,14 @@ dependency in a package is still watched. Add an array of file/directory names
 in `watchTargets` for other inputs used by custom filters. Paths resolve from
 the command's working directory.
 
-A failed build leaves the last successfully published pages available. Preview
+A failed build leaves the last successfully published pages at their previous
+mount, even if `siteUrl` was edited. A successful rebuild switches the mount
+with the output and moves open preview pages to the corresponding new URL,
+preserving their relative path, query, and fragment. Preview
 pages receive a development-only reload script and an error display; published
 HTML is unchanged. The script uses the `/__pugneum/` endpoints and requires the
 page's content security policy to allow same-origin scripts and connections.
+These reserved endpoints stay at the local origin root across mount changes.
 The server does not list directories or serve dotfiles. Files above 64 MiB are
 not served. `--watch --check` checks on save without publishing; `--serve` requires
 publication and cannot be combined with `--check`. JSON watch mode writes one
@@ -1272,7 +1283,8 @@ failed builds. Successful check results have `ok: true` and `published: false`.
 a `build` event carrying each build result, `result` for the latest build,
 and an asynchronous `close()` method. Await `ready` for the initial build.
 It accepts build options plus `serve`, `port`, `pollInterval` (50–60000 ms), and
-`debounce` (0–60000 ms). With `serve: true`, `url` is available when ready.
+`debounce` (0–60000 ms). With `serve: true`, `url` is available when ready and
+updates before each `build` event to include the currently served mount.
 Watcher/server failures emit `watchError` and stop the watcher; startup failures
 also reject `ready`. Compilation failures remain ordinary build results and
 the watcher stays active for recovery. The API does not install process signal

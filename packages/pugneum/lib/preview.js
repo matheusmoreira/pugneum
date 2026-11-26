@@ -4,15 +4,29 @@ const http = require('node:http');
 const path = require('node:path');
 const fs = require('node:fs');
 const rootedFilesystem = require('pugneum-filesystem');
+const createSiteMapping = require('pugneum-filesystem/site-mapping');
 const {Parser} = require('htmlparser2');
 
 const CLIENT = `(() => {
   const script = document.currentScript;
   const revision = Number(script.dataset.revision);
+  const mount = decodeURIComponent(script.dataset.mount);
   let panel;
   new EventSource(new URL('/__pugneum/events', script.src)).onmessage = event => {
     const state = JSON.parse(event.data);
-    if (state.ok && state.revision !== revision) { location.reload(); return; }
+    if (state.ok && state.revision !== revision) {
+      if (state.mountPath !== mount) {
+        const parts = location.pathname.split('/');
+        const prefix = mount.split('/').slice(0, -1);
+        const inside = prefix.every((part, i) => decodeURIComponent(parts[i] || '') === decodeURIComponent(part));
+        const target = new URL(state.mountPath, location.href);
+        if (inside) target.pathname += parts.slice(prefix.length).join('/');
+        target.search = location.search;
+        target.hash = location.hash;
+        location.replace(target.href);
+      } else location.reload();
+      return;
+    }
     if (state.ok) { if (panel) panel.remove(); panel = undefined; return; }
     if (!panel) {
       panel = document.createElement('pre');
@@ -76,7 +90,9 @@ const TYPES = {
 module.exports = function preview(port = 3000, onError = () => {}) {
   const clients = new Set();
   let files;
-  let state = {revision: 0, ok: false, diagnostics: []};
+  let mount = createSiteMapping('http://127.0.0.1/');
+  let advertisedOrigin;
+  let state = {revision: 0, ok: false, diagnostics: [], mountPath: '/'};
   function send(response) {
     response.write('data: ' + JSON.stringify(state) + '\n\n');
   }
@@ -93,7 +109,9 @@ module.exports = function preview(port = 3000, onError = () => {}) {
     const origin = `http://${request.headers.host.split(':')[0]}:${
       server.address().port
     }`;
-    const script = `<script src="${origin}/__pugneum/client.js" data-revision="${state.revision}" defer></script>`;
+    const script = `<script src="${origin}/__pugneum/client.js" data-revision="${
+      state.revision
+    }" data-mount="${encodeURIComponent(mount.pathname)}" defer></script>`;
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -148,7 +166,18 @@ module.exports = function preview(port = 3000, onError = () => {}) {
       return;
     }
     try {
-      const segments = url.pathname.split('/').slice(1).map(decodeURIComponent);
+      const relative = mount.path(url);
+      if (relative === null) {
+        response.writeHead(404);
+        response.end();
+        return;
+      }
+      if (!relative && !url.pathname.endsWith('/')) {
+        response.writeHead(308, {Location: url.pathname + '/' + url.search});
+        response.end();
+        return;
+      }
+      const segments = relative.split(path.sep);
       if (
         segments.some((part) => part.startsWith('.') || /[\\/\0:]/.test(part))
       ) {
@@ -247,12 +276,27 @@ module.exports = function preview(port = 3000, onError = () => {}) {
     });
     server.listen(port, '127.0.0.1', () => {
       listening = true;
-      resolve(`http://127.0.0.1:${server.address().port}`);
+      advertisedOrigin = `http://127.0.0.1:${server.address().port}`;
+      resolve(advertisedOrigin);
     });
   });
   return {
     ready,
+    get url() {
+      return (
+        advertisedOrigin &&
+        advertisedOrigin + (mount.pathname === '/' ? '' : mount.pathname)
+      );
+    },
     update(result) {
+      // Failed rebuilds keep both the last published tree and its mount. Before
+      // any tree is available, use the configured mount for the error page.
+      if (result.published || !files) {
+        const pathname = result.siteUrl
+          ? createSiteMapping(result.siteUrl).pathname
+          : '/';
+        mount = createSiteMapping('http://127.0.0.1' + pathname);
+      }
       if (
         result.outputDirectory &&
         (result.published || (!files && fs.existsSync(result.outputDirectory)))
@@ -262,6 +306,7 @@ module.exports = function preview(port = 3000, onError = () => {}) {
         revision: state.revision + (result.published ? 1 : 0),
         ok: result.ok,
         diagnostics: result.diagnostics.slice(0, 100),
+        mountPath: mount.pathname,
       };
       for (const client of clients) send(client);
     },

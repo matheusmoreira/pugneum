@@ -183,7 +183,10 @@ module.exports = function watch(configuration, options = {}) {
       generated,
       targets,
     );
-    if (preview) preview.update(result);
+    if (preview) {
+      preview.update(result);
+      controller.url = preview.url;
+    }
     controller.emit('build', result);
     if (changedDuringBuild) schedule();
   }

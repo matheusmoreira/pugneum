@@ -1,0 +1,150 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {once} = require('node:events');
+const {describe, test} = require('node:test');
+const pg = require('../');
+
+function project(t) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-site-mount-'));
+  const write = (name, contents) => {
+    fs.mkdirSync(path.dirname(path.join(cwd, name)), {recursive: true});
+    fs.writeFileSync(path.join(cwd, name), contents);
+  };
+  t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
+  return {cwd, write};
+}
+
+describe('site mounting across build, check, feeds and preview', () => {
+  for (const mounted of [false, true]) {
+    test(
+      mounted
+        ? 'publish the output at /blog/'
+        : 'publish a physical blog directory at /',
+      async (t) => {
+        const p = project(t);
+        const prefix = mounted ? '' : 'blog/';
+        const config = {
+          inputDirectory: 'pg/files',
+          outputDirectory: 'output',
+          siteUrl: 'https://example.test/' + (mounted ? 'blog/' : ''),
+          assets: [{from: 'static', to: prefix || '.'}],
+          feeds: {
+            index: prefix + 'index.html',
+            title: 'Feed',
+            description: 'Feed',
+            author: 'Author',
+          },
+        };
+        p.write(
+          'pg/files/' + prefix + 'index.pg',
+          'article(data-published-at="2026-01-01")\n  a(href="articles/post.html") Post\narticle(data-published-at="2026-01-01")\n  a(href="/blog/articles/post.html") Post\narticle(data-published-at="2026-01-01")\n  a(href="https://example.test/blog/articles/post.html") Post',
+        );
+        p.write(
+          'pg/files/' + prefix + 'articles/post.pg',
+          'link(rel="stylesheet" href="/blog/style.css")\narticle\n  p EXPECTED_ARTICLE\n  img(src="../image.png" alt="Image")',
+        );
+        p.write('static/style.css', 'body{color:blue}');
+        const png = Buffer.from([0, 1, 2, 255]);
+        p.write('static/image.png', png);
+        assert.deepEqual(
+          pg.build(config, {cwd: p.cwd, check: true}).diagnostics,
+          [],
+        );
+        const watcher = pg.watch(config, {cwd: p.cwd, serve: true, port: 0});
+        try {
+          await watcher.ready;
+          assert.equal(
+            watcher.result.ok,
+            true,
+            JSON.stringify(watcher.result.diagnostics),
+          );
+          assert.equal(new URL(watcher.url).pathname, mounted ? '/blog/' : '/');
+          const page = await fetch(
+            new URL('/blog/articles/post.html', watcher.url),
+          );
+          assert.equal(page.status, 200);
+          assert.match(await page.text(), /EXPECTED_ARTICLE/);
+          const css = await fetch(new URL('/blog/style.css', watcher.url));
+          assert.equal(
+            css.headers.get('content-type'),
+            'text/css; charset=utf-8',
+          );
+          assert.equal(await css.text(), 'body{color:blue}');
+          const image = await fetch(new URL('/blog/image.png', watcher.url));
+          assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
+          const feed = fs.readFileSync(
+            path.join(p.cwd, 'output/atom.xml'),
+            'utf8',
+          );
+          assert.equal(feed.match(/EXPECTED_ARTICLE/g)?.length, 3);
+          assert.equal(
+            feed.match(/https:\/\/example.test\/blog\/image.png/g)?.length,
+            3,
+          );
+        } finally {
+          await watcher.close();
+        }
+      },
+    );
+  }
+
+  test('watch exposes the successful mount before emitting a build and retains it through failure', async (t) => {
+    const p = project(t);
+    const config = {
+      inputDirectory: 'src',
+      outputDirectory: 'output',
+      siteUrl: 'https://example.test/blog/',
+    };
+    p.write('pugneum.json', JSON.stringify(config));
+    p.write('src/index.pg', 'p Initial');
+    const watcher = pg.watch(undefined, {
+      cwd: p.cwd,
+      serve: true,
+      port: 0,
+      pollInterval: 50,
+      debounce: 10,
+    });
+    try {
+      await watcher.ready;
+      const initial = watcher.url;
+      assert.equal(new URL(initial).pathname, '/blog/');
+      const edit = async (name, contents) => {
+        const event = once(watcher, 'build', {
+          signal: AbortSignal.timeout(5000),
+        });
+        p.write(name, contents);
+        return (await event)[0];
+      };
+      assert.equal(
+        (await edit('src/index.pg', 'include missing.pg')).ok,
+        false,
+      );
+      assert.equal(
+        (
+          await edit(
+            'pugneum.json',
+            JSON.stringify({...config, siteUrl: 'https://example.test/news/'}),
+          )
+        ).ok,
+        false,
+      );
+      assert.equal(watcher.url, initial);
+      assert.match(await (await fetch(initial)).text(), /Initial/);
+      let eventUrl;
+      watcher.once('build', () => {
+        eventUrl = watcher.url;
+      });
+      assert.equal((await edit('src/index.pg', 'p Recovered')).ok, true);
+      assert.equal(new URL(eventUrl).pathname, '/news/');
+      assert.equal(watcher.url, eventUrl);
+      assert.equal((await fetch(initial)).status, 404);
+      assert.match(await (await fetch(watcher.url)).text(), /Recovered/);
+    } finally {
+      await watcher.close();
+    }
+  });
+});

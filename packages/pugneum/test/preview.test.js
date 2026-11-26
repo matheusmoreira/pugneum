@@ -53,13 +53,20 @@ async function client(page, url) {
   const response = await fetch(scriptUrl);
   assert.strictEqual(response.status, 200);
   const panels = [];
-  const harness = {reloads: 0, panels};
+  const harness = {reloads: 0, panels, redirects: []};
   vm.runInNewContext(
     await response.text(),
     {
       URL,
       location: {
         origin: new URL(url).origin,
+        href: url,
+        pathname: new URL(url).pathname,
+        search: new URL(url).search,
+        hash: new URL(url).hash,
+        replace(target) {
+          harness.redirects.push(target);
+        },
         reload() {
           harness.reloads++;
         },
@@ -100,9 +107,14 @@ async function client(page, url) {
     },
     {timeout: 1000},
   );
-  assert.strictEqual(harness.eventUrl?.href, url + '/__pugneum/events');
+  assert.strictEqual(
+    harness.eventUrl?.href,
+    new URL('/__pugneum/events', url).href,
+  );
   harness.deliver = (state) =>
-    harness.source.onmessage({data: JSON.stringify(state)});
+    harness.source.onmessage({
+      data: JSON.stringify({mountPath: '/', ...state}),
+    });
   return harness;
 }
 
@@ -186,6 +198,93 @@ test('first event compares the publication against the already delivered page', 
   const harness = await client(page, p.url);
   harness.deliver(await (await fetch(p.url + '/__pugneum/status')).json());
   assert.strictEqual(harness.reloads, 1);
+});
+
+test('preview serves a mount from the output root and keeps it after a failed update', async (t) => {
+  const p = await site(t, '<p>Mounted index</p>');
+  fs.writeFileSync(path.join(p.root, 'style.css'), 'body{}');
+  const publish = (siteUrl, ok) =>
+    p.server.update({
+      outputDirectory: p.root,
+      siteUrl,
+      published: ok,
+      ok,
+      diagnostics: [],
+    });
+  publish('https://example.test/%62log/', true);
+  assert.equal(p.server.url, p.url + '/blog/');
+  assert.match(await (await fetch(p.server.url)).text(), /Mounted index/);
+  assert.equal(
+    await (await fetch(p.url + '/%62log/style.css')).text(),
+    'body{}',
+  );
+  const redirect = await fetch(p.url + '/blog?view=full', {redirect: 'manual'});
+  assert.equal(redirect.status, 308);
+  assert.equal(redirect.headers.get('location'), '/blog/?view=full');
+  for (const outside of ['/', '/style.css', '/blogger/style.css'])
+    assert.equal((await fetch(p.url + outside)).status, 404);
+  publish('https://example.test/new/', false);
+  assert.equal(p.server.url, p.url + '/blog/');
+  assert.match(await (await fetch(p.server.url)).text(), /Mounted index/);
+  assert.equal((await fetch(p.url + '/new/')).status, 404);
+  publish('https://example.test/new/', true);
+  assert.equal(p.server.url, p.url + '/new/');
+  assert.equal((await fetch(p.url + '/blog/')).status, 404);
+});
+
+test('an initial failed build shows its error page at the configured mount', async (t) => {
+  const server = preview(0);
+  t.after(() => server.close());
+  const origin = await server.ready;
+  server.update({
+    siteUrl: 'https://example.test/blog/',
+    published: false,
+    ok: false,
+    diagnostics: [{displayMessage: 'Initial failure'}],
+  });
+  assert.equal(server.url, origin + '/blog/');
+  const page = await (await fetch(server.url)).text();
+  assert.match(page, /Waiting for a successful build/);
+  const harness = await client(page, server.url);
+  harness.deliver(await (await fetch(origin + '/__pugneum/status')).json());
+  assert.match(harness.panels[0].textContent, /Initial failure/);
+  assert.equal((await fetch(origin)).status, 404);
+});
+
+test('an open preview page follows successful mount changes with its relative path, query and fragment', async (t) => {
+  for (const [before, requested, after] of [
+    ['/', '/guide/page.html', '/blog/'],
+    ['/blog/', '/%62log/guide/page.html', '/new/'],
+    ['/blog/', '/blog/guide/page.html', '/'],
+    ['/a&b/', '/a&b/guide/page.html', '/café/'],
+  ]) {
+    const p = await site(t, '<p>Index</p>');
+    fs.mkdirSync(path.join(p.root, 'guide'));
+    fs.writeFileSync(
+      path.join(p.root, 'guide/page.html'),
+      '<base href="https://production.test/"><p>Article</p>',
+    );
+    const publish = (mount, ok) =>
+      p.server.update({
+        outputDirectory: p.root,
+        siteUrl: 'https://example.test' + mount,
+        published: ok,
+        ok,
+        diagnostics: [],
+      });
+    publish(before, true);
+    const url = p.url + requested + '?view=full#section';
+    const harness = await client(await (await fetch(url)).text(), url);
+    publish(after, false);
+    harness.deliver(await (await fetch(p.url + '/__pugneum/status')).json());
+    assert.deepEqual(harness.redirects, []);
+    publish(after, true);
+    harness.deliver(await (await fetch(p.url + '/__pugneum/status')).json());
+    assert.deepEqual(harness.redirects, [
+      new URL(after + 'guide/page.html?view=full#section', p.url).href,
+    ]);
+    assert.equal(harness.reloads, 0);
+  }
 });
 
 test('fragment and omitted-head insertion precedes raw text without moving the doctype', async (t) => {

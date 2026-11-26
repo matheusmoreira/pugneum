@@ -62,11 +62,14 @@ function validateOptions(options) {
   const outputDirectory = options.outputDirectory;
   const configuredWriteDirectory = options.writeDirectory;
   const configuredSiteUrl = options.siteUrl;
+  const extensionless = options.extensionless;
   const configuredFeeds = options.feeds;
   const configuredCompilationContext = options.compilationContext;
   const configuredCompilationLimits = options.compilationLimits;
 
   validatePathString(outputDirectory, 'outputDirectory');
+  if (extensionless !== undefined && typeof extensionless !== 'boolean')
+    invalidOptions('extensionless must be a boolean when provided');
   let site;
   if (configuredSiteUrl !== undefined) {
     try {
@@ -148,6 +151,7 @@ function validateOptions(options) {
     outputDirectory,
     writeDirectory,
     site,
+    extensionless: extensionless === true,
     feeds: {
       enabled: enabled === undefined ? true : enabled,
       url,
@@ -444,33 +448,37 @@ module.exports = function generateFeeds(options) {
   }
   function readLocatedArticle(location) {
     const candidate = location.path;
-    let resolved = articlePaths.get(candidate);
-    if (!resolved) {
-      if (!candidate || candidate.endsWith(path.sep)) {
-        resolved = {path: path.join(candidate, 'index.html'), directory: true};
-      } else {
-        try {
-          const article = readArticle(candidate, location.url);
-          articlePaths.set(candidate, {path: candidate, directory: false});
-          return article;
-        } catch (error) {
-          if (error.code === filesystemErrors.NOT_REGULAR_FILE) {
-            resolved = {
-              path: path.join(candidate, 'index.html'),
-              directory: true,
-            };
-          } else if (error.code === 'ENOENT') {
-            resolved = {path: candidate + '.html', directory: false};
-          } else throw error;
-        }
+    const cached = articlePaths.get(candidate);
+    const candidates = cached
+      ? [cached]
+      : createSiteMapping.fileCandidates(
+          candidate,
+          validatedOptions.extensionless,
+        );
+    let missing;
+    for (const resolved of candidates) {
+      const contentUrl = new URL(location.url);
+      if (resolved.directory && !contentUrl.pathname.endsWith('/'))
+        contentUrl.pathname += '/';
+      try {
+        const article = readArticle(resolved.path, contentUrl.href);
+        articlePaths.set(candidate, resolved);
+        return article;
+      } catch (error) {
+        if (
+          ![
+            'ENOENT',
+            'ENOTDIR',
+            'EISDIR',
+            filesystemErrors.NOT_REGULAR_FILE,
+            filesystemErrors.NOT_DIRECTORY,
+          ].includes(error.code)
+        )
+          throw error;
+        missing = error;
       }
     }
-    const contentUrl = new URL(location.url);
-    if (resolved.directory && !contentUrl.pathname.endsWith('/'))
-      contentUrl.pathname += '/';
-    const article = readArticle(resolved.path, contentUrl.href);
-    articlePaths.set(candidate, resolved);
-    return article;
+    throw missing;
   }
   for (let i = 0; i < indexData.entries.length; i++) {
     const entry = indexData.entries[i];

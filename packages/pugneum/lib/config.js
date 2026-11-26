@@ -42,6 +42,9 @@ function readConfiguration(configuration, cwd) {
     throw inputError('"baseDirectory" must be a string');
   }
   validateWarningPolicy(configuration.warningsAsErrors);
+  const extensionless = configuration.extensionless;
+  if (extensionless !== undefined && typeof extensionless !== 'boolean')
+    throw inputError('"extensionless" must be a boolean');
   const watchTargets =
     configuration.watchTargets === undefined ? [] : configuration.watchTargets;
   if (
@@ -136,6 +139,7 @@ function readConfiguration(configuration, cwd) {
     exclude: exclude.slice(),
     assets: assets.map((mapping) => ({...mapping})),
     siteUrl: siteUrl && siteUrl.href,
+    extensionless: extensionless === true,
     watchTargets: watchTargets.map((name) => path.resolve(cwd, name)),
   };
 }

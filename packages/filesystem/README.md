@@ -173,6 +173,19 @@ native path components; encoded backslashes and colons cannot name output files.
 Directory URLs cannot contain credentials, query, or fragment. This helper does
 no IO; use the rooted APIs to verify containment and file type.
 
+### Published file lookup
+
+`require('pugneum-filesystem/site-mapping').fileCandidates(filename, extensionless = false)`
+returns ordered `{path, directory}` candidates for a native relative path already
+produced by `site.path`. A slashless path tries the exact file, then its
+`index.html`, then (only with `extensionless: true`) the path plus `.html`.
+The fallback also supports dotted slugs such as `release.v2`. Empty paths and
+paths ending in the native separator only select their `index.html`.
+`directory` identifies an index selected through a directory URL; consumers use
+it for slash redirects and relative content URL resolution. This helper does no
+IO and does not change authored URLs. Callers verify regular files and stop on
+errors other than missing files or incompatible file types.
+
 ### Document bases
 
 `require('pugneum-filesystem/site-mapping').resolveDocumentBase(baseHref, documentUrl)`

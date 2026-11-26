@@ -1018,10 +1018,11 @@ function makeFeedFixture() {
   return {root, input, output, outside};
 }
 
-function generateFixtureFeeds(generateFeeds, fixture, feeds) {
+function generateFixtureFeeds(generateFeeds, fixture, feeds, extensionless) {
   return generateFeeds({
     outputDirectory: fixture.input,
     writeDirectory: fixture.output,
+    extensionless,
     feeds: {url: 'https://example.test/', ...(feeds || {})},
   });
 }
@@ -1098,6 +1099,24 @@ function smokeFeed() {
     assert.match(atom, /Feed body/);
     assert.match(rss, /<rss/);
     assert.match(rss, /Feed body/);
+    fs.writeFileSync(
+      path.join(fixture.input, 'index.html'),
+      feedIndex().replace('articles/post.html', 'articles/post'),
+    );
+    assertErrorCode(
+      () => generateFixtureFeeds(generateFeeds, fixture),
+      'PUGNEUM:FEED_ARTICLE_NOT_FOUND',
+    );
+    generateFixtureFeeds(generateFeeds, fixture, undefined, true);
+    for (const name of ['atom.xml', 'rss.xml']) {
+      const extensionless = fs.readFileSync(
+        path.join(fixture.output, name),
+        'utf8',
+      );
+      assert.match(extensionless, /Feed body/);
+      assert.match(extensionless, /https:\/\/example\.test\/articles\/post/);
+      assert.doesNotMatch(extensionless, /articles\/post\.html/);
+    }
   } finally {
     fs.rmSync(fixture.root, {recursive: true, force: true});
   }

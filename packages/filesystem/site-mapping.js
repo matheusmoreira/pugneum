@@ -93,6 +93,23 @@ module.exports = function createSiteMapping(siteUrl) {
   });
 };
 
+// Ordered physical candidates for an already mapped output-relative path.
+// The directory flag also determines redirects and relative content URL bases.
+module.exports.fileCandidates = function fileCandidates(
+  filename,
+  extensionless = false,
+) {
+  if (!filename || filename.endsWith(path.sep))
+    return [{path: path.join(filename, 'index.html'), directory: true}];
+  const candidates = [
+    {path: filename, directory: false},
+    {path: path.join(filename, 'index.html'), directory: true},
+  ];
+  if (extensionless)
+    candidates.push({path: filename + '.html', directory: false});
+  return candidates;
+};
+
 // Preserve whether an authored base was usable so consumers can distinguish
 // URL resolution from metadata that defaults to the document's directory.
 module.exports.resolveDocumentBase = function resolveDocumentBase(

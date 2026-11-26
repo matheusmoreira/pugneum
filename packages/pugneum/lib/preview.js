@@ -92,6 +92,7 @@ module.exports = function preview(port = 3000, onError = () => {}) {
   const clients = new Set();
   let files;
   let mount = createSiteMapping('http://127.0.0.1/');
+  let extensionless = false;
   let advertisedOrigin;
   let state = {revision: 0, ok: false, diagnostics: [], mountPath: '/'};
   function send(response) {
@@ -191,8 +192,7 @@ module.exports = function preview(port = 3000, onError = () => {}) {
         response.end();
         return;
       }
-      if (!segments.at(-1)) segments.push('index.html');
-      let filename = path.join(...segments);
+      let filename;
       let bytes;
       let metadata;
       function loadFile() {
@@ -203,32 +203,46 @@ module.exports = function preview(port = 3000, onError = () => {}) {
         return files.readFile(filename, {maxBytes: 64 * 1024 * 1024});
       }
       if (files) {
-        try {
-          bytes = loadFile();
-        } catch (error) {
-          if (
-            ![
-              'ENOENT',
-              'EISDIR',
-              'PUGNEUM:FILESYSTEM_NOT_REGULAR_FILE',
-            ].includes(error.code)
-          )
-            throw error;
-          filename = path.join(filename, 'index.html');
-          if (!url.pathname.endsWith('/')) {
-            files.statFile(filename, {maxBytes: 64 * 1024 * 1024});
-            response.writeHead(308, {
-              Location:
-                (url.pathname.startsWith('//') ? origin : '') +
-                url.pathname +
-                '/' +
-                url.search,
-            });
-            response.end();
-            return;
+        let missing;
+        for (const candidate of createSiteMapping.fileCandidates(
+          relative,
+          extensionless,
+        )) {
+          filename = candidate.path;
+          try {
+            if (candidate.directory && !url.pathname.endsWith('/')) {
+              files.statFile(filename, {maxBytes: 64 * 1024 * 1024});
+              response.writeHead(308, {
+                Location:
+                  (url.pathname.startsWith('//') ? origin : '') +
+                  url.pathname +
+                  '/' +
+                  url.search,
+              });
+              response.end();
+              return;
+            }
+            bytes = loadFile();
+            missing = undefined;
+            break;
+          } catch (error) {
+            if (
+              ![
+                'ENOENT',
+                'ENOTDIR',
+                'EISDIR',
+                'PUGNEUM:FILESYSTEM_NOT_REGULAR_FILE',
+                'PUGNEUM:FILESYSTEM_NOT_DIRECTORY',
+              ].includes(error.code)
+            )
+              throw error;
+            missing = error;
           }
-          bytes = loadFile();
         }
+        if (missing)
+          throw Object.assign(new Error('File not found', {cause: missing}), {
+            code: 'ENOENT',
+          });
       } else if (!state.ok) {
         filename = 'index.html';
         bytes = Buffer.from(
@@ -307,6 +321,7 @@ module.exports = function preview(port = 3000, onError = () => {}) {
           ? createSiteMapping(result.siteUrl).pathname
           : '/';
         mount = createSiteMapping('http://127.0.0.1' + pathname);
+        extensionless = result.extensionless === true;
       }
       if (
         result.outputDirectory &&

@@ -74,10 +74,11 @@ function boundaryFixture(t) {
     input,
     output,
     outside,
-    generate(feeds) {
+    generate(feeds, extensionless) {
       return generateFeeds({
         outputDirectory: input,
         writeDirectory: output,
+        extensionless,
         feeds: Object.assign({enabled: true}, feeds),
       });
     },
@@ -665,7 +666,7 @@ describe('feed generation work bounds', () => {
         feedIndex('articles/post#first').replace('</body>', links + '</body>'),
       );
       misses = 0;
-      fixture.generate();
+      fixture.generate(undefined, true);
       counts.push(misses);
       const atom = fs.readFileSync(
         path.join(fixture.output, 'atom.xml'),
@@ -1197,6 +1198,40 @@ describe('article URL to filesystem mapping', () => {
 });
 
 describe('option validation', () => {
+  test('rejects invalid extensionless options even when feeds are disabled', () => {
+    for (const extensionless of [null, 0, 1, 'true', 'false', {}, []])
+      assertInvalidOptions(
+        {
+          outputDirectory: 'unreadable',
+          extensionless,
+          feeds: {enabled: false},
+        },
+        'extensionless',
+      );
+  });
+
+  test('snapshots the extensionless option before using it', (t) => {
+    const fixture = boundaryFixture(t);
+    fs.writeFileSync(
+      path.join(fixture.input, 'index.html'),
+      feedIndex('articles/post'),
+    );
+    let reads = 0;
+    generateFeeds({
+      outputDirectory: fixture.input,
+      writeDirectory: fixture.output,
+      get extensionless() {
+        reads++;
+        return reads === 1;
+      },
+    });
+    assert.equal(reads, 1);
+    assert.match(
+      fs.readFileSync(path.join(fixture.output, 'atom.xml'), 'utf8'),
+      /inside content/,
+    );
+  });
+
   test('rejects Windows rooted and drive-relative output names before reading inputs', () => {
     const request = createRequire(require.resolve('../'));
     const context = vm.createContext({
@@ -1454,10 +1489,10 @@ describe('error handling', () => {
     );
   });
 
-  test('extensionless article href resolves via the .html fallback', (t) => {
+  test('extensionless article href only uses the .html fallback when enabled', (t) => {
     // A common SSG pattern: index links to "articles/post" (no extension) and the
-    // file on disk is "articles/post.html". index.js appends ".html" when the bare
-    // path is absent. Exercises that previously-untested fallback end-to-end.
+    // file on disk is "articles/post.html". The opt-in lookup preserves the
+    // authored extensionless public URL.
     var dir = temporaryDirectory(t, 'pugneum-feed-html-fallback-');
     fs.mkdirSync(path.join(dir, 'articles'), {recursive: true});
     fs.writeFileSync(
@@ -1476,8 +1511,20 @@ describe('error handling', () => {
         '<article><p>hi</p></article></body></html>',
     );
 
+    for (const extensionless of [undefined, false])
+      assert.throws(
+        () =>
+          generateFeeds({
+            outputDirectory: dir,
+            extensionless,
+            feeds: {enabled: true},
+            writeDirectory: dir,
+          }),
+        {code: 'PUGNEUM:FEED_ARTICLE_NOT_FOUND'},
+      );
     generateFeeds({
       outputDirectory: dir,
+      extensionless: true,
       feeds: {enabled: true},
       writeDirectory: dir,
     });
@@ -1486,6 +1533,7 @@ describe('error handling', () => {
     // href resolved against the base, and title/content came from the article
     // page (the article body content is XML-escaped inside <content>).
     assert.ok(atom.includes('https://example.com/articles/post'));
+    assert.doesNotMatch(atom, /articles\/post\.html/);
     assert.ok(atom.includes('<title>Post</title>'));
     assert.ok(
       atom.includes('<content type="html">&lt;p&gt;hi&lt;/p&gt;</content>'),

@@ -95,6 +95,7 @@ module.exports = function checkSite({
   outputDirectory,
   compilation,
   siteUrl,
+  extensionless = false,
   checks,
 }) {
   if (checks === false) return [];
@@ -231,17 +232,13 @@ module.exports = function checkSite({
 
   function localTarget(value, document) {
     const url = new URL(value, document.effectiveBase);
-    let name = site.path(url);
+    const name = site.path(url);
     if (name === null) return null;
-    if (!name || name.endsWith(path.sep)) name = path.join(name, 'index.html');
-    let found = exists(name);
-    if (!found && exists(path.join(name, 'index.html'))) {
-      name = path.join(name, 'index.html');
-      found = true;
-    }
+    const candidates = createSiteMapping.fileCandidates(name, extensionless);
+    const selected = candidates.find((candidate) => exists(candidate.path));
     return {
-      name,
-      found,
+      name: (selected || candidates[0]).path,
+      found: Boolean(selected),
       fragment: url.hash.slice(1).split(':~:')[0],
     };
   }

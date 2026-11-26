@@ -168,8 +168,13 @@ Setting `feeds.url` changes metadata, not this document resolution.
 Directory URLs read the directory's `index.html`, including the output root.
 A slashless directory link uses the slash-terminated URL as the base for its
 article content, as a preview redirect would. A slash after a regular filename
-does not select that file. Missing slashless names retain the standalone
-feed's `.html` fallback; this does not configure rewrites in preview or checks.
+does not select that file. Top-level `extensionless` defaults to `false`.
+Set `"extensionless": true` to try the path plus `.html` after an exact file
+and directory index are both absent. This also supports dotted slugs such as
+`release.v2`. The option changes physical lookup only: entry URLs and authored
+links remain extensionless. Directory URLs ending in `/` never use this fallback.
+In `pugneum.json`, the same option controls feed generation, link checking, and
+preview; enable it when the deployed host serves extensionless HTML URLs.
 
 ### Article pages
 
@@ -246,6 +251,7 @@ The top-level options (siblings of `feeds`) are:
 | `outputDirectory` | — (required) | Directory of compiled HTML to read from |
 | `writeDirectory` | `outputDirectory` | Directory to write the feed files to |
 | `siteUrl` | Root `/` at the inferred origin | Public HTTP(S) directory URL corresponding to the output root |
+| `extensionless` | `false` | Allow `.html` lookup after exact-file and directory-index lookup; keep authored entry URLs |
 | `feeds` | `{}` | The `feeds.*` configuration above |
 | `compilationLimits` | Pugneum defaults | Per-resource overrides for this feed run |
 | `compilationContext` | New local context | Shared build-wide context created by `pugneum-error`; cannot be combined with `compilationLimits` |
@@ -259,7 +265,8 @@ filenames (`atom`/`rss`) are resolved against it.
 The complete option object is validated before any input is read or output is
 created, including when `feeds.enabled` is `false`. `outputDirectory` is a
 required non-empty string; `writeDirectory` must be a non-empty string when
-provided; `feeds` must be an object; `enabled` must be a boolean; and every
+provided; `extensionless` must be a boolean; `feeds` must be an object;
+`enabled` must be a boolean; and every
 other supported `feeds.*` value must be a string. `index`, `atom`, and `rss`
 must be non-empty, and `selector` must be one element tag name. Atom and RSS
 names must also resolve to different destinations after path normalization.

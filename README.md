@@ -365,6 +365,15 @@ metadata. Neither changes the output mount. Without
 `siteUrl`, only URLs relative to the local site are checked. Fragment checks also
 recognize named anchors and the browser's `#top` behavior.
 
+Top-level `extensionless` is a boolean and defaults to `false`. Set
+`"extensionless": true` when your host serves `/articles/post` from
+`articles/post.html`. Feeds, link checks, and preview then try the exact file,
+the directory's `index.html`, and finally the path plus `.html`, in that order.
+The fallback also supports dotted slugs such as `release.v2`; URLs ending in `/`
+only select a directory index. This option changes lookup only: authored links
+and feed entry URLs retain their spelling, and generated filenames still end
+in `.html`.
+
 Broken local links and relationships are errors. Duplicate IDs and missing image
 alt attributes are warnings. Output diagnostics identify the generated `.html`
 file and position; compiler diagnostics retain their template locations.
@@ -416,7 +425,8 @@ in `watchTargets` for other inputs used by custom filters. Paths resolve from
 the command's working directory.
 
 A failed build leaves the last successfully published pages at their previous
-mount, even if `siteUrl` was edited. A successful rebuild switches the mount
+mount and keeps their `extensionless` setting, even if configuration was edited.
+A successful rebuild switches the mount and lookup setting
 with the output and moves open preview pages to the corresponding new URL,
 preserving their relative path, query, and fragment. Preview
 pages receive a development-only reload script and an error display; published
@@ -1271,7 +1281,8 @@ Its result contains `schemaVersion: 2`, `ok`, `published`, `exitCode`, `files`,
 and `diagnostics`; successful results also contain the canonical
 `outputDirectory`. `files` lists generated paths relative to that directory,
 excluding the output inventory manifest. `siteUrl` contains the normalized public
-root when configured. Diagnostics use the versioned JSON records
+root when configured, and `extensionless` exposes the boolean lookup setting.
+Diagnostics use the versioned JSON records
 described below. Expected configuration, compilation, and publication failures
 are returned in this result; an invalid build options argument throws `TypeError`.
 

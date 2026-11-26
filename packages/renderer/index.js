@@ -164,9 +164,10 @@ module.exports = compileToHTML;
 
 function compileToHTML(ast, options) {
   const retained = ast && ast[Symbol.for('pugneum.sourceRegistry')];
+  let sources = options && options.sources;
   if (retained && retained !== (options && options.sources)) {
     const explicit = options && options.sources;
-    const sources = Object.assign(Object.create(null), retained, explicit);
+    sources = Object.assign(Object.create(null), retained, explicit);
     const origins = Object.assign(
       Object.create(null),
       retained[generatedSourceOrigins],
@@ -176,14 +177,14 @@ function compileToHTML(ast, options) {
       configurable: true,
       value: origins,
     });
-    options = Object.assign({}, options, {sources});
   }
-  return new Compiler(ast, options).compile();
+  return new Compiler(ast, options, sources).compile();
 }
 
 class Compiler {
-  constructor(node, options) {
+  constructor(node, options, sources) {
     this.options = options = options || {};
+    this.sources = sources;
     if (
       options.warnings !== undefined &&
       (!Array.isArray(options.warnings) ||
@@ -246,7 +247,7 @@ class Compiler {
   // text is resolved per-file from options.sources, falling back to a single
   // options.source, then to '' (no ±3-line context).
   locate(node) {
-    const sources = this.options.sources;
+    const sources = this.sources;
     const hasMappedSource =
       sources && Object.prototype.hasOwnProperty.call(sources, node.filename);
     return {
@@ -278,7 +279,7 @@ class Compiler {
   // typically reusable library definitions that a given page may not call.
   warnUnusedMixins() {
     const entry = this.options.filename;
-    const sources = this.options.sources;
+    const sources = this.sources;
     for (const [identity, mixin] of this.mixinDeclarations) {
       if (
         !this.usedMixinDeclarations.has(identity) &&

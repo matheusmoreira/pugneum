@@ -2772,6 +2772,38 @@ describe('aggregate compilation limits', () => {
     );
   });
 
+  test('retained generated sources preserve original option lookup and getter receivers', () => {
+    for (const inherited of [false, true]) {
+      const context = require('pugneum-error').createCompilationContext({
+        outputBytes: 1,
+      });
+      const owners = new WeakMap();
+      const prototype = {};
+      const options = Object.create(prototype);
+      owners.set(options, context);
+      Object.defineProperty(
+        inherited ? prototype : options,
+        'compilationContext',
+        {
+          get() {
+            return owners.get(this);
+          },
+        },
+      );
+      const ast = block([text('é')]);
+      Object.defineProperty(ast, Symbol.for('pugneum.sourceRegistry'), {
+        value: {'generated.pg': 'é'},
+      });
+      assert.throws(
+        () => render(ast, options),
+        (error) =>
+          error.code === 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED' &&
+          error.resource === 'outputBytes',
+      );
+      assert.equal(context.snapshot().used.outputBytes, 0);
+    }
+  });
+
   test('temporary comment and footnote captures charge only final emitted bytes', () => {
     const footnote = block([
       text('first'),

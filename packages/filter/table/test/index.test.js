@@ -820,6 +820,49 @@ describe('section markers', () => {
 });
 
 describe('inline cell contexts', () => {
+  test('tagged prose, grouped contractions and whole-cell quotes retain inline grammar', () => {
+    const prose = "(See *(don't | mind))";
+    for (const tag of ['td', 'th']) {
+      const result = roundTrip('| ' + tag + ' ' + prose + ' | next |');
+      assert.equal(
+        result.html,
+        '<table><tbody><tr><' +
+          tag +
+          ">(See <strong>don't | mind</strong>)</" +
+          tag +
+          '><td>next</td></tr></tbody></table>',
+      );
+    }
+    for (const body of [
+      "(It's *(important | urgent))",
+      "(Éléonore's *(important | urgent))",
+      "(authors' *(important | urgent))",
+      'caption ' + prose,
+      'thead ' + prose,
+      'tbody' + prose,
+      'tfoot' + prose,
+      'tr' + prose,
+      '"Read #(span(title="A|B") docs)"',
+      "'Read #(span(title='A|B') docs)'",
+      '"See !("a|b.png" alternative)"',
+    ]) {
+      const ordinary = render(parse(lex('p ' + body))).slice(3, -4);
+      for (const [open, close] of [
+        ['| ', ' |'],
+        ['│ ', ' │'],
+      ]) {
+        const result = roundTrip(open + body + ' | next' + close);
+        assert.equal(
+          result.html,
+          '<table><tbody><tr><td>' +
+            ordinary +
+            '</td><td>next</td></tr></tbody></table>',
+          body,
+        );
+      }
+    }
+  });
+
   test('rich prose and literal payloads match ordinary inline content', () => {
     for (const body of [
       "*(don't stop | keep going)",

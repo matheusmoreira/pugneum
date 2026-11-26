@@ -1,4 +1,5 @@
 const lex = require('pugneum-lexer');
+const taggedCellHeadLength = require('./tagged-cell');
 
 const closers = {'(': ')', '[': ']', '{': '}'};
 const closing = new Set(Object.values(closers));
@@ -28,25 +29,8 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
       emptyCell = false;
       continue;
     }
-    if (quote !== null) {
-      if (char === quote) quote = null;
-      continue;
-    }
-    if (
-      groups.length === 0 &&
-      char === '(' &&
-      /^(?:tr|td|th|caption|thead|tbody|tfoot|:?(?:-+|─+):?)$/.test(
-        line.slice(cellStart, i).trim(),
-      )
-    ) {
-      const end = lex.scanExpressionGroup(line, i);
-      if (end === -1)
-        return failure('Unclosed attribute group in table row', i);
-      protectedCharacters.fill(1, i, end);
-      i = end - 1;
-      emptyCell = false;
-      continue;
-    }
+    // A whole-cell quote preserves text, including active inline constructs.
+    // A child's quotes must not close the containing cell quotation.
     if (inlineStart.test(line.slice(i, i + 2))) {
       const end = lex.scanInlineGroup(line, i);
       if (end === -1)
@@ -56,7 +40,41 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
       emptyCell = false;
       continue;
     }
-    if ((char === '"' || char === "'") && (groups.length > 0 || emptyCell)) {
+    if (quote !== null) {
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (groups.length === 0 && char === '(') {
+      // Attribute groups must be adjacent to a real head, in a position where
+      // the row parser accepts that head. Whitespace after td/th begins prose.
+      const prefix = line.slice(cellStart, i).trimStart();
+      let end = -1;
+      if (prefix === 'td' || prefix === 'th') {
+        const length = taggedCellHeadLength(line.slice(i - 2), delimiters);
+        if (length > 2) end = i - 2 + length;
+      } else if (/^:?(?:-+|─+)$/.test(prefix)) {
+        end = lex.scanExpressionGroup(line, i);
+      } else if (
+        cellStart === 0 &&
+        ['tr', 'thead', 'tbody', 'tfoot'].includes(prefix)
+      ) {
+        end = lex.scanExpressionGroup(line, i);
+        const rest = end < 0 ? line : line.slice(end).trim();
+        if (prefix === 'tr' ? !delimiters.has(rest[0]) : rest !== '') end = -1;
+      }
+      if (end >= 0) {
+        protectedCharacters.fill(1, i, end);
+        i = end - 1;
+        emptyCell = false;
+        continue;
+      }
+    }
+    const apostrophe =
+      char === "'" && /[\p{L}\p{N}_]$/u.test(line.slice(Math.max(0, i - 2), i));
+    if (
+      (char === '"' || (char === "'" && !apostrophe)) &&
+      (groups.length > 0 || emptyCell)
+    ) {
       quote = char;
       quoteStart = i;
       protectedCharacters[i] = 1;

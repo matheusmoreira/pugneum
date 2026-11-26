@@ -360,6 +360,10 @@ configured warning policy.
 on argument, configuration, or compilation failure. The default `text` format
 retains human-readable stderr diagnostics. Check failures use the existing exit
 statuses; document validation errors use status `6`.
+Feed failures retain the outer `CLI_FEED_ERROR` code and exit status `7`.
+Their versioned diagnostic includes a `cause` record with the originating
+code, message and location, so callers can distinguish feed failures without
+parsing display text.
 
 ### Watch and preview
 

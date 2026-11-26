@@ -1,6 +1,6 @@
 'use strict';
 
-function diagnostic(error, severity = 'error') {
+function diagnostic(error, severity = 'error', includeFeedCause = true) {
   if (error && typeof error.toJSON === 'function') return error.toJSON();
   const code =
     error && typeof error.code === 'string'
@@ -28,6 +28,11 @@ function diagnostic(error, severity = 'error') {
       ...(error && error.line !== undefined ? {line: error.line} : {}),
       ...(error && error.column !== undefined ? {column: error.column} : {}),
     },
+    ...(includeFeedCause &&
+    code === 'PUGNEUM:CLI_FEED_ERROR' &&
+    error.cause !== undefined
+      ? {cause: diagnostic(error.cause, 'error', false)}
+      : {}),
   };
 }
 

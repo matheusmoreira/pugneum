@@ -1035,6 +1035,12 @@ describe('CLI', () => {
     assert.strictEqual(result.status, 7);
     assert.doesNotMatch(result.stderr, /at Object\.<anonymous>/);
     assert.doesNotMatch(result.stderr, /\n\s+at /);
+    const json = spawnCli(['--diagnostics=json'], {cwd: tmp});
+    assert.strictEqual(json.status, 7);
+    const diagnostic = JSON.parse(json.stdout).diagnostics[0];
+    assert.strictEqual(diagnostic.code, 'PUGNEUM:CLI_FEED_ERROR');
+    assert.strictEqual(diagnostic.cause.code, 'PUGNEUM:FEED_MISSING_URL');
+    assert.ok(result.stderr.includes(diagnostic.displayMessage));
   });
 
   test('builds HTML without resolving the optional feed package when feeds are absent', (t) => {

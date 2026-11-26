@@ -29,6 +29,30 @@ function project(t) {
 }
 
 describe('directory build API', () => {
+  test('feed failures retain their originating structured diagnostic and exit classification', (t) => {
+    const p = project(t);
+    assert.equal(p.build().ok, true);
+    for (const [feeds, code] of [
+      [{}, 'PUGNEUM:FEED_MISSING_URL'],
+      [
+        {url: 'https://example.com/', buildDate: 'invalid'},
+        'PUGNEUM:FEED_INVALID_BUILD_DATE',
+      ],
+    ]) {
+      const result = p.build({feeds});
+      assert.equal(result.ok, false);
+      assert.equal(result.published, false);
+      assert.equal(result.exitCode, 7);
+      assert.equal(p.read('site/index.html'), '<p>Hello</p>');
+      const diagnostic = JSON.parse(JSON.stringify(result)).diagnostics[0];
+      assert.equal(diagnostic.code, 'PUGNEUM:CLI_FEED_ERROR');
+      assert.equal(diagnostic.cause.schemaVersion, 1);
+      assert.equal(diagnostic.cause.code, code);
+      assert.equal(diagnostic.cause.severity, 'error');
+      assert.equal(diagnostic.cause.displayMessage, diagnostic.displayMessage);
+    }
+  });
+
   test('postpublication cleanup warnings cannot retroactively fail a committed build', (t) => {
     const p = project(t);
     assert.equal(p.build().ok, true);

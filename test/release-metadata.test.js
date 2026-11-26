@@ -194,6 +194,7 @@ const expectedReleaseManifests = Object.freeze({
       'pugneum-error': '^3.0.0',
     },
     devDependencies: {
+      htmlparser2: '^9.0.0',
       'pugneum-filterer': '^2.0.0',
       'pugneum-lexer': '^2.0.0',
       'pugneum-parser': '^2.0.0',

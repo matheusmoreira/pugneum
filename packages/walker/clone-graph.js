@@ -1,0 +1,173 @@
+'use strict';
+
+const {types} = require('node:util');
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayName = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag,
+).get;
+const viewGetters = (prototype) =>
+  Object.fromEntries(
+    ['buffer', 'byteOffset', 'byteLength'].map((key) => [
+      key,
+      Object.getOwnPropertyDescriptor(prototype, key).get,
+    ]),
+  );
+const typedGetters = viewGetters(typedArrayPrototype);
+const dataGetters = viewGetters(DataView.prototype);
+const getter = (prototype, name, value) =>
+  Object.getOwnPropertyDescriptor(prototype, name).get.call(value);
+
+// Internal graph copier shared with the loader. Allocate native shells before
+// copying any properties, so metadata cycles and view/backing-store aliases
+// are preserved without evaluating accessors. The optional property selector
+// lets a reload omit dependency attachments that it will reconstruct.
+module.exports = function cloneGraph(root, options = {}) {
+  const copies = options.copies || new Map();
+  const pending = [];
+
+  function allocate(value) {
+    if (value === null || typeof value !== 'object') return value;
+    if (copies.has(value)) return copies.get(value);
+    let copy;
+    let kind = 'record';
+    if (Array.isArray(value)) copy = [];
+    else if (types.isDate(value))
+      copy = new Date(Date.prototype.getTime.call(value));
+    else if (types.isRegExp(value)) {
+      const flags = [
+        ['hasIndices', 'd'],
+        ['global', 'g'],
+        ['ignoreCase', 'i'],
+        ['multiline', 'm'],
+        ['dotAll', 's'],
+        ['unicode', 'u'],
+        ['unicodeSets', 'v'],
+        ['sticky', 'y'],
+      ]
+        .filter(([name]) => getter(RegExp.prototype, name, value))
+        .map(([, flag]) => flag)
+        .join('');
+      copy = new RegExp(getter(RegExp.prototype, 'source', value), flags);
+    } else if (types.isMap(value)) {
+      copy = new Map();
+      kind = 'map';
+    } else if (types.isSet(value)) {
+      copy = new Set();
+      kind = 'set';
+    } else if (types.isAnyArrayBuffer(value)) {
+      const shared = types.isSharedArrayBuffer(value);
+      const Constructor = shared ? SharedArrayBuffer : ArrayBuffer;
+      if (
+        getter(Constructor.prototype, shared ? 'growable' : 'resizable', value)
+      )
+        unsupported();
+      copy = new Constructor(
+        getter(Constructor.prototype, 'byteLength', value),
+      );
+      new Uint8Array(copy).set(new Uint8Array(value));
+    } else if (ArrayBuffer.isView(value)) {
+      const dataView = types.isDataView(value);
+      const getters = dataView ? dataGetters : typedGetters;
+      const buffer = allocate(getters.buffer.call(value));
+      const offset = getters.byteOffset.call(value);
+      const bytes = getters.byteLength.call(value);
+      if (dataView) copy = new DataView(buffer, offset, bytes);
+      else if (Buffer.isBuffer(value))
+        copy = Buffer.from(buffer, offset, bytes);
+      else {
+        const Constructor = globalThis[typedArrayName.call(value)];
+        copy = new Constructor(
+          buffer,
+          offset,
+          bytes / Constructor.BYTES_PER_ELEMENT,
+        );
+      }
+      kind = dataView ? 'record' : 'indexed';
+    } else if (types.isBoxedPrimitive(value)) {
+      const prototype = types.isNumberObject(value)
+        ? Number.prototype
+        : types.isStringObject(value)
+        ? String.prototype
+        : types.isBooleanObject(value)
+        ? Boolean.prototype
+        : types.isBigIntObject(value)
+        ? BigInt.prototype
+        : Symbol.prototype;
+      copy = Object(prototype.valueOf.call(value));
+    } else if (types.isNativeError(value)) {
+      copy = new Error();
+      delete copy.stack;
+    } else {
+      const prototype = Object.getPrototypeOf(value);
+      const tag = inheritedTag(value);
+      if (
+        types.isWeakMap(value) ||
+        types.isWeakSet(value) ||
+        types.isPromise(value) ||
+        (tag !== undefined &&
+          tag !== 'Object' &&
+          prototype !== Object.prototype &&
+          prototype !== null &&
+          !types.isNativeError(value))
+      ) {
+        unsupported();
+      }
+      copy = Object.create(prototype);
+    }
+    Object.setPrototypeOf(copy, Object.getPrototypeOf(value));
+    copies.set(value, copy);
+    pending.push({value, copy, kind});
+    return copy;
+  }
+
+  const result = allocate(root);
+  for (let index = 0; index < pending.length; index++) {
+    const {value, copy, kind} = pending[index];
+    if (kind === 'map') {
+      for (const [key, entry] of Map.prototype.entries.call(value))
+        Map.prototype.set.call(copy, allocate(key), allocate(entry));
+    } else if (kind === 'set') {
+      for (const entry of Set.prototype.values.call(value))
+        Set.prototype.add.call(copy, allocate(entry));
+    }
+    for (const key of Reflect.ownKeys(value)) {
+      // Indexed elements were copied in bulk through the backing store. Own
+      // named and symbol metadata still uses the same graph and descriptors.
+      if (
+        kind === 'indexed' &&
+        typeof key === 'string' &&
+        /^(0|[1-9]\d*)$/.test(key)
+      )
+        continue;
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (options.property && !options.property(value, key, descriptor))
+        continue;
+      if (Object.hasOwn(descriptor, 'value'))
+        descriptor.value = allocate(descriptor.value);
+      Object.defineProperty(copy, key, descriptor);
+    }
+    if (!Object.isExtensible(value)) Object.preventExtensions(copy);
+  }
+  return result;
+};
+
+function inheritedTag(value) {
+  for (
+    let prototype = value;
+    prototype !== null;
+    prototype = Object.getPrototypeOf(prototype)
+  ) {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      prototype,
+      Symbol.toStringTag,
+    );
+    if (descriptor) return descriptor.value;
+  }
+}
+
+function unsupported() {
+  const error = new TypeError('Unsupported native value in clone graph');
+  error.code = 'UNSUPPORTED_CLONE_VALUE';
+  throw error;
+}

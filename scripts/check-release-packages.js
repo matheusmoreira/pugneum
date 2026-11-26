@@ -63,6 +63,7 @@ const packages = Object.freeze([
   packagePolicy('packages/walker', 'pugneum-walker', '2.0.0', [
     'LICENSE.MIT',
     'README.md',
+    'clone-graph.js',
     'index.js',
     'package.json',
   ]),

@@ -120,6 +120,15 @@ not schema preflight.
 - `clone` (boolean): clone the complete reachable AST value graph before hooks
   run and return the transformed clone; default `false`. Prototypes, property
   descriptors, symbol fields, aliases, and `Buffer` bytes are preserved.
+  Native metadata supports dates, regular expressions, maps, sets, boxed
+  primitives, errors, fixed-size array buffers (including shared buffers),
+  typed arrays and data views. Cloned views share a cloned backing store when
+  the original views share one; bytes remain independent of the input.
+  Accessors are copied without invocation. Functions and accessor code retain
+  their identities. Opaque native values such as weak collections, promises,
+  URLs, weak references, and resizable/growable buffers are unsupported and
+  throw `UNSUPPORTED_CLONE_VALUE` before hooks run. Custom record prototypes
+  are preserved; copying cannot recreate a custom class's private fields.
 - `includeDependencies` (boolean): walk the syntax trees of dependencies (includes and extends); default `false`
 - `maxDepth` (integer): maximum total structural edge depth across syntax and
   traversed dependencies; defaults to `walk.MAX_AST_DEPTH` (`512`) and may be

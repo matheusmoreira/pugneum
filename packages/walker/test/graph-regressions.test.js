@@ -11,6 +11,116 @@ function text(val) {
   return {type: 'Text', val};
 }
 
+test('native clone values retain state, own descriptors, cycles and shared backing stores', () => {
+  const symbol = Symbol('metadata');
+  let getterCalls = 0;
+  const metadata = {label: 'shared'};
+  const buffer = new ArrayBuffer(12);
+  new Uint8Array(buffer).set([1, 2, 3, 4, 5, 6]);
+  const values = [
+    Buffer.from(buffer, 1, 3),
+    new Date(12345),
+    /abc/gi,
+    buffer,
+    new Uint16Array(buffer, 2, 3),
+    new DataView(buffer, 1, 5),
+    new Map(),
+    new Set(),
+    Object(12),
+    Object('text'),
+    Object(123n),
+    Object(Symbol.for('test')),
+    new SharedArrayBuffer(4),
+  ];
+  values[2].lastIndex = 2;
+  values[6].set(metadata, values[7]);
+  values[7].add(values[6]);
+  for (const value of values) {
+    Object.defineProperty(value, 'metadata', {
+      value: metadata,
+      enumerable: false,
+      writable: false,
+      configurable: true,
+    });
+    Object.defineProperty(value, symbol, {
+      value,
+      enumerable: true,
+      writable: true,
+    });
+    Object.defineProperty(value, 'lazy', {
+      get() {
+        getterCalls++;
+        return metadata;
+      },
+    });
+    Object.preventExtensions(value);
+  }
+  const ast = Object.assign(text('root'), {values, metadata});
+  const cloned = walk(ast, null, {clone: true});
+  assert.equal(getterCalls, 0);
+  for (let i = 0; i < values.length; i++) {
+    const original = values[i],
+      copy = cloned.values[i];
+    assert.notEqual(copy, original);
+    assert.equal(Object.getPrototypeOf(copy), Object.getPrototypeOf(original));
+    assert.equal(copy.metadata, cloned.metadata);
+    assert.equal(copy[symbol], copy);
+    assert.deepEqual(
+      {...Object.getOwnPropertyDescriptor(copy, 'metadata'), value: null},
+      {...Object.getOwnPropertyDescriptor(original, 'metadata'), value: null},
+    );
+    assert.equal(
+      Object.getOwnPropertyDescriptor(copy, 'lazy').get,
+      Object.getOwnPropertyDescriptor(original, 'lazy').get,
+    );
+    assert.equal(Object.isExtensible(copy), false);
+  }
+  assert.equal(cloned.values[1].getTime(), 12345);
+  assert.equal(cloned.values[2].source, 'abc');
+  assert.equal(cloned.values[2].flags, 'gi');
+  assert.equal(cloned.values[2].lastIndex, 2);
+  assert.ok(Buffer.isBuffer(cloned.values[0]));
+  for (const i of [0, 4, 5])
+    assert.equal(cloned.values[i].buffer, cloned.values[3]);
+  assert.equal(cloned.values[0].byteOffset, 1);
+  assert.equal(cloned.values[4].length, 3);
+  cloned.values[5].setUint8(1, 99);
+  assert.equal(cloned.values[0][1], 99);
+  assert.equal(values[0][1], 3);
+  assert.equal(cloned.values[6].get(cloned.metadata), cloned.values[7]);
+  assert.ok(cloned.values[7].has(cloned.values[6]));
+  for (const i of [8, 9, 10, 11])
+    assert.equal(cloned.values[i].valueOf(), values[i].valueOf());
+  new Uint8Array(cloned.values[12])[0] = 9;
+  assert.equal(new Uint8Array(values[12])[0], 0);
+});
+
+test('unsupported native clone values fail before hooks instead of publishing unusable objects', () => {
+  for (const value of [
+    new WeakMap(),
+    new WeakSet(),
+    Promise.resolve(),
+    new URL('https://example.com'),
+    new WeakRef({}),
+    new FinalizationRegistry(() => {}),
+    new ArrayBuffer(4, {maxByteLength: 8}),
+  ]) {
+    let hooks = 0;
+    assert.throws(
+      () =>
+        walk(
+          Object.assign(text('root'), {metadata: value}),
+          () => {
+            hooks++;
+          },
+          {clone: true},
+        ),
+      (err) => err.code === 'UNSUPPORTED_CLONE_VALUE',
+    );
+    assert.equal(hooks, 0);
+  }
+});
+
 test('reentrant callbacks see active ancestry and restore suspended outer frames', () => {
   for (const throws of [false, true]) {
     const seed = {type: 'Comment', val: 'seed', buffer: false};

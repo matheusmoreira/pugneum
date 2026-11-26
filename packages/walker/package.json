@@ -9,6 +9,7 @@
     "walk"
   ],
   "files": [
+    "clone-graph.js",
     "index.js"
   ],
   "devDependencies": {

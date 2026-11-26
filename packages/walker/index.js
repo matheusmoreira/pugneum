@@ -1,3 +1,4 @@
+const cloneGraph = require('./clone-graph');
 const AST_SCHEMA_VERSION = 1;
 const activeParentSeeds = new WeakMap();
 const collectValidatedObjects = Symbol('collectValidatedObjects');
@@ -745,51 +746,6 @@ function rootAttachment(ast, context) {
     return {arrayAllowed: true, expectedType: 'IncludeFilter'};
   }
   return {arrayAllowed: false, expectedType: null};
-}
-
-// Clone the complete reachable AST value graph before hooks run. Property
-// descriptors, prototypes, symbols, aliases, and Buffer bytes are preserved so
-// the clone is a faithful transaction workspace rather than a JSON projection.
-function cloneGraph(value, copies) {
-  if (value === null || typeof value !== 'object') return value;
-  copies = copies || new Map();
-  if (copies.has(value)) return copies.get(value);
-
-  if (Buffer.isBuffer(value)) {
-    const copy = Buffer.from(value);
-    copies.set(value, copy);
-    return copy;
-  }
-  if (value instanceof Date) {
-    const copy = new Date(value.getTime());
-    copies.set(value, copy);
-    return copy;
-  }
-  if (value instanceof RegExp) {
-    const copy = new RegExp(value.source, value.flags);
-    copy.lastIndex = value.lastIndex;
-    copies.set(value, copy);
-    return copy;
-  }
-  if (value instanceof ArrayBuffer) {
-    const copy = value.slice(0);
-    copies.set(value, copy);
-    return copy;
-  }
-
-  const copy = Array.isArray(value)
-    ? []
-    : Object.create(Object.getPrototypeOf(value));
-  copies.set(value, copy);
-  for (const key of Reflect.ownKeys(value)) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      descriptor.value = cloneGraph(descriptor.value, copies);
-    }
-    Object.defineProperty(copy, key, descriptor);
-  }
-  if (!Object.isExtensible(value)) Object.preventExtensions(copy);
-  return copy;
 }
 
 function assertRootNode(ast) {

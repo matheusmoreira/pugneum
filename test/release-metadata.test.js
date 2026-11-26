@@ -33,7 +33,7 @@ const expectedReleaseManifests = Object.freeze({
   'packages/error': {
     name: 'pugneum-error',
     version: '2.0.0',
-    files: ['index.js'],
+      files: ['index.js'],
   },
   'packages/lexer': {
     name: 'pugneum-lexer',
@@ -109,7 +109,7 @@ const expectedReleaseManifests = Object.freeze({
   'packages/walker': {
     name: 'pugneum-walker',
     version: '2.0.0',
-    files: ['index.js'],
+    files: ['clone-graph.js', 'index.js'],
     devDependencies: {
       'pugneum-lexer': '^1.2.1',
       'pugneum-parser': '^1.1.1',

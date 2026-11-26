@@ -68,15 +68,6 @@ function normalizeMixinContext(value) {
   return value.slice();
 }
 
-function extendMixinContext(inherited, parents) {
-  const context = inherited.slice();
-  for (let i = parents.length - 1; i >= 0; i--) {
-    const parent = parents[i];
-    if (parent.type === 'Mixin') context.push(parent.call ? 'call' : 'def');
-  }
-  return context;
-}
-
 function inspectGeneratedAst(ast, inheritedMixinContext, compilation) {
   const root = generatedRoot(ast);
   const parents = [];
@@ -915,17 +906,27 @@ function finalizeTypedFilterOutput(node, context) {
 // Text or Block. Perform those mutations under the filterer's own rollback
 // transaction instead of a generic walker callback, where structure is changed
 // through replacement controllers. Both schema checks retain the depth bound.
-function transformFilterTree(ast, before, after, parents, compilation) {
+function transformFilterTree(
+  ast,
+  before,
+  after,
+  parents,
+  mixins,
+  compilation,
+  prevalidated,
+) {
   const validation = {
     allowAliases: false,
     compilationContext: compilation,
     maxDepth: walk.MAX_AST_DEPTH,
   };
-  walk.validate(ast, validation);
+  if (!prevalidated) walk.validate(ast, validation);
 
   function visit(node) {
     before(node);
-    parents.unshift(node);
+    parents.push(node);
+    const mixin = node.type === 'Mixin';
+    if (mixin) mixins.push(node.call ? 'call' : 'def');
     try {
       switch (node.type) {
         case 'Block':
@@ -962,7 +963,8 @@ function transformFilterTree(ast, before, after, parents, compilation) {
           break;
       }
     } finally {
-      parents.shift();
+      parents.pop();
+      if (mixin) mixins.pop();
     }
     after(node);
   }
@@ -1020,6 +1022,7 @@ function applyFilters(ast, filters, options, context) {
     };
   }
   const parents = [];
+  const activeMixins = context.mixinContext.slice();
   try {
     transformFilterTree(
       ast,
@@ -1031,8 +1034,8 @@ function applyFilters(ast, filters, options, context) {
           'applying filters to AST nodes',
         );
         const nodeDepth = context.baseDepth + parents.length;
-        const mixinContext = extendMixinContext(context.mixinContext, parents);
         if (node.type === 'Filter') {
+          const mixinContext = activeMixins.slice();
           handleNestedFilters(
             node,
             filters,
@@ -1148,7 +1151,9 @@ function applyFilters(ast, filters, options, context) {
         leaveFilter(node, context);
       },
       parents,
+      activeMixins,
       context.compilation,
+      rootCall,
     );
     if (rootCall) {
       for (const node of context.typedOutputs)

@@ -97,12 +97,38 @@ function extractBaseHref(dom) {
   return base ? base.attribs.href : null;
 }
 
-// Titles are singletons in <head>, so stop at the first match (limit=1) instead
-// of walking the whole document — extractTitle runs once per article.
+// htmlparser2 does not synthesize omitted head tags. Recognize the document's
+// leading head content without accepting titles in body or foreign markup.
 function extractTitle(dom) {
-  const head = findHtmlElement(dom, 'head');
-  const title = head && head.children.find((node) => node.name === 'title');
-  return title ? DomUtils.textContent(title) : null;
+  const container = findHtmlElement(dom, 'html') || dom;
+  for (const node of container.children) {
+    if (node.type === 'text') {
+      if (/^[\t\n\r\f ]*$/.test(node.data)) continue;
+      break;
+    }
+    if (!node.name || node.type === 'directive') continue;
+    if (node.name === 'head') {
+      const title = node.children.find((child) => child.name === 'title');
+      return title ? DomUtils.textContent(title) : null;
+    }
+    if (node.name === 'title') return DomUtils.textContent(node);
+    if (
+      ![
+        'base',
+        'basefont',
+        'bgsound',
+        'link',
+        'meta',
+        'noframes',
+        'noscript',
+        'script',
+        'style',
+        'template',
+      ].includes(node.name)
+    )
+      break;
+  }
+  return null;
 }
 
 // Collect every <meta name=...> content once per page into an ASCII-folded

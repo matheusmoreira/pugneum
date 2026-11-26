@@ -11,6 +11,37 @@ var HEAD =
   '<meta name="description" content="d"><meta name="author" content="a">';
 
 describe('index page extraction', () => {
+  test('extracts document titles with optional head and html tags omitted', () => {
+    for (const head of [
+      '<html><head><title>Document</title></head>',
+      '<html><template><title>Inert</title></template><title>Document</title>',
+      '<title>Document</title>',
+    ]) {
+      const html =
+        '<!doctype html>' +
+        head +
+        '<body><svg><title>Foreign</title></svg><article><p>Body</p></article></body>';
+      assert.equal(extract.indexPage('virtual', () => html).title, 'Document');
+      assert.equal(
+        extract.articlePage('virtual', 'article', () => html).title,
+        'Document',
+      );
+    }
+    for (const html of [
+      '<body><title>Body title</title>',
+      '<svg><title>Foreign title</title></svg>',
+      '<svg><foreignObject><title>Integrated title</title></foreignObject></svg>',
+      '<template><title>Inert title</title></template>',
+      '<p>Body starts here</p><title>Too late</title>',
+    ]) {
+      assert.equal(extract.indexPage('virtual', () => html).title, null);
+      assert.equal(
+        extract.articlePage('virtual', 'article', () => html).title,
+        null,
+      );
+    }
+  });
+
   test('prunes templates only in HTML namespaces including integration points', () => {
     var html =
       '<html><head><title>Site</title></head><body>' +

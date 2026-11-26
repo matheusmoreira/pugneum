@@ -32,10 +32,14 @@ test('owned structural records accept phase annotations while metadata stays sea
       const result = staged
         ? link.resolve(link.assemble(ast, options), options)
         : link(ast, options);
-      const html = require('pugneum-renderer')(result);
-      assert.match(html, /title="hello"/);
-      assert.match(html, /body/);
       const copiedAttr = result.nodes[0].attrs[0];
+      assert.equal(copiedAttr.name, 'title');
+      assert.equal(copiedAttr.val, 'hello');
+      const texts = [];
+      walk(result, (node) => {
+        if (node.type === 'Text') texts.push(node.val);
+      });
+      assert.ok(texts.includes('body'));
       assert.notEqual(copiedAttr, attr);
       assert.notEqual(copiedAttr.metadata, metadata);
       assert.ok(Object.isFrozen(copiedAttr.metadata));

@@ -183,7 +183,6 @@ test('self-contained and escaped mixin call arguments can cross string boundarie
 });
 
 test('early mixin serialization preserves escaped argument evaluation context', () => {
-  const pg = require('pugneum');
   for (const slashes of [1, 3, 5]) {
     const generated =
       'mixin local(arg)\n  p #{arg}\n+local(' +
@@ -193,19 +192,26 @@ test('early mixin serialization preserves escaped argument evaluation context', 
       generated: {type: 'pugneum', filter: () => generated},
       outer: {type: 'html', filter: (input) => input},
     };
-    for (const wrapper of [
-      (body) => body,
-      (body) => 'mixin wrapper(value)\n  ' + body + '\n+wrapper(bound)',
-    ]) {
-      const direct = pg.render(wrapper(':generated'), {filters, warnings: []});
-      assert.equal(
-        pg.render(wrapper(':outer:generated'), {filters, warnings: []}),
-        direct,
-      );
+    for (const wrapped of [false, true]) {
+      const compile = (body) => {
+        const source = wrapped
+          ? 'mixin wrapper(value)\n  ' + body + '\n+wrapper(bound)'
+          : body;
+        const options = {source, warnings: []};
+        return render(
+          link.resolve(
+            applyFilters(parseSource(source, options), filters, options),
+            options,
+          ),
+          options,
+        );
+      };
+      const direct = compile(':generated');
+      assert.equal(compile(':outer:generated'), direct);
       assert.equal(
         direct,
         '<p>' +
-          '\\'.repeat(wrapper(':x') === ':x' ? slashes : (slashes - 1) / 2) +
+          '\\'.repeat(wrapped ? (slashes - 1) / 2 : slashes) +
           '#{value}</p>',
       );
     }

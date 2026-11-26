@@ -86,12 +86,13 @@ exports.filter = function pugneum_filter_prismjs(text, attributes, context) {
   }
   const normalizedLanguage = language.trim().toLowerCase();
   const grammar = loadLanguage(normalizedLanguage, context);
-  const env = {code: text, grammar, language: normalizedLanguage};
-  Prism.hooks.run('before-tokenize', env);
-  if (!env.grammar) {
-    throw new Error('The language "' + env.language + '" has no grammar.');
+  const encode = Prism.util.encode;
+  try {
+    // Markdown's wrap hook highlights fenced code recursively. Scope the
+    // preserving encoder over that entire synchronous call tree.
+    Prism.util.encode = encodeTokens;
+    return Prism.highlight(text, grammar, normalizedLanguage);
+  } finally {
+    Prism.util.encode = encode;
   }
-  env.tokens = Prism.tokenize(env.code, env.grammar);
-  Prism.hooks.run('after-tokenize', env);
-  return Prism.Token.stringify(encodeTokens(env.tokens), env.language);
 };

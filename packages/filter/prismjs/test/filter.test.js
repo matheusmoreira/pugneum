@@ -117,6 +117,29 @@ describe('prismjs filter', () => {
     }
   });
 
+  test('nested Markdown highlighting preserves nonbreaking spaces and restores the encoder', (t) => {
+    const bundle = require('prism-minmaxed');
+    const encode = bundle.util.encode;
+    const {parseDocument, DomUtils} = require('htmlparser2');
+    const source = ['```javascript', 'const value = "a\u00a0b";', '```'].join(
+      '\n',
+    );
+    const html = prism.filter(source, {language: 'markdown'});
+    assert.equal(DomUtils.textContent(parseDocument(html)), source);
+    assert.match(html, /token keyword/);
+    assert.equal(bundle.util.encode, encode);
+    const run = bundle.hooks.run;
+    t.mock.method(bundle.hooks, 'run', function (name) {
+      if (name === 'wrap') throw new Error('hook failure');
+      return Reflect.apply(run, this, arguments);
+    });
+    assert.throws(
+      () => prism.filter(source, {language: 'markdown'}),
+      /hook failure/,
+    );
+    assert.equal(bundle.util.encode, encode);
+  });
+
   test('coded option errors retain the filter invocation location', () => {
     var source = 'pre\n  :prismjs(language)\n    code';
     var options = {filename: 'located.pg', source};

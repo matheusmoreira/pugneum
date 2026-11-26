@@ -979,6 +979,11 @@ class Compiler {
 
   containsUnnamedSlot(node) {
     if (!node) return false;
+    if (
+      (node.type === 'Comment' || node.type === 'BlockComment') &&
+      !node.buffer
+    )
+      return false;
     if (node.type === 'MixinBlock') return true;
     // A nested declaration owns its own slots. A nested call remains in the
     // enclosing lexical scope, so its caller block may deliberately forward

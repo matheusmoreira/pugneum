@@ -112,6 +112,81 @@ test('discarded mixin body size does not multiply per-call materialization', () 
   }
 });
 
+test('mixin slot discovery includes deferred footnote bodies', () => {
+  for (const named of [false, true]) {
+    for (const other of [false, true]) {
+      const source =
+        'mixin wrap\n  p ^[x]\n  :gen\n' +
+        (other ? '  block other\n' : '') +
+        '+wrap\n' +
+        (named ? '  block slot\n    | supplied' : '  | supplied');
+      const html = pg.render(source, {
+        warnings: [],
+        filters: {
+          gen: {
+            type: 'syntax',
+            filter: () => [
+              {
+                type: 'Footnotes',
+                definitions: [
+                  {
+                    name: 'x',
+                    block: {
+                      type: 'Block',
+                      nodes: [
+                        named
+                          ? {
+                              type: 'NamedBlock',
+                              name: 'slot',
+                              mode: 'replace',
+                              nodes: [{type: 'Text', val: 'fallback'}],
+                            }
+                          : {type: 'MixinBlock'},
+                      ],
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      });
+      assert.match(html, /supplied/);
+      assert.doesNotMatch(html, /fallback/);
+    }
+  }
+});
+
+test('discarded comment slots cannot consume unnamed caller content', () => {
+  const source = 'mixin widget\n  block title\n  :hidden\n+widget\n  p extra';
+  for (const wrapper of [false, true]) {
+    const filters = {
+      hidden: {
+        type: 'syntax',
+        filter: () => {
+          const comment = {
+            type: 'BlockComment',
+            buffer: false,
+            val: 'annotation',
+            block: {type: 'Block', nodes: [{type: 'MixinBlock'}]},
+          };
+          return [wrapper ? {type: 'Block', nodes: [comment]} : comment];
+        },
+      },
+    };
+    for (const run of [
+      () => pg.render(source, {filters, warnings: []}),
+      () =>
+        render(require('pugneum-filterer')(parse(lex(source)), filters), {
+          warnings: [],
+        }),
+    ])
+      assert.throws(run, {
+        code: 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+      });
+  }
+});
+
 test('body selection preserves nested-call scope and same-slot recursion guards', () => {
   assertBoth(
     'mixin child\n  given slot\n    block slot\nmixin parent\n  given omitted\n    p Hidden\n  +child\n    block slot\n      p Visible\n+parent',

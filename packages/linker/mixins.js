@@ -560,6 +560,11 @@ class MixinExpander {
 
   containsUnnamedSlot(node) {
     if (!node) return false;
+    if (
+      (node.type === 'Comment' || node.type === 'BlockComment') &&
+      !node.buffer
+    )
+      return false;
     if (node.type === 'MixinBlock') return true;
     if (node.type === 'Mixin' && node.call === false) return false;
     if (node.nodes) {
@@ -567,6 +572,13 @@ class MixinExpander {
         if (this.containsUnnamedSlot(child)) return true;
       }
     }
+    if (
+      node.type === 'Footnotes' &&
+      node.definitions.some((definition) =>
+        this.containsUnnamedSlot(definition.block),
+      )
+    )
+      return true;
     return node.block ? this.containsUnnamedSlot(node.block) : false;
   }
 
@@ -596,6 +608,9 @@ class MixinExpander {
       for (const child of node.nodes) this.collectNamedBlockNames(child, names);
     }
     if (node.block) this.collectNamedBlockNames(node.block, names);
+    if (node.type === 'Footnotes')
+      for (const definition of node.definitions)
+        this.collectNamedBlockNames(definition.block, names);
   }
 
   expandReachableFootnotes(ast) {

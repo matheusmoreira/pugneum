@@ -1,3 +1,4 @@
+const sourceRegistry = require('pugneum-error/source-registry');
 const walk = require('pugneum-walker');
 const makeError = require('pugneum-error');
 const assemble = require('./assembly');
@@ -394,21 +395,7 @@ function prepareLink(ast, options) {
   const normalized = Object.assign({}, options);
   const retained = ast[Symbol.for('pugneum.sourceRegistry')];
   if (retained && retained !== normalized.sources) {
-    const originsKey = Symbol.for('pugneum.generatedSourceOrigins');
-    const origins = Object.assign(
-      Object.create(null),
-      retained[originsKey],
-      normalized.sources && normalized.sources[originsKey],
-    );
-    normalized.sources = Object.assign(
-      Object.create(null),
-      retained,
-      normalized.sources,
-    );
-    Object.defineProperty(normalized.sources, originsKey, {
-      configurable: true,
-      value: origins,
-    });
+    normalized.sources = sourceRegistry.merge(retained, normalized.sources);
   }
   const compilation = makeError.getCompilationContext(normalized);
   delete normalized.compilationLimits;

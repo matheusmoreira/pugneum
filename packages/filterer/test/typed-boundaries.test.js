@@ -398,6 +398,109 @@ test('explicit downstream sources override retained generated text', () => {
   );
 });
 
+test('source overlays preserve all own filename entries and accessor receivers', () => {
+  for (const mode of ['link', 'render', 'filter']) {
+    for (const mapped of ['', 'explicit source text']) {
+      const options = {filename: 'entry.pg', source: ':generated'};
+      const ast = applyFilters(
+        parseSource(options.source, options),
+        {
+          generated: {
+            type: 'pugneum',
+            filter: () => (mode === 'link' ? 'p @[missing]' : 'br child'),
+          },
+        },
+        options,
+      );
+      const filename = ast.nodes[0].filename;
+      const values = new WeakMap();
+      const sources = Object.create({'inherited.pg': 'not an own entry'});
+      values.set(sources, mapped);
+      Object.defineProperty(sources, filename, {
+        get() {
+          assert.equal(this, sources);
+          return values.get(this);
+        },
+      });
+      Object.defineProperty(sources, 'unrelated.pg', {
+        get() {
+          assert.fail('an unrelated source getter was read');
+        },
+      });
+      Object.freeze(sources);
+      const downstream = {...options, sources};
+      assert.throws(
+        () => {
+          if (mode === 'link') return link.resolve(ast, downstream);
+          const filtered =
+            mode === 'filter' ? applyFilters(ast, {}, downstream) : ast;
+          return render(filtered, downstream);
+        },
+        (err) => {
+          assert.equal(err.filename, filename);
+          assert.equal(err.source, mapped);
+          return true;
+        },
+      );
+    }
+  }
+});
+
+test('extending a frozen source map preserves nonenumerable foreign entries', () => {
+  for (const accessor of [false, true]) {
+    const sources = {};
+    const mapped = 'authentic foreign text';
+    Object.defineProperty(
+      sources,
+      'foreign.pg',
+      accessor
+        ? {
+            get() {
+              assert.equal(this, sources);
+              return mapped;
+            },
+          }
+        : {value: mapped},
+    );
+    Object.freeze(sources);
+    const options = {
+      filename: 'entry.pg',
+      source: ':insert\n:external',
+      sources,
+    };
+    assert.throws(
+      () =>
+        applyFilters(
+          parseSource(options.source, options),
+          {
+            insert: {type: 'pugneum', filter: () => 'p inserted'},
+            external: {
+              type: 'syntax',
+              filter: () => [
+                {
+                  type: 'Filter',
+                  name: 'bad',
+                  attrs: [],
+                  filename: 'foreign.pg',
+                  line: 1,
+                  column: 1,
+                },
+              ],
+            },
+            bad: null,
+          },
+          options,
+        ),
+      (err) => {
+        assert.equal(err.code, 'PUGNEUM:INVALID_FILTER_DESCRIPTOR');
+        assert.equal(err.source, mapped);
+        return true;
+      },
+    );
+    assert.deepEqual(Object.getOwnPropertyNames(sources), ['foreign.pg']);
+  }
+});
+
 test('generated warning ownership reaches the authored source through every level', () => {
   const generated = 'mixin unused\n  p hidden\np visible';
   for (const origin of ['entry.pg', 'library.pg']) {

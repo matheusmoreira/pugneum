@@ -1,4 +1,5 @@
 const error = require('pugneum-error');
+const sourceRegistries = require('pugneum-error/source-registry');
 const escapeFilterText = require('./escape-text');
 const walk = require('pugneum-walker');
 
@@ -263,14 +264,14 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     options.sources = sources;
   } else if (!Object.isExtensible(sources)) {
     origins = sources[generatedSourceOrigins];
-    sources = Object.assign(Object.create(null), sources);
+    sources = sourceRegistries.merge(sources);
     options.sources = sources;
     copiedSources = true;
   }
 
   origins = origins || sources[generatedSourceOrigins];
   if (copiedSources || origins == null || !Object.isExtensible(origins)) {
-    origins = Object.assign(Object.create(null), origins || null);
+    origins = sourceRegistries.copyEntries(Object.create(null), origins);
     state.originDescriptors.push({
       sources,
       descriptor: Object.getOwnPropertyDescriptor(
@@ -980,20 +981,7 @@ function applyFilters(ast, filters, options, context) {
     if (options.filename === undefined && ast) options.filename = ast.filename;
     const retained = ast && ast[sourceRegistry];
     if (retained && retained !== options.sources) {
-      const origins = Object.assign(
-        Object.create(null),
-        retained[generatedSourceOrigins],
-        options.sources && options.sources[generatedSourceOrigins],
-      );
-      options.sources = Object.assign(
-        Object.create(null),
-        retained,
-        options.sources,
-      );
-      Object.defineProperty(options.sources, generatedSourceOrigins, {
-        configurable: true,
-        value: origins,
-      });
+      options.sources = sourceRegistries.merge(retained, options.sources);
     }
     const compilation = error.getCompilationContext(options);
     delete options.compilationLimits;

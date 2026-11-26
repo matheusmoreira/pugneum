@@ -9,7 +9,8 @@
     "diagnostic"
   ],
   "files": [
-    "index.js"
+    "index.js",
+    "source-registry.js"
   ],
   "repository": {
     "type": "git",

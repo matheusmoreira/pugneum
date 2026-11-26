@@ -1,4 +1,5 @@
 const makeError = require('pugneum-error');
+const sourceRegistry = require('pugneum-error/source-registry');
 const walk = require('pugneum-walker');
 const collectValidatedTypes = Symbol.for('pugneum.collectValidatedTypes');
 const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
@@ -169,19 +170,8 @@ module.exports = compileToHTML;
 function compileToHTML(ast, options) {
   const retained = ast && ast[Symbol.for('pugneum.sourceRegistry')];
   let sources = options && options.sources;
-  if (retained && retained !== (options && options.sources)) {
-    const explicit = options && options.sources;
-    sources = Object.assign(Object.create(null), retained, explicit);
-    const origins = Object.assign(
-      Object.create(null),
-      retained[generatedSourceOrigins],
-      explicit && explicit[generatedSourceOrigins],
-    );
-    Object.defineProperty(sources, generatedSourceOrigins, {
-      configurable: true,
-      value: origins,
-    });
-  }
+  if (retained && retained !== sources)
+    sources = sourceRegistry.merge(retained, sources);
   return new Compiler(ast, options, sources).compile();
 }
 
@@ -249,7 +239,7 @@ class Compiler {
 
   // Build the location/source descriptor for a node's diagnostic. The source
   // text is resolved per-file from options.sources, falling back to a single
-  // options.source, then to '' (no ±3-line context).
+  // options.source for entry-file nodes, then to '' (no ±3-line context).
   locate(node) {
     const sources = this.sources;
     const hasMappedSource =
@@ -260,7 +250,9 @@ class Compiler {
       filename: node.filename,
       source: hasMappedSource
         ? sources[node.filename]
-        : this.options.source || '',
+        : !node.filename || node.filename === this.options.filename
+        ? this.options.source || ''
+        : '',
     };
   }
 

@@ -207,7 +207,9 @@ and invocation location so the origin remains visible.
 The returned AST retains its source registry. `link.resolve` and the renderer
 read it automatically, including when filtering received no `options.sources`
 or a frozen options object or source map. Explicit downstream `options.sources`
-entries override retained entries. `filter.sources(ast)` returns the retained
+entries override retained entries, including nonenumerable own filename keys
+and explicit empty strings. Registry accessors retain their original receiver
+and are evaluated only when their source is needed. `filter.sources(ast)` returns the retained
 map for other consumers (or `undefined` when no generated sources were added).
 A failed filter pass restores both the AST and any caller-owned registry.
 

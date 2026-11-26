@@ -1473,6 +1473,10 @@ describe('error handling', () => {
         options: {source: fallback, sources: {'partial.pg': ''}},
         expected: '',
       },
+      {
+        options: {filename: 'entry.pg', source: fallback},
+        expected: '',
+      },
       {options: {}, expected: ''},
     ];
 
@@ -1501,8 +1505,9 @@ describe('error handling', () => {
       });
       var warnings = [];
       render(block([declaration]), Object.assign({}, options, {warnings}));
+      assert.equal(warnings.length, options.filename === 'partial.pg' ? 1 : 0);
 
-      [failure, warnings[0]].forEach((diagnostic) => {
+      [failure, ...warnings].forEach((diagnostic) => {
         assert.strictEqual(diagnostic.filename, 'partial.pg');
         assert.strictEqual(diagnostic.line, 2);
         assert.strictEqual(diagnostic.column, 3);

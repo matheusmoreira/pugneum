@@ -1045,7 +1045,12 @@ function applyFilters(ast, filters, options, context) {
           attrs.filename = node.filename;
           const resolved = resolveFilter(node.name, filters, node, options);
           validateFilterType(resolved, node.name, node, options);
-          const body = getBodyAsTypedValue(node, options, context);
+          const body = getBodyAsTypedValue(
+            node,
+            options,
+            context,
+            resolved.type,
+          );
           const text = transitionFilterInput(body, resolved.type);
           const filterContext = createFilterContext(
             node,
@@ -1253,8 +1258,26 @@ function appendTypedValue(segments, value) {
   }
 }
 
-function getBodyAsTypedValue(node, options, context) {
+function getBodyAsTypedValue(node, options, context, targetType) {
   if (!node.block) return {type: null, value: ''};
+  if (node.block.nodes.some((child) => child.type !== 'Text')) {
+    // Siblings share one lexical scope. Consume top-level text at its typed
+    // edge first, then render the complete sequence with one compiler.
+    const nodes = node.block.nodes.map((child) => {
+      if (child.type !== 'Text') return child;
+      return {
+        type: 'Text',
+        val: transitionFilterInput(
+          bodyNodeToTypedValue(child, node, options, context),
+          targetType,
+        ),
+        filename: child.filename,
+        line: child.line,
+        column: child.column,
+      };
+    });
+    return bodyNodeToTypedValue({type: 'Block', nodes}, node, options, context);
+  }
   const segments = [];
   for (const child of node.block.nodes) {
     appendTypedValue(

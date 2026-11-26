@@ -578,6 +578,38 @@ test('all generated body descendants execute inside-out in source order', () => 
   }
 });
 
+test('structured siblings share mixin scope across typed text segments', () => {
+  for (const type of ['text', 'html']) {
+    for (const wrapped of [false, true]) {
+      const body = parseSource('mixin local(arg)\n  p #{arg}\n+local(owned)');
+      if (!wrapped) {
+        body.nodes.splice(1, 0, parseSource(':text\n  <first>&').nodes[0]);
+        body.nodes.push(parseSource(':verbatim\n  <last>').nodes[0]);
+      }
+      const expected = wrapped
+        ? '<p>owned</p>'
+        : (type === 'text' ? '<first>&' : '&lt;first&gt;&amp;') +
+          '<p>owned</p><last>';
+      const outer = parseSource(':outer').nodes[0];
+      outer.block = wrapped ? {type: 'Block', nodes: [body]} : body;
+      const ast = applyFilters(parseSource(':produce'), {
+        produce: {type: 'syntax', filter: () => [outer]},
+        outer: {
+          type,
+          filter(input) {
+            assert.equal(input, expected);
+            return input;
+          },
+        },
+      });
+      assert.equal(
+        render(ast),
+        type === 'text' ? escapeText(expected) : expected,
+      );
+    }
+  }
+});
+
 test('a failed outer callback restores descendants finalized for serialization', () => {
   const source = ':outer:producer\n  input';
   const ast = parseSource(source);

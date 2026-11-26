@@ -41,11 +41,16 @@ errors.
   produces an empty edge cell that is dropped. Every nonblank, non-caption line
   must be a recognized section marker or contain a row delimiter; other text is
   rejected with `INVALID_TABLE_LINE` instead of being discarded. An ASCII `|`
-  is structural only at the top-level cell context: pipes inside single or
-  double quotes and balanced `()`, `[]`, or `{}` groups remain content. This
-  preserves pipes in code/link shorthands and quoted attribute values. At top
-  level, `\|` emits a literal pipe and consumes the escape; `&#124;` remains a
-  compatible way to spell one. Unclosed quotes/groups, mismatched closers, and
+  is structural only at the top-level cell context. Pipes inside balanced `()`,
+  `[]`, or `{}` groups remain content, including code/link shorthands and quoted
+  attribute values. Outside those groups, single or double quotes protect pipes
+  only when the opening quote is the first non-whitespace character of the cell;
+  the quotes remain in the cell text. Thus `| "left|right" | next |` has two cells.
+  Quotes embedded in ordinary prose do not protect pipes: `| say "left|right" | next |`
+  has three cells. Apostrophes in words such as `don't` are ordinary text.
+  At top level, `\|` emits a literal pipe and consumes the escape: write
+  `| say "left\|right" | next |` for two cells. `&#124;` also supplies a literal
+  pipe. Unclosed recognized quotes/groups, mismatched closers, and
   delimiter runs wider than `||` fail with
   `INVALID_TABLE_DELIMITER_CONTEXT` at the authored character.
 - **Header separator** `| --- | --- |`: separator cells contain at least three

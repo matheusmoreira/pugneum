@@ -262,9 +262,16 @@ test('private staging and backup leftovers are excluded from page and asset inve
     p.write(`src/${name}/bad.pg`, 'p(');
     p.write(`static/${name}/old.txt`, 'obsolete');
   }
+  p.write('src/.site.pugneum-stage-page.pg', 'p Authored page');
+  p.write('static/.site.pugneum-stage-style.css', 'authored asset');
   const result = p.build({assets: [{from: 'static', to: 'assets'}]});
   success(result);
-  assert.deepEqual(result.files, [path.join('assets', 'value'), 'index.html']);
+  assert.deepEqual(result.files, [
+    '.site.pugneum-stage-page.html',
+    path.join('assets', '.site.pugneum-stage-style.css'),
+    path.join('assets', 'value'),
+    'index.html',
+  ]);
 });
 
 test('a configured symlinked output root keeps the link and replaces its target tree', (t) => {

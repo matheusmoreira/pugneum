@@ -49,6 +49,17 @@ async function project(t, source = 'p Initial', serve = false) {
 }
 
 describe('watch and preview', () => {
+  test('ordinary files with staging-like names remain watched', async (t) => {
+    const p = await project(t);
+    for (const [name, content] of [
+      ['src/.site.pugneum-stage-page.pg', 'p Authored'],
+      ['static/.site.pugneum-stage-style.css', 'asset'],
+    ]) {
+      assert.equal((await p.edit(name, content)).ok, true);
+      assert.equal((await p.edit(name, content + ' changed')).ok, true);
+    }
+  });
+
   test('separate and nested outputs observe source changes without output loops', async (t) => {
     for (const outputDirectory of ['site', 'src/site']) {
       await t.test(outputDirectory, async (t) => {

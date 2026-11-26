@@ -98,7 +98,11 @@ function assetInventory(mappings, cwd, outputDirectory) {
         for (const entry of fs
           .readdirSync(directory, {withFileTypes: true})
           .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-          if (entry.isSymbolicLink() || isBuildArtifact(entry.name)) continue;
+          if (
+            entry.isSymbolicLink() ||
+            (entry.isDirectory() && isBuildArtifact(entry.name))
+          )
+            continue;
           const child = path.join(relative, entry.name);
           if (entry.isDirectory()) visit(child);
           else if (entry.isFile())

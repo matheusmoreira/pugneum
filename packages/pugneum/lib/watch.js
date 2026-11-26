@@ -31,11 +31,7 @@ function fingerprint(targets, outputDirectory, watchDirectories) {
   function visit(filename, explicit) {
     if (excluded(filename, explicit)) return;
     const name = path.basename(filename);
-    if (
-      !explicit &&
-      (name === '.git' || name === 'node_modules' || isBuildArtifact(name))
-    )
-      return;
+    if (!explicit && (name === '.git' || name === 'node_modules')) return;
     if (records.size > 1000000)
       throw inputError('Watch inventory exceeds one million entries');
     let stat;
@@ -49,6 +45,7 @@ function fingerprint(targets, outputDirectory, watchDirectories) {
     }
     if (stat.isSymbolicLink()) return;
     if (stat.isDirectory()) {
+      if (!explicit && isBuildArtifact(name)) return;
       const real = fs.realpathSync(filename);
       if (excluded(real, explicit)) return;
       if (visited.has(real)) return;

@@ -68,7 +68,11 @@ function processDirectory(
     for (let i = 0; i < entries.length; ++i) {
       const entry = entries[i];
 
-      if (entry.isSymbolicLink() || isBuildArtifact(entry.name)) continue;
+      if (
+        entry.isSymbolicLink() ||
+        (entry.isDirectory() && isBuildArtifact(entry.name))
+      )
+        continue;
 
       if (entry.isDirectory()) {
         processDirectory(

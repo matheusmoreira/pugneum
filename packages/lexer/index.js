@@ -1044,6 +1044,14 @@ function mergeMultiLineInterpolations(
   return result;
 }
 
+const tagSuffixTokens = new Set([
+  'id',
+  'class',
+  'start-attributes',
+  'attribute',
+  'end-attributes',
+]);
+
 class Lexer {
   constructor(str, options, childContext) {
     childContext = childContext || {};
@@ -2438,9 +2446,24 @@ class Lexer {
   dot() {
     let tok;
     if ((tok = this.scanEndOfLine(/^\./, 'dot'))) {
+      // Inspect only the owning tag's suffix. A previous sibling, a class
+      // named script, or a mixin call named script must not select this mode.
+      let owner = this.tokens.length - 1;
+      while (owner >= 0 && tagSuffixTokens.has(this.tokens[owner].type)) {
+        owner--;
+      }
+      const tag = this.tokens[owner];
+      const interpolationAllowed = this.interpolationAllowed;
+      if (tag && tag.type === 'tag' && /^script$/i.test(tag.val)) {
+        this.interpolationAllowed = false;
+      }
       this.tokens.push(this.tokEnd(tok));
       this.consumeEndOfLinePadding();
-      this.pipelessText();
+      try {
+        this.pipelessText();
+      } finally {
+        this.interpolationAllowed = interpolationAllowed;
+      }
       return true;
     }
   }

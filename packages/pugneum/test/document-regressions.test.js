@@ -26,6 +26,57 @@ function tocEntries(document) {
   );
 }
 
+test('script dot bodies bypass inline syntax without changing surrounding compilation', () => {
+  const body = [
+    'const letters = /^[a-z]+$/;',
+    'const markers = "@(/docs Docs) @[missing] ^[missing] #{name}";',
+    'const escaped = "\\\\@(literal)";',
+    'if (left < right && ready) {',
+    '  run();',
+    '}',
+  ].join('\n');
+  const source = [
+    'mixin code(path)',
+    '  script(data-path="#{path}").',
+    ...body.split('\n').map((line) => '    ' + line),
+    '+code(/example)',
+    'p.',
+    '  @(/docs Docs) *(important) ^[note]',
+    'footnotes',
+    '  note A note.',
+  ].join('\n');
+  const result = compile(source);
+
+  assert.ok(
+    result.html.startsWith(
+      '<script data-path="/example">' + body + '</script>',
+    ),
+  );
+  assert.ok(
+    result.html.includes(
+      '<p><a href="/docs">Docs</a> <strong>important</strong>',
+    ),
+  );
+  assert.deepEqual(
+    tags(result.document, 'li').map((node) => node.attribs.id),
+    ['footnote-note'],
+  );
+  assert.deepEqual(result.warnings, []);
+});
+
+test('non-dot scripts and other pipeless tags keep compiling inline markup', () => {
+  for (const source of [
+    'script(type=text/x-template)\n  p @(/docs Docs)',
+    'script\n  | @(/docs Docs)',
+    'template.\n  @(/docs Docs)',
+    'textarea.\n  @(/docs Docs)',
+  ]) {
+    const result = compile(source);
+    assert.ok(result.html.includes('<a href="/docs">Docs</a>'), source);
+    assert.deepEqual(result.warnings, [], source);
+  }
+});
+
 test('stored HTML preserves compilation without contributing live headings or IDs', () => {
   const check = require('../lib/check');
   for (const name of [

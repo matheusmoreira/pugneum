@@ -89,33 +89,44 @@ with two lines.</p>
 
 ### Block text
 
-A trailing `.` after a tag makes all indented content text:
+A trailing `.` after a tag creates pipeless text: indented lines are text rather
+than tag declarations. Inline shorthands and mixin-variable substitutions still
+work in these blocks:
 
 ```pugneum
 p.
   This entire block is text.
-  No tags are parsed here.
+  Bare tag declarations are not parsed here.
 ```
 
 ```html
 <p>This entire block is text.
-No tags are parsed here.</p>
+Bare tag declarations are not parsed here.</p>
 ```
 
-This is useful for preserving content in `script` or `style` tags:
+`script.` is the exception: its body is literal, with no inline shorthands,
+variable substitutions, or Pugneum escape processing. This applies to every
+script type. The usual block indentation and line-ending handling still apply,
+and the contents are emitted without HTML escaping:
 
 ```pugneum
 script(type='text/javascript').
+  const letters = /^[a-z]+$/;
   if (foo) {
     bar();
   }
 ```
 
 ```html
-<script type="text/javascript">if (foo) {
+<script type="text/javascript">const letters = /^[a-z]+$/;
+if (foo) {
   bar();
 }</script>
 ```
+
+Use a `script` without the dot to compile child markup, includes, or mixins,
+such as an HTML template stored in a script element. Attributes on `script.`
+still support the ordinary attribute syntax, including mixin variables.
 
 ## Inline tag shorthand
 
@@ -1150,8 +1161,8 @@ See the `pugneum-feed` package for full configuration.
 
 ## Escaping
 
-In ordinary or pipeless Pugneum text, prefix a shorthand sigil with `\` to
-output it literally:
+In ordinary text and pipeless blocks other than `script.`, prefix a shorthand
+sigil with `\` to output it literally:
 
 | Escape | Output |
 |---|---|
@@ -1178,7 +1189,8 @@ shorthand. In those contexts it suppresses variable interpolation and outputs
 
 Filter bodies are literal input to the selected filter, rather than Pugneum
 text. The lexer passes `\#{` through unchanged there; any further handling is
-defined by that filter.
+defined by that filter. Literal `script.` bodies also preserve these backslashes
+unchanged.
 
 Tag names that collide with keywords can be escaped:
 `\extends` produces a literal `<extends>` tag.

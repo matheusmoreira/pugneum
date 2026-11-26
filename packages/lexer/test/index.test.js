@@ -1366,6 +1366,71 @@ describe('context-aware multiline pipeless text', () => {
       .map((tok) => ({val: tok.val, loc: tok.loc}));
   }
 
+  test('script dot bodies preserve code and physical lines literally', () => {
+    const lines = [
+      'const letters = /^[a-z]+$/;',
+      'const opening = "@(";',
+      'const closing = ")";',
+      'const markers = "#{name} #(em tag) @[missing] ^[missing]";',
+      'const escaped = "\\\\@(literal)";',
+    ];
+    for (const head of [
+      'script',
+      'SCRIPT',
+      'script#app.runtime(type=module)',
+      'script(type=application/json).data#app',
+      'script(\n  type=module\n)',
+      'div: script',
+      '\\script',
+    ]) {
+      const source =
+        head +
+        '.\n' +
+        lines.map((line) => '  ' + line).join('\n') +
+        '\np.\n  @(/docs Documentation)';
+      const tokens = lex(source, {filename: 'script-literal.pg'});
+      const start = tokens.findIndex(
+        (tok) => tok.type === 'start-pipeless-text',
+      );
+      const end = tokens.findIndex((tok) => tok.type === 'end-pipeless-text');
+      const body = tokens.slice(start + 1, end);
+
+      assert.deepStrictEqual(
+        contentLines(body).map((tok) => tok.val),
+        lines,
+        head,
+      );
+      assert.ok(
+        body.every((tok) => tok.type === 'text' || tok.type === 'newline'),
+        head,
+      );
+      assert.ok(
+        tokens
+          .slice(end + 1)
+          .some((tok) => tok.type === 'tag' && tok.val === 'a'),
+        head,
+      );
+      assertPhysicalTokenLocations(source, tokens, head);
+    }
+  });
+
+  test('only a script tag owning the dot selects a literal body', () => {
+    for (const source of [
+      'script: p.\n  @(/docs Documentation)',
+      '.script.\n  @(/docs Documentation)',
+      'script\np.\n  @(/docs Documentation)',
+      'script\n.\n  @(/docs Documentation)',
+      'mixin script\n  block\n+script.\n  @(/docs Documentation)',
+    ]) {
+      const tokens = lex(source, {filename: 'inline-text.pg'});
+      assert.ok(
+        tokens.some((tok) => tok.type === 'tag' && tok.val === 'a'),
+        source,
+      );
+      assertPhysicalTokenLocations(source, tokens, source);
+    }
+  });
+
   test('raw filter bodies preserve shorthand-looking lines through EOF', () => {
     const source = ':verbatim\n  first *(\n  second line';
     const tokens = lex(source, {filename: 'literal.pg'});

@@ -2,6 +2,7 @@
 
 const makeError = require('pugneum-error');
 const walk = require('pugneum-walker');
+const cloneGraph = require('pugneum-walker/clone-graph');
 const diagnostics = require('./diagnostics');
 
 const attributeInterpolationSource = Symbol.for(
@@ -52,6 +53,7 @@ function expandMixinInstances(ast, options, isolateCommentBlock) {
 class MixinExpander {
   constructor(options, isolateCommentBlock) {
     this.options = options;
+    this.nodeTypes = options[Symbol.for('pugneum.linkerNodeTypes')];
     this.compilation = makeError.getCompilationContext(options);
     this.isolateCommentBlock = isolateCommentBlock;
     this.mixinIdentities = new WeakMap();
@@ -437,6 +439,7 @@ class MixinExpander {
       this.locate(node),
       detail,
       discarded,
+      this.nodeTypes,
     );
   }
 
@@ -856,56 +859,24 @@ function cloneAst(
   location,
   detail,
   discarded,
+  nodeTypes,
 ) {
-  if (value === null || typeof value !== 'object') return value;
-  copies = copies || new Map();
-  if (copies.has(value)) return copies.get(value);
-  if (Buffer.isBuffer(value)) {
-    if (compilation) {
-      compilation.charge(
-        'generatedBytes',
-        value.length,
-        location,
-        detail || 'cloning binary mixin data',
-      );
-    }
-    const copy = Buffer.from(value);
-    copies.set(value, copy);
-    return copy;
-  }
-
-  if (compilation) {
-    compilation.charge(
-      'materializedNodes',
-      1,
-      location,
-      detail || 'cloning mixin AST structure',
-    );
-  }
-
-  const copy = Array.isArray(value)
-    ? []
-    : Object.create(Object.getPrototypeOf(value));
-  copies.set(value, copy);
-  if (mixinIdentities && value.type === 'Mixin' && value.call === false) {
-    mixinIdentities.set(copy, mixinIdentity(mixinIdentities, value));
-  }
-  for (const key of Reflect.ownKeys(value)) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      descriptor.value = cloneAst(
-        discarded && key === 'nodes' && discarded.has(value)
-          ? []
-          : descriptor.value,
-        copies,
-        mixinIdentities,
-        compilation,
-        location,
-        detail,
-        discarded,
-      );
-    }
-    Object.defineProperty(copy, key, descriptor);
-  }
-  return copy;
+  return cloneGraph(value, {
+    copies,
+    compilationContext: compilation,
+    location,
+    detail,
+    extensible: (source) => nodeTypes.has(source),
+    copied(source, copy) {
+      const type = nodeTypes.get(source);
+      if (type) nodeTypes.set(copy, type);
+      if (type === 'Mixin' && source.call === false)
+        mixinIdentities.set(copy, mixinIdentity(mixinIdentities, source));
+    },
+    property(source, key, descriptor) {
+      if (discarded && key === 'nodes' && discarded.has(source))
+        descriptor.value = [];
+      return true;
+    },
+  });
 }

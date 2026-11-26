@@ -381,6 +381,7 @@ link.resolve = function (ast, options) {
       options.compilationContext,
       diagnostics.context(ast, diagnosticSources(options)),
       'taking ownership for document resolution',
+      options[Symbol.for('pugneum.linkerNodeTypes')],
     ),
     options,
   );
@@ -413,10 +414,13 @@ function prepareLink(ast, options) {
   delete normalized.compilationLimits;
   normalized.compilationContext = compilation;
   normalized.warnings = compilation.wrapWarnings(options.warnings);
+  const nodeTypes = new WeakMap();
+  normalized[Symbol.for('pugneum.linkerNodeTypes')] = nodeTypes;
   try {
     walk.validate(ast, {
       compilationContext: compilation,
       maxDepth: walk.MAX_AST_DEPTH,
+      [Symbol.for('pugneum.collectValidatedTypes')]: nodeTypes,
     });
   } catch (failure) {
     if (!failure || failure.code !== 'INVALID_AST') throw failure;

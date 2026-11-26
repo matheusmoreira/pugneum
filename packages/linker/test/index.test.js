@@ -15,6 +15,52 @@ var link = require('../');
 // containment allows that as long as it stays within this root.
 var basedir = __dirname;
 
+test('assembly and mixin copies preserve native metadata graphs independently', () => {
+  const ast = parse(lex('mixin item\n  p hello\n+item\n+item'));
+  const bytes = new ArrayBuffer(8);
+  new Uint8Array(bytes)[3] = 42;
+  const metadata = {
+    date: new Date('2026-01-01T00:00:00Z'),
+    regexp: /value/gi,
+    bytes,
+    view: new Uint8Array(bytes, 2, 4),
+    map: new Map(),
+    set: new Set(),
+    failure: new TypeError('recorded'),
+    get type() {
+      assert.fail('metadata type accessor was evaluated');
+    },
+  };
+  metadata.regexp.lastIndex = 3;
+  metadata.failure.stack = 'recorded stack';
+  metadata.map.set(metadata, metadata.view);
+  metadata.set.add(metadata);
+  ast.metadata = metadata;
+  ast.nodes[0].block.nodes[0].metadata = metadata;
+  const assembled = link.assemble(ast, {warnings: []});
+  const result = link.resolve(assembled, {warnings: []});
+  const copies = [
+    result.metadata,
+    ...result.nodes.map((node) => node.metadata),
+  ];
+  assert.equal(copies.length, 3);
+  assert.equal(new Set(copies).size, 3);
+  for (const copy of copies) {
+    assert.notEqual(copy, metadata);
+    assert.equal(copy.date.toISOString(), '2026-01-01T00:00:00.000Z');
+    assert.equal(copy.regexp.lastIndex, 3);
+    assert.equal(copy.map.get(copy), copy.view);
+    assert.ok(copy.set.has(copy));
+    assert.equal(copy.view.buffer, copy.bytes);
+    assert.equal(copy.view[1], 42);
+    assert.equal(copy.failure.stack, 'recorded stack');
+    assert.ok(copy.failure instanceof TypeError);
+  }
+  copies[1].view[1] = 7;
+  assert.equal(copies[2].view[1], 42);
+  assert.equal(metadata.view[1], 42);
+});
+
 test('document census formats only warnings retained from the final tree', (t) => {
   const warning = makeError.warning;
   let formatted = 0;

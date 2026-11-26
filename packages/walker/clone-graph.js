@@ -33,6 +33,12 @@ module.exports = function cloneGraph(root, options = {}) {
   function allocate(value) {
     if (value === null || typeof value !== 'object') return value;
     if (copies.has(value)) return copies.get(value);
+    options.compilationContext?.charge(
+      'materializedNodes',
+      1,
+      options.location,
+      options.detail || 'cloning graph records',
+    );
     let copy;
     let kind = 'record';
     if (Array.isArray(value)) copy = [];
@@ -66,9 +72,14 @@ module.exports = function cloneGraph(root, options = {}) {
         getter(Constructor.prototype, shared ? 'growable' : 'resizable', value)
       )
         unsupported();
-      copy = new Constructor(
-        getter(Constructor.prototype, 'byteLength', value),
+      const bytes = getter(Constructor.prototype, 'byteLength', value);
+      options.compilationContext?.charge(
+        'generatedBytes',
+        bytes,
+        options.location,
+        options.detail || 'cloning binary graph data',
       );
+      copy = new Constructor(bytes);
       new Uint8Array(copy).set(new Uint8Array(value));
     } else if (ArrayBuffer.isView(value)) {
       const dataView = types.isDataView(value);
@@ -122,6 +133,7 @@ module.exports = function cloneGraph(root, options = {}) {
     }
     Object.setPrototypeOf(copy, Object.getPrototypeOf(value));
     copies.set(value, copy);
+    options.copied?.(value, copy);
     pending.push({value, copy, kind});
     return copy;
   }
@@ -162,7 +174,10 @@ module.exports = function cloneGraph(root, options = {}) {
         delete descriptor.get;
         delete descriptor.set;
       }
-      if (Object.hasOwn(descriptor, 'value'))
+      if (
+        Object.hasOwn(descriptor, 'value') &&
+        !options.reference?.(value, key)
+      )
         descriptor.value = allocate(descriptor.value);
       Object.defineProperty(copy, key, descriptor);
     }

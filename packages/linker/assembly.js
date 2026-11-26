@@ -1,4 +1,5 @@
 const walk = require('pugneum-walker');
+const cloneGraph = require('pugneum-walker/clone-graph');
 const diagnostics = require('./diagnostics');
 const nodes = require('./nodes');
 
@@ -38,6 +39,7 @@ function validateRoot(ast, sources) {
 function createState(options) {
   return {
     compilation: options.compilationContext,
+    nodeTypes: options[Symbol.for('pugneum.linkerNodeTypes')],
     declaredBlocks: new WeakMap(),
     slotSummaries: new WeakMap(),
     slotParents: new WeakMap(),
@@ -208,6 +210,7 @@ function extend(parent, overrides, sources, state) {
         state.compilation,
         diagnostics.context(node, sources),
         'materializing inheritance block ' + node.name,
+        state.nodeTypes,
       );
       const previous = slotSummary(parentBlock, state).children;
       let summaries = childSlotSummaries(children, parentBlock, state);
@@ -308,10 +311,8 @@ function removeBlocks(ast, state) {
   });
 }
 
-// ASTs are arrays/plain records plus Buffer payloads attached to RawInclude
-// nodes. structuredClone preserves the graph, but converts those Buffers to
-// Uint8Arrays. Clone the AST graph explicitly so binary filters keep receiving
-// the loader's Buffer contract while aliases within one copy stay aliases.
+// Clone owned graph state through the shared native-aware copier. Dependency
+// attachments stay deferred by structural identity, never metadata spelling.
 function cloneAst(
   value,
   copies,
@@ -319,56 +320,22 @@ function cloneAst(
   compilation,
   location,
   detail,
+  nodeTypes,
 ) {
-  if (value === null || typeof value !== 'object') return value;
-  copies = copies || new Map();
-  if (copies.has(value)) return copies.get(value);
-
-  if (Buffer.isBuffer(value)) {
-    if (compilation) {
-      compilation.charge(
-        'generatedBytes',
-        value.length,
-        location,
-        detail || 'cloning binary AST data',
-      );
-    }
-    const copy = Buffer.from(value);
-    copies.set(value, copy);
-    return copy;
-  }
-
-  if (compilation) {
-    compilation.charge(
-      'materializedNodes',
-      1,
-      location,
-      detail || 'cloning AST structure',
-    );
-  }
-
-  const copy = Array.isArray(value)
-    ? []
-    : Object.create(Object.getPrototypeOf(value));
-  copies.set(value, copy);
-  for (const key of Reflect.ownKeys(value)) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      descriptor.value =
-        deferDependencies && value.type === 'FileReference' && key === 'ast'
-          ? descriptor.value
-          : cloneAst(
-              descriptor.value,
-              copies,
-              deferDependencies,
-              compilation,
-              location,
-              detail,
-            );
-    }
-    Object.defineProperty(copy, key, descriptor);
-  }
-  return copy;
+  return cloneGraph(value, {
+    copies,
+    compilationContext: compilation,
+    location,
+    detail,
+    extensible: (source) => nodeTypes.has(source),
+    reference: (source, key) =>
+      deferDependencies &&
+      key === 'ast' &&
+      nodeTypes.get(source) === 'FileReference',
+    copied(source, copy) {
+      if (nodeTypes.has(source)) nodeTypes.set(copy, nodeTypes.get(source));
+    },
+  });
 }
 
 // Clone one physical syntax tree while retaining dependency ASTs as deferred
@@ -383,6 +350,7 @@ function cloneOwnedAst(value, state, location) {
     state.compilation,
     location,
     'taking ownership of an assembled AST',
+    state.nodeTypes,
   );
 }
 
@@ -404,6 +372,7 @@ function applyYield(ast, block, includeNode, options, state) {
             options.compilationContext,
             diagnostics.context(includeNode, diagnostics.sources(options)),
             'materializing an include yield',
+            state.nodeTypes,
           ),
         ]),
       );

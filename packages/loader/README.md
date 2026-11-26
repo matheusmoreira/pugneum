@@ -20,6 +20,10 @@ malformed UTF-8 and disallowed controls are rejected like any other text
 source. Unfiltered raw includes and structured Pugneum dependencies are
 decoded and validated immediately.
 
+Each attachment owns its bytes. Editing a filtered include's `raw` before its
+first `str` access changes that attachment's text. Diagnostic source maps use
+the original file text whenever the original bytes are valid text.
+
 For `Include` and `Extends` (pugneum source files, as opposed to `RawInclude`,
 which is verbatim text) it also lexes and parses the file and recursively loads
 *its* dependencies, attaching the result as `file.ast`. `RawInclude` targets are
@@ -49,7 +53,8 @@ provenance are copied with their property descriptors.
 `options` may contain the following properties:
 
  - `lex` (function): **(required)** pugneum lexer to use
- - `parse` (function): **(required)** pugneum parser to use
+ - `parse` (function): **(required)** pugneum parser to use. The dependency
+   parser retains ownership of its result, including frozen file references.
  - `resolve` (function): path resolution function (defaults to `load.resolve`)
  - `read` (function): file reading function (defaults to a synchronous read
    returning a `Buffer`)

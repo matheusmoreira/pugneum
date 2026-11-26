@@ -1,6 +1,9 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const parse = require('pugneum-parser');
@@ -55,6 +58,133 @@ test('frozen fresh and loaded dependency references permit new owned attachments
   assert.equal(reloaded.nodes[0].file.str, 'Second');
   assert.equal(loaded.nodes[0].file.str, 'First');
   assert.equal(Object.hasOwn(ast.nodes[0].file, 'raw'), false);
+});
+
+test('cold and warm loads isolate their attachments from the dependency parser', () => {
+  for (const dependencyCache of [undefined, new Map()]) {
+    let parsed;
+    let parses = 0;
+    const options = {
+      lex,
+      dependencyCache,
+      resolve: (name) => name,
+      read: (name) => (name === 'child.pg' ? 'include leaf.txt' : 'Leaf'),
+      parse(tokens, opts) {
+        parses++;
+        parsed = parse(tokens, opts);
+        parsed.metadata = {value: 'original'};
+        Object.freeze(parsed.nodes[0].file);
+        return parsed;
+      },
+    };
+    const input = parse(lex('include child.pg'));
+    const first = load(input, options).nodes[0].file.ast;
+    assert.equal(first.nodes[0].file.str, 'Leaf');
+    assert.equal(Object.hasOwn(parsed.nodes[0].file, 'fullPath'), false);
+    assert.notEqual(first.nodes[0].file, parsed.nodes[0].file);
+    first.metadata.value = 'edited attachment';
+    assert.equal(parsed.metadata.value, 'original');
+    parsed.metadata.value = 'edited parser result';
+    const second = load(input, options).nodes[0].file.ast;
+    assert.equal(second.metadata.value, 'original');
+    assert.equal(second.nodes[0].file.str, 'Leaf');
+    assert.equal(parses, dependencyCache ? 1 : 2);
+  }
+});
+
+test('shared reader buffers and typed-array slices stay independent across attachments', () => {
+  for (const asBuffer of [false, true]) {
+    for (const dependencyCache of [undefined, new Map()]) {
+      const backing = Buffer.from('xsamey');
+      const shared = asBuffer
+        ? backing.subarray(1, 5)
+        : new Uint8Array(backing.buffer, backing.byteOffset + 1, 4);
+      const options = {
+        lex,
+        parse,
+        dependencyCache,
+        resolve: (name) => name,
+        read: () => shared,
+      };
+      const input = parse(
+        lex('include:verbatim a.txt\ninclude:verbatim b.txt'),
+      );
+      for (let pass = 0; pass < 2; pass++) {
+        const [a, b] = load(input, options).nodes.map((node) => node.file);
+        a.raw[0] = 88;
+        assert.equal(a.str, 'Xame');
+        assert.equal(b.str, 'same');
+        assert.equal(backing.toString(), 'xsamey');
+        assert.notEqual(a.raw.buffer, b.raw.buffer);
+        assert.equal(a.raw.byteOffset, 0);
+        assert.equal(a.raw.buffer.byteLength, 4);
+      }
+    }
+  }
+});
+
+test('graph copies charge only the bytes in ordinary filesystem attachments', (t) => {
+  const clone = require('pugneum-walker/clone-graph');
+  const {createCompilationContext} = require('pugneum-error');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-loader-bytes-'));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const filename = path.join(directory, 'entry.pg');
+  fs.writeFileSync(path.join(directory, 'tiny.txt'), 'A');
+  const input = parse(lex('include tiny.txt', {filename}), {filename});
+  for (const dependencyCache of [undefined, new Map()]) {
+    for (let pass = 0; pass < 2; pass++) {
+      const loaded = load(input, {filename, lex, parse, dependencyCache});
+      const file = loaded.nodes[0].file;
+      const compilationContext = createCompilationContext({generatedBytes: 1});
+      const copy = clone(file, {compilationContext});
+      assert.equal(copy.raw.toString(), 'A');
+      assert.equal(compilationContext.snapshot().used.generatedBytes, 1);
+      assert.notEqual(copy.raw.buffer, file.raw.buffer);
+      if (dependencyCache) {
+        const [entry] = dependencyCache.values();
+        assert.equal(entry.raw.buffer.byteLength, 1);
+        assert.notEqual(entry.raw.buffer, file.raw.buffer);
+      }
+    }
+  }
+});
+
+test('an edited lazy view registers only authentic diagnostic text', () => {
+  for (const eager of [false, true]) {
+    for (const dependencyCache of [undefined, new Map()]) {
+      const sources = {};
+      const source =
+        'include:verbatim file.txt' + (eager ? '\ninclude file.txt' : '');
+      const options = {
+        lex,
+        parse,
+        sources,
+        dependencyCache,
+        resolve: (name) => name,
+        read: () => 'First',
+      };
+      const {nodes} = load(parse(lex(source)), options);
+      assert.equal(Object.hasOwn(sources, 'file.txt'), eager);
+      nodes[0].file.raw[0] = 88;
+      assert.equal(nodes[0].file.str, 'Xirst');
+      assert.equal(sources['file.txt'], 'First');
+      if (eager) assert.equal(nodes[1].file.str, 'First');
+    }
+  }
+  for (const invalid of [0xff, 0]) {
+    const sources = {};
+    const input = parse(lex('include:binary bytes.bin'));
+    const file = load(input, {
+      lex,
+      parse,
+      sources,
+      resolve: (name) => name,
+      read: () => Buffer.from([invalid]),
+    }).nodes[0].file;
+    file.raw[0] = 65;
+    assert.equal(file.str, 'A');
+    assert.equal(Object.hasOwn(sources, 'bytes.bin'), false);
+  }
 });
 
 test('mutating one lazy raw attachment cannot alter cached source for later loads', () => {

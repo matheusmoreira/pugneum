@@ -1722,12 +1722,14 @@ describe('binary contract and idempotency', () => {
     });
     const file = findNode(loaded, 'RawInclude').file;
 
-    assert.strictEqual(file.raw, bytes);
+    const attached = file.raw;
+    assert.notStrictEqual(attached, bytes);
+    assert.deepEqual(attached, bytes);
     assert.throws(
       () => file.str,
       (err) => err.code === 'PUGNEUM:INVALID_UTF8' && err.byteOffset === 0,
     );
-    assert.strictEqual(file.raw, bytes);
+    assert.strictEqual(file.raw, attached);
   });
 
   for (const [kind, input] of [
@@ -1749,17 +1751,16 @@ describe('binary contract and idempotency', () => {
     });
   }
 
-  test('a filtered raw include decodes only when its text view is read', () => {
+  test('a filtered raw include decodes only when its text view is read', (t) => {
     const filename = path.join(__dirname, 'entry.pg');
     const source = 'include:binary blob.bin';
     const sources = Object.create(null);
     const bytes = Buffer.from('binary payload');
     let decodes = 0;
-    Object.defineProperty(bytes, 'toString', {
-      value(encoding) {
-        decodes++;
-        return Buffer.prototype.toString.call(this, encoding);
-      },
+    const toString = Buffer.prototype.toString;
+    t.mock.method(Buffer.prototype, 'toString', function (...args) {
+      if (this.equals(bytes)) decodes++;
+      return Reflect.apply(toString, this, args);
     });
 
     const loaded = load(parseSource(source, filename), {
@@ -1772,7 +1773,8 @@ describe('binary contract and idempotency', () => {
     });
     const file = findNode(loaded, 'RawInclude').file;
 
-    assert.strictEqual(file.raw, bytes);
+    assert.notStrictEqual(file.raw, bytes);
+    assert.deepEqual(file.raw, bytes);
     assert.equal(decodes, 0);
     assert.equal(Object.hasOwn(sources, file.fullPath), false);
     assert.equal(

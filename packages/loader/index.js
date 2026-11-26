@@ -120,14 +120,14 @@ function captureWarnings(warnings, emitted) {
 
 const dependencyAttachments = new Set(['ast', 'raw', 'str', 'fullPath']);
 
-function cloneAST(ast, compilation) {
+function createASTCopier(ast, compilation) {
   const types = new Map();
   walk.validate(ast, {
     compilationContext: compilation,
     maxDepth: walk.MAX_AST_DEPTH,
     [Symbol.for('pugneum.collectValidatedTypes')]: types,
   });
-  return cloneGraph(ast, {
+  const options = {
     extensible: (source) => types.has(source),
     property(source, key, descriptor) {
       // Loading reconstructs these fields. In particular, never evaluate or
@@ -142,7 +142,8 @@ function cloneAST(ast, compilation) {
         types.get(source) !== 'FileReference' || !dependencyAttachments.has(key)
       );
     },
-  });
+  };
+  return () => cloneGraph(ast, options);
 }
 
 function mixinContextAt(options, parents) {
@@ -191,12 +192,13 @@ function loadWithOwnership(ast, options, ownsAst) {
     }
   }
   try {
-    // Clone the caller's AST once: walk() mutates nodes in place, and the input
-    // tree belongs to the caller. Recursive loads work on freshly-parsed,
-    // single-owner ASTs and are not cloned again (see loadAST). Validation is
-    // inside this boundary so malformed direct input retains the loader's
-    // located PUGNEUM:INVALID_AST contract.
-    if (!ownsAst) ast = cloneAST(ast, options.compilationContext);
+    // loadOwned transfers the entry AST. A parser hook may retain its own
+    // result, so dependency ASTs acquire separate ownership inside loadAST.
+    // Validate inside this boundary to give malformed ASTs a located error.
+    if (!ownsAst) {
+      const copy = createASTCopier(ast, options.compilationContext);
+      ast = copy();
+    }
     return loadAST(ast, options, 0);
   } catch (failure) {
     if (thrownProperty(failure, 'code') !== 'INVALID_AST') throw failure;
@@ -302,8 +304,8 @@ function loadAST(ast, options, depth) {
       try {
         let raw;
         let cacheEntry;
-        let cacheEntryIsNew = false;
         const cache = options.dependencyCache;
+        const filesystemRead = options.read === read;
         options.compilationContext.charge(
           'dependencyFiles',
           1,
@@ -321,15 +323,9 @@ function loadAST(ast, options, depth) {
               'options.dependencyCache contains an invalid loader entry',
             );
           }
-          assertSourceCapacity(
-            options.compilationContext,
-            cacheEntry.raw.length,
-            locationFor(options, node),
-            'copying cached source ' + filePath,
-          );
-          raw = Buffer.from(cacheEntry.raw);
+          raw = cacheEntry.raw;
         } else {
-          if (options.read === read) {
+          if (filesystemRead) {
             let expectedSize;
             try {
               expectedSize = fs.statSync(filePath).size;
@@ -344,39 +340,42 @@ function loadAST(ast, options, depth) {
             );
           }
           try {
-            raw = normalizeReadResult(options.read(filePath, options));
+            raw = validateReadResult(options.read(filePath, options));
           } catch (ex) {
             throw wrapLoadFailure(ex, options, node);
           }
-          if (cache) {
-            cacheEntryIsNew = true;
-          }
         }
+        const byteLength = Buffer.byteLength(raw);
         options.compilationContext.charge(
           'sourceBytes',
-          raw.length,
+          byteLength,
           locationFor(options, node),
-          'loading source ' + filePath,
+          (cacheEntry ? 'copying cached source ' : 'loading source ') +
+            filePath,
         );
-        if (cacheEntryIsNew) {
-          cacheEntry = {raw: Buffer.from(raw)};
-          cache.set(canonical, cacheEntry);
+        if (!cacheEntry) {
+          // Only the built-in reader transfers ownership. A pooled or sliced
+          // result needs an exact backing store before downstream graph copies.
+          const transferred =
+            filesystemRead && raw.buffer.byteLength === byteLength;
+          cacheEntry = {
+            raw: transferred ? raw : copyReadBytes(raw, byteLength),
+          };
+          if (cache) cache.set(canonical, cacheEntry);
         }
+        const lazy = node.type === 'RawInclude' && node.filters.length > 0;
         file.fullPath = filePath;
-        if (node.type === 'RawInclude' && node.filters.length > 0) {
+        if (lazy) {
           attachLazyText(file, filePath, options.sources, cacheEntry);
-          file.raw = raw;
         } else {
-          const str =
-            cacheEntry &&
-            Object.prototype.hasOwnProperty.call(cacheEntry, 'str')
-              ? cacheEntry.str
-              : decodeSource(raw, filePath);
-          if (cacheEntry) cacheEntry.str = str;
-          file.str = str;
-          file.raw = raw;
-          registerSource(options.sources, filePath, str);
+          file.str = originalText(cacheEntry, filePath);
+          registerSource(options.sources, filePath, file.str);
         }
+        // A cached or lazily decoded source retains its original private bytes.
+        file.raw =
+          cache || lazy
+            ? copyReadBytes(cacheEntry.raw, byteLength)
+            : cacheEntry.raw;
 
         if (structured) {
           const str = file.str;
@@ -391,9 +390,13 @@ function loadAST(ast, options, depth) {
           });
           let fileAst;
           const parseKey = JSON.stringify([filePath, mixinContext]);
-          const parsedEntry = cacheEntry && cacheEntry.parses?.get(parseKey);
+          const parsedEntry = cacheEntry.parses?.get(parseKey);
           if (parsedEntry) {
-            fileAst = cloneAST(parsedEntry.ast, options.compilationContext);
+            const copy = createASTCopier(
+              parsedEntry.ast,
+              options.compilationContext,
+            );
+            fileAst = copy();
             if (Array.isArray(options.warnings) && parsedEntry.warnings) {
               for (const warning of parsedEntry.warnings) {
                 options.warnings.push(copyWarning(warning));
@@ -401,7 +404,7 @@ function loadAST(ast, options, depth) {
             }
           } else {
             const emitted = [];
-            if (cacheEntry && Array.isArray(options.warnings))
+            if (cache && Array.isArray(options.warnings))
               opts.warnings = captureWarnings(options.warnings, emitted);
             try {
               const tokens = options.lex(str, opts);
@@ -409,13 +412,17 @@ function loadAST(ast, options, depth) {
             } finally {
               opts.warnings = options.warnings;
             }
-            if (cacheEntry) {
+            // The parser, the cache and the loaded attachment have separate
+            // owners. Validate the hook result once for both mutable copies.
+            const copy = createASTCopier(fileAst, options.compilationContext);
+            if (cache) {
               if (!cacheEntry.parses) cacheEntry.parses = new Map();
               cacheEntry.parses.set(parseKey, {
-                ast: cloneAST(fileAst, options.compilationContext),
+                ast: copy(),
                 warnings: Array.isArray(options.warnings) ? emitted : undefined,
               });
             }
+            fileAst = copy();
           }
           file.ast = loadAST(fileAst, opts, depth + 1);
         }
@@ -439,12 +446,21 @@ function validateResolvedPath(filePath) {
   return filePath;
 }
 
-function normalizeReadResult(raw) {
-  if (Buffer.isBuffer(raw)) return raw;
-  if (typeof raw === 'string' || raw instanceof Uint8Array) {
-    return Buffer.from(raw);
-  }
+function validateReadResult(raw) {
+  if (
+    typeof raw === 'string' ||
+    Buffer.isBuffer(raw) ||
+    raw instanceof Uint8Array
+  )
+    return raw;
   throw new TypeError('read must return a Buffer, Uint8Array, or string');
+}
+
+function copyReadBytes(input, byteLength) {
+  const bytes = Buffer.allocUnsafeSlow(byteLength);
+  if (typeof input === 'string') bytes.write(input);
+  else bytes.set(input);
+  return bytes;
 }
 
 function invalidUtf8Offset(raw) {
@@ -556,7 +572,9 @@ function decodeSource(value, filename) {
   }
   if (typeof value === 'string') return validateSourceText(value, filename);
 
-  const raw = normalizeReadResult(value);
+  const raw = Buffer.isBuffer(value)
+    ? value
+    : Buffer.from(validateReadResult(value));
   const invalidOffset = invalidUtf8Offset(raw);
   if (invalidOffset !== -1) {
     const prefix = raw.subarray(0, invalidOffset).toString('utf8');
@@ -572,27 +590,44 @@ function decodeSource(value, filename) {
   return validateSourceText(raw.toString('utf8'), filename);
 }
 
-function attachLazyText(file, filePath, sources, cacheEntry) {
+function originalText(entry, filePath) {
+  if (!Object.hasOwn(entry, 'str'))
+    entry.str = decodeSource(entry.raw, filePath);
+  return entry.str;
+}
+
+function attachLazyText(file, filePath, sources, entry) {
   Object.defineProperty(file, 'str', {
     configurable: true,
     enumerable: true,
     get() {
-      const useCache =
-        cacheEntry &&
-        Buffer.isBuffer(this.raw) &&
-        this.raw.equals(cacheEntry.raw);
-      const str =
-        useCache && Object.prototype.hasOwnProperty.call(cacheEntry, 'str')
-          ? cacheEntry.str
-          : decodeSource(useCache ? cacheEntry.raw : this.raw, filePath);
-      if (useCache) cacheEntry.str = str;
+      const unchanged = Buffer.isBuffer(this.raw) && this.raw.equals(entry.raw);
+      const str = unchanged
+        ? originalText(entry, filePath)
+        : decodeSource(this.raw, filePath);
+      if (unchanged) {
+        registerSource(sources, filePath, str);
+      } else if (!Object.hasOwn(sources, filePath)) {
+        // An edited attachment can be valid text even when its original was
+        // binary. Only authentic decodable text can supply a diagnostic frame.
+        let original;
+        try {
+          original = originalText(entry, filePath);
+        } catch (failure) {
+          if (
+            failure.code !== 'PUGNEUM:INVALID_UTF8' &&
+            failure.code !== 'PUGNEUM:DISALLOWED_SOURCE_CONTROL'
+          )
+            throw failure;
+        }
+        if (original !== undefined) registerSource(sources, filePath, original);
+      }
       Object.defineProperty(this, 'str', {
         configurable: true,
         enumerable: true,
         value: str,
         writable: true,
       });
-      registerSource(sources, filePath, str);
       return str;
     },
   });

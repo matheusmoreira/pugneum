@@ -2,16 +2,11 @@
 
 const path = require('node:path');
 
-function decodePath(pathname) {
-  return pathname
-    .slice(1)
-    .split('/')
-    .map((segment) => {
-      const decoded = decodeURIComponent(segment);
-      if (/[\\/\0]/.test(decoded) || decoded === '.' || decoded === '..')
-        throw new TypeError('Invalid URL path segment');
-      return decoded;
-    });
+function decodeSegment(segment) {
+  const decoded = decodeURIComponent(segment);
+  if (/[\\/\0]/.test(decoded) || decoded === '.' || decoded === '..')
+    throw new TypeError('Invalid URL path segment');
+  return decoded;
 }
 
 // The public directory URL of a physical output root. This only maps names;
@@ -23,14 +18,14 @@ module.exports = function createSiteMapping(siteUrl) {
     !['http:', 'https:'].includes(root.protocol) ||
     root.username ||
     root.password ||
-    root.search ||
-    root.hash
+    /[?#]/.test(root.href)
   )
     throw new TypeError(
       'Expected an HTTP(S) directory URL without credentials, query, or fragment',
     );
   if (!root.pathname.endsWith('/')) root.pathname += '/';
-  const prefix = decodePath(root.pathname).slice(0, -1);
+  const prefix = root.pathname.slice(1, -1).split('/').map(decodeSegment);
+  if (root.pathname === '/') prefix.length = 0;
   // Canonical spelling also makes preview mount changes independent of the
   // author's choice of equivalent percent encodings.
   root.pathname =
@@ -40,7 +35,7 @@ module.exports = function createSiteMapping(siteUrl) {
     href: root.href,
     pathname: root.pathname,
     url(filename) {
-      if (typeof filename !== 'string' || path.isAbsolute(filename))
+      if (typeof filename !== 'string' || path.parse(filename).root !== '')
         throw new TypeError('Expected a relative output path');
       const normalized = path.normalize(filename);
       const segments = normalized === '.' ? [] : normalized.split(path.sep);
@@ -52,11 +47,35 @@ module.exports = function createSiteMapping(siteUrl) {
     },
     path(value) {
       const url = new URL(value);
-      if (url.origin !== root.origin || url.username || url.password)
+      if (
+        !['http:', 'https:'].includes(url.protocol) ||
+        url.origin !== root.origin ||
+        url.username ||
+        url.password
+      )
         return null;
-      const segments = decodePath(url.pathname);
-      if (prefix.some((part, index) => part !== segments[index])) return null;
-      return segments.slice(prefix.length).join(path.sep);
+      const segments = url.pathname.slice(1).split('/');
+      if (segments.length < prefix.length) return null;
+      // Outside-mount paths do not name files in this tree, even when their
+      // suffixes would not be valid native filenames here.
+      try {
+        if (
+          prefix.some(
+            (part, index) => part !== decodeURIComponent(segments[index]),
+          )
+        )
+          return null;
+      } catch (_) {
+        return null;
+      }
+      const relative = segments
+        .slice(prefix.length)
+        .map(decodeSegment)
+        .filter(Boolean)
+        .join(path.sep);
+      return relative && url.pathname.endsWith('/')
+        ? relative + path.sep
+        : relative;
     },
   });
 };

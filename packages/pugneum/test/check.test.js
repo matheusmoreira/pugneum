@@ -29,6 +29,17 @@ function project(t, config = {}) {
 }
 
 describe('check mode', () => {
+  test('canonicalizes local separators and ignores opaque or outside-mount URLs', (t) => {
+    const p = project(t, {siteUrl: 'https://example.test/blog/'});
+    p.write('src/guide/post.pg', 'h1#target Post');
+    p.write('src/guide/index.pg', 'p Guide');
+    p.write(
+      'src/index.pg',
+      '| <a href="/blog//guide///post.html#target">Post</a><a href="/blog//guide///">Guide</a><a href="blob:https://example.test/token">Blob</a><a href="/api/feature%2Fname">API</a>',
+    );
+    assert.deepEqual(p.build().diagnostics, []);
+  });
+
   test('checks equivalent encoded mounts against the same output root', (t) => {
     const p = project(t, {siteUrl: 'https://example.test/%62log/'});
     p.write('src/post.pg', 'h1#heading Post');

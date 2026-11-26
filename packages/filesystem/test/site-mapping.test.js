@@ -2,10 +2,31 @@
 
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
+const vm = require('node:vm');
 const {describe, test} = require('node:test');
 const createSiteMapping = require('../site-mapping');
 
 describe('public output-root mapping', () => {
+  test('rejects Windows drive-relative filenames before URL generation', () => {
+    const context = vm.createContext({
+      module: {exports: {}},
+      URL,
+      require: (name) => (name === 'node:path' ? path.win32 : require(name)),
+    });
+    vm.runInContext(
+      fs.readFileSync(require.resolve('../site-mapping'), 'utf8'),
+      context,
+    );
+    const site = context.module.exports('https://example.test/');
+    for (const filename of ['C:feed.xml', 'C:', 'C:\\feed.xml', '\\feed.xml'])
+      assert.throws(() => site.url(filename), /relative output path/);
+    assert.equal(
+      site.url('feeds\\atom.xml').href,
+      'https://example.test/feeds/atom.xml',
+    );
+  });
+
   test('both output layouts identify the same public article', () => {
     const wholeSite = createSiteMapping('https://example.test/');
     const blog = createSiteMapping('https://example.test/blog');
@@ -49,6 +70,10 @@ describe('public output-root mapping', () => {
       'http://example.test/blog/post.html',
       'https://user:pass@example.test/blog/post.html',
       'file:///blog/post.html',
+      'blob:https://example.test/token',
+      'https://example.test/api/feature%2Fname',
+      'https://example.test/api/bad%xx',
+      'https://example.test/%xx/post.html',
     ])
       assert.equal(site.path(url), null, url);
     assert.equal(
@@ -65,6 +90,9 @@ describe('public output-root mapping', () => {
       'https://u@example.test/',
       'https://example.test/?q',
       'https://example.test/#id',
+      'https://example.test/?',
+      'https://example.test/#',
+      'https://example.test/?#',
       'https://example.test/bad%2fmount/',
       'https://example.test/%xx/',
     ]) {
@@ -81,5 +109,18 @@ describe('public output-root mapping', () => {
     ]) {
       assert.throws(() => site.url(filename));
     }
+  });
+
+  test('normalizes repeated suffix separators without losing directory identity', () => {
+    const site = createSiteMapping('https://example.test/blog/');
+    for (const suffix of ['/post.html', '//post.html', 'a//post.html']) {
+      const relative = site.path(site.href + suffix);
+      assert.equal(relative, path.join(...suffix.split('/').filter(Boolean)));
+      assert.equal(path.isAbsolute(relative), false);
+    }
+    assert.equal(site.path(site.href + '//guide///'), 'guide' + path.sep);
+    assert.equal(site.path(site.href + '//'), '');
+    const encoded = createSiteMapping('https://example.test/what%3F%23/');
+    assert.equal(encoded.path(encoded.url('post.html')), 'post.html');
   });
 });

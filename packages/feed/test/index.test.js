@@ -2,6 +2,8 @@ var path = require('path');
 var fs = require('fs');
 var os = require('os');
 var crypto = require('crypto');
+var vm = require('node:vm');
+var {createRequire} = require('node:module');
 var htmlparser2 = require('htmlparser2');
 var assert = require('node:assert/strict');
 var {describe, test} = require('node:test');
@@ -1160,6 +1162,29 @@ describe('article URL to filesystem mapping', () => {
 });
 
 describe('option validation', () => {
+  test('rejects Windows rooted and drive-relative output names before reading inputs', () => {
+    const request = createRequire(require.resolve('../'));
+    const context = vm.createContext({
+      module: {exports: {}},
+      exports: {},
+      URL,
+      Buffer,
+      process,
+      require: (name) => (name === 'path' ? path.win32 : request(name)),
+    });
+    vm.runInContext(fs.readFileSync(require.resolve('../'), 'utf8'), context);
+    for (const field of ['atom', 'rss'])
+      for (const filename of ['C:feed.xml', 'C:', 'C:\\feed.xml', '\\feed.xml'])
+        assert.throws(
+          () =>
+            context.module.exports({
+              outputDirectory: 'unreadable',
+              feeds: {enabled: false, [field]: filename},
+            }),
+          {code: 'PUGNEUM:FEED_INVALID_OPTIONS'},
+        );
+  });
+
   var unreadableRoot = path.join(
     os.tmpdir(),
     'pugneum-feed-options-' + crypto.randomUUID(),
@@ -1336,7 +1361,7 @@ describe('error handling', () => {
     );
   });
 
-  ['?view=full', '#section'].forEach((suffix) => {
+  ['?view=full', '#section', '?', '#', '?#'].forEach((suffix) => {
     test('throws FEED_INVALID_URL for a base URL ending in ' + suffix, (t) => {
       var fixture = boundaryFixture(t);
       assert.throws(

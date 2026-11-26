@@ -41,6 +41,8 @@ function canonicalDestination(writeDirectory, outputPath) {
 
 function validateOutputName(value, field) {
   validatePathString(value, field);
+  if (path.parse(value).root !== '')
+    invalidOptions(field + ' must be a relative output filename');
   if ((path.sep === '\\' ? /[\\/]$/ : /\/$/).test(value))
     invalidOptions(field + ' must name a file without a trailing separator');
 }
@@ -424,7 +426,7 @@ module.exports = function generateFeeds(options) {
   );
   if (!home) throwMissingUrl();
   const homeUrl = parseSiteBaseUrl(home);
-  if (!homeUrl || homeUrl.search || homeUrl.hash) throwInvalidSiteUrl(home);
+  if (!homeUrl || /[?#]/.test(homeUrl.href)) throwInvalidSiteUrl(home);
   if (!homeUrl.pathname.endsWith('/')) homeUrl.pathname += '/';
   const url = homeUrl.href;
 

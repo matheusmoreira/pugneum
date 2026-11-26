@@ -147,7 +147,8 @@ module.exports = function cloneGraph(root, options = {}) {
         descriptor.value = allocate(descriptor.value);
       Object.defineProperty(copy, key, descriptor);
     }
-    if (!Object.isExtensible(value)) Object.preventExtensions(copy);
+    if (!Object.isExtensible(value) && !options.extensible?.(value))
+      Object.preventExtensions(copy);
   }
   return result;
 };

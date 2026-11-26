@@ -121,17 +121,26 @@ function captureWarnings(warnings, emitted) {
 const dependencyAttachments = new Set(['ast', 'raw', 'str', 'fullPath']);
 
 function cloneAST(ast, compilation) {
-  if (compilation) {
-    walk.validate(ast, {
-      compilationContext: compilation,
-      maxDepth: walk.MAX_AST_DEPTH,
-    });
-  }
+  const types = new Map();
+  walk.validate(ast, {
+    compilationContext: compilation,
+    maxDepth: walk.MAX_AST_DEPTH,
+    [Symbol.for('pugneum.collectValidatedTypes')]: types,
+  });
   return cloneGraph(ast, {
-    property(source, key) {
+    extensible: (source) => types.has(source),
+    property(source, key, descriptor) {
       // Loading reconstructs these fields. In particular, never evaluate or
       // copy a stale lazy text view or enumerate an obsolete binary payload.
-      return source.type !== 'FileReference' || !dependencyAttachments.has(key);
+      if (
+        types.has(source) &&
+        key === 'filename' &&
+        Object.hasOwn(descriptor, 'value')
+      )
+        descriptor.writable = true;
+      return (
+        types.get(source) !== 'FileReference' || !dependencyAttachments.has(key)
+      );
     },
   });
 }
@@ -568,11 +577,15 @@ function attachLazyText(file, filePath, sources, cacheEntry) {
     configurable: true,
     enumerable: true,
     get() {
+      const useCache =
+        cacheEntry &&
+        Buffer.isBuffer(this.raw) &&
+        this.raw.equals(cacheEntry.raw);
       const str =
-        cacheEntry && Object.prototype.hasOwnProperty.call(cacheEntry, 'str')
+        useCache && Object.prototype.hasOwnProperty.call(cacheEntry, 'str')
           ? cacheEntry.str
-          : decodeSource(this.raw, filePath);
-      if (cacheEntry) cacheEntry.str = str;
+          : decodeSource(useCache ? cacheEntry.raw : this.raw, filePath);
+      if (useCache) cacheEntry.str = str;
       Object.defineProperty(this, 'str', {
         configurable: true,
         enumerable: true,

@@ -68,6 +68,7 @@ for (const phase of ['backup', 'promote', 'sync']) {
     }
     const p = fixture(t);
     const oldIdentity = fs.statSync(p.site).ino;
+    const stageMode = fs.statSync(p.stage).mode & 0o7777;
     const publish = p.files.prepareDirectoryReplacement('site');
     const rename = fs.renameSync;
     const sync = fs.fsyncSync;
@@ -96,6 +97,7 @@ for (const phase of ['backup', 'promote', 'sync']) {
       code: rooted.ERROR_CODES.WRITE_FAILED,
     });
     assert.equal(failed, true);
+    assert.equal(fs.statSync(p.stage).mode & 0o7777, stageMode);
     assert.equal(fs.statSync(p.site).ino, oldIdentity);
     assert.deepEqual(fs.readdirSync(p.site).sort(), ['empty', 'old.html']);
     assert.equal(
@@ -112,6 +114,7 @@ for (const phase of ['backup', 'promote', 'sync']) {
 
 test('failed first publication leaves the output absent', (t) => {
   const p = fixture(t, false);
+  const stageMode = fs.statSync(p.stage).mode & 0o7777;
   const publish = p.files.prepareDirectoryReplacement('site');
   t.mock.method(fs, 'renameSync', () => {
     throw ioFailure('promote');
@@ -120,11 +123,13 @@ test('failed first publication leaves the output absent', (t) => {
     code: rooted.ERROR_CODES.WRITE_FAILED,
   });
   assert.equal(fs.existsSync(p.site), false);
+  assert.equal(fs.statSync(p.stage).mode & 0o7777, stageMode);
   assert.deepEqual(fs.readdirSync(p.root), ['stage']);
 });
 
 test('unrecoverable rollback retains and identifies the previous tree', (t) => {
   const p = fixture(t);
+  const stageMode = fs.statSync(p.stage).mode & 0o7777;
   const publish = p.files.prepareDirectoryReplacement('site');
   const rename = fs.renameSync;
   t.mock.method(fs, 'renameSync', (source, destination) => {
@@ -146,9 +151,39 @@ test('unrecoverable rollback retains and identifies the previous tree', (t) => {
     },
   );
   assert.equal(fs.existsSync(p.site), false);
+  assert.equal(fs.statSync(p.stage).mode & 0o7777, stageMode);
   assert.equal(
     fs.readFileSync(path.join(p.stage, 'new.html'), 'utf8'),
     'new site',
+  );
+});
+
+test('permission restoration failures report incomplete recovery after restoring output', (t) => {
+  const p = fixture(t);
+  const publish = p.files.prepareDirectoryReplacement('site');
+  const chmod = fs.chmodSync;
+  let modes = 0;
+  t.mock.method(fs, 'chmodSync', (filename, mode) => {
+    if (++modes === 2) throw ioFailure('restore permissions');
+    return chmod(filename, mode);
+  });
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (source, destination) => {
+    if (path.basename(source) === 'stage') throw ioFailure('promote');
+    return rename(source, destination);
+  });
+  assert.throws(
+    () => publish('stage'),
+    (error) => {
+      assert.match(error.message, /recovery was incomplete/);
+      assert.equal(error.recoveryPath, p.site);
+      assert.match(error.cause.errors[1].message, /restore permissions/);
+      return true;
+    },
+  );
+  assert.equal(
+    fs.readFileSync(path.join(p.site, 'old.html'), 'utf8'),
+    'old site',
   );
 });
 

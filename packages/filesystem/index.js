@@ -1192,7 +1192,8 @@ module.exports = function createRootedFilesystem(root) {
     let backupPath, backupStat, backupFd, previousPath, recoveryPath;
     let oldMoved = false,
       newMoved = false,
-      committed = false;
+      committed = false,
+      modeChanged = false;
     let failure, cleanupError;
 
     function verifyParent() {
@@ -1242,6 +1243,7 @@ module.exports = function createRootedFilesystem(root) {
         sourcePath,
         existing ? existing.mode & 0o777 : 0o777 & ~process.umask(),
       );
+      modeChanged = true;
       if (existing) {
         const backupName = privateSiblingName('directory-rollback');
         backupPath = path.join(handle.basePath, backupName);
@@ -1282,6 +1284,7 @@ module.exports = function createRootedFilesystem(root) {
       committed = true;
     } catch (error) {
       failure = writeFailed(destination.requestedPath, error);
+      let recoveryFailure;
       try {
         if (newMoved) {
           verifyParent();
@@ -1297,9 +1300,24 @@ module.exports = function createRootedFilesystem(root) {
           fs.renameSync(previousPath, targetPath);
           oldMoved = false;
         }
+      } catch (recoveryError) {
+        recoveryFailure = recoveryError;
+      }
+      try {
+        if (modeChanged && !newMoved) {
+          verifyParent();
+          verifyDirectory(sourcePath, sourceStat);
+          fs.chmodSync(sourcePath, sourceStat.mode & 0o7777);
+          modeChanged = false;
+        }
         if (handle)
           syncDirectory(handle.fd === undefined ? rootHandle.fd : handle.fd);
       } catch (recoveryError) {
+        recoveryFailure = recoveryFailure
+          ? new AggregateError([recoveryFailure, recoveryError])
+          : recoveryError;
+      }
+      if (recoveryFailure) {
         const retainedPath = existing
           ? oldMoved
             ? recoveryPath
@@ -1307,7 +1325,7 @@ module.exports = function createRootedFilesystem(root) {
           : undefined;
         failure = writeFailed(
           destination.requestedPath,
-          new AggregateError([error, recoveryError]),
+          new AggregateError([error, recoveryFailure]),
           'Directory publication failed and recovery was incomplete' +
             (retainedPath
               ? `; previous output ${

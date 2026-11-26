@@ -386,6 +386,52 @@ describe('void elements', () => {
 });
 
 describe('SVG foreign elements', () => {
+  test('MathML retains foreign children and applies its HTML integration rules', () => {
+    const source = (encoding, content) =>
+      block([
+        tag(
+          'math',
+          [],
+          [tag('annotation-xml', [{name: 'encoding', val: encoding}], content)],
+        ),
+      ]);
+    assert.equal(
+      render(source('application/xml', [tag('source', [], [text('data')])])),
+      '<math><annotation-xml encoding="application/xml"><source>data</source></annotation-xml></math>',
+    );
+    for (const encoding of ['text/html', 'APPLICATION/XHTML+XML']) {
+      assert.throws(
+        () => render(source(encoding, [tag('source', [], [text('data')])])),
+        {code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT'},
+      );
+    }
+    assert.equal(
+      render(source('application/xml', [tag('svg', [], [tag('rect')])])),
+      '<math><annotation-xml encoding="application/xml"><svg><rect /></svg></annotation-xml></math>',
+    );
+    assert.equal(
+      render(
+        block([
+          tag(
+            'math',
+            [],
+            [
+              tag(
+                'mtext',
+                [],
+                [
+                  tag('br'),
+                  tag('mglyph', [], [tag('source', [], [text('data')])]),
+                ],
+              ),
+            ],
+          ),
+        ]),
+      ),
+      '<math><mtext><br><mglyph><source>data</source></mglyph></mtext></math>',
+    );
+  });
+
   test('an empty rect uses compact SVG syntax', () => {
     var attrs = [
       attr('x', '0'),

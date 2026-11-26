@@ -520,10 +520,21 @@ class Compiler {
       );
     }
     const normalizedName = asciiLowerCase(name);
-    const namespace =
-      this.namespace === 'html' && normalizedName === 'svg'
-        ? 'svg'
-        : this.namespace;
+    let namespace = this.namespace;
+    const parent = this.parentTag;
+    if (namespace === 'svg' && parent && svgHtmlIntegrationPoint[parent.name])
+      namespace = 'html';
+    if (namespace === 'math' && parent) {
+      if (
+        (['mi', 'mo', 'mn', 'ms', 'mtext'].includes(parent.name) &&
+          !['mglyph', 'malignmark'].includes(normalizedName)) ||
+        (parent.name === 'annotation-xml' &&
+          (normalizedName === 'svg' || parent.htmlEncoding))
+      )
+        namespace = 'html';
+    }
+    if (namespace === 'html' && ['svg', 'math'].includes(normalizedName))
+      namespace = normalizedName;
     const isHtmlVoid = namespace === 'html' && htmlVoid[normalizedName];
     const nodes = tag.block ? tag.block.nodes || [] : [];
 
@@ -564,14 +575,26 @@ class Compiler {
 
     this.buffer('>');
     const parentNamespace = this.namespace;
-    this.namespace =
-      namespace === 'svg' && svgHtmlIntegrationPoint[normalizedName]
-        ? 'html'
-        : namespace;
+    this.namespace = namespace;
+    let htmlEncoding = false;
+    if (namespace === 'math' && normalizedName === 'annotation-xml') {
+      const encoding = tag.attrs.find(
+        (attr) => asciiLowerCase(attr.name) === 'encoding',
+      );
+      const value =
+        encoding && encoding.val !== true
+          ? this.resolveAttrValue(String(encoding.val), encoding)
+          : null;
+      htmlEncoding =
+        value !== null &&
+        ['text/html', 'application/xhtml+xml'].includes(asciiLowerCase(value));
+    }
+    this.parentTag = {name: normalizedName, htmlEncoding};
     try {
       this.visit(tag.block, tag);
     } finally {
       this.namespace = parentNamespace;
+      this.parentTag = parent;
     }
     this.buffer('</');
     this.buffer(name);

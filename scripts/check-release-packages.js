@@ -18,6 +18,7 @@ const packages = Object.freeze([
     'README.md',
     'index.js',
     'package.json',
+    'source-registry.js',
   ]),
   packagePolicy('packages/lexer', 'pugneum-lexer', '2.0.0', [
     'LICENSE.MIT',
@@ -65,6 +66,7 @@ const packages = Object.freeze([
     'README.md',
     'clone-graph.js',
     'index.js',
+    'native-error-stack.js',
     'package.json',
   ]),
   packagePolicy('packages/filesystem', 'pugneum-filesystem', '2.0.0', [
@@ -122,6 +124,7 @@ const packages = Object.freeze([
     'lib/normalize.js',
     'lib/parse.js',
     'lib/row-context.js',
+    'lib/tagged-cell.js',
     'package.json',
   ]),
   packagePolicy('packages/feed', 'pugneum-feed', '2.0.0', [

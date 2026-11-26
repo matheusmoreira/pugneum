@@ -21,7 +21,10 @@ test('sibling assets and pages prepare their staging parent once per build', (t)
       'include ../_shared.pg',
     );
     fs.writeFileSync(path.join(cwd, `static/file-${i}.css`), `asset ${i}`);
-    expected.push(`group/page-${i}.html`, `group/file-${i}.css`);
+    expected.push(
+      path.join('group', `page-${i}.html`),
+      path.join('group', `file-${i}.css`),
+    );
   }
   const calls = new Map();
   const factory = t.mock.method(

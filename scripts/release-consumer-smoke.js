@@ -735,7 +735,7 @@ function makeCliProject(withFeed) {
           '    meta(name="description" content="Example description")',
           '    meta(name="author" content="Example Author")',
           '  body',
-          '    article(data-published-at="")',
+          '    article(data-published-at="invalid-date")',
           '      a(href="articles/post.html") First Post',
         ].join('\n')
       : 'p CLI output',
@@ -945,16 +945,25 @@ function smokeFacade(feedPresent) {
       );
       const rssPath = path.join(project.outputDirectory, 'feeds/rss/site.xml');
       if (feedPresent) {
+        const atom = fs.readFileSync(atomPath, 'utf8');
+        const rss = fs.readFileSync(rssPath, 'utf8');
+        assert.equal((atom.match(/<entry>/g) || []).length, 1);
+        assert.equal((rss.match(/<item>/g) || []).length, 1);
+        assert.match(atom, /<published>2026-05-02T03:04:05\.000Z<\/published>/);
+        assert.match(rss, /<pubDate>Sat, 02 May 2026 03:04:05 GMT<\/pubDate>/);
+        assert.match(atom, /&lt;p&gt;Feed body&lt;\/p&gt;/);
+        assert.match(rss, /<p>Feed body<\/p>/);
+        assert.match(atom, /<updated>2026-05-02T03:04:05\.000Z<\/updated>/);
         assert.match(
-          fs.readFileSync(atomPath, 'utf8'),
-          /<updated>2026-05-02T03:04:05\.000Z<\/updated>/,
-        );
-        assert.match(
-          fs.readFileSync(rssPath, 'utf8'),
+          rss,
           /<lastBuildDate>Sat, 02 May 2026 03:04:05 GMT<\/lastBuildDate>/,
         );
-        assert.ok(manifest.files.includes('feeds/atom/site.xml'));
-        assert.ok(manifest.files.includes('feeds/rss/site.xml'));
+        assert.ok(
+          manifest.files.includes(path.join('feeds', 'atom', 'site.xml')),
+        );
+        assert.ok(
+          manifest.files.includes(path.join('feeds', 'rss', 'site.xml')),
+        );
       } else {
         assert.ok(!fs.existsSync(atomPath));
         assert.ok(!fs.existsSync(rssPath));

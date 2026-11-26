@@ -1425,8 +1425,15 @@ describe('grammar-boundary value preservation', () => {
       });
   });
 
-  test('quoted table attribute names retain brackets through generated source', () => {
-    for (const key of ['data[', 'data]', 'data{', 'data}']) {
+  test('quoted table attribute names retain delimiters through generated source', () => {
+    for (const key of [
+      'data[',
+      'data]',
+      'data{',
+      'data}',
+      'item(a)',
+      'item,aa',
+    ]) {
       for (const value of [true, 'target']) {
         const result = roundTrip('| x |', {[key]: value});
         const expected = value === true ? key : key + '="target"';

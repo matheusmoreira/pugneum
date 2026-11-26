@@ -57,11 +57,9 @@ function escapeAttrValue(val) {
   return String(val).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
-// Parentheses and commas have structural meaning in the generated Pugneum
-// group even though HTML itself permits them in an attribute name. All other
-// validity comes from the lexer's exported canonical HTML-name predicate.
+// Choose a source spelling for every representable HTML attribute name.
 function generatedAttributeName(name) {
-  if (!lex.isValidAttributeName(name) || /[(),]/.test(name)) return null;
+  if (!lex.isValidAttributeName(name)) return null;
   if (lex.isUnquotedAttributeName(name)) return name;
   // Quoted names retain their literal bytes. An odd terminal backslash would
   // escape the closing quote, so it cannot represent the requested name.

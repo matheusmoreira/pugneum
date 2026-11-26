@@ -95,23 +95,82 @@ test('a controller can reorder and retain children from the outgoing subtree', (
   assert.deepEqual(ast.nodes, [a, b, c]);
 });
 
-test('removed subtrees may be edited before a later controller reinserts them', () => {
-  const removed = block(text('old'));
-  const ast = block(removed, text('trigger'));
-  let removedOnce = false;
-  const result = walk(ast, (node, replace) => {
-    if (node === removed && !removedOnce) {
-      removedOnce = true;
-      replace.final([]);
-    } else if (node.val === 'trigger') {
-      removed.nodes = [text('new')];
-      replace.revisit(removed);
-    }
+for (const aliasMode of ['reject', 'per-edge'])
+  test(`removed subtrees may be edited before a later controller reinserts them (${aliasMode})`, () => {
+    const removed = block(text('old'));
+    const ast = block(removed, text('trigger'));
+    let removedOnce = false;
+    const result = walk(
+      ast,
+      (node, replace) => {
+        if (node === removed && !removedOnce) {
+          removedOnce = true;
+          replace.final([]);
+        } else if (node.val === 'trigger') {
+          removed.nodes = [text('new')];
+          replace.revisit(removed);
+        }
+      },
+      {aliasMode},
+    );
+    assert.equal(result, ast);
+    assert.equal(result.nodes.length, 1);
+    assert.equal(result.nodes[0], removed);
+    assert.equal(removed.nodes[0].val, 'new');
   });
-  assert.equal(result, ast);
-  assert.equal(result.nodes.length, 1);
-  assert.equal(result.nodes[0], removed);
-  assert.equal(removed.nodes[0].val, 'new');
+
+test('per-edge replacements cannot adopt directly edited live structure', () => {
+  for (const mode of ['final', 'revisit']) {
+    for (const external of [false, true]) {
+      const retained = block(text('old'));
+      const trigger = text('trigger');
+      const ast = external ? block(trigger, retained) : block(retained);
+      assert.throws(
+        () =>
+          walk(
+            ast,
+            (node, replace) => {
+              if (node !== (external ? trigger : ast)) return;
+              retained.nodes.push(text('undetected'));
+              replace[mode](block(retained));
+            },
+            {aliasMode: 'per-edge'},
+          ),
+        structuralError,
+      );
+    }
+  }
+});
+
+test('removing one alias keeps the remaining role and descendants guarded', () => {
+  for (const dualRole of [false, true]) {
+    const shared = tag();
+    shared.name = 'note';
+    const ast = block(
+      shared,
+      text('trigger'),
+      dualRole ? {type: 'Footnotes', definitions: [shared]} : shared,
+    );
+    let removed = false;
+    assert.throws(
+      () =>
+        walk(
+          ast,
+          (node, replace) => {
+            if (node === shared && !removed) {
+              removed = true;
+              replace.final([]);
+            }
+            if (node.val === 'trigger') {
+              shared.block.nodes = [text('illegal')];
+              replace.final(shared);
+            }
+          },
+          {aliasMode: 'per-edge'},
+        ),
+      structuralError,
+    );
+  }
 });
 
 test('replacement requests transfer structure before the callback returns', () => {

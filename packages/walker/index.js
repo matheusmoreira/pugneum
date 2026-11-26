@@ -127,6 +127,8 @@ function walkAST(ast, before, after, options) {
       [observeStructure]: structuralObserver(context, context.structures),
     });
   }
+  if (context.aliasMode === 'per-edge')
+    context.liveStructures = createLiveStructures(context, ast);
 
   let result;
   if (!context.callerParents) {
@@ -518,12 +520,11 @@ function validateReplacement(
       'replacement arrays require a Block or NamedBlock node list, or the IncludeFilter list of a RawInclude',
     );
   }
-  let outgoing;
+  const outgoing = collectASTObjects(ast, context, currentDepth);
   let incoming;
   const structures = {nodes: new Map(), definitions: new Map()};
   let forbiddenNodes = forbiddenReplacementNodes;
   if (context.ownedObjects) {
-    outgoing = collectASTObjects(ast, context, currentDepth);
     incoming = createObjectCollection();
     forbiddenNodes = {
       has(value) {
@@ -544,6 +545,8 @@ function validateReplacement(
     [observeStructure]: structuralObserver(context, structures),
   });
   const ownership = {
+    original: ast,
+    replacement,
     incoming,
     outgoing,
     structures,
@@ -568,7 +571,7 @@ function validateReplacement(
 function collectASTObjects(ast, context, currentDepth) {
   const objects = createObjectCollection();
   validateAST(ast, {
-    allowAliases: false,
+    allowAliases: context.aliasMode === 'per-edge',
     maxDepth: context.maxDepth - currentDepth,
     [collectValidatedObjects]: objects,
     [validateDependencyASTs]: context.includeDependencies,
@@ -594,6 +597,7 @@ function createObjectCollection() {
 }
 
 function updateOwnership(context, ownership) {
+  if (context.liveStructures) context.liveStructures.remove(ownership.original);
   if (context.ownedObjects) {
     for (const value of ownership.outgoing.values) {
       context.ownedObjects.delete(value);
@@ -608,6 +612,58 @@ function updateOwnership(context, ownership) {
     for (const [value, snapshot] of ownership.structures[kind])
       context.structures[kind].set(value, snapshot);
   }
+  if (context.liveStructures) {
+    for (const node of ownership.roots || [ownership.replacement])
+      context.liveStructures.add(node);
+  }
+}
+
+// Alias mode tracks live incoming edges independently from the single-owner
+// policy. Count node and definition roles separately: each active role owns
+// its outgoing edges once, however many paths reach that role.
+function createLiveStructures(context, root) {
+  const counts = {nodes: new WeakMap(), definitions: new WeakMap()};
+  function edges(snapshot, callback, onlyField, replacement) {
+    for (const entry of snapshot?.fields || []) {
+      if (onlyField !== undefined && entry.field !== onlyField) continue;
+      let kind;
+      if (entry.field === 'definitions' && snapshot.type === 'Footnotes')
+        kind = 'definitions';
+      else if (
+        ['nodes', 'filters', 'block', 'file', 'ast'].includes(entry.field)
+      )
+        kind = 'nodes';
+      else continue;
+      const value = onlyField === undefined ? entry.value : replacement;
+      for (const child of Array.isArray(value) ? value : [value])
+        if (child != null) callback(child, kind);
+    }
+  }
+  function add(node, kind = 'nodes') {
+    const count = counts[kind].get(node) || 0;
+    counts[kind].set(node, count + 1);
+    if (!count) edges(context.structures[kind].get(node), add);
+  }
+  function remove(node, kind = 'nodes') {
+    const count = counts[kind].get(node);
+    if (count > 1) counts[kind].set(node, count - 1);
+    else {
+      counts[kind].delete(node);
+      const snapshot = context.structures[kind].get(node);
+      context.structures[kind].delete(node);
+      edges(snapshot, remove);
+    }
+  }
+  add(root);
+  return {
+    add,
+    remove,
+    has: (node, kind) => counts[kind].has(node),
+    edit(snapshot, field, oldValue, newValue) {
+      edges(snapshot, remove, field, oldValue);
+      edges(snapshot, add, field, newValue);
+    },
+  };
 }
 
 function isSelfReplacement(ast, replacement, arrayAllowed) {
@@ -680,12 +736,12 @@ function walkRequiredChild(
 function commitAttachment(parent, field, value, context, definition = false) {
   assertStructure(context, parent, true, definition);
   if (parent[field] === value) return;
-  const snapshots = Object.values(context.structures)
-    .map((structures) => structures.get(parent))
-    .filter((snapshot) =>
+  const snapshots = Object.entries(context.structures)
+    .map(([kind, structures]) => [kind, structures.get(parent)])
+    .filter(([, snapshot]) =>
       snapshot?.fields?.some((entry) => entry.field === field),
     );
-  for (const snapshot of snapshots) assertSnapshot(parent, snapshot);
+  for (const [, snapshot] of snapshots) assertSnapshot(parent, snapshot);
   if (!Reflect.set(parent, field, value) || parent[field] !== value) {
     throw invalidAST(
       'attachment',
@@ -694,8 +750,14 @@ function commitAttachment(parent, field, value, context, definition = false) {
       parent,
     );
   }
-  for (const snapshot of snapshots) {
+  for (const [kind, snapshot] of snapshots) {
     const entry = snapshot.fields.find((entry) => entry.field === field);
+    if (
+      context.liveStructures &&
+      kind !== (definition ? 'definitions' : 'nodes') &&
+      context.liveStructures.has(parent, kind)
+    )
+      context.liveStructures.edit(snapshot, field, entry.value, value);
     entry.value = value;
     entry.items = Array.isArray(value) ? value.slice() : null;
   }
@@ -739,7 +801,11 @@ function structuralFields(node, includeDependencies) {
 function structuralObserver(context, snapshots) {
   function observe(node, path, fields, kind) {
     const current = context.structures[kind].get(node);
-    if (context.ownedObjects?.has(node) && current)
+    if (
+      current &&
+      (context.ownedObjects?.has(node) ||
+        context.liveStructures?.has(node, kind))
+    )
       assertSnapshot(node, current);
     let snapshot = snapshots[kind].get(node);
     if (!snapshot) {

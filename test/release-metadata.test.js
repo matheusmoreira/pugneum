@@ -33,7 +33,7 @@ const expectedReleaseManifests = Object.freeze({
   'packages/error': {
     name: 'pugneum-error',
     version: '2.0.0',
-      files: ['index.js'],
+    files: ['index.js'],
   },
   'packages/lexer': {
     name: 'pugneum-lexer',

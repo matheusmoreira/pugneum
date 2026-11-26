@@ -335,9 +335,7 @@ function formatAttrs(attrs, location) {
       const value = String(val);
       const provenance = attrs[filterAttributeSources]?.[key];
       const source =
-        provenance && provenance.value === val
-          ? provenance.source
-          : value;
+        provenance && provenance.value === val ? provenance.source : value;
       // Validate interpolation before quoting can alter escape parity.
       assertNoInterpolation(
         source,

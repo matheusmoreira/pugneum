@@ -1070,6 +1070,69 @@ describe('linker pass and inheritance scaling', () => {
 });
 
 describe('inheritance slot scope and occurrence ownership', () => {
+  test('each contribution sees slots introduced or removed by previous contributions', () => {
+    const files = {
+      'layout.pg': 'block outer\n  p old',
+      'page.pg':
+        'extends layout.pg\nblock outer\n  block inner\n    p fallback\nblock inner\n  p selected',
+    };
+    const result = linkProject(files, 'page.pg');
+    const text = [];
+    walk(result.linked, (node) => {
+      if (node.type === 'Text') text.push(node.val);
+    });
+    assert.deepEqual(text, ['selected']);
+    files['layout.pg'] = 'block outer\n  block inner\n    p old';
+    files['page.pg'] =
+      'extends layout.pg\nblock outer\n  p replaced\nblock inner\n  p discarded';
+    assert.throws(
+      () => linkProject(files, 'page.pg'),
+      (err) => {
+        assert.equal(err.code, 'PUGNEUM:UNEXPECTED_BLOCK');
+        assert.equal(err.line, 4);
+        assert.match(err.msg, /inner/);
+        return true;
+      },
+    );
+  });
+
+  test('independent payload overrides do not rebuild unchanged slot indexes', () => {
+    const measurements = [];
+    for (const count of [16, 32, 64]) {
+      const files = {'layout.pg': '', 'page.pg': 'extends layout.pg\n'};
+      for (let i = 0; i < count; i++) {
+        files['layout.pg'] += `block perfslot${i}\n  p old${i}\n`;
+        files['page.pg'] += `block perfslot${i}\n  p new${i}\n`;
+      }
+      let checks = 0;
+      const has = Set.prototype.has;
+      Set.prototype.has = function (value) {
+        if (typeof value === 'string' && value.startsWith('perfslot')) checks++;
+        return Reflect.apply(has, this, [value]);
+      };
+      let result;
+      try {
+        result = linkProject(files, 'page.pg');
+      } finally {
+        Set.prototype.has = has;
+      }
+      const text = [];
+      walk(result.linked, (node) => {
+        if (node.type === 'Text') text.push(node.val);
+      });
+      assert.deepEqual(
+        text,
+        Array.from({length: count}, (_, i) => 'new' + i),
+      );
+      assert.ok(checks > 0);
+      measurements.push(checks);
+    }
+    assert.ok(
+      measurements[2] <= measurements[1] * 2.1,
+      measurements.join(', '),
+    );
+  });
+
   test('same-name nested content does not reappear as a slot in a later inheritance level', () => {
     var files = {
       'layout.pg': 'html\n  body\n    block content\n      p default\n',

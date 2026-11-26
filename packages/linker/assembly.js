@@ -90,25 +90,7 @@ function linkInner(ast, options, state, depth) {
       }
     });
 
-    // Validate expected blocks BEFORE mutating parent via extend()
     const parent = linkInner(extendsNode.file.ast, options, state, depth + 1);
-    const parentDeclaredBlocks = state.declaredBlocks.get(parent);
-    for (const expectedBlock of expectedBlocks) {
-      if (
-        !Object.prototype.hasOwnProperty.call(
-          parentDeclaredBlocks,
-          expectedBlock.name,
-        )
-      ) {
-        diagnostics.error(
-          'UNEXPECTED_BLOCK',
-          'Unexpected block ' + expectedBlock.name,
-          expectedBlock,
-          sources,
-        );
-      }
-    }
-
     extend(parent, expectedBlocks, sources, state);
     parent.nodes = declarations.concat(parent.nodes);
     invalidateSlotSummary(parent, state);
@@ -206,7 +188,15 @@ function extend(parent, overrides, sources, state) {
   let parentBlocks = state.declaredBlocks.get(parent);
   overrides.forEach(function (node) {
     const parentBlockList = parentBlocks[node.name] || [];
-    if (!parentBlockList.length) return;
+    if (!parentBlockList.length) {
+      diagnostics.error(
+        'UNEXPECTED_BLOCK',
+        'Unexpected block ' + node.name,
+        node,
+        sources,
+      );
+    }
+    let topologyChanged = false;
     parentBlockList.forEach(function (parentBlock) {
       // Every effective slot owns its occurrence. Later filters and document
       // resolution mutate subtrees, so sharing node.nodes here would process
@@ -221,6 +211,9 @@ function extend(parent, overrides, sources, state) {
       );
       const previous = slotSummary(parentBlock, state).children;
       let summaries = childSlotSummaries(children, parentBlock, state);
+      const changed =
+        summaries.length > 0 ||
+        (node.mode === 'replace' && previous.length > 0);
       switch (node.mode) {
         case 'append':
           parentBlock.nodes = parentBlock.nodes.concat(children);
@@ -241,15 +234,18 @@ function extend(parent, overrides, sources, state) {
             sources,
           );
       }
-      state.slotSummaries.set(parentBlock, {
-        block: parentBlock,
-        children: summaries,
-      });
-      invalidateSlotSummary(state.slotParents.get(parentBlock), state);
+      if (changed) {
+        topologyChanged = true;
+        state.slotSummaries.set(parentBlock, {
+          block: parentBlock,
+          children: summaries,
+        });
+        invalidateSlotSummary(state.slotParents.get(parentBlock), state);
+      }
     });
     // An earlier outer contribution can replace old inner slots or introduce
     // additional live occurrences. Later contributions target the current tree.
-    parentBlocks = findDeclaredBlocks(parent, state);
+    if (topologyChanged) parentBlocks = findDeclaredBlocks(parent, state);
   });
 }
 

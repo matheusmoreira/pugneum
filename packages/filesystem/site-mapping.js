@@ -44,7 +44,7 @@ module.exports = function createSiteMapping(siteUrl) {
         throw new TypeError('Expected a relative output path');
       const normalized = path.normalize(filename);
       const segments = normalized === '.' ? [] : normalized.split(path.sep);
-      if (segments.some((part) => part === '..' || /[\\/\0]/.test(part)))
+      if (segments.some((part) => part === '..' || part.includes('\0')))
         throw new TypeError('Invalid output path');
       const url = new URL(root.href);
       url.pathname += segments.map(encodeURIComponent).join('/');

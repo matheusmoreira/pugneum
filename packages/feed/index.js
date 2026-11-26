@@ -2,12 +2,14 @@ const fs = require('fs');
 const path = require('path');
 const makeError = require('pugneum-error');
 const createRootedFilesystem = require('pugneum-filesystem');
+const createSiteMapping = require('pugneum-filesystem/site-mapping');
 const filesystemErrors = createRootedFilesystem.ERROR_CODES;
 const extract = require('./lib/extract');
 const generateAtom = require('./lib/atom');
 const feedError = require('./lib/error');
 const {captureBuildEpoch} = require('./lib/model');
 const generateRss = require('./lib/rss');
+const {resolveDocumentBase} = require('./lib/urls');
 
 function invalidOptions(message) {
   throw feedError('FEED_INVALID_OPTIONS', 'Invalid feed options: ' + message);
@@ -57,11 +59,22 @@ function validateOptions(options) {
 
   const outputDirectory = options.outputDirectory;
   const configuredWriteDirectory = options.writeDirectory;
+  const configuredSiteUrl = options.siteUrl;
   const configuredFeeds = options.feeds;
   const configuredCompilationContext = options.compilationContext;
   const configuredCompilationLimits = options.compilationLimits;
 
   validatePathString(outputDirectory, 'outputDirectory');
+  let site;
+  if (configuredSiteUrl !== undefined) {
+    try {
+      site = createSiteMapping(configuredSiteUrl);
+    } catch (_) {
+      invalidOptions(
+        'siteUrl must be an absolute HTTP(S) directory URL without credentials, query, or fragment',
+      );
+    }
+  }
   if (configuredWriteDirectory !== undefined) {
     validatePathString(configuredWriteDirectory, 'writeDirectory');
   }
@@ -132,6 +145,7 @@ function validateOptions(options) {
     compilationContext,
     outputDirectory,
     writeDirectory,
+    site,
     feeds: {
       enabled: enabled === undefined ? true : enabled,
       url,
@@ -237,12 +251,11 @@ function rethrowFilesystemBoundary(error, message, includeNonRegular) {
 
 const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const ABSOLUTE_URL_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
-const LOCAL_ARTICLE_BASE = new URL('https://pugneum.invalid/');
 
 // An article href has two identities: its canonical public URL and the compiled
 // HTML file used to enrich that entry. Resolve them together so URL-only search
 // and hash components can never leak into filesystem lookup.
-function resolveArticleLocation(href, baseUrl) {
+function resolveArticleLocation(href, baseUrl, site) {
   if (typeof href !== 'string') {
     throwInvalidArticleUrl(href, 'href must be a string');
   }
@@ -254,31 +267,21 @@ function resolveArticleLocation(href, baseUrl) {
     throwInvalidArticleUrl(href, 'href is not a valid URL reference');
   }
 
-  if (
-    publicUrl.protocol !== baseUrl.protocol ||
-    publicUrl.host !== baseUrl.host ||
-    publicUrl.username !== baseUrl.username ||
-    publicUrl.password !== baseUrl.password
-  ) {
-    throwInvalidArticleUrl(href, 'href must resolve to the configured site');
-  }
-
   const rawPath = rawArticlePath(href);
   validateArticlePathSegments(rawPath, href);
 
-  // Document-relative paths keep the historical output-root mapping even when
-  // the public site is deployed below a base pathname. Root-relative and
-  // same-site absolute references map their URL pathname below that same root.
-  let localUrl = publicUrl;
-  if (
-    !URL_SCHEME.test(href) &&
-    !href.startsWith('//') &&
-    !href.startsWith('/')
-  ) {
-    localUrl = new URL(href, LOCAL_ARTICLE_BASE);
+  let articlePath;
+  try {
+    articlePath = site.path(publicUrl);
+  } catch (_) {
+    throwInvalidArticleUrl(href, 'path cannot be mapped to an output file');
   }
-
-  const articlePath = decodeArticlePath(localUrl.pathname, href);
+  if (articlePath === null) {
+    throwInvalidArticleUrl(
+      href,
+      'href must resolve inside the published output directory',
+    );
+  }
   if (articlePath === '') {
     throw feedError(
       'FEED_ARTICLE_NOT_FOUND',
@@ -326,24 +329,12 @@ function validateArticlePathSegments(rawPath, href) {
     } catch (error) {
       throwInvalidArticleUrl(href, 'path contains malformed percent encoding');
     }
-    if (decoded === '..' || decoded.includes('/') || decoded.includes('\\')) {
+    if (decoded.includes('/') || decoded.includes('\\')) {
       throwArticlePathTraversal(href);
     }
     if (decoded.includes('\0')) {
       throwInvalidArticleUrl(href, 'path contains a null byte');
     }
-  }
-}
-
-function decodeArticlePath(pathname, href) {
-  try {
-    return pathname
-      .split('/')
-      .map((segment) => decodeURIComponent(segment))
-      .join('/')
-      .replace(/^\/+/, '');
-  } catch (error) {
-    throwInvalidArticleUrl(href, 'path contains malformed percent encoding');
   }
 }
 
@@ -407,7 +398,6 @@ module.exports = function generateFeeds(options) {
   );
 
   // Resolve metadata: config overrides HTML
-  let url = configuredValue(feedsConfig.url, indexData.url);
   const title = configuredValue(feedsConfig.title, indexData.title);
   const author = configuredValue(feedsConfig.author, indexData.author);
   const description = configuredValue(
@@ -416,39 +406,27 @@ module.exports = function generateFeeds(options) {
   );
   const language = indexData.language;
 
-  if (!url) {
-    throw feedError(
-      'FEED_MISSING_URL',
-      'Could not determine site base URL. Add a <base href="..."> tag to your index page or set feeds.url in pugneum.json.',
-    );
+  // siteUrl identifies the output root, independently of feed-home metadata
+  // and the HTML document base. Without it, infer only an origin, never a mount.
+  let site = validatedOptions.site;
+  if (!site) {
+    const hint = configuredValue(feedsConfig.url, indexData.url);
+    if (!hint) throwMissingUrl();
+    const originUrl = parseSiteBaseUrl(indexData.url) || parseSiteBaseUrl(hint);
+    if (!originUrl) throwInvalidSiteUrl(hint);
+    site = createSiteMapping(originUrl.origin + '/');
   }
-
-  // The base URL is the feed <id>/<link> and the origin every relative entry URL
-  // resolves against. Atom <id> must be an absolute IRI and RSS guid/link must be
-  // absolute URLs, so a path-only or protocol-relative base (e.g. "/blog/") would
-  // produce a structurally-invalid feed. Require a real scheme + authority.
-  const baseUrl = parseSiteBaseUrl(url);
-  if (!baseUrl) {
-    throw feedError(
-      'FEED_INVALID_URL',
-      'Site base URL must be absolute (include a scheme and host), got: ' +
-        url +
-        '\n    Use an absolute <base href="https://example.com/"> or set feeds.url in pugneum.json.',
-    );
-  }
-
-  if (baseUrl.search || baseUrl.hash) {
-    throw feedError(
-      'FEED_INVALID_URL',
-      'Site base URL must not include a query or fragment, got: ' + url,
-    );
-  }
-
-  // Treat the site base as a directory URL without mutating query/fragment
-  // text. URL serialisation also canonicalizes surrounding whitespace and
-  // percent-encoding consistently for every downstream identity/link.
-  if (!baseUrl.pathname.endsWith('/')) baseUrl.pathname += '/';
-  url = baseUrl.href;
+  const indexUrl = site.url(indexFile);
+  const documentBase = resolveDocumentBase(indexData.url, indexUrl.href);
+  const home = configuredValue(
+    feedsConfig.url,
+    indexData.url ? documentBase : new URL('.', indexUrl).href,
+  );
+  if (!home) throwMissingUrl();
+  const homeUrl = parseSiteBaseUrl(home);
+  if (!homeUrl || homeUrl.search || homeUrl.hash) throwInvalidSiteUrl(home);
+  if (!homeUrl.pathname.endsWith('/')) homeUrl.pathname += '/';
+  const url = homeUrl.href;
 
   // Phase 2: Enrich entries from article pages
   const entries = [];
@@ -469,7 +447,11 @@ module.exports = function generateFeeds(options) {
   }
   for (let i = 0; i < indexData.entries.length; i++) {
     const entry = indexData.entries[i];
-    const articleLocation = resolveArticleLocation(entry.href, baseUrl);
+    const articleLocation = resolveArticleLocation(
+      entry.href,
+      documentBase,
+      site,
+    );
     let articlePath = articleLocation.path;
     let articleData;
     try {
@@ -540,8 +522,8 @@ module.exports = function generateFeeds(options) {
     entries: entries,
     atomPath: atomPath,
     rssPath: rssPath,
-    atomUrl: publicFeedUrl(baseUrl, atomPath),
-    rssUrl: publicFeedUrl(baseUrl, rssPath),
+    atomUrl: publicFeedUrl(site, atomPath),
+    rssUrl: publicFeedUrl(site, rssPath),
     buildEpoch: buildEpoch,
   };
 
@@ -589,27 +571,41 @@ module.exports = function generateFeeds(options) {
   }
 };
 
-// Parse URLs with both a scheme and an authority (host). Path-only ("/blog/")
-// and protocol-relative ("//cdn/") values are rejected.
+function throwMissingUrl() {
+  throw feedError(
+    'FEED_MISSING_URL',
+    'Could not determine the public site URL. Set siteUrl, add an absolute <base href="..."> to the index page, or set feeds.url.',
+  );
+}
+
+function throwInvalidSiteUrl(value) {
+  throw feedError(
+    'FEED_INVALID_URL',
+    'Feed home URL must be an absolute HTTP(S) URL without credentials, query, or fragment, got: ' +
+      value,
+  );
+}
+
 function parseSiteBaseUrl(value) {
   try {
     const parsed = new URL(value);
-    return parsed.protocol && parsed.host ? parsed : null;
-  } catch (e) {
+    return ['http:', 'https:'].includes(parsed.protocol) &&
+      !parsed.username &&
+      !parsed.password
+      ? parsed
+      : null;
+  } catch (_) {
     return null;
   }
 }
 
-// Output names are filesystem paths, not URL references. Encode every literal
-// segment before appending it to the canonical site pathname so characters such
-// as # and ? continue to name the published file rather than becoming a URL
-// fragment or query.
-function publicFeedUrl(baseUrl, outputPath) {
-  const publicUrl = new URL(baseUrl.href);
-  const encodedPath = String(outputPath)
-    .split(path.sep)
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-  publicUrl.pathname += encodedPath;
-  return publicUrl.href;
+function publicFeedUrl(site, outputPath) {
+  try {
+    return site.url(outputPath).href;
+  } catch (_) {
+    throw feedError(
+      'FEED_PATH_TRAVERSAL',
+      'Feed output path escapes the output directory: ' + outputPath,
+    );
+  }
 }

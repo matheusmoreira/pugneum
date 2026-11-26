@@ -358,6 +358,7 @@ function resolveOutputDirectory(directory) {
 
 function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   const config = readConfiguration(configuration, cwd);
+  state.siteUrl = config.siteUrl;
   state.watchDirectories = [
     config.inputDirectory,
     config.baseDirectory,
@@ -577,6 +578,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
             outputDirectory: stagingDirectory,
             writeDirectory: stagingDirectory,
             feeds: feeds,
+            siteUrl,
           });
         } catch (feedError) {
           // Loading a present package can fail on initialization or a transitive
@@ -716,6 +718,7 @@ module.exports = function build(configuration, options = {}) {
     exitCode: status,
     files: state.files,
     outputDirectory: state.outputDirectory,
+    siteUrl: state.siteUrl,
     dependencies: [...state.dependencies].sort(),
     watchDirectories: [...new Set(state.watchDirectories || [])].sort(),
     diagnostics,

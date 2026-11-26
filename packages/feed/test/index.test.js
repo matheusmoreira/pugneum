@@ -486,7 +486,7 @@ describe('end-to-end feed generation', () => {
     assert.ok(fs.readFileSync(rssPath, 'utf8').includes('feeds/rss/site.xml'));
   });
 
-  test('keeps the base path and URL-encodes literal output-name delimiters', (t) => {
+  test('keeps the feed home independent of URL-encoded output names', (t) => {
     var fixture = boundaryFixture(t);
     fixture.generate({
       url: 'https://example.com/blog',
@@ -505,13 +505,11 @@ describe('end-to-end feed generation', () => {
     assert.ok(atom.includes('<id>https://example.com/blog/</id>'));
     assert.ok(
       atom.includes(
-        '<link href="https://example.com/blog/feeds/atom%23v.xml" rel="self"/>',
+        '<link href="https://example.com/feeds/atom%23v.xml" rel="self"/>',
       ),
     );
     assert.ok(
-      rss.includes(
-        '<atom:link href="https://example.com/blog/feeds/rss%23v.xml"',
-      ),
+      rss.includes('<atom:link href="https://example.com/feeds/rss%23v.xml"'),
     );
   });
 
@@ -1084,10 +1082,17 @@ describe('article URL to filesystem mapping', () => {
     );
     fs.writeFileSync(
       path.join(fixture.input, 'index.html'),
-      feedIndex('articles/my%20post.html?view=full#top'),
+      feedIndex('articles/my%20post.html?view=full#top').replace(
+        'https://example.com/',
+        '/blog/',
+      ),
     );
 
-    fixture.generate({url: 'https://example.com/blog/'});
+    generateFeeds({
+      outputDirectory: fixture.input,
+      writeDirectory: fixture.output,
+      siteUrl: 'https://example.com/blog/',
+    });
 
     var atom = fs.readFileSync(path.join(fixture.output, 'atom.xml'), 'utf8');
     var rss = fs.readFileSync(path.join(fixture.output, 'rss.xml'), 'utf8');
@@ -1141,7 +1146,6 @@ describe('article URL to filesystem mapping', () => {
   });
 
   [
-    ['an encoded parent segment', 'articles/%2e%2e/post.html'],
     ['an encoded forward slash', 'articles%2fpost.html'],
     ['an encoded backslash', 'articles%5cpost.html'],
   ].forEach(([label, href]) => {
@@ -1479,7 +1483,7 @@ describe('error handling', () => {
     );
   });
 
-  test('throws FEED_PATH_TRAVERSAL for article href escaping output directory', (t) => {
+  test('parent URL references cannot read files outside the output directory', (t) => {
     var traversalDir = temporaryDirectory(t, 'pugneum-feed-traversal-');
     fs.writeFileSync(
       path.join(traversalDir, 'index.html'),
@@ -1500,7 +1504,7 @@ describe('error handling', () => {
           feeds: {enabled: true},
           writeDirectory: traversalDir,
         }),
-      (err) => err.code === 'PUGNEUM:FEED_PATH_TRAVERSAL',
+      (err) => err.code === 'PUGNEUM:FEED_ARTICLE_NOT_FOUND',
     );
   });
 

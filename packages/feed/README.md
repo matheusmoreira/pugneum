@@ -33,7 +33,7 @@ instead of silently falling back to HTML.
 | Field | Default | Description |
 |-------|---------|-------------|
 | `enabled` | `true` | Toggle feed generation on/off |
-| `url` | From `<base href>` | Site base URL (required; must be absolute, e.g. `https://example.com/`) |
+| `url` | Effective `<base href>`, or index directory URL | Feed home directory URL (absolute HTTP(S), e.g. `https://example.com/blog/`); does not set the output mount |
 | `title` | From `<title>` | Non-empty feed title (required for both formats) |
 | `author` | From `<meta name="author">` | Default author for Atom entries; may be omitted when every entry has an article author |
 | `description` | From `<meta name="description">` | Feed description (required for RSS) |
@@ -50,15 +50,32 @@ components, and non-regular files are rejected. Article `href` values have a
 separate URL-to-file mapping; this path rule does not imply that query,
 fragment, or percent-encoded URL forms are filesystem names.
 
-The base `url` must be absolute — it must include a scheme and host
+The feed home `url` must be absolute — it must include an HTTP(S) scheme and host
 (`https://example.com/`). A path-only or protocol-relative value such as
 `/blog/` or `//cdn/` would produce feeds whose identifiers and links are not
 absolute, which feed readers cannot resolve, so it is rejected with a
-`FEED_INVALID_URL` error. The base is a directory URL and cannot contain a
-query or fragment; its pathname is canonicalized with a trailing slash.
+`FEED_INVALID_URL` error. The home is a directory URL and cannot contain
+credentials, a query, or a fragment; its pathname is canonicalized with a trailing slash.
+It supplies the feed's identifier and home link, independently of the output root.
+
+Set top-level `siteUrl` to the public directory URL of `outputDirectory`, for
+example `"siteUrl": "https://example.com/blog/"`. Then an article at
+`outputDirectory/articles/post.html` is published at
+`https://example.com/blog/articles/post.html`. With `siteUrl` set to
+`https://example.com/`, the same public URL requires the physical file
+`outputDirectory/blog/articles/post.html` instead. No files are moved by this option.
+
+Without `siteUrl`, the output mount defaults to `/`. Its origin is inferred from
+an absolute HTML `<base href>`, then from `feeds.url` if no such base exists;
+neither value's pathname becomes a mount. Set `siteUrl` explicitly for subdirectory
+deployments. If no absolute public URL can be determined, generation fails.
+`siteUrl` also lets an index without `<base>` or `feeds.url` use its own public
+directory as the feed home.
+
 Configured Atom/RSS output names remain literal filesystem paths, while
 URL-delimiter characters in those names are percent-encoded in public self
-links. Each configured name controls the corresponding filesystem destination
+links beneath `siteUrl`, independently of the feed home and HTML base.
+Each configured name controls the corresponding filesystem destination
 and advertised Atom/RSS self URL; no serializer or CLI fallback hard-codes the
 default names after configuration is resolved.
 Repeated native separators and `.` segments are normalized before publication
@@ -136,13 +153,15 @@ build instant when no valid publication exists (including an empty feed). RSS
 The index `<html lang>` value is copied to `xml:lang` on the Atom `<feed>` root
 and to RSS `<channel><language>`. Both are omitted when the HTML has no language.
 
-Article `href` values must resolve to the configured site's scheme, host, and
-credentials. Document-relative paths map directly beneath `outputDirectory`;
-root-relative and same-site absolute URLs map their pathname beneath that root.
-The pathname is percent-decoded for file lookup, while its query and fragment
-remain only in the canonical public entry URL. External origins, non-local
-schemes, malformed escapes, parent segments, backslashes, and encoded path
-separators are rejected before filesystem access.
+Article `href` values resolve against the index's public file URL, honoring its
+first effective HTML `<base href>`. Relative, root-relative, and absolute forms
+of the same public URL read the same file beneath `outputDirectory`. The mount
+prefix is removed and the pathname is percent-decoded for file lookup; query
+and fragment remain only in the public entry URL. Parent references such as
+`../post.html` follow ordinary URL resolution and must remain inside the mount.
+External origins, paths outside the mount, non-local schemes, malformed escapes,
+backslashes, and encoded path separators are rejected before article reads.
+Setting `feeds.url` changes metadata, not this document resolution.
 
 ### Article pages
 
@@ -218,6 +237,7 @@ The top-level options (siblings of `feeds`) are:
 |--------|---------|-------------|
 | `outputDirectory` | — (required) | Directory of compiled HTML to read from |
 | `writeDirectory` | `outputDirectory` | Directory to write the feed files to |
+| `siteUrl` | Root `/` at the inferred origin | Public HTTP(S) directory URL corresponding to the output root |
 | `feeds` | `{}` | The `feeds.*` configuration above |
 | `compilationLimits` | Pugneum defaults | Per-resource overrides for this feed run |
 | `compilationContext` | New local context | Shared build-wide context created by `pugneum-error`; cannot be combined with `compilationLimits` |

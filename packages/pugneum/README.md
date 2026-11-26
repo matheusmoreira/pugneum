@@ -352,9 +352,15 @@ link targets; old or hand-added output files cannot satisfy links. Directory URL
 resolve to `index.html`; custom host rewrites are not inferred. Remote URLs are never fetched,
 and CSS/JavaScript contents are not crawled. Inert `template` contents are skipped.
 
-Set `siteUrl` to the public site's absolute HTTP(S) directory URL, for example
-`"siteUrl": "https://example.com/blog/"`, to check same-site absolute URLs and
-subdirectory deployments. Effective HTML `base` elements are honored. Without
+Set `siteUrl` to the public absolute HTTP(S) directory URL of `outputDirectory`,
+for example `"siteUrl": "https://example.com/blog/"`. This maps
+`output/articles/post.html` to `https://example.com/blog/articles/post.html`.
+With `siteUrl: "https://example.com/"`, that URL instead maps to
+`output/blog/articles/post.html`. Subdirectories in the input tree become the
+same subdirectories in the output tree; `siteUrl` does not move files.
+This mapping is shared by link checking, feed generation, and local preview.
+An HTML `base` affects document-relative links; a feed's `url` is its home
+metadata. Neither changes the output mount. Without
 `siteUrl`, only URLs relative to the local site are checked. Fragment checks also
 recognize named anchors and the browser's `#top` behavior.
 
@@ -1252,7 +1258,8 @@ compilation limits.
 Its result contains `schemaVersion: 2`, `ok`, `published`, `exitCode`, `files`,
 and `diagnostics`; successful results also contain the canonical
 `outputDirectory`. `files` lists generated paths relative to that directory,
-excluding the output inventory manifest. Diagnostics use the versioned JSON records
+excluding the output inventory manifest. `siteUrl` contains the normalized public
+root when configured. Diagnostics use the versioned JSON records
 described below. Expected configuration, compilation, and publication failures
 are returned in this result; an invalid build options argument throws `TypeError`.
 

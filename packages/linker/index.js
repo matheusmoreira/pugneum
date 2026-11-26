@@ -733,6 +733,7 @@ function allocateDocumentId(preferred, allocatedIds) {
 function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
   const definitions = Object.create(null);
   const allocatedIds = new Set();
+  const definitionContexts = new WeakMap();
   let footnotesBlockCount = 0;
 
   function reserveIds(node, context) {
@@ -784,6 +785,7 @@ function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
             );
           }
           definitions[def.name] = def;
+          definitionContexts.set(def, context);
         }
       }
     },
@@ -798,6 +800,8 @@ function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
         if (node.type === 'Footnotes') return false;
         reserveIds(node, context);
       },
+      null,
+      definitionContexts.get(definition),
     );
   }
 

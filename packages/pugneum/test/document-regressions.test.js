@@ -252,6 +252,21 @@ test('TOC literal image alternatives and ID fallbacks retain their visible text'
   );
 });
 
+test('footnote ID allocation preserves the container document context', () => {
+  for (const container of ['div', 'template', 'textarea']) {
+    const source = `p ^[a]\n${container}\n  footnotes\n    a #(span#footnote-reference-a test)`;
+    const {html} = compile(source);
+    const live = container === 'div';
+    assert.match(
+      html,
+      new RegExp(
+        `id="footnote-reference-a${live ? '-2' : ''}" role="doc-noteref"`,
+      ),
+    );
+    assert.match(html, /<span id="footnote-reference-a">test<\/span>/);
+  }
+});
+
 test('TOC and author ID reservation exclude unused footnotes', () => {
   const dead = compile('toc\nfootnotes\n  dead #(h2#dead Dead)');
   assert.equal(dead.html, '');

@@ -225,6 +225,11 @@ visible. Use `clone: true` when the caller needs transactional publication. If
 the walk throws, the original AST graph then remains unchanged; publish only a
 successfully returned clone. This isolation covers the AST value graph, not
 unrelated external state that a hook mutates through its own closure.
+Clone-mode replacement values must not contain objects captured from the
+original input graph, including through metadata, native containers or backing
+stores. Such ingress fails with `INVALID_AST` / `kind: 'ownership'` before
+replacement hooks run. Use objects from the cloned callback tree or fresh
+replacement objects; fresh replacements retain their identity on transfer.
 
 In particular, `Tag.name` and `InterpolatedTag.expr` must begin with an ASCII
 letter. Internal characters may be ASCII letters, digits, underscores, hyphens,

@@ -11,6 +11,58 @@ function text(val) {
   return {type: 'Text', val};
 }
 
+test('clone transactions reject source-owned replacement ingress before visiting it', () => {
+  for (const mode of ['final', 'revisit']) {
+    for (const nested of ['root', 'child', 'metadata', 'map', 'view']) {
+      const original = block(block(text('original')), text('later'));
+      const bytes = new ArrayBuffer(4);
+      original.bytes = bytes;
+      const source = original.nodes[0];
+      const replacement =
+        nested === 'root'
+          ? source
+          : nested === 'child'
+          ? block(source)
+          : text('fresh');
+      if (nested === 'metadata') replacement.metadata = {source};
+      if (nested === 'map') replacement.metadata = new Map([[source, 'value']]);
+      if (nested === 'view') replacement.metadata = new Uint8Array(bytes);
+      let sawReplacement = false;
+      assert.throws(
+        () =>
+          walk(
+            original,
+            (node, replace) => {
+              if (node === replacement) sawReplacement = true;
+              if (node.type === 'Block' && node.nodes[0]?.val === 'original')
+                replace[mode](replacement);
+              if (node.val === 'original') replace.final(text('changed'));
+              if (node.val === 'later') throw new Error('later failure');
+            },
+            {clone: true},
+          ),
+        (err) => err.code === 'INVALID_AST' && err.kind === 'ownership',
+      );
+      assert.equal(sawReplacement, false);
+      assert.equal(source.nodes[0].val, 'original');
+      assert.equal(original.nodes[0], source);
+    }
+  }
+  for (const clone of [false, true]) {
+    const fresh = block(text('fresh'));
+    const result = walk(
+      block(text('old')),
+      (node, replace) => {
+        if (node.val === 'old') replace.revisit(fresh);
+        if (node.val === 'fresh') replace.final(text('changed'));
+      },
+      {clone},
+    );
+    assert.equal(result.nodes[0], fresh);
+    assert.equal(fresh.nodes[0].val, 'changed');
+  }
+});
+
 test('native clone values retain state, own descriptors, cycles and shared backing stores', () => {
   const symbol = Symbol('metadata');
   let getterCalls = 0;

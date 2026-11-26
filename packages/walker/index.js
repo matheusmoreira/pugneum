@@ -1,4 +1,5 @@
 const cloneGraph = require('./clone-graph');
+const {types} = require('node:util');
 const AST_SCHEMA_VERSION = 1;
 const activeParentSeeds = new WeakMap();
 const collectValidatedObjects = Symbol('collectValidatedObjects');
@@ -104,7 +105,8 @@ function walkAST(ast, before, after, options) {
     [validateDependencyASTs]: context.includeDependencies,
   });
   if (context.clone) {
-    ast = cloneGraph(ast);
+    context.sourceCopies = new Map();
+    ast = cloneGraph(ast, {copies: context.sourceCopies});
     if (context.ownedObjects) {
       validateAST(ast, {
         allowAliases: false,
@@ -337,6 +339,8 @@ function invokeHook(
     if (request) {
       throw new Error('a hook may request only one replacement');
     }
+    if (context.sourceCopies)
+      assertIsolatedReplacement(replacement, context.sourceCopies);
     if (isSelfReplacement(ast, replacement, attachment.arrayAllowed)) {
       request = {kind: 'self', value: ast};
       return;
@@ -372,6 +376,42 @@ function invokeHook(
     return {request, result};
   } finally {
     active = false;
+  }
+}
+
+function assertIsolatedReplacement(replacement, sourceCopies) {
+  const pending = [replacement];
+  const seen = new WeakSet();
+  while (pending.length) {
+    const value = pending.pop();
+    if (value === null || typeof value !== 'object' || seen.has(value))
+      continue;
+    if (sourceCopies.has(value)) {
+      throw invalidAST(
+        'ownership',
+        '$',
+        'clone-mode replacements cannot contain objects from the original input graph',
+        value,
+      );
+    }
+    seen.add(value);
+    if (types.isMap(value)) {
+      for (const [key, item] of Map.prototype.entries.call(value))
+        pending.push(key, item);
+    } else if (types.isSet(value)) {
+      for (const item of Set.prototype.values.call(value)) pending.push(item);
+    } else if (ArrayBuffer.isView(value)) {
+      const prototype = types.isDataView(value)
+        ? DataView.prototype
+        : Object.getPrototypeOf(Uint8Array.prototype);
+      pending.push(
+        Object.getOwnPropertyDescriptor(prototype, 'buffer').get.call(value),
+      );
+    }
+    for (const key of Reflect.ownKeys(value)) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (Object.hasOwn(descriptor, 'value')) pending.push(descriptor.value);
+    }
   }
 }
 

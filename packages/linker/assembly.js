@@ -393,23 +393,24 @@ function cloneOwnedAst(value, state, location) {
 function applyYield(ast, block, includeNode, options, state) {
   if (!block || !block.nodes.length) return ast;
   let replaced = false;
-  ast = walk(ast, null, function (node) {
+  ast = walk(ast, null, function (node, replace) {
     if (node.type === 'YieldBlock') {
       invalidateSlotSummary(node, state);
       // Clone per yield site: an included template may contain more than one
       // `yield`; every position gets an independent mutable occurrence.
       replaced = true;
-      node.type = 'Block';
-      node.nodes = [
-        cloneAst(
-          block,
-          undefined,
-          false,
-          options.compilationContext,
-          diagnostics.context(includeNode, diagnostics.sources(options)),
-          'materializing an include yield',
-        ),
-      ];
+      replace.final(
+        nodes.block(node, [
+          cloneAst(
+            block,
+            undefined,
+            false,
+            options.compilationContext,
+            diagnostics.context(includeNode, diagnostics.sources(options)),
+            'materializing an include yield',
+          ),
+        ]),
+      );
     }
   });
   if (!replaced) {

@@ -120,7 +120,7 @@ function commentText(node, value) {
 
 function commentBlock(node, fallback) {
   if (node.block && node.block.nodes.length > 0) {
-    return isolateCommentBlock(node.block);
+    return node.block;
   }
   return nodes.block(
     node,
@@ -134,15 +134,11 @@ function commentBlock(node, fallback) {
 // and the hidden subtree cannot create visible TOC/endnote/navigation output.
 function isolateCommentBlock(block) {
   return walk(block, function (node, replace) {
-    if (node.type === 'BlockComment') {
-      node.block = isolateCommentBlock(node.block);
-      return false;
-    }
     if (node.type === 'ReferenceLink') {
-      replace.final(commentBlock(node, node.name));
+      replace.revisit(commentBlock(node, node.name));
     }
     if (node.type === 'ReferenceImage') {
-      replace.final(commentBlock(node, ''));
+      replace.revisit(commentBlock(node, ''));
     }
     if (node.type === 'FootnoteRef') {
       replace.final(commentText(node, '^[' + node.name + ']'));
@@ -152,7 +148,7 @@ function isolateCommentBlock(block) {
       node.type === 'Footnotes' ||
       node.type === 'Toc'
     ) {
-      replace.final(commentBlock(node, ''));
+      replace.revisit(commentBlock(node, ''));
     }
   });
 }
@@ -542,16 +538,17 @@ function findReachableFootnoteDefinitions(ast) {
 // Endnotes occupy the Footnotes container's document position, in first-use
 // order. Inspect exactly those bodies before materialization so TOC labels do
 // not include generated reference markers and diagnostic order stays stable.
-function walkProjectedDocument(ast, reachableFootnotes, before) {
-  return walkDocumentContent(ast, function (node, replace, control, context) {
-    if (node.type !== 'Footnotes')
-      return before(node, replace, control, context);
+// This projection is read-only. Structural rewrites use walkReferenceContent,
+// whose definition walks run after the containing document walk has finished.
+function visitProjectedDocument(ast, reachableFootnotes, visit) {
+  walkDocumentContent(ast, function (node, replace, control, context) {
+    if (node.type !== 'Footnotes') return visit(node, context);
     for (const definition of reachableFootnotes) {
-      definition.block = walkDocumentContent(
+      walkDocumentContent(
         definition.block,
         function (inner, innerReplace, innerControl, innerContext) {
           if (inner.type === 'Footnotes') return false;
-          return before(inner, innerReplace, innerControl, innerContext);
+          return visit(inner, innerContext);
         },
         null,
         context,
@@ -973,62 +970,55 @@ function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
 
 function resolveToc(ast, sources, warnings, reachableFootnotes) {
   const headings = [];
+  const tocNodes = [];
 
-  // Pass 1: collect headings with IDs
-  walkProjectedDocument(
-    ast,
-    reachableFootnotes,
-    function (node, replace, control, context) {
-      if (!context.live || context.namespace !== 'html') return;
-      const headingName = staticElementName(node);
-      if (headingName !== null) {
-        if (!/^h[1-6]$/.test(headingName)) return;
-        const idAttr = node.attrs && node.attrs.find(isIdAttribute);
-        // Duplicate-id linting sees every string id, while TOC links need a
-        // nonempty fragment without ASCII whitespace.
-        if (!idAttr || !isUsableIdAttribute(idAttr)) return;
+  // Collect headings and TOCs in rendered order, including reached endnotes.
+  visitProjectedDocument(ast, reachableFootnotes, function (node, context) {
+    if (node.type === 'Toc') tocNodes.push(node);
+    if (!context.live || context.namespace !== 'html') return;
+    const headingName = staticElementName(node);
+    if (headingName !== null) {
+      if (!/^h[1-6]$/.test(headingName)) return;
+      const idAttr = node.attrs && node.attrs.find(isIdAttribute);
+      // Duplicate-id linting sees every string id, while TOC links need a
+      // nonempty fragment without ASCII whitespace.
+      if (!idAttr || !isUsableIdAttribute(idAttr)) return;
 
-        let text = '';
-        if (node.block && node.block.nodes) {
-          text = extractText(node.block.nodes, true, context);
-        }
-
-        headings.push({
-          level: parseInt(headingName[1], 10),
-          id: idAttr.val,
-          text: text || escapeText(idAttr.val),
-        });
+      let text = '';
+      if (node.block && node.block.nodes) {
+        text = extractText(node.block.nodes, true, context);
       }
-    },
-  );
 
-  if (headings.length === 0) {
-    // No headings with IDs — remove Toc node (and warn that it produced nothing)
-    return walkProjectedDocument(
-      ast,
-      reachableFootnotes,
-      function (node, replace) {
-        if (node.type === 'Toc') {
-          warn(
-            'EMPTY_TOC',
-            'toc has no entries: no headings with an explicit id were found',
-            node,
-            sources,
-            warnings,
-          );
-          replace.final([]);
-        }
-      },
-    );
+      headings.push({
+        level: parseInt(headingName[1], 10),
+        id: idAttr.val,
+        text: text || escapeText(idAttr.val),
+      });
+    }
+  });
+
+  const replacements = new Map();
+  for (const node of tocNodes) {
+    if (headings.length === 0) {
+      warn(
+        'EMPTY_TOC',
+        'toc has no entries: no headings with an explicit id were found',
+        node,
+        sources,
+        warnings,
+      );
+      replacements.set(node, []);
+    } else {
+      replacements.set(node, buildTocNav(headings, node));
+    }
   }
 
-  // Pass 2: replace Toc nodes with nav structure
-  return walkProjectedDocument(
+  return walkReferenceContent(
     ast,
     reachableFootnotes,
     function before(node, replace) {
-      if (node.type === 'Toc') {
-        replace.final(buildTocNav(headings, node));
+      if (replacements.has(node)) {
+        replace.final(replacements.get(node));
       }
     },
   );

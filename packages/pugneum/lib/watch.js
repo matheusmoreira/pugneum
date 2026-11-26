@@ -17,7 +17,28 @@ function within(root, candidate) {
   );
 }
 
-function fingerprint(targets, outputDirectory, watchDirectories) {
+function fingerprint(
+  targets,
+  outputDirectory,
+  watchDirectories,
+  observations = new Map(),
+) {
+  // A handoff can query several target sets. Share their filesystem samples so
+  // the next poll baseline is exactly the observation compared with the build.
+  function sample(method, filename, ...args) {
+    const key = method + '\0' + filename;
+    let entry = observations.get(key);
+    if (!entry) {
+      try {
+        entry = {value: fs[method](filename, ...args)};
+      } catch (error) {
+        entry = {error};
+      }
+      observations.set(key, entry);
+    }
+    if (entry.error) throw entry.error;
+    return entry.value;
+  }
   const records = new Map();
   const visited = new Set();
   const overlap =
@@ -36,9 +57,9 @@ function fingerprint(targets, outputDirectory, watchDirectories) {
       throw inputError('Watch inventory exceeds one million entries');
     let stat;
     try {
-      stat = explicit
-        ? fs.statSync(filename, {bigint: true})
-        : fs.lstatSync(filename, {bigint: true});
+      stat = sample('lstatSync', filename, {bigint: true});
+      if (explicit && stat.isSymbolicLink())
+        stat = sample('statSync', filename, {bigint: true});
     } catch (error) {
       records.set(filename, error.code);
       return;
@@ -46,12 +67,12 @@ function fingerprint(targets, outputDirectory, watchDirectories) {
     if (stat.isSymbolicLink()) return;
     if (stat.isDirectory()) {
       if (!explicit && isBuildArtifact(name)) return;
-      const real = fs.realpathSync(filename);
+      const real = sample('realpathSync', filename);
       if (excluded(real, explicit)) return;
       if (visited.has(real)) return;
       visited.add(real);
       records.set(filename, 'directory');
-      for (const entry of fs.readdirSync(real).sort())
+      for (const entry of sample('readdirSync', real).sort())
         visit(path.join(real, entry), false);
     } else
       records.set(
@@ -63,10 +84,20 @@ function fingerprint(targets, outputDirectory, watchDirectories) {
   return records;
 }
 
-function signature(records, generated, targets) {
+function signature(records, generated, targets, outputDirectory) {
   return JSON.stringify(
     [...records]
-      .filter(([name]) => !generated.has(name) || targets.has(name))
+      .filter(([name, value]) => {
+        if (targets.has(name)) return true;
+        if (generated.has(name)) return false;
+        // Creating an output parent is publication bookkeeping. Files beneath
+        // that directory still have their own records and remain watched.
+        return !(
+          value === 'directory' &&
+          outputDirectory &&
+          within(name, outputDirectory)
+        );
+      })
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   );
 }
@@ -184,18 +215,21 @@ module.exports = function watch(configuration, options = {}) {
     // Exclude both retired and newly generated paths from the before/after
     // comparison, so a publication does not masquerade as an input edit.
     const ignored = new Set([...previousGenerated, ...generated]);
+    const observations = new Map();
     const changedDuringBuild = snapshots.some(
       ({targets, output, directories, before}) =>
         signature(
-          fingerprint(targets, output, directories),
+          fingerprint(targets, output, directories, observations),
           ignored,
           targets,
-        ) !== signature(before, ignored, targets),
+          outputDirectory,
+        ) !== signature(before, ignored, targets, outputDirectory),
     );
     last = signature(
-      fingerprint(targets, outputDirectory, watchDirectories),
+      fingerprint(targets, outputDirectory, watchDirectories, observations),
       generated,
       targets,
+      outputDirectory,
     );
     if (preview) {
       preview.update(result);
@@ -222,6 +256,7 @@ module.exports = function watch(configuration, options = {}) {
               fingerprint(targets, outputDirectory, watchDirectories),
               generated,
               targets,
+              outputDirectory,
             );
             if (current !== last) {
               last = current;

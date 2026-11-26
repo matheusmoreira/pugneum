@@ -49,6 +49,104 @@ async function project(t, source = 'p Initial', serve = false) {
 }
 
 describe('watch and preview', () => {
+  test('an edit after a final stat is not absorbed by the poll baseline', async (t) => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-final-stat-'));
+    fs.mkdirSync(path.join(cwd, 'src'));
+    const source = path.join(cwd, 'src/index.pg');
+    const output = path.join(cwd, 'site/index.html');
+    fs.writeFileSync(source, 'p Old');
+    const lstat = fs.lstatSync;
+    let edited = false;
+    t.mock.method(fs, 'lstatSync', (filename, options) => {
+      const stat = lstat(filename, options);
+      if (
+        !edited &&
+        filename === source &&
+        options?.bigint &&
+        fs.existsSync(output)
+      ) {
+        edited = true;
+        fs.writeFileSync(source, 'p New');
+      }
+      return stat;
+    });
+    const watcher = pg.watch(
+      {inputDirectory: 'src', outputDirectory: 'site'},
+      {cwd, pollInterval: 50, debounce: 0},
+    );
+    t.after(async () => {
+      await watcher.close();
+      fs.rmSync(cwd, {recursive: true, force: true});
+    });
+    await watcher.ready;
+    assert.equal(edited, true);
+    const next = once(watcher, 'build', {signal: AbortSignal.timeout(2500)});
+    assert.equal((await next)[0].ok, true);
+    assert.equal(fs.readFileSync(output, 'utf8'), '<p>New</p>');
+  });
+
+  test('a missing explicit package file remains watched until it is created', async (t) => {
+    const cwd = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'pg-watch-missing-package-'),
+    );
+    fs.mkdirSync(path.join(cwd, 'src'));
+    fs.mkdirSync(path.join(cwd, 'node_modules/mylib'), {recursive: true});
+    fs.writeFileSync(
+      path.join(cwd, 'src/index.pg'),
+      'include ../node_modules/mylib/part.pg',
+    );
+    const watcher = pg.watch(
+      {inputDirectory: 'src', outputDirectory: 'site', baseDirectory: '.'},
+      {cwd, pollInterval: 50, debounce: 0},
+    );
+    t.after(async () => {
+      await watcher.close();
+      fs.rmSync(cwd, {recursive: true, force: true});
+    });
+    await watcher.ready;
+    assert.equal(watcher.result.ok, false);
+    const missing = path.join(cwd, 'node_modules/mylib/part.pg');
+    assert.ok(watcher.result.dependencies.includes(missing));
+    const next = once(watcher, 'build', {signal: AbortSignal.timeout(2500)});
+    fs.writeFileSync(missing, 'p Restored');
+    assert.equal((await next)[0].ok, true);
+    assert.equal(
+      fs.readFileSync(path.join(cwd, 'site/index.html'), 'utf8'),
+      '<p>Restored</p>',
+    );
+  });
+
+  test('creating output parents does not rebuild but authored files there remain watched', async (t) => {
+    const cwd = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'pg-watch-output-parent-'),
+    );
+    fs.mkdirSync(path.join(cwd, 'src'));
+    fs.writeFileSync(path.join(cwd, 'src/index.pg'), 'p Initial');
+    const watcher = pg.watch(
+      {inputDirectory: 'src', outputDirectory: 'src/generated/site'},
+      {cwd, pollInterval: 50, debounce: 0},
+    );
+    let builds = 0;
+    watcher.on('build', () => builds++);
+    t.after(async () => {
+      await watcher.close();
+      fs.rmSync(cwd, {recursive: true, force: true});
+    });
+    await watcher.ready;
+    await delay(220);
+    assert.equal(builds, 1);
+    const next = once(watcher, 'build', {signal: AbortSignal.timeout(2500)});
+    fs.writeFileSync(path.join(cwd, 'src/generated/authored.pg'), 'p Authored');
+    assert.equal((await next)[0].ok, true);
+    assert.equal(
+      fs.readFileSync(
+        path.join(cwd, 'src/generated/site/generated/authored.html'),
+        'utf8',
+      ),
+      '<p>Authored</p>',
+    );
+  });
+
   test('initial and newly configured roots retain edits made during compilation', async (t) => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-new-roots-'));
     const config = path.join(cwd, 'pugneum.json');

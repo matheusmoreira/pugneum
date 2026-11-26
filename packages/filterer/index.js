@@ -905,6 +905,66 @@ function finalizeTypedFilterOutput(node, context) {
   context.typedOutputs.delete(node);
 }
 
+// Filtering preserves invocation identities, including when a Filter becomes a
+// Text or Block. Perform those mutations under the filterer's own rollback
+// transaction instead of a generic walker callback, where structure is changed
+// through replacement controllers. Both schema checks retain the depth bound.
+function transformFilterTree(ast, before, after, parents, compilation) {
+  const validation = {
+    allowAliases: false,
+    compilationContext: compilation,
+    maxDepth: walk.MAX_AST_DEPTH,
+  };
+  walk.validate(ast, validation);
+
+  function visit(node) {
+    before(node);
+    parents.unshift(node);
+    try {
+      switch (node.type) {
+        case 'Block':
+        case 'NamedBlock':
+          for (const child of node.nodes) visit(child);
+          break;
+        case 'Include':
+          visit(node.block);
+          visit(node.file);
+          break;
+        case 'Extends':
+          visit(node.file);
+          break;
+        case 'RawInclude':
+          for (const child of node.filters) visit(child);
+          visit(node.file);
+          break;
+        case 'FileReference':
+          if (node.ast != null) visit(node.ast);
+          break;
+        case 'Footnotes':
+          for (const definition of node.definitions) visit(definition.block);
+          break;
+        case 'Filter':
+        case 'Mixin':
+        case 'Tag':
+        case 'InterpolatedTag':
+        case 'BlockComment':
+        case 'ReferenceLink':
+        case 'ReferenceImage':
+        case 'FootnoteRef':
+        case 'Given':
+          if (node.block != null) visit(node.block);
+          break;
+      }
+    } finally {
+      parents.shift();
+    }
+    after(node);
+  }
+
+  visit(ast);
+  walk.validate(ast, validation);
+}
+
 function applyFilters(ast, filters, options, context) {
   const rootCall = !context;
   if (!context) {
@@ -954,7 +1014,7 @@ function applyFilters(ast, filters, options, context) {
   }
   const parents = [];
   try {
-    walk(
+    transformFilterTree(
       ast,
       function (node) {
         context.compilation.charge(
@@ -1075,11 +1135,8 @@ function applyFilters(ast, filters, options, context) {
       function (node) {
         leaveFilter(node, context);
       },
-      {
-        compilationContext: context.compilation,
-        includeDependencies: true,
-        parents,
-      },
+      parents,
+      context.compilation,
     );
     if (rootCall) {
       for (const node of context.typedOutputs)

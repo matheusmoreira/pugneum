@@ -29,6 +29,37 @@ function staticElementName(node) {
   return typeof name === 'string' ? asciiLowerCase(name) : null;
 }
 
+const htmlContext = {namespace: 'html', name: null};
+
+function elementContext(node, parent) {
+  const name = staticElementName(node);
+  if (name === null) return parent;
+  let namespace = parent.namespace;
+  if (
+    namespace === 'svg' &&
+    ['foreignobject', 'desc', 'title'].includes(parent.name)
+  )
+    namespace = 'html';
+  if (namespace === 'math') {
+    const textIntegration =
+      ['mi', 'mo', 'mn', 'ms', 'mtext'].includes(parent.name) &&
+      !['mglyph', 'malignmark'].includes(name);
+    const encoding = parent.attrs?.find(
+      (attr) => asciiLowerCase(attr.name) === 'encoding',
+    )?.val;
+    const annotationIntegration =
+      parent.name === 'annotation-xml' &&
+      (name === 'svg' ||
+        (typeof encoding === 'string' &&
+          ['text/html', 'application/xhtml+xml'].includes(
+            asciiLowerCase(encoding),
+          )));
+    if (textIntegration || annotationIntegration) namespace = 'html';
+  }
+  if (namespace === 'html' && ['svg', 'math'].includes(name)) namespace = name;
+  return {namespace, name, attrs: node.attrs};
+}
+
 function resolvedReferenceUrl(definition, use, sources) {
   const environment = use[mixinEnvironment];
   return resolveRetainedInterpolation(
@@ -106,14 +137,27 @@ function isolateCommentBlock(block) {
   });
 }
 
-function walkDocumentContent(ast, before, after) {
+function walkDocumentContent(
+  ast,
+  before,
+  after,
+  inheritedContext = htmlContext,
+) {
+  const parents = [];
+  const contexts = new WeakMap();
   return walk(
     ast,
     function (node, replace, control) {
       if (node.type === 'BlockComment') return false;
-      return before(node, replace, control);
+      const context = elementContext(
+        node,
+        contexts.get(parents[0]) || inheritedContext,
+      );
+      contexts.set(node, context);
+      return before(node, replace, control, context);
     },
     after,
+    {parents},
   );
 }
 
@@ -472,15 +516,18 @@ function findReachableFootnoteDefinitions(ast) {
 // order. Inspect exactly those bodies before materialization so TOC labels do
 // not include generated reference markers and diagnostic order stays stable.
 function walkProjectedDocument(ast, reachableFootnotes, before) {
-  return walkDocumentContent(ast, function (node, replace, control) {
-    if (node.type !== 'Footnotes') return before(node, replace, control);
+  return walkDocumentContent(ast, function (node, replace, control, context) {
+    if (node.type !== 'Footnotes')
+      return before(node, replace, control, context);
     for (const definition of reachableFootnotes) {
       definition.block = walkDocumentContent(
         definition.block,
-        function (inner, innerReplace, innerControl) {
+        function (inner, innerReplace, innerControl, innerContext) {
           if (inner.type === 'Footnotes') return false;
-          return before(inner, innerReplace, innerControl);
+          return before(inner, innerReplace, innerControl, innerContext);
         },
+        null,
+        context,
       );
     }
     return false;
@@ -897,27 +944,31 @@ function resolveToc(ast, sources, warnings, reachableFootnotes) {
   const headings = [];
 
   // Pass 1: collect headings with IDs
-  walkProjectedDocument(ast, reachableFootnotes, function (node) {
-    const headingName = staticElementName(node);
-    if (headingName !== null) {
-      if (!/^h[1-6]$/.test(headingName)) return;
-      const idAttr = node.attrs && node.attrs.find(isIdAttribute);
-      // Duplicate-id linting sees every string id, while TOC links need a
-      // nonempty fragment without ASCII whitespace.
-      if (!idAttr || !isUsableIdAttribute(idAttr)) return;
+  walkProjectedDocument(
+    ast,
+    reachableFootnotes,
+    function (node, replace, control, context) {
+      const headingName = staticElementName(node);
+      if (headingName !== null) {
+        if (!/^h[1-6]$/.test(headingName)) return;
+        const idAttr = node.attrs && node.attrs.find(isIdAttribute);
+        // Duplicate-id linting sees every string id, while TOC links need a
+        // nonempty fragment without ASCII whitespace.
+        if (!idAttr || !isUsableIdAttribute(idAttr)) return;
 
-      let text = '';
-      if (node.block && node.block.nodes) {
-        text = extractText(node.block.nodes, true);
+        let text = '';
+        if (node.block && node.block.nodes) {
+          text = extractText(node.block.nodes, true, context);
+        }
+
+        headings.push({
+          level: parseInt(headingName[1], 10),
+          id: idAttr.val,
+          text: text || escapeText(idAttr.val),
+        });
       }
-
-      headings.push({
-        level: parseInt(headingName[1], 10),
-        id: idAttr.val,
-        text: text || escapeText(idAttr.val),
-      });
-    }
-  });
+    },
+  );
 
   if (headings.length === 0) {
     // No headings with IDs — remove Toc node (and warn that it produced nothing)
@@ -958,14 +1009,25 @@ function escapeText(value) {
     .replace(/>/g, '&gt;');
 }
 
-function extractText(nodes, html = false) {
+function extractText(nodes, html = false, inheritedContext = htmlContext) {
   let text = '';
-  const pending = nodes.slice().reverse();
+  const pending = nodes
+    .map((node) => ({node, parent: inheritedContext}))
+    .reverse();
   while (pending.length > 0) {
-    const node = pending.pop();
+    const {node, parent} = pending.pop();
+    const context = elementContext(node, parent);
     if (node.type === 'BlockComment') continue;
     if (node.type === 'Text') {
       text += node.val;
+      continue;
+    }
+    if (
+      html &&
+      context.namespace === 'html' &&
+      staticElementName(node) === 'br'
+    ) {
+      text += ' ';
       continue;
     }
     if (staticElementName(node) === 'img') {
@@ -984,7 +1046,7 @@ function extractText(nodes, html = false) {
       : null;
     if (children) {
       for (let index = children.length - 1; index >= 0; index--) {
-        pending.push(children[index]);
+        pending.push({node: children[index], parent: context});
       }
     }
   }

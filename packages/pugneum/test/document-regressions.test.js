@@ -26,6 +26,28 @@ function tocEntries(document) {
   );
 }
 
+test('TOC line breaks preserve HTML text boundaries without spacing adjacent inline elements', () => {
+  for (const name of ['br', 'BR', 'Br']) {
+    const result = compile(`toc\nh2#heading First#(${name})Second`);
+    assert.deepEqual(tocEntries(result.document), [
+      ['#heading', 'First Second'],
+    ]);
+  }
+  for (const [source, expected] of [
+    ['h2#heading #(span First)#(span Second)', 'FirstSecond'],
+    ['h2#heading First #(br) Second', 'First   Second'],
+    ['h2#heading First\n  svg\n    br\n  | Second', 'FirstSecond'],
+    [
+      'h2#heading First\n  svg\n    foreignObject\n      br\n  | Second',
+      'First Second',
+    ],
+  ]) {
+    assert.deepEqual(tocEntries(compile('toc\n' + source).document), [
+      ['#heading', expected],
+    ]);
+  }
+});
+
 test('static InterpolatedTag elements share Tag document semantics', () => {
   const source = [
     'toc',

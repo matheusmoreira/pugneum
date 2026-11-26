@@ -89,12 +89,26 @@ function validateWarnings(warnings) {
       throw new TypeError(`Expected warning at index ${i} to be an object`);
     }
 
+    const versioned = warning.schemaVersion !== undefined;
+    if (
+      versioned &&
+      (warning.schemaVersion !== 1 ||
+        warning.severity !== 'warning' ||
+        !warning.location ||
+        typeof warning.location !== 'object' ||
+        Array.isArray(warning.location))
+    ) {
+      throw new TypeError(
+        `Expected warning at index ${i} to be a version 1 warning record with a location object`,
+      );
+    }
     const code = warning.code;
-    const message = warning.message;
-    const msg = warning.msg;
-    const filename = warning.filename;
-    const line = warning.line;
-    const column = warning.column;
+    const message = versioned ? warning.displayMessage : warning.message;
+    const msg = versioned ? warning.message : warning.msg;
+    const location = versioned ? warning.location : warning;
+    const filename = location.filename;
+    const line = location.line;
+    const column = location.column;
     if (typeof code !== 'string' || code.length === 0) {
       throw new TypeError(
         `Expected warning at index ${i} to have a non-empty string code`,
@@ -108,6 +122,11 @@ function validateWarnings(warnings) {
     if (msg !== undefined && typeof msg !== 'string') {
       throw new TypeError(
         `Expected warning at index ${i} to have a string msg`,
+      );
+    }
+    if (versioned && typeof msg !== 'string') {
+      throw new TypeError(
+        `Expected warning at index ${i} to have a string message`,
       );
     }
     if (filename !== undefined && typeof filename !== 'string') {

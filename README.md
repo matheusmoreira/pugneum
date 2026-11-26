@@ -1298,7 +1298,8 @@ pg.emitWarnings(warnings);
 ```
 
 `emitWarnings(warnings)` formats the flat warning records collected by
-`render` and `renderFile`. It validates
+`render` and `renderFile`, and schema-version-1 warning records from `build`.
+It validates
 the complete array before writing anything, deduplicates records by `code`,
 `filename`, `line`, `column`, and full `msg` (falling back to `message` for
 minimal custom records), and writes each distinct
@@ -1306,8 +1307,11 @@ warning to stderr. It removes a leading `PUGNEUM:` from the displayed header,
 but does not mutate the records. A record requires non-empty string `code` and
 string `message` fields; the full string `msg`, `filename`, `line`, and `column`
 are optional. Display clipping does not change warning identity.
-The CLI separately formats the versioned records returned by `build`, using
-their `displayMessage` and nested `location` fields.
+For a versioned record, `severity` must be `warning`: `displayMessage` supplies
+the located display, `message` supplies the full semantic detail, and
+`location` supplies the filename/line/column identity. Both representations
+can be mixed in one array. Filter a build's diagnostics to warnings before
+passing them to this warning formatter; the CLI formats all severities.
 
 For a multi-page build, `createWarningCollector()` returns a mutable array that
 keeps only the first occurrence of each warning identity as records are pushed.

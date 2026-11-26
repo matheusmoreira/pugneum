@@ -29,6 +29,62 @@ function project(t) {
 }
 
 describe('directory build API', () => {
+  test('public warning formatting preserves versioned build locations and multiplicity', (t) => {
+    const p = project(t);
+    p.write('src/index.pg', 'img(src=/one.png)');
+    p.write('src/other.pg', 'img(src=/two.png)');
+    const result = p.build();
+    assert.equal(result.ok, true);
+    assert.equal(result.diagnostics.length, 2);
+    assert.deepEqual(
+      result.diagnostics.map((d) => d.code),
+      ['PUGNEUM:IMG_WITHOUT_ALT', 'PUGNEUM:IMG_WITHOUT_ALT'],
+    );
+    assert.notEqual(
+      result.diagnostics[0].location.filename,
+      result.diagnostics[1].location.filename,
+    );
+    const before = JSON.stringify(result.diagnostics);
+    const collector = pg.createWarningCollector();
+    collector.push(...result.diagnostics, ...result.diagnostics);
+    assert.equal(collector.length, 2);
+    const legacy = {
+      code: 'CUSTOM',
+      message: 'legacy display',
+      msg: 'legacy detail',
+      filename: 'custom.pg',
+      line: 3,
+    };
+    let output = '';
+    t.mock.method(process.stderr, 'write', (chunk) => {
+      output += chunk;
+      return true;
+    });
+    pg.emitWarnings([...collector, ...collector, legacy, legacy]);
+    assert.equal(
+      output,
+      result.diagnostics
+        .map((d) => 'warning IMG_WITHOUT_ALT\n' + d.displayMessage + '\n\n')
+        .join('') + 'warning CUSTOM\nlegacy display\n\n',
+    );
+    assert.equal(JSON.stringify(result.diagnostics), before);
+    for (const override of [
+      {schemaVersion: 2},
+      {location: null},
+      {location: {line: 0}},
+      {displayMessage: null},
+      {message: undefined},
+    ]) {
+      output = '';
+      assert.throws(
+        () =>
+          pg.emitWarnings([legacy, {...result.diagnostics[0], ...override}]),
+        TypeError,
+      );
+      assert.equal(output, '');
+    }
+  });
+
   test('regular-file directory roots consistently use the directory-required exit status', (t) => {
     const p = project(t);
     p.write('not-a-directory', 'keep');

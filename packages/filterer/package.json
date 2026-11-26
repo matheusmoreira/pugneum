@@ -1,6 +1,6 @@
 {
   "name": "pugneum-filterer",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "Applies filters to pugneum templates",
   "keywords": [
     "pugneum",
@@ -11,15 +11,15 @@
     "escape-text.js"
   ],
   "dependencies": {
-    "pugneum-error": "^2.0.0",
-    "pugneum-lexer": "^1.2.1",
-    "pugneum-parser": "^1.1.1",
-    "pugneum-renderer": "^1.1.1",
-    "pugneum-walker": "^2.0.0"
+    "pugneum-error": "^3.0.0",
+    "pugneum-lexer": "^2.0.0",
+    "pugneum-parser": "^2.0.0",
+    "pugneum-renderer": "^2.0.0",
+    "pugneum-walker": "^3.0.0"
   },
   "devDependencies": {
-    "pugneum-filter-highlight.js": "^1.1.1",
-    "pugneum-linker": "^1.2.0"
+    "pugneum-filter-highlight.js": "^2.0.0",
+    "pugneum-linker": "^2.0.0"
   },
   "repository": {
     "type": "git",

@@ -13,31 +13,31 @@ const expectedNpmVersion = '10.9.9';
 const npmExecPath = process.env.npm_execpath;
 
 const packages = Object.freeze([
-  packagePolicy('packages/error', 'pugneum-error', '2.0.0', [
+  packagePolicy('packages/error', 'pugneum-error', '3.0.0', [
     'LICENSE.MIT',
     'README.md',
     'index.js',
     'package.json',
   ]),
-  packagePolicy('packages/lexer', 'pugneum-lexer', '1.2.1', [
+  packagePolicy('packages/lexer', 'pugneum-lexer', '2.0.0', [
     'LICENSE.MIT',
     'README.md',
     'index.js',
     'package.json',
   ]),
-  packagePolicy('packages/parser', 'pugneum-parser', '1.1.1', [
+  packagePolicy('packages/parser', 'pugneum-parser', '2.0.0', [
     'LICENSE.MIT',
     'README.md',
     'index.js',
     'package.json',
   ]),
-  packagePolicy('packages/loader', 'pugneum-loader', '2.0.0', [
+  packagePolicy('packages/loader', 'pugneum-loader', '3.0.0', [
     'LICENSE.MIT',
     'README.md',
     'index.js',
     'package.json',
   ]),
-  packagePolicy('packages/linker', 'pugneum-linker', '1.2.0', [
+  packagePolicy('packages/linker', 'pugneum-linker', '2.0.0', [
     'LICENSE.MIT',
     'README.md',
     'assembly.js',
@@ -47,27 +47,27 @@ const packages = Object.freeze([
     'nodes.js',
     'package.json',
   ]),
-  packagePolicy('packages/filterer', 'pugneum-filterer', '1.2.0', [
+  packagePolicy('packages/filterer', 'pugneum-filterer', '2.0.0', [
     'LICENSE.MIT',
     'README.md',
     'escape-text.js',
     'index.js',
     'package.json',
   ]),
-  packagePolicy('packages/renderer', 'pugneum-renderer', '1.1.1', [
+  packagePolicy('packages/renderer', 'pugneum-renderer', '2.0.0', [
     'LICENSE.MIT',
     'README.md',
     'index.js',
     'package.json',
   ]),
-  packagePolicy('packages/walker', 'pugneum-walker', '2.0.0', [
+  packagePolicy('packages/walker', 'pugneum-walker', '3.0.0', [
     'LICENSE.MIT',
     'README.md',
     'clone-graph.js',
     'index.js',
     'package.json',
   ]),
-  packagePolicy('packages/filesystem', 'pugneum-filesystem', '1.0.0', [
+  packagePolicy('packages/filesystem', 'pugneum-filesystem', '2.0.0', [
     'LICENSE.MIT',
     'README.md',
     'index.js',
@@ -77,7 +77,7 @@ const packages = Object.freeze([
   packagePolicy(
     'packages/pugneum',
     'pugneum',
-    '2.0.0',
+    '3.0.0',
     [
       'LICENSE.MIT',
       'README.md',
@@ -105,16 +105,16 @@ const packages = Object.freeze([
   packagePolicy(
     'packages/filter/highlight.js',
     'pugneum-filter-highlight.js',
-    '1.1.1',
+    '2.0.0',
     ['LICENSE.MIT', 'README.md', 'index.js', 'package.json'],
   ),
-  packagePolicy('packages/filter/prismjs', 'pugneum-filter-prismjs', '1.1.1', [
+  packagePolicy('packages/filter/prismjs', 'pugneum-filter-prismjs', '2.0.0', [
     'LICENSE.MIT',
     'README.md',
     'index.js',
     'package.json',
   ]),
-  packagePolicy('packages/filter/table', 'pugneum-filter-table', '1.0.1', [
+  packagePolicy('packages/filter/table', 'pugneum-filter-table', '2.0.0', [
     'LICENSE.MIT',
     'README.md',
     'index.js',
@@ -124,7 +124,7 @@ const packages = Object.freeze([
     'lib/row-context.js',
     'package.json',
   ]),
-  packagePolicy('packages/feed', 'pugneum-feed', '1.0.3', [
+  packagePolicy('packages/feed', 'pugneum-feed', '2.0.0', [
     'LICENSE.MIT',
     'README.md',
     'index.js',
@@ -138,7 +138,7 @@ const packages = Object.freeze([
     'lib/xml.js',
     'package.json',
   ]),
-  packagePolicy('packages/mixins', 'pugneum-mixins', '2.0.0', [
+  packagePolicy('packages/mixins', 'pugneum-mixins', '3.0.0', [
     'LICENSE.MIT',
     'README.md',
     'breadcrumb.pg',

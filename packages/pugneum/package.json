@@ -1,7 +1,7 @@
 {
   "name": "pugneum",
   "description": "Clean template language for writing HTML",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "keywords": [
     "pugneum",
     "html",
@@ -13,19 +13,19 @@
     "lib/"
   ],
   "dependencies": {
-    "pugneum-error": "^2.0.0",
-    "pugneum-filterer": "^1.2.0",
-    "pugneum-filesystem": "^1.0.0",
-    "pugneum-lexer": "^1.2.1",
-    "pugneum-linker": "^1.2.0",
-    "pugneum-loader": "^2.0.0",
-    "pugneum-parser": "^1.1.1",
-    "pugneum-renderer": "^1.1.1",
+    "pugneum-error": "^3.0.0",
+    "pugneum-filterer": "^2.0.0",
+    "pugneum-filesystem": "^2.0.0",
+    "pugneum-lexer": "^2.0.0",
+    "pugneum-linker": "^2.0.0",
+    "pugneum-loader": "^3.0.0",
+    "pugneum-parser": "^2.0.0",
+    "pugneum-renderer": "^2.0.0",
     "htmlparser2": "^9.0.0"
   },
   "devDependencies": {
-    "pugneum-feed": "^1.0.3",
-    "pugneum-walker": "^2.0.0"
+    "pugneum-feed": "^2.0.0",
+    "pugneum-walker": "^3.0.0"
   },
   "bin": {
     "pugneum": "cli.js"
@@ -51,7 +51,7 @@
     "Matheus Afonso Martins Moreira <pugneum@matheusmoreira.com> (https://www.matheusmoreira.com/)"
   ],
   "peerDependencies": {
-    "pugneum-feed": "^1.0.3"
+    "pugneum-feed": "^2.0.0"
   },
   "peerDependenciesMeta": {
     "pugneum-feed": {

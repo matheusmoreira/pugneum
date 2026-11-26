@@ -1,6 +1,6 @@
 {
   "name": "pugneum-mixins",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "Reusable mixin library for pugneum templates",
   "keywords": [
     "pugneum",
@@ -18,10 +18,10 @@
   },
   "author": "Matheus Afonso Martins Moreira <pugneum@matheusmoreira.com> (https://www.matheusmoreira.com/)",
   "peerDependencies": {
-    "pugneum": "^2.0.0"
+    "pugneum": "^3.0.0"
   },
   "devDependencies": {
-    "pugneum": "^2.0.0"
+    "pugneum": "^3.0.0"
   },
   "engines": {
     "node": ">=22"

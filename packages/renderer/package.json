@@ -1,6 +1,6 @@
 {
   "name": "pugneum-renderer",
-  "version": "1.1.1",
+  "version": "2.0.0",
   "description": "Renders pugneum abstract syntax trees into HTML",
   "keywords": [
     "pugneum",
@@ -11,8 +11,8 @@
     "index.js"
   ],
   "dependencies": {
-    "pugneum-error": "^2.0.0",
-    "pugneum-walker": "^2.0.0"
+    "pugneum-error": "^3.0.0",
+    "pugneum-walker": "^3.0.0"
   },
   "repository": {
     "type": "git",

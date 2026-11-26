@@ -20,12 +20,12 @@
   "author": "Matheus Afonso Martins Moreira <pugneum@matheusmoreira.com> (https://www.matheusmoreira.com/)",
   "license": "MIT",
   "dependencies": {
-    "pugneum-error": "^2.0.0",
-    "pugneum-filterer": "^1.2.0"
+    "pugneum-error": "^3.0.0",
+    "pugneum-filterer": "^2.0.0"
   },
   "peerDependencies": {
-    "pugneum-filter-highlight.js": "^1.1.1",
-    "pugneum-filter-prismjs": "^1.1.1"
+    "pugneum-filter-highlight.js": "^2.0.0",
+    "pugneum-filter-prismjs": "^2.0.0"
   },
   "peerDependenciesMeta": {
     "pugneum-filter-highlight.js": {
@@ -37,9 +37,9 @@
   },
   "devDependencies": {
     "htmlparser2": "^9.0.0",
-    "pugneum": "^2.0.0",
-    "pugneum-filter-highlight.js": "^1.1.1",
-    "pugneum-filter-prismjs": "^1.1.1"
+    "pugneum": "^3.0.0",
+    "pugneum-filter-highlight.js": "^2.0.0",
+    "pugneum-filter-prismjs": "^2.0.0"
   },
   "engines": {
     "node": ">=22"

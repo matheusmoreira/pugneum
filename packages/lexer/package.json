@@ -1,13 +1,13 @@
 {
   "name": "pugneum-lexer",
-  "version": "1.2.1",
+  "version": "2.0.0",
   "description": "Lexes pugneum templates and transforms them into arrays of tokens",
   "keywords": [
     "pugneum",
     "lexer"
   ],
   "dependencies": {
-    "pugneum-error": "^2.0.0"
+    "pugneum-error": "^3.0.0"
   },
   "files": [
     "index.js"

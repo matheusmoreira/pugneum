@@ -172,14 +172,28 @@ function smokeLeaves() {
   assert.strictEqual(error.code, 'PUGNEUM:BROKEN');
   assert.match(error.message, /input\.pg:2:3/);
   assert.deepStrictEqual(error.toJSON(), {
-    schemaVersion: 1,
+    schemaVersion: 2,
     code: 'PUGNEUM:BROKEN',
     severity: 'error',
     message: 'broken value',
     displayMessage: error.message,
     location: {filename: 'input.pg', line: 2, column: 3},
   });
-  assert.strictEqual(makeError.DIAGNOSTIC_JSON_VERSION, 1);
+  assert.strictEqual(makeError.DIAGNOSTIC_JSON_VERSION, 2);
+  assert.throws(
+    () =>
+      makeError.createCompilationContext({astNodes: 2}).charge('astNodes', 3),
+    (failure) => {
+      const record = JSON.parse(JSON.stringify(failure));
+      assert.equal(record.schemaVersion, 2);
+      assert.deepEqual(record.details, {
+        resource: 'astNodes',
+        attempted: 3,
+        limit: 2,
+      });
+      return true;
+    },
+  );
   assert.ok(!Object.hasOwn({...error}, 'source'));
   assert.strictEqual(
     error.toJSON({includeSource: true}).source,
@@ -898,6 +912,8 @@ function smokeFacade(feedPresent) {
         `CLI failed: ${result.stdout || ''}${result.stderr || ''}`,
       );
       const report = JSON.parse(result.stdout);
+      assert.equal(report.schemaVersion, 2);
+      assert.ok(report.diagnostics.every((entry) => entry.schemaVersion === 2));
       assert.ok(report.ok);
       assert.ok(report.published);
       assert.ok(

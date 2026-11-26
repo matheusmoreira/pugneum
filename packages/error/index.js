@@ -1,4 +1,4 @@
-var DIAGNOSTIC_JSON_VERSION = 1;
+var DIAGNOSTIC_JSON_VERSION = 2;
 
 module.exports = makeError;
 module.exports.warning = makeWarning;
@@ -844,6 +844,18 @@ function toJSON(options) {
     displayMessage: this.message,
     location: location,
   };
+  if (
+    this.code === 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED' &&
+    typeof this.resource === 'string' &&
+    Number.isFinite(this.attempted) &&
+    Number.isFinite(this.limit)
+  ) {
+    record.details = {
+      resource: this.resource,
+      attempted: this.attempted,
+      limit: this.limit,
+    };
+  }
   if (includeSource) record.source = this.source;
   return record;
 }

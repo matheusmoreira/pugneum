@@ -92,14 +92,14 @@ function validateWarnings(warnings) {
     const versioned = warning.schemaVersion !== undefined;
     if (
       versioned &&
-      (warning.schemaVersion !== 1 ||
+      (warning.schemaVersion !== error.DIAGNOSTIC_JSON_VERSION ||
         warning.severity !== 'warning' ||
         !warning.location ||
         typeof warning.location !== 'object' ||
         Array.isArray(warning.location))
     ) {
       throw new TypeError(
-        `Expected warning at index ${i} to be a version 1 warning record with a location object`,
+        `Expected warning at index ${i} to be a version ${error.DIAGNOSTIC_JSON_VERSION} warning record with a location object`,
       );
     }
     const code = warning.code;

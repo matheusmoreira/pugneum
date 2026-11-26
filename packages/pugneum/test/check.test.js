@@ -236,7 +236,7 @@ describe('check mode', () => {
     assert.ok(fs.existsSync(path.join(p.cwd, 'site/old.html')));
   });
 
-  test('emits one JSON result, including configuration errors and selected warning failures', (t) => {
+  test('emits consistent JSON results for limits, configuration errors and selected warning failures', (t) => {
     const p = project(t, {checks: {links: false}});
     p.write('src/index.pg', 'img(src="decorative.png")');
     const run = (...args) =>
@@ -267,6 +267,28 @@ describe('check mode', () => {
       JSON.parse(invalid.stdout).diagnostics[0].message,
       /Invalid JSON/,
     );
+    p.write('src/index.pg', 'p Hello');
+    p.write(
+      'pugneum.json',
+      JSON.stringify({
+        inputDirectory: 'src',
+        outputDirectory: 'site',
+        compilationLimits: {sourceBytes: 1},
+      }),
+    );
+    const limited = run('--check');
+    assert.equal(limited.status, 6);
+    assert.deepEqual(JSON.parse(limited.stdout).diagnostics[0].details, {
+      resource: 'sourceBytes',
+      attempted: 7,
+      limit: 1,
+    });
+    for (const output of [result, invalidArg, invalid, limited]) {
+      const report = JSON.parse(output.stdout);
+      assert.equal(report.schemaVersion, 2);
+      assert.ok(report.diagnostics.length > 0);
+      assert.ok(report.diagnostics.every((entry) => entry.schemaVersion === 2));
+    }
   });
 
   test('warnings-as-errors also prevents normal publication and template content is inert', (t) => {

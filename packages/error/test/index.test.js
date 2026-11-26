@@ -43,7 +43,7 @@ describe('public documentation', function () {
   });
 
   test('documents the versioned JSON and trusted-source boundary', function () {
-    assert.match(readme, /`schemaVersion: 1`/);
+    assert.match(readme, /`schemaVersion: 2`/);
     assert.match(readme, /`severity`.*`error`.*`warning`/s);
     assert.match(readme, /`message`.*short, unformatted/s);
     assert.match(
@@ -141,6 +141,43 @@ describe('compilation context', function () {
     assert.ok(Object.isFrozen(snapshot.limits));
     assert.ok(Object.isFrozen(snapshot.used));
     assert.strictEqual(snapshot.used.astNodes, 2);
+  });
+
+  test('limit details survive JSON serialization without exporting arbitrary error properties', function () {
+    for (const operation of ['charge', 'assertWithin']) {
+      const context = error.createCompilationContext({astNodes: 2});
+      assert.throws(
+        () => context[operation]('astNodes', 3, {source: 'private source'}),
+        (failure) => {
+          failure.internalData = failure;
+          failure.details = {arbitrary: 'not part of the diagnostic format'};
+          const expected = {resource: 'astNodes', attempted: 3, limit: 2};
+          for (const record of [
+            failure.toJSON(),
+            JSON.parse(JSON.stringify(failure)),
+            JSON.parse(JSON.stringify({failure})).failure,
+          ]) {
+            assert.equal(record.schemaVersion, 2);
+            assert.deepEqual(record.details, expected);
+            assert.equal(Object.hasOwn(record, 'source'), false);
+            assert.equal(Object.hasOwn(record, 'stack'), false);
+            assert.equal(Object.hasOwn(record, 'internalData'), false);
+            record.details.attempted = 0;
+          }
+          const trusted = failure.toJSON({includeSource: true});
+          assert.deepEqual(trusted.details, expected);
+          assert.equal(trusted.source, 'private source');
+          assert.equal(failure.attempted, 3);
+          return true;
+        },
+      );
+    }
+    const ordinary = error('CUSTOM', 'message', {});
+    ordinary.details = {custom: 'not serialized'};
+    ordinary.resource = 'astNodes';
+    ordinary.attempted = 3;
+    ordinary.limit = 2;
+    assert.equal(Object.hasOwn(ordinary.toJSON(), 'details'), false);
   });
 
   test('bounds caller-owned and hardened warning collectors', function () {
@@ -434,14 +471,14 @@ describe('warning', function () {
         source: 'abcd',
       });
       var expected = {
-        schemaVersion: 1,
+        schemaVersion: 2,
         code: 'PUGNEUM:CODE',
         severity: factory === error ? 'error' : 'warning',
         message: 'msg',
         displayMessage: 'f:1:4\n  > 1| abcd\n----------^\n\nmsg',
         location: {filename: 'f', line: 1, column: 4},
       };
-      assert.strictEqual(error.DIAGNOSTIC_JSON_VERSION, 1);
+      assert.strictEqual(error.DIAGNOSTIC_JSON_VERSION, 2);
       assert.strictEqual(diagnostic.severity, expected.severity);
       assert.deepStrictEqual(diagnostic.toJSON(), expected);
       assert.deepStrictEqual(JSON.parse(JSON.stringify(diagnostic)), expected);

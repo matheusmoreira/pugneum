@@ -165,8 +165,9 @@ append synchronizes the view's length, without copying existing records.
 
 Exceeding a limit throws a located
 `PUGNEUM:COMPILATION_LIMIT_EXCEEDED` diagnostic with enumerable `resource`,
-`attempted`, and `limit` fields. Work already completed remains charged; create
-a new context to begin a separate build.
+`attempted`, and `limit` fields. JSON preserves these fields in `details`.
+Work already completed remains charged; create a new context to begin a separate
+build.
 
 ### `error.getCompilationContext(options?)`
 
@@ -188,12 +189,12 @@ every successful or failed render.
 ## Serialization
 
 Both diagnostic shapes implement a versioned `toJSON()` record. The current
-schema is `schemaVersion: 1`, also exported as
+schema is `schemaVersion: 2`, also exported as
 `error.DIAGNOSTIC_JSON_VERSION`. Its stable shape is:
 
 ```js
 {
-  schemaVersion: 1,
+  schemaVersion: 2,
   code: diagnostic.code,
   severity: diagnostic.severity, // "error" or "warning"
   message: diagnostic.msg, // short, unformatted explanation
@@ -206,6 +207,18 @@ schema is `schemaVersion: 1`, also exported as
   },
 }
 ```
+
+For `PUGNEUM:COMPILATION_LIMIT_EXCEEDED`, the record also contains a fresh
+`details` object with the resource name and numeric attempted and allowed amounts:
+
+```js
+details: {resource: 'astNodes', attempted: 3, limit: 2}
+```
+
+These values survive both `toJSON()` and `JSON.stringify()`, including the
+explicit source-bearing form. Ordinary diagnostics omit `details`; arbitrary
+properties attached to an error are not serialized. Version 2 adds this structured
+payload; consumers should read it instead of parsing the message.
 
 `JSON.stringify()` uses that method and, following normal JSON behavior, omits
 location members whose values are `undefined`; `byteOffset` is added only when

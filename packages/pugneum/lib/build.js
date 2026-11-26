@@ -8,7 +8,12 @@ const compileEntry = require('./compile');
 const readInput = require('./read-input');
 const createRootedFilesystem = require('pugneum-filesystem');
 const {readConfiguration, validateWarningPolicy} = require('./config');
-const {diagnostic, exitCode, warningPolicy} = require('./diagnostics');
+const {
+  BUILD_JSON_VERSION,
+  diagnostic,
+  exitCode,
+  warningPolicy,
+} = require('./diagnostics');
 const {
   isExcluded,
   assetInventory,
@@ -705,7 +710,7 @@ module.exports = function build(configuration, options = {}) {
   );
   const status = exitCode(diagnostics);
   return {
-    schemaVersion: 1,
+    schemaVersion: BUILD_JSON_VERSION,
     ok: status === 0,
     published: state.published,
     exitCode: status,

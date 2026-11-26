@@ -375,14 +375,14 @@ build remains `ok: true`, `published: true`, with exit status `0`; cleanup warni
 identify the staging or backup artifact that could not be removed. Prepublication
 warnings still follow the configured warning policy.
 
-`--diagnostics=json` writes one versioned build-result object to stdout, including
+`--diagnostics=json` writes one version-2 build-result object to stdout, including
 on argument, configuration, or compilation failure. The default `text` format
 retains human-readable stderr diagnostics. Check failures use the existing exit
 statuses; document validation errors use status `6`.
 Feed failures retain the outer `CLI_FEED_ERROR` code and exit status `7`.
-Their versioned diagnostic includes a `cause` record with the originating
-code, message and location, so callers can distinguish feed failures without
-parsing display text.
+Their diagnostic includes a version-2 `cause` record with the originating
+code, message, location, and any compilation-limit `details`, so callers can
+distinguish feed failures without parsing display text.
 
 ### Watch and preview
 
@@ -1249,7 +1249,7 @@ process working directory. The function never changes the process directory or
 prints diagnostics. Each call creates fresh dependency caches, warnings, and
 compilation limits.
 
-Its result contains `schemaVersion: 1`, `ok`, `published`, `exitCode`, `files`,
+Its result contains `schemaVersion: 2`, `ok`, `published`, `exitCode`, `files`,
 and `diagnostics`; successful results also contain the canonical
 `outputDirectory`. `files` lists generated paths relative to that directory,
 excluding the output inventory manifest. Diagnostics use the versioned JSON records
@@ -1323,8 +1323,11 @@ expose `filename`, `line`, `column`, the plain `msg`, and a non-enumerable
 Lines and columns are one-based; columns count UTF-16 source units, including
 a leading BOM. They are independent of UTF-8 byte offsets and displayed caret
 widths, as illustrated in the [diagnostic contract](../error/README.md#errorcode-message-options).
-Versioned JSON retains severity, short and display messages, and location but
-omits raw source unless trusted code explicitly calls
+Diagnostic JSON uses `schemaVersion: 2` and retains severity, short and display
+messages, and location. Compilation-limit errors also retain
+`details: {resource, attempted, limit}` in direct serialization, build/check
+results, watch events, and CLI JSON. Other diagnostics omit `details`.
+JSON omits raw source unless trusted code explicitly calls
 `toJSON({includeSource: true})`. Public boundary violations instead use
 `TypeError`, and direct entry-file I/O retains standard Node.js error codes.
 
@@ -1346,7 +1349,7 @@ pg.emitWarnings(warnings);
 ```
 
 `emitWarnings(warnings)` formats the flat warning records collected by
-`render` and `renderFile`, and schema-version-1 warning records from `build`.
+`render` and `renderFile`, and schema-version-2 warning records from `build`.
 It validates
 the complete array before writing anything, deduplicates records by `code`,
 `filename`, `line`, `column`, and full `msg` (falling back to `message` for

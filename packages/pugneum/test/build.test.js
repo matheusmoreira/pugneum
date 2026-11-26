@@ -29,6 +29,46 @@ function project(t) {
 }
 
 describe('directory build API', () => {
+  test('build and check JSON retain limit details, including nested feed causes', (t) => {
+    const p = project(t);
+    for (const check of [false, true]) {
+      const result = JSON.parse(
+        JSON.stringify(p.build({compilationLimits: {sourceBytes: 1}}, {check})),
+      );
+      assert.equal(result.schemaVersion, 2);
+      assert.equal(result.ok, false);
+      assert.equal(result.published, false);
+      assert.equal(result.diagnostics[0].schemaVersion, 2);
+      assert.deepEqual(result.diagnostics[0].details, {
+        resource: 'sourceBytes',
+        attempted: 7,
+        limit: 1,
+      });
+    }
+    p.write(
+      'src/index.pg',
+      'article(data-published-at="2026-01-02")\n  a(href="post.html") Post',
+    );
+    p.write('src/post.pg', 'article Body');
+    const result = JSON.parse(
+      JSON.stringify(
+        p.build({
+          feeds: {url: 'https://example.test/'},
+          compilationLimits: {feedEntries: 0},
+        }),
+      ),
+    );
+    assert.equal(result.exitCode, 7);
+    assert.equal(result.diagnostics[0].schemaVersion, 2);
+    assert.equal(result.diagnostics[0].code, 'PUGNEUM:CLI_FEED_ERROR');
+    assert.equal(result.diagnostics[0].cause.schemaVersion, 2);
+    assert.deepEqual(result.diagnostics[0].cause.details, {
+      resource: 'feedEntries',
+      attempted: 1,
+      limit: 0,
+    });
+  });
+
   test('feed failures retain their originating structured diagnostic and exit classification', (t) => {
     const p = project(t);
     assert.equal(p.build().ok, true);
@@ -46,7 +86,7 @@ describe('directory build API', () => {
       assert.equal(p.read('site/index.html'), '<p>Hello</p>');
       const diagnostic = JSON.parse(JSON.stringify(result)).diagnostics[0];
       assert.equal(diagnostic.code, 'PUGNEUM:CLI_FEED_ERROR');
-      assert.equal(diagnostic.cause.schemaVersion, 1);
+      assert.equal(diagnostic.cause.schemaVersion, 2);
       assert.equal(diagnostic.cause.code, code);
       assert.equal(diagnostic.cause.severity, 'error');
       assert.equal(diagnostic.cause.displayMessage, diagnostic.displayMessage);
@@ -126,7 +166,7 @@ describe('directory build API', () => {
     );
     assert.equal(JSON.stringify(result.diagnostics), before);
     for (const override of [
-      {schemaVersion: 2},
+      {schemaVersion: 3},
       {location: null},
       {location: {line: 0}},
       {displayMessage: null},
@@ -318,7 +358,7 @@ describe('directory build API', () => {
       failure.diagnostics[0].location.filename,
       path.join(p.cwd, 'src/index.pg'),
     );
-    assert.strictEqual(failure.diagnostics[0].schemaVersion, 1);
+    assert.strictEqual(failure.diagnostics[0].schemaVersion, 2);
     assert.strictEqual(failure.diagnostics[0].severity, 'error');
     assert.strictEqual(p.read('site/.pugneum-manifest.json'), manifest);
     assert.strictEqual(p.read('site/index.html'), '<p>Hello</p>');

@@ -58,7 +58,11 @@ if (args.length === 1 && (args[0] === '--version' || args[0] === '-v')) {
   process.exit(0);
 }
 
-const {diagnostic, printDiagnostics} = require('./lib/diagnostics');
+const {
+  BUILD_JSON_VERSION,
+  diagnostic,
+  printDiagnostics,
+} = require('./lib/diagnostics');
 const {inputError, validateWarningPolicy} = require('./lib/config');
 const options = {};
 let format = args.includes('--diagnostics=json') ? 'json' : 'text';
@@ -108,7 +112,7 @@ try {
     });
     controller.on('watchError', (error) => {
       report({
-        schemaVersion: 1,
+        schemaVersion: BUILD_JSON_VERSION,
         ok: false,
         published: false,
         exitCode: 1,
@@ -132,7 +136,7 @@ try {
   } else result = require('./lib/build')(undefined, options);
 } catch (error) {
   result = {
-    schemaVersion: 1,
+    schemaVersion: BUILD_JSON_VERSION,
     ok: false,
     published: false,
     exitCode: 1,

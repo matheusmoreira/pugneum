@@ -638,7 +638,7 @@ function captureLexerError(source, filename) {
 
 function assertLexerErrorEnvelope(error, source, filename) {
   var json = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     code: error.code,
     severity: 'error',
     message: error.msg,

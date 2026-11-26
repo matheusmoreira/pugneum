@@ -1,5 +1,8 @@
 'use strict';
 
+const {DIAGNOSTIC_JSON_VERSION} = require('pugneum-error');
+const BUILD_JSON_VERSION = 2;
+
 function diagnostic(error, severity = 'error', includeFeedCause = true) {
   if (error && typeof error.toJSON === 'function') return error.toJSON();
   const code =
@@ -16,7 +19,7 @@ function diagnostic(error, severity = 'error', includeFeedCause = true) {
   };
   if (messages[code]) displayMessage = `${messages[code]}: '${error.path}'`;
   return {
-    schemaVersion: 1,
+    schemaVersion: DIAGNOSTIC_JSON_VERSION,
     code,
     severity: (error && error.severity) || severity,
     message: (error && error.msg) || displayMessage,
@@ -83,4 +86,10 @@ function warningPolicy(records, policy) {
   );
 }
 
-module.exports = {diagnostic, exitCode, printDiagnostics, warningPolicy};
+module.exports = {
+  BUILD_JSON_VERSION,
+  diagnostic,
+  exitCode,
+  printDiagnostics,
+  warningPolicy,
+};

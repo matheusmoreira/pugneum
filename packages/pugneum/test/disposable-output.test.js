@@ -300,6 +300,76 @@ test('source paths cannot depend on links inside disposable output', (t) => {
   assert.equal(p.read('site/input/index.pg'), 'p Hello');
 });
 
+test('dependency lookup routes must survive disposable output replacement', (t) => {
+  const p = project(t);
+  p.write('content/part.pg', 'p Included');
+  p.write('content/part.txt', 'Included raw');
+  fs.mkdirSync(p.site);
+  try {
+    for (const name of ['part.pg', 'part.txt'])
+      fs.symlinkSync(
+        path.join(p.cwd, 'content', name),
+        path.join(p.site, name),
+        'file',
+      );
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code))
+      return t.skip('symlinks unavailable');
+    throw error;
+  }
+  for (const name of ['part.pg', 'part.txt']) {
+    p.write('src/index.pg', 'include ../site/' + name);
+    const result = p.build({baseDirectory: '.'});
+    assert.equal(result.ok, false);
+    assert.match(result.diagnostics[0].message, /loaded source dependency/);
+    assert.ok(fs.lstatSync(path.join(p.site, name)).isSymbolicLink());
+    assert.ok(result.dependencies.includes(path.join(p.site, name)));
+  }
+});
+
+test('required symlink target components are checked before parent traversal', (t) => {
+  if (process.platform === 'win32')
+    return t.skip('POSIX relative symlink traversal');
+  const p = project(t);
+  fs.mkdirSync(path.join(p.site, 'old'), {recursive: true});
+  fs.symlinkSync('site/old/../../src', path.join(p.cwd, 'alias'), 'dir');
+  const result = p.build({inputDirectory: 'alias'});
+  assert.equal(result.ok, false);
+  assert.match(result.diagnostics[0].message, /disposable output directory/);
+  assert.equal(p.read('alias/index.pg'), 'p Hello');
+  assert.ok(fs.existsSync(path.join(p.site, 'old')));
+});
+
+test('the configured output route cannot depend on its old descendants', (t) => {
+  const p = project(t);
+  fs.mkdirSync(p.site);
+  try {
+    fs.symlinkSync(
+      p.site,
+      path.join(p.site, 'current'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    fs.symlinkSync(
+      path.join(p.site, 'current'),
+      path.join(p.cwd, 'public'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code))
+      return t.skip('symlinks unavailable');
+    throw error;
+  }
+  for (const outputDirectory of ['site/current', 'public']) {
+    const result = p.build({outputDirectory});
+    assert.equal(result.ok, false);
+    assert.match(
+      result.diagnostics[0].message,
+      /required output path component/,
+    );
+    assert.ok(fs.statSync(path.join(p.cwd, outputDirectory)).isDirectory());
+  }
+});
+
 test('private staging and backup leftovers are excluded from page and asset inventories', (t) => {
   const p = project(t);
   for (const name of [

@@ -319,46 +319,52 @@ function containsPath(directory, filename) {
   );
 }
 
-function assertOutsideOutput(outputDirectory, filename, kind) {
-  function check(candidate) {
+function assertOutsideOutput(
+  outputDirectory,
+  filename,
+  kind,
+  allowRoot = false,
+) {
+  function check(candidate, intermediate = false) {
+    if (candidate === outputDirectory && (allowRoot || intermediate)) return;
     if (containsPath(outputDirectory, candidate))
       throw outputError(
         `The disposable output directory must not contain ${kind}: ${filename}`,
       );
   }
   check(canonicalPath(filename));
-  // Every link used to reach a source must survive publication too. Checking
-  // only the final realpath misses a link stored inside disposable output.
-  let pending = path.resolve(filename);
-  for (let links = 0; ; links++) {
-    check(pending);
-    const root = path.parse(pending).root;
-    const parts = pending.slice(root.length).split(path.sep);
-    let current = root;
-    let followed = false;
-    for (let index = 0; index < parts.length; index++) {
-      current = path.join(current, parts[index]);
-      check(current);
-      let stat;
-      try {
-        stat = fs.lstatSync(current);
-      } catch (error) {
-        if (error.code === 'ENOENT') return;
-        throw error;
-      }
-      if (stat.isSymbolicLink()) {
-        if (links >= 40)
-          throw outputError(`Too many source symlinks: ${filename}`);
-        pending = path.resolve(
-          path.dirname(current),
-          fs.readlinkSync(current),
-          ...parts.slice(index + 1),
-        );
-        followed = true;
-        break;
-      }
+  // Consume symlink targets in filesystem order: a directory before '..'
+  // still has to exist after publication. Lexical normalization loses it.
+  const absolute = path.resolve(filename);
+  let current = path.parse(absolute).root;
+  const pending = absolute.slice(current.length).split(path.sep).reverse();
+  let links = 0;
+  while (pending.length) {
+    const part = pending.pop();
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      current = path.dirname(current);
+      continue;
     }
-    if (!followed) return;
+    const candidate = path.join(current, part);
+    // The root directory is recreated at the same name; its old descendants
+    // are disposable, including symlinks used by the configured output path.
+    check(candidate, true);
+    let stat;
+    try {
+      stat = fs.lstatSync(candidate);
+    } catch (error) {
+      if (error.code === 'ENOENT') return;
+      throw error;
+    }
+    if (stat.isSymbolicLink()) {
+      if (++links > 40)
+        throw outputError(`Too many source symlinks: ${filename}`);
+      const target = fs.readlinkSync(candidate);
+      const root = path.parse(target).root;
+      if (path.isAbsolute(target)) current = root;
+      pending.push(...target.slice(root.length).split(path.sep).reverse());
+    } else current = candidate;
   }
 }
 
@@ -440,6 +446,12 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   const resolvedOutputDir = path.resolve(outputDirectory);
   const realOutputDir = resolveOutputDirectory(resolvedOutputDir);
   state.outputDirectory = realOutputDir;
+  assertOutsideOutput(
+    realOutputDir,
+    resolvedOutputDir,
+    'a required output path component',
+    true,
+  );
   assertOutsideOutput(realOutputDir, cwd, 'the working directory');
   assertOutsideOutput(realOutputDir, inputDirectory, 'the input directory');
   assertOutsideOutput(
@@ -639,7 +651,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     }
 
     state.files = collectStagedFiles(stagingDirectory);
-    for (const filename of pgOptions.dependencyCache.keys())
+    for (const filename of state.dependencies)
       assertOutsideOutput(
         realOutputDir,
         filename,
@@ -726,13 +738,11 @@ module.exports = function build(configuration, options = {}, observeInputs) {
     dependencies: new Set(),
     observeInputs,
   };
-  if (observeInputs) {
-    pgOptions.resolve = (...args) => {
-      const filename = require('pugneum-loader').resolve(...args);
+  pgOptions[Symbol.for('pugneum.observeDependencyPath')] = (filename) => {
+    state.dependencies.add(filename);
+    if (observeInputs)
       observeInputs([filename], state.outputDirectory, state.watchDirectories);
-      return filename;
-    };
-  }
+  };
   if (configuration === undefined || typeof configuration === 'string')
     state.dependencies.add(path.resolve(cwd, configuration || 'pugneum.json'));
   try {

@@ -118,6 +118,25 @@ describe('rooted regular-file reads', () => {
     assert.strictEqual(wholeRead.mock.callCount(), 0);
   });
 
+  test('bounded small files allocate their checked size plus one EOF probe', (t) => {
+    const root = temporaryRoot(t);
+    const files = createRootedFilesystem(root);
+    const alloc = Buffer.allocUnsafe;
+    let capacities = [];
+    t.mock.method(Buffer, 'allocUnsafe', (size) => {
+      capacities.push(size);
+      return alloc(size);
+    });
+    for (const size of [4, 16]) {
+      const bytes = Buffer.alloc(size, 65);
+      fs.writeFileSync(path.join(root, 'small'), bytes);
+      capacities = [];
+      const actual = files.readFile('small', {maxBytes: 64 * 1024 * 1024});
+      assert.deepEqual(actual, bytes);
+      assert.deepEqual(capacities, [size, 1]);
+    }
+  });
+
   test('enforces actual bytes after a file grows beyond its checked size', (t) => {
     const root = temporaryRoot(t);
     const target = path.join(root, 'growing.txt');

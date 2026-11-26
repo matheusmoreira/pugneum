@@ -117,7 +117,7 @@ function privateSiblingName(role) {
   return `.pugneum.${process.pid}.${crypto.randomUUID()}.${role}`;
 }
 
-function readBounded(fd, requestedPath, maxBytes, options) {
+function readBounded(fd, requestedPath, maxBytes, options, sizeHint) {
   const encoding =
     typeof options === 'string' ? options : options && options.encoding;
   if (encoding && encoding !== 'buffer' && !Buffer.isEncoding(encoding)) {
@@ -127,18 +127,26 @@ function readBounded(fd, requestedPath, maxBytes, options) {
   }
   const chunks = [];
   let total = 0;
+  let remainingHint = sizeHint;
+  let growing = false;
   for (;;) {
     // One lookahead byte distinguishes EOF at the limit from excess data.
-    const capacity = Math.min(64 * 1024, maxBytes - total + 1);
+    const capacity = Math.min(
+      64 * 1024,
+      maxBytes - total + 1,
+      remainingHint > 0 ? remainingHint : growing ? 64 * 1024 : 1,
+    );
     const chunk = Buffer.allocUnsafe(capacity);
     const count = fs.readSync(fd, chunk, 0, capacity, null);
     if (count === 0) break;
     total += count;
     if (total > maxBytes)
       throw fileLimitExceeded(requestedPath, total, maxBytes);
+    if (remainingHint <= 0) growing = true;
+    remainingHint = Math.max(0, remainingHint - count);
     chunks.push(chunk.subarray(0, count));
   }
-  const bytes = Buffer.concat(chunks, total);
+  const bytes = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, total);
   return encoding ? bytes.toString(encoding) : bytes;
 }
 
@@ -345,10 +353,10 @@ module.exports = function createRootedFilesystem(root) {
       readOptions = Object.assign({}, options);
       delete readOptions.maxBytes;
     }
-    return withRegularFile(requestedPath, maxBytes, (fd) =>
+    return withRegularFile(requestedPath, maxBytes, (fd, stat) =>
       maxBytes === undefined
         ? fs.readFileSync(fd, readOptions)
-        : readBounded(fd, requestedPath, maxBytes, readOptions),
+        : readBounded(fd, requestedPath, maxBytes, readOptions, stat.size),
     );
   }
 

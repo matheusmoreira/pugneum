@@ -29,6 +29,20 @@ function project(t, config = {}) {
 }
 
 describe('check mode', () => {
+  test('label targets must be controls in the HTML namespace', (t) => {
+    const p = project(t);
+    p.write(
+      'src/index.pg',
+      '| <label for="foreign">Foreign</label><label for="custom">Custom</label><label for="integrated">Integrated</label><math><annotation-xml id="foreign" encoding="application/xml"></annotation-xml><annotation-xml encoding="text/html"><input id="integrated"></annotation-xml></math><x-control id="custom"></x-control>',
+    );
+    const result = p.build();
+    assert.deepEqual(
+      result.diagnostics.map((d) => d.code),
+      ['PUGNEUM:INVALID_LABEL_TARGET'],
+    );
+    assert.match(result.diagnostics[0].message, /foreign/);
+  });
+
   test('canonicalizes local separators and ignores opaque or outside-mount URLs', (t) => {
     const p = project(t, {siteUrl: 'https://example.test/blog/'});
     p.write('src/guide/post.pg', 'h1#target Post');

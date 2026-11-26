@@ -301,6 +301,7 @@ module.exports = function checkSite({
           const target = document.ids.get(attrs.for);
           const labelable =
             target &&
+            document.namespaces.get(target) === 'html' &&
             ([
               'button',
               'meter',

@@ -531,11 +531,15 @@ function interpolationFrame() {
   return {kind: 'interpolation', depth: 0, head: 'start', stop: false};
 }
 
-function bracketFrame(sigil, escaped, stop, literal = false) {
+function bracketFrame(sigil, escaped, stop, inheritedRich) {
+  const nested = inheritedRich !== undefined;
   return {
     kind: 'bracket',
-    rich: !literal && (escaped || sigil !== '!'),
-    trailingAttributes: !escaped && !stop && (sigil === '@' || sigil === '!'),
+    // A reference inside another reference is literal bracketed text. Its
+    // payload inherits the enclosing text grammar, not the nested sigil's.
+    rich: nested ? inheritedRich : escaped || sigil !== '!',
+    trailingAttributes:
+      !nested && !escaped && !stop && (sigil === '@' || sigil === '!'),
     stop,
   };
 }
@@ -780,7 +784,7 @@ function scanInlineContexts(str, state, start) {
         delimiter === '[' &&
         bracketShorthandBySigil[next] !== undefined
       ) {
-        state.stack.push(bracketFrame(next, true, false, !frame.rich));
+        state.stack.push(bracketFrame(next, true, false, frame.rich));
         i += 3;
       } else {
         i += next === undefined ? 1 : 2;
@@ -797,7 +801,7 @@ function scanInlineContexts(str, state, start) {
     }
 
     if (next === '[' && bracketShorthandBySigil[ch] !== undefined) {
-      state.stack.push(bracketFrame(ch, false, false, !frame.rich));
+      state.stack.push(bracketFrame(ch, false, false, frame.rich));
       i += 2;
       continue;
     }

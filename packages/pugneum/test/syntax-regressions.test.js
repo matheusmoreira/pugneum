@@ -349,6 +349,41 @@ test('reference-image alternatives do not require literal shorthand parentheses 
   }
 });
 
+test('literal nested references inherit their enclosing payload grammar', () => {
+  const definitions = 'references\n  x /x\n';
+  for (const outer of ['@', '!']) {
+    for (const inner of ['@', '!', '^']) {
+      const payload = 'see ' + inner + "[sample](don't) here";
+      const inline = outer + '[x ' + payload + ']';
+      const expected =
+        outer === '@'
+          ? '<a href="/x">' + payload + '</a>'
+          : '<img src="/x" alt="' + payload + '">';
+      assert.equal(pg.render(definitions + '| ' + inline), expected);
+      assert.equal(
+        pg.render(definitions + '| *(' + inline + ')'),
+        '<strong>' + expected + '</strong>',
+      );
+      assert.equal(
+        pg.render(definitions + 'p.\n  ' + inline + '\n  next'),
+        '<p>' + expected + '\nnext</p>',
+      );
+      assert.equal(lex.scanInlineGroup(inline, 0), inline.length);
+    }
+  }
+  for (const inner of ['@', '!', '^']) {
+    const inline = '@[x ' + inner + '[sample #(i(title="]") word)] tail]';
+    const expected =
+      '<a href="/x">' + inner + '[sample <i title="]">word</i>] tail</a>';
+    assert.equal(pg.render(definitions + '| ' + inline), expected);
+    assert.equal(
+      pg.render(definitions + 'p.\n  ' + inline + '\n  next'),
+      '<p>' + expected + '\nnext</p>',
+    );
+    assert.equal(lex.scanInlineGroup(inline, 0), inline.length);
+  }
+});
+
 test('inline colon expansions retain child expression boundaries', () => {
   for (const value of ['(', ')', '(both)', "don't ("])
     for (const parent of ['span: ', 'span: i: ', 'svg:g: ']) {

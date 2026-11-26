@@ -13,6 +13,7 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
   let quote = null;
   let quoteStart;
   let emptyCell = true;
+  let cellStart = 0;
   function failure(message, index) {
     protectedCharacters.fill(1, index);
     return {protectedCharacters, failure: {message, index}};
@@ -31,7 +32,22 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
       if (char === quote) quote = null;
       continue;
     }
-    if (groups.length === 0 && inlineStart.test(line.slice(i, i + 2))) {
+    if (
+      groups.length === 0 &&
+      char === '(' &&
+      /^(?:tr|td|th|caption|thead|tbody|tfoot|:?(?:-+|─+):?)$/.test(
+        line.slice(cellStart, i).trim(),
+      )
+    ) {
+      const end = lex.scanExpressionGroup(line, i);
+      if (end === -1)
+        return failure('Unclosed attribute group in table row', i);
+      protectedCharacters.fill(1, i, end);
+      i = end - 1;
+      emptyCell = false;
+      continue;
+    }
+    if (inlineStart.test(line.slice(i, i + 2))) {
       const end = lex.scanInlineGroup(line, i);
       if (end === -1)
         return failure('Unclosed inline construct in table row', i + 1);
@@ -57,6 +73,7 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
       groups.pop();
     } else if (groups.length === 0 && delimiters.has(char)) {
       emptyCell = true;
+      cellStart = i + 1;
       continue;
     }
     if (!/\s/.test(char)) emptyCell = false;

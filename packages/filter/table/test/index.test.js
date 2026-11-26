@@ -636,25 +636,26 @@ describe('box drawing normalization', () => {
   });
 
   test('delimiter diagnostics retain authored columns after glyph width changes', () => {
-    for (const body of [
+    for (const inline of [
       '║ one ║ two ║ (bad] ║',
       '| left \\║ right | (bad] |',
       '║ left \\║ right ║ two ║ (bad] ║',
       'tr(class="x") | left \\║ right ║ (bad] |',
-    ]) {
-      const source = 'main\n  :table\n      ' + body;
-      assert.throws(
-        () => applyTableSource(source, undefined, 'glyph-map.pg'),
-        (err) => {
-          assert.equal(err.code, 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT');
-          assert.equal(err.filename, 'glyph-map.pg');
-          assert.equal(err.line, 3);
-          assert.equal(err.column, 7 + body.indexOf(']'));
-          assert.equal(err.source, source);
-          return true;
-        },
-      );
-    }
+    ])
+      for (const body of [inline, '(See ' + inline + ')']) {
+        const source = 'main\n  :table\n      ' + body;
+        assert.throws(
+          () => applyTableSource(source, undefined, 'glyph-map.pg'),
+          (err) => {
+            assert.equal(err.code, 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT');
+            assert.equal(err.filename, 'glyph-map.pg');
+            assert.equal(err.line, 3);
+            assert.equal(err.column, 7 + body.indexOf(']'));
+            assert.equal(err.source, source);
+            return true;
+          },
+        );
+      }
   });
 
   test('box glyphs inside ASCII-delimited cells remain literal payload', () => {
@@ -1358,6 +1359,26 @@ describe('formatAttrs serialization', () => {
 });
 
 describe('grammar-boundary value preservation', () => {
+  test('quoted table attribute names retain brackets through generated source', () => {
+    for (const key of ['data[', 'data]', 'data{', 'data}']) {
+      for (const value of [true, 'target']) {
+        const result = roundTrip('| x |', {[key]: value});
+        const expected = value === true ? key : key + '="target"';
+        assert.ok(result.html.startsWith('<table ' + expected + '>'));
+        const source =
+          ':table("' +
+          key +
+          '"' +
+          (value === true ? '' : '=target') +
+          ')\n  | x |';
+        assert.equal(render(applyTableSource(source)), result.html);
+      }
+    }
+    assert.throws(() => tableFilter.filter('| x |', {'data[\\': 'value'}), {
+      code: 'PUGNEUM:INVALID_TABLE_ATTRIBUTE_NAME',
+    });
+  });
+
   test('an unquoted value with nested parentheses round-trips exactly', () => {
     var input = '| a |\n| ---(style=width:calc(1px))--- |\n| b |';
     var result = roundTrip(input);

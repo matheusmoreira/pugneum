@@ -61,7 +61,11 @@ function escapeAttrValue(val) {
 // group even though HTML itself permits them in an attribute name. All other
 // validity comes from the lexer's exported canonical HTML-name predicate.
 function isValidGeneratedAttributeName(name) {
-  return lex.isValidAttributeName(name) && !/[(),]/.test(name);
+  return (
+    lex.isValidAttributeName(name) &&
+    !/[(),]/.test(name) &&
+    (!/[\[\]{}]/.test(name) || name.match(/\\*$/)[0].length % 2 === 0)
+  );
 }
 
 // Scan the raw contents of one Pugneum (...) attribute group. Attribute values
@@ -329,8 +333,9 @@ function formatAttrs(attrs, location) {
       );
     }
     const val = attrs[key];
+    const name = /[\[\]{}]/.test(key) ? '"' + key + '"' : key;
     if (val === true) {
-      pairs.push(key);
+      pairs.push(name);
     } else {
       const value = String(val);
       const provenance = attrs[filterAttributeSources]?.[key];
@@ -353,7 +358,7 @@ function formatAttrs(attrs, location) {
         /\\*#\{/g,
         () => runs[marker++] + '#{',
       );
-      pairs.push(key + '="' + escaped + '"');
+      pairs.push(name + '="' + escaped + '"');
     }
   });
   if (pairs.length === 0) return '';

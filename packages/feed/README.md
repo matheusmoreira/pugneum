@@ -163,6 +163,12 @@ External origins, paths outside the mount, non-local schemes, malformed escapes,
 backslashes, and encoded path separators are rejected before article reads.
 Setting `feeds.url` changes metadata, not this document resolution.
 
+Directory URLs read the directory's `index.html`, including the output root.
+A slashless directory link uses the slash-terminated URL as the base for its
+article content, as a preview redirect would. A slash after a regular filename
+does not select that file. Missing slashless names retain the standalone
+feed's `.html` fallback; this does not configure rewrites in preview or checks.
+
 ### Article pages
 
 Each article page provides per-entry metadata via `<meta>` tags.

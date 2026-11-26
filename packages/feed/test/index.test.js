@@ -645,6 +645,39 @@ describe('transactional feed publication', () => {
 });
 
 describe('feed generation work bounds', () => {
+  test('resolves an extensionless physical fallback once for all fragments', (t) => {
+    const fixture = boundaryFixture(t);
+    const lstat = fs.lstatSync;
+    let misses = 0;
+    t.mock.method(fs, 'lstatSync', function (filename) {
+      if (path.basename(filename) === 'post') misses++;
+      return Reflect.apply(lstat, this, arguments);
+    });
+    const counts = [];
+    for (const count of [8, 16]) {
+      const links = Array.from(
+        {length: count},
+        (_, i) =>
+          `<a data-published-at="2026-01-01" href="articles/post#item${i}">Post</a>`,
+      ).join('');
+      fs.writeFileSync(
+        path.join(fixture.input, 'index.html'),
+        feedIndex('articles/post#first').replace('</body>', links + '</body>'),
+      );
+      misses = 0;
+      fixture.generate();
+      counts.push(misses);
+      const atom = fs.readFileSync(
+        path.join(fixture.output, 'atom.xml'),
+        'utf8',
+      );
+      assert.equal((atom.match(/<entry>/g) || []).length, count + 1);
+      assert.match(atom, new RegExp('articles/post#item' + (count - 1)));
+    }
+    assert.ok(counts[0] > 0);
+    assert.equal(counts[1], counts[0]);
+  });
+
   test('shares fragment content while preserving entry IDs and query/base distinctions', (t) => {
     var fixture = boundaryFixture(t);
     var originalParse = htmlparser2.parseDocument;
@@ -1576,19 +1609,14 @@ describe('feed filesystem boundary', () => {
     assert.match(atom, /https:\/\/example\.com\/articles\/post\.html/);
   });
 
-  test('reports a root-only article href as a coded missing article', (t) => {
+  test('maps a root-only article href to the root index', (t) => {
     var fixture = boundaryFixture(t);
     fs.writeFileSync(path.join(fixture.input, 'index.html'), feedIndex('/'));
 
-    assert.throws(
-      () => fixture.generate(),
-      (error) => {
-        assert.strictEqual(error.code, 'PUGNEUM:FEED_ARTICLE_NOT_FOUND');
-        assert.doesNotMatch(error.stack, /TypeError/);
-        return true;
-      },
-    );
-    assertNoGeneratedFeeds(fixture);
+    fixture.generate();
+    const atom = fs.readFileSync(path.join(fixture.output, 'atom.xml'), 'utf8');
+    assert.equal((atom.match(/<entry>/g) || []).length, 1);
+    assert.match(atom, /<title>Site<\/title>/);
   });
 
   test('does not reinterpret a protocol-relative host as a local directory', (t) => {

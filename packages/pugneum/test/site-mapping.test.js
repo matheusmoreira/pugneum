@@ -19,6 +19,47 @@ function project(t) {
 }
 
 describe('site mounting across build, check, feeds and preview', () => {
+  test('directory article URLs select their index and use its public content base', (t) => {
+    const p = project(t);
+    p.write(
+      'src/index.pg',
+      'head\n  title Site\narticle(data-published-at="2026-01-01")\n  a(href="guide/") Guide\narticle(data-published-at="2026-01-01")\n  a(href="guide") Guide',
+    );
+    p.write(
+      'src/guide/index.pg',
+      'article\n  p Guide body\n  a(href="next.html") Next',
+    );
+    p.write('src/guide/next.pg', 'p Next');
+    const config = {
+      inputDirectory: 'src',
+      outputDirectory: 'site',
+      siteUrl: 'https://example.test/blog/',
+      feeds: {author: 'Author', description: 'Description'},
+    };
+    assert.deepEqual(
+      pg.build(config, {cwd: p.cwd, check: true}).diagnostics,
+      [],
+    );
+    assert.equal(pg.build(config, {cwd: p.cwd}).ok, true);
+    const atom = fs.readFileSync(path.join(p.cwd, 'site/atom.xml'), 'utf8');
+    assert.equal((atom.match(/Guide body/g) || []).length, 2);
+    assert.equal(
+      (atom.match(/https:\/\/example.test\/blog\/guide\/next.html/g) || [])
+        .length,
+      2,
+    );
+    p.write(
+      'src/index.pg',
+      'head\n  title Site\narticle(data-published-at="2026-01-01")\n  a(href="guide/next.html/") Invalid',
+    );
+    const invalid = pg.build(config, {cwd: p.cwd});
+    assert.equal(invalid.ok, false);
+    assert.equal(
+      invalid.diagnostics[0].cause.code,
+      'PUGNEUM:FEED_ARTICLE_NOT_FOUND',
+    );
+  });
+
   test('unusable HTML bases fall back to the mapped document and its directory', (t) => {
     const p = project(t);
     for (const base of ['data:text/plain,x', 'http://[invalid']) {

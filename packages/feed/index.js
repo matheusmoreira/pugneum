@@ -284,13 +284,6 @@ function resolveArticleLocation(href, baseUrl, site) {
       'href must resolve inside the published output directory',
     );
   }
-  if (articlePath === '') {
-    throw feedError(
-      'FEED_ARTICLE_NOT_FOUND',
-      'Article path is not a file: ' + href,
-    );
-  }
-
   return {path: articlePath, url: publicUrl.href};
 }
 
@@ -434,6 +427,7 @@ module.exports = function generateFeeds(options) {
   // Phase 2: Enrich entries from article pages
   const entries = [];
   const articleCache = new Map();
+  const articlePaths = new Map();
   function readArticle(articlePath, articleUrl) {
     // A fragment identifies an entry but cannot change the article's parsed
     // content or the base of its relative URLs. Keep pathname/query identity.
@@ -448,6 +442,36 @@ module.exports = function generateFeeds(options) {
     }
     return articleCache.get(identity);
   }
+  function readLocatedArticle(location) {
+    const candidate = location.path;
+    let resolved = articlePaths.get(candidate);
+    if (!resolved) {
+      if (!candidate || candidate.endsWith(path.sep)) {
+        resolved = {path: path.join(candidate, 'index.html'), directory: true};
+      } else {
+        try {
+          const article = readArticle(candidate, location.url);
+          articlePaths.set(candidate, {path: candidate, directory: false});
+          return article;
+        } catch (error) {
+          if (error.code === filesystemErrors.NOT_REGULAR_FILE) {
+            resolved = {
+              path: path.join(candidate, 'index.html'),
+              directory: true,
+            };
+          } else if (error.code === 'ENOENT') {
+            resolved = {path: candidate + '.html', directory: false};
+          } else throw error;
+        }
+      }
+    }
+    const contentUrl = new URL(location.url);
+    if (resolved.directory && !contentUrl.pathname.endsWith('/'))
+      contentUrl.pathname += '/';
+    const article = readArticle(resolved.path, contentUrl.href);
+    articlePaths.set(candidate, resolved);
+    return article;
+  }
   for (let i = 0; i < indexData.entries.length; i++) {
     const entry = indexData.entries[i];
     const articleLocation = resolveArticleLocation(
@@ -455,10 +479,9 @@ module.exports = function generateFeeds(options) {
       documentBase,
       site,
     );
-    let articlePath = articleLocation.path;
     let articleData;
     try {
-      articleData = readArticle(articlePath, articleLocation.url);
+      articleData = readLocatedArticle(articleLocation);
     } catch (error) {
       if (error.code === filesystemErrors.PATH_ESCAPE) {
         rethrowFilesystemBoundary(
@@ -467,40 +490,22 @@ module.exports = function generateFeeds(options) {
           false,
         );
       }
-      if (error.code === filesystemErrors.NOT_REGULAR_FILE) {
-        throw feedError(
-          'FEED_ARTICLE_NOT_FOUND',
-          'Article path is not a file: ' + entry.href,
-        );
-      }
-      if (error.code !== 'ENOENT') throw error;
-
-      const fallbackPath = articlePath + '.html';
-      try {
-        articleData = readArticle(fallbackPath, articleLocation.url);
-        articlePath = fallbackPath;
-      } catch (fallbackError) {
-        if (fallbackError.code === filesystemErrors.PATH_ESCAPE) {
-          rethrowFilesystemBoundary(
-            fallbackError,
-            'Article href escapes output directory: ' + entry.href,
-            false,
-          );
-        }
-        if (
-          fallbackError.code !== 'ENOENT' &&
-          fallbackError.code !== filesystemErrors.NOT_REGULAR_FILE
-        ) {
-          throw fallbackError;
-        }
-        throw feedError(
-          'FEED_ARTICLE_NOT_FOUND',
-          'Article not found: ' +
-            entry.href +
-            '\n    resolved to: ' +
-            articlePath,
-        );
-      }
+      if (
+        ![
+          'ENOENT',
+          'ENOTDIR',
+          filesystemErrors.NOT_REGULAR_FILE,
+          filesystemErrors.NOT_DIRECTORY,
+        ].includes(error.code)
+      )
+        throw error;
+      throw feedError(
+        'FEED_ARTICLE_NOT_FOUND',
+        'Article not found: ' +
+          entry.href +
+          '\n    resolved to: ' +
+          articleLocation.path,
+      );
     }
 
     entries.push({

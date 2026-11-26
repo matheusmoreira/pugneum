@@ -73,6 +73,73 @@ test('scalar node bodies retain their content through resolution and rendering',
   }
 });
 
+test('scalar bodies obey void, SVG and named-slot rules in both public pipelines', () => {
+  const text = (val) => ({type: 'Text', val});
+  const block = (...nodes) => ({type: 'Block', nodes});
+  const tag = (name, body) => ({type: 'Tag', name, attrs: [], block: body});
+  function check(nodes, expected) {
+    for (const run of [
+      () => render(block(...structuredClone(nodes)), {warnings: []}),
+      () =>
+        pg.render(':generated', {
+          warnings: [],
+          filters: {
+            generated: {type: 'syntax', filter: () => structuredClone(nodes)},
+          },
+        }),
+    ]) {
+      if (typeof expected === 'string') assert.equal(run(), expected);
+      else assert.throws(run, expected);
+    }
+  }
+  check([tag('br', text(' \t'))], '<br>');
+  for (const body of [text('data'), tag('span', text('data'))])
+    check([tag('input', body)], {code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT'});
+  check(
+    [tag('svg', tag('rect', text('data')))],
+    '<svg><rect>data</rect></svg>',
+  );
+  check(
+    [tag('svg', tag('rect', tag('title', text('data'))))],
+    '<svg><rect><title>data</title></rect></svg>',
+  );
+  for (const [body, rendered] of [
+    [text('supplied'), 'supplied'],
+    [tag('p', text('supplied')), '<p>supplied</p>'],
+  ]) {
+    for (const unnamed of [false, true]) {
+      const declaration = {
+        type: 'Mixin',
+        name: 'card',
+        call: false,
+        args: [],
+        block: block(
+          {
+            type: 'NamedBlock',
+            name: 'header',
+            mode: 'replace',
+            nodes: [text('head')],
+          },
+          ...(unnamed ? [{type: 'MixinBlock'}] : []),
+        ),
+      };
+      const call = {
+        type: 'Mixin',
+        name: 'card',
+        call: true,
+        args: [],
+        block: body,
+      };
+      check(
+        [declaration, call],
+        unnamed
+          ? 'head' + rendered
+          : {code: 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL'},
+      );
+    }
+  }
+});
+
 test('discarded mixin body size does not multiply per-call materialization', () => {
   for (const mode of ['given', 'replace']) {
     const costs = [];

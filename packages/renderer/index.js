@@ -540,7 +540,11 @@ class Compiler {
     if (namespace === 'html' && ['svg', 'math'].includes(normalizedName))
       namespace = normalizedName;
     const isHtmlVoid = namespace === 'html' && htmlVoid[normalizedName];
-    const nodes = tag.block ? tag.block.nodes || [] : [];
+    const nodes = !tag.block
+      ? []
+      : tag.block.type === 'Block'
+      ? tag.block.nodes
+      : [tag.block];
 
     this.buffer('<');
     this.buffer(name);
@@ -846,7 +850,7 @@ class Compiler {
       if (slots.usesNamedBlocks) {
         namedBlocks = Object.create(null);
         const unnamedNodes = [];
-        if (block && block.nodes) {
+        if (block) {
           for (const node of callerBlockNodes(block)) {
             if (
               (node.type === 'Comment' || node.type === 'BlockComment') &&

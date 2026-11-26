@@ -1280,7 +1280,7 @@ class Lexer {
     if (!followedByColon && !followedByEndOfLine) return;
 
     // Match accepted — consume input and emit token
-    const leadingSpaces = /^([ ]+)/.exec(captures[0]);
+    const leadingSpaces = /^([ \t]+)/.exec(captures[0]);
     const whitespaceLength = leadingSpaces ? leadingSpaces[1].length : 0;
     this.incrementColumn(whitespaceLength);
 
@@ -2473,7 +2473,7 @@ class Lexer {
    */
 
   ['extends']() {
-    const tok = this.scan(/^extends(?= |$|\n)/, 'extends');
+    const tok = this.scan(/^extends(?=[ \t]|$|\n)/, 'extends');
     if (tok) {
       this.tokens.push(this.tokEnd(tok));
       if (!this.path()) {
@@ -2511,15 +2511,21 @@ class Lexer {
   }
 
   prepend() {
-    return this.blockDirective(/^(?:block +)?prepend +([^\n]+)/, 'prepend');
+    return this.blockDirective(
+      /^(?:block[ \t]+)?prepend[ \t]+([^\n]+)/,
+      'prepend',
+    );
   }
 
   append() {
-    return this.blockDirective(/^(?:block +)?append +([^\n]+)/, 'append');
+    return this.blockDirective(
+      /^(?:block[ \t]+)?append[ \t]+([^\n]+)/,
+      'append',
+    );
   }
 
   block() {
-    return this.blockDirective(/^block +([^\n]+)/, 'replace');
+    return this.blockDirective(/^block[ \t]+([^\n]+)/, 'replace');
   }
 
   /**
@@ -2553,12 +2559,12 @@ class Lexer {
    */
 
   include() {
-    const tok = this.scan(/^include(?=:| |$|\n)/, 'include');
+    const tok = this.scan(/^include(?=:|[ \t]|$|\n)/, 'include');
     if (tok) {
       this.tokens.push(this.tokEnd(tok));
       while (this.filter({inInclude: true}));
       if (!this.path()) {
-        if (/^[^ \n]+/.test(this.input)) {
+        if (/^[^ \t\n]+/.test(this.input)) {
           // if there is more text
           this.fail();
         } else {
@@ -2578,7 +2584,7 @@ class Lexer {
    */
 
   path() {
-    const tok = this.scanEndOfLine(/^ ([^\n]+)/, 'path');
+    const tok = this.scanEndOfLine(/^[ \t]([^\n]+)/, 'path');
     if (tok && (tok.val = trimAsciiWhitespace(tok.val))) {
       this.tokens.push(this.tokEnd(tok));
       this.consumeEndOfLinePadding();
@@ -2939,7 +2945,7 @@ class Lexer {
 
   given() {
     let captures;
-    if ((captures = /^given +([^\n]+)/.exec(this.input))) {
+    if ((captures = /^given[ \t]+([^\n]+)/.exec(this.input))) {
       let name = trimAsciiWhitespace(captures[1]);
       if (name.indexOf('//') !== -1) {
         name = trimAsciiWhitespace(name.split('//')[0]);
@@ -3149,6 +3155,8 @@ class Lexer {
     if (key === '') {
       this.error('EMPTY_ATTRIBUTE_NAME', 'Attribute name cannot be empty');
     }
+    const nameEnd = i;
+    const quotedName = quote;
     quote = null;
 
     // consume all whitespace before the =
@@ -3259,6 +3267,12 @@ class Lexer {
       }
     } else {
       // was a boolean attribute (ex: `input(disabled)`)
+      if (quotedName && i === nameEnd && str[i]) {
+        this.error(
+          'MALFORMED_ATTRIBUTE',
+          'Invalid code point after attribute name: `' + str[i] + '`',
+        );
+      }
       value = true;
     }
 

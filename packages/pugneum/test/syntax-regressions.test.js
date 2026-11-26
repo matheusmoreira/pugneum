@@ -315,6 +315,11 @@ test('inline mixin calls retain allowed head whitespace and quoted arguments', (
 });
 
 test('quoted boolean attribute names compose with following attributes', () => {
+  for (const source of ['input("disabled"id=x)', 'input("disabled""hidden")'])
+    assert.throws(() => pg.render(source), {
+      code: 'PUGNEUM:MALFORMED_ATTRIBUTE',
+      column: 17,
+    });
   for (const quote of ['"', "'"])
     for (const separator of [' ', '\t', '\n'])
       for (const tail of ['id=x', 'checked']) {
@@ -333,6 +338,36 @@ test('quoted boolean attribute names compose with following attributes', () => {
   assert.throws(() => pg.render('p(title="value"x)'), {
     code: 'PUGNEUM:MALFORMED_ATTRIBUTE',
   });
+});
+
+test('horizontal tabs separate directive keywords from their operands', () => {
+  for (const source of [
+    'include child.pg',
+    'extends base.pg',
+    'block slot',
+    'append slot',
+    'prepend slot',
+    'block append slot',
+    'block prepend slot',
+  ]) {
+    const tabbed = source.replaceAll(' ', '\t');
+    assert.deepEqual(lex(tabbed), lex(source));
+  }
+  const source = 'mixin card\n  given title\n    p Hit\n+card\n  block title';
+  assert.equal(
+    pg.render(
+      source
+        .replace('given title', 'given\ttitle')
+        .replace('block title', 'block\ttitle'),
+    ),
+    '<p>Hit</p>',
+  );
+  const options = {
+    filename: '/virtual/entry.pg',
+    resolve: (name) => '/virtual/' + name,
+    read: () => Buffer.from('p Included'),
+  };
+  assert.equal(pg.render('include\tchild.pg', options), '<p>Included</p>');
 });
 
 test('escaped attribute newlines advance subsequent physical locations', () => {

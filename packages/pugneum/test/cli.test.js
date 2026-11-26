@@ -634,6 +634,7 @@ describe('CLI', () => {
 
     assert.strictEqual(result.status, 4);
     assert.match(result.stderr, /Expected directory/);
+    assert.ok(result.stderr.includes(path.join(tmp, 'out')));
     assert.doesNotMatch(result.stderr, /\n\s+at /);
     assert.strictEqual(
       fs.readFileSync(path.join(tmp, 'out'), 'utf8'),
@@ -659,6 +660,7 @@ describe('CLI', () => {
 
     assert.strictEqual(result.status, 4);
     assert.match(result.stderr, /Expected directory/);
+    assert.ok(result.stderr.includes(path.join(tmp, 'loop')));
     assert.doesNotMatch(result.stderr, /\n\s+at /);
   });
 

@@ -350,6 +350,7 @@ function resolveOutputDirectory(directory) {
         cause: error,
       });
       failure.code = 'ENOTDIR';
+      failure.path = directory;
       throw failure;
     }
     throw error;
@@ -695,14 +696,12 @@ module.exports = function build(configuration, options = {}) {
           state.checked.duplicates !== false)
       ),
   );
-  const diagnostics = warningPolicy(
-    [
-      ...compilerWarnings.map((warning) => diagnostic(warning, 'warning')),
-      ...state.failures.map((error) => diagnostic(error)),
-      ...state.extraDiagnostics,
-    ],
-    state.policy,
-  );
+  const originalDiagnostics = [
+    ...compilerWarnings.map((warning) => diagnostic(warning, 'warning')),
+    ...state.failures.map((error) => diagnostic(error)),
+    ...state.extraDiagnostics,
+  ];
+  const diagnostics = warningPolicy(originalDiagnostics, state.policy);
   // Publication is already committed. Housekeeping warnings remain visible,
   // but cannot retroactively turn success into a failed-build result.
   diagnostics.push(
@@ -710,7 +709,7 @@ module.exports = function build(configuration, options = {}) {
       diagnostic(warning, 'warning'),
     ),
   );
-  const status = exitCode(diagnostics);
+  const status = exitCode(originalDiagnostics) || exitCode(diagnostics);
   return {
     schemaVersion: BUILD_JSON_VERSION,
     ok: status === 0,

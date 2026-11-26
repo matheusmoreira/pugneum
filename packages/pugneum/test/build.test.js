@@ -29,6 +29,40 @@ function project(t) {
 }
 
 describe('directory build API', () => {
+  test('directory errors retain the failing path and pathless messages', (t) => {
+    const p = project(t);
+    p.write('site', 'existing file');
+    const result = p.build();
+    assert.equal(result.exitCode, 4);
+    assert.equal(
+      result.diagnostics[0].displayMessage,
+      `Expected directory: '${path.join(p.cwd, 'site')}'`,
+    );
+    const {diagnostic} = require('../lib/diagnostics');
+    assert.equal(
+      diagnostic(
+        Object.assign(new Error('specific failure'), {code: 'ENOTDIR'}),
+      ).displayMessage,
+      'specific failure',
+    );
+  });
+
+  test('hard failures determine exit status before promoted warnings', (t) => {
+    const p = project(t);
+    p.write('src/index.pg', 'img(src=/missing.png)');
+    const result = p.build({feeds: {}, warningsAsErrors: true});
+    assert.equal(result.ok, false);
+    assert.equal(result.published, false);
+    assert.equal(result.exitCode, 7);
+    assert.deepEqual(
+      result.diagnostics.map((entry) => [entry.code, entry.severity]),
+      [
+        ['PUGNEUM:IMG_WITHOUT_ALT', 'error'],
+        ['PUGNEUM:CLI_FEED_ERROR', 'error'],
+      ],
+    );
+  });
+
   test('build and check JSON retain limit details, including nested feed causes', (t) => {
     const p = project(t);
     for (const check of [false, true]) {

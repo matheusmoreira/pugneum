@@ -17,7 +17,8 @@ function diagnostic(error, severity = 'error', includeFeedCause = true) {
     EISDIR: 'Expected file',
     EACCES: 'Permission denied',
   };
-  if (messages[code]) displayMessage = `${messages[code]}: '${error.path}'`;
+  if (messages[code] && error.path !== undefined)
+    displayMessage = `${messages[code]}: '${error.path}'`;
   return {
     schemaVersion: DIAGNOSTIC_JSON_VERSION,
     code,

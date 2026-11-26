@@ -1,5 +1,6 @@
 const cloneGraph = require('./clone-graph');
 const {types} = require('node:util');
+const nativeErrorStack = require('./native-error-stack');
 const AST_SCHEMA_VERSION = 1;
 const activeParentSeeds = new WeakMap();
 const collectValidatedObjects = Symbol.for('pugneum.collectValidatedObjects');
@@ -280,17 +281,7 @@ function walkNode(ast, before, after, context, attachment) {
           Array.isArray(ast.definitions),
           'an array',
         );
-        for (const def of ast.definitions) {
-          walkRequiredChild(
-            def,
-            'block',
-            'Block',
-            before,
-            after,
-            context,
-            true,
-          );
-        }
+        walkFootnoteDefinitions(ast.definitions, before, after, context);
         break;
       case 'Given':
         walkRequiredChild(ast, 'block', 'Block', before, after, context);
@@ -356,6 +347,23 @@ function removeAncestor(context, node) {
   else context.ancestors.delete(node);
 }
 
+function assertRevisitAncestors(context) {
+  for (const ancestor of context.ancestors.keys()) {
+    const snapshot = context.structures.nodes.get(ancestor);
+    if (snapshot) assertSnapshot(ancestor, snapshot, false);
+  }
+  // A same-length edit can detach the active branch without replacing the
+  // list. Check its current positions without rescanning unrelated siblings.
+  for (let edge = context.activeListEdge; edge; edge = edge.previous) {
+    if (edge.list[edge.index] !== edge.member) {
+      const snapshot = context.structures[edge.kind].get(edge.member);
+      throw structuralMutation(edge.member, snapshot?.path || '$');
+    }
+    if (edge.kind === 'definitions')
+      assertStructure(context, edge.member, true, true);
+  }
+}
+
 function invokeHook(
   hook,
   ast,
@@ -375,15 +383,11 @@ function invokeHook(
       throw new Error('a hook may request only one replacement');
     }
     assertStructure(context, ast);
-    // Revisit exposes the replacement to new callbacks immediately, so check
-    // every active ancestor first. Final replacement has no callbacks: check
-    // its owner here and let attachment commits check the remaining ancestors
-    // as traversal unwinds. Full list-member checks happen on commit.
+    // Check ancestor attachments at the request and again when the requesting
+    // hook returns, before replacement callbacks.
+    // Final replacements continue to check more distant ancestors on unwind.
     if (kind === 'revisit') {
-      for (const ancestor of context.ancestors.keys()) {
-        if (context.structures.nodes.has(ancestor))
-          assertStructure(context, ancestor, false);
-      }
+      assertRevisitAncestors(context);
     } else if (context.structures.nodes.has(context.currentAncestor)) {
       assertStructure(context, context.currentAncestor, false);
     }
@@ -466,6 +470,11 @@ function assertIsolatedReplacement(replacement, sourceCopies) {
         continue;
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (Object.hasOwn(descriptor, 'value')) pending.push(descriptor.value);
+      else if (key === 'stack' && types.isNativeError(value)) {
+        // The native formatted stack may be an object in the source graph.
+        const stack = nativeErrorStack(descriptor.get);
+        if (stack) pending.push(stack.get.call(value));
+      }
     }
   }
 }
@@ -488,6 +497,7 @@ function applyReplacementRequest(
   }
   if (request.ownership.roots)
     assertList(request.value, request.ownership.roots, '$', ast);
+  if (request.kind === 'revisit') assertRevisitAncestors(context);
   updateOwnership(context, request.ownership);
   if (request.kind === 'revisit') {
     if (context.stopped) {
@@ -688,28 +698,62 @@ function isSelfReplacement(ast, replacement, arrayAllowed) {
 function walkAndMergeNodes(nodes, before, after, context, expectedType) {
   let merged;
   const attachment = {arrayAllowed: true, expectedType};
-  for (let index = 0; index < nodes.length; index++) {
-    const node = nodes[index];
-    const result = walkNode(node, before, after, context, attachment);
-    if (Array.isArray(result)) {
-      if (!merged) merged = nodes.slice(0, index);
-      for (const replacement of result) merged.push(replacement);
-    } else if (merged) {
-      merged.push(result);
-    } else if (result !== node) {
-      merged = nodes.slice(0, index);
-      merged.push(result);
-    }
-    if (context.stopped) {
-      if (merged) {
-        for (let rest = index + 1; rest < nodes.length; rest++) {
-          merged.push(nodes[rest]);
-        }
+  const edge = {kind: 'nodes', list: nodes, previous: context.activeListEdge};
+  context.activeListEdge = edge;
+  try {
+    for (let index = 0; index < nodes.length; index++) {
+      const node = nodes[index];
+      edge.index = index;
+      edge.member = node;
+      const result = walkNode(node, before, after, context, attachment);
+      if (Array.isArray(result)) {
+        if (!merged) merged = nodes.slice(0, index);
+        for (const replacement of result) merged.push(replacement);
+      } else if (merged) {
+        merged.push(result);
+      } else if (result !== node) {
+        merged = nodes.slice(0, index);
+        merged.push(result);
       }
-      break;
+      if (context.stopped) {
+        if (merged) {
+          for (let rest = index + 1; rest < nodes.length; rest++) {
+            merged.push(nodes[rest]);
+          }
+        }
+        break;
+      }
     }
+    return merged || nodes;
+  } finally {
+    context.activeListEdge = edge.previous;
   }
-  return merged || nodes;
+}
+
+function walkFootnoteDefinitions(definitions, before, after, context) {
+  const edge = {
+    kind: 'definitions',
+    list: definitions,
+    previous: context.activeListEdge,
+  };
+  context.activeListEdge = edge;
+  try {
+    for (let index = 0; index < definitions.length; index++) {
+      edge.index = index;
+      edge.member = definitions[index];
+      walkRequiredChild(
+        edge.member,
+        'block',
+        'Block',
+        before,
+        after,
+        context,
+        true,
+      );
+    }
+  } finally {
+    context.activeListEdge = edge.previous;
+  }
 }
 
 function walkRequiredChild(

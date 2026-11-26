@@ -10,7 +10,8 @@
   ],
   "files": [
     "clone-graph.js",
-    "index.js"
+    "index.js",
+    "native-error-stack.js"
   ],
   "devDependencies": {
     "pugneum-lexer": "^2.0.0",

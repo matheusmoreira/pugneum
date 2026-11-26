@@ -1,10 +1,7 @@
 'use strict';
 
 const {types} = require('node:util');
-const nativeStackGetter = Object.getOwnPropertyDescriptor(
-  new Error(),
-  'stack',
-)?.get;
+const nativeErrorStack = require('./native-error-stack');
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayName = Object.getOwnPropertyDescriptor(
   typedArrayPrototype,
@@ -160,19 +157,10 @@ module.exports = function cloneGraph(root, options = {}) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (options.property && !options.property(value, key, descriptor))
         continue;
-      if (
-        kind === 'error' &&
-        key === 'stack' &&
-        nativeStackGetter &&
-        descriptor.get === nativeStackGetter
-      ) {
-        // Recent V8 versions store the captured/assigned stack in an internal
-        // slot behind a shared accessor. Copy its value from the source error;
-        // transferring that accessor would expose the new allocation's stack.
-        descriptor.value = nativeStackGetter.call(value);
-        descriptor.writable = true;
-        delete descriptor.get;
-        delete descriptor.set;
+      if (kind === 'error' && key === 'stack') {
+        const stack = nativeErrorStack(descriptor.get);
+        // Initialize the native slot before installing the original accessor.
+        if (stack) stack.set.call(copy, allocate(stack.get.call(value)));
       }
       if (
         Object.hasOwn(descriptor, 'value') &&

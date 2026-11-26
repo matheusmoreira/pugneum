@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
+const {runInNewContext} = require('node:vm');
 const walk = require('../');
 
 function block(...nodes) {
@@ -393,6 +394,120 @@ test('native errors retain captured stacks, assigned stacks, causes and custom a
   }).metadata;
   assert.equal(calls, 0);
   assert.equal(Object.getOwnPropertyDescriptor(copied, 'stack').get, get);
+});
+
+test('cross-realm errors retain stack state, descriptors, and graph identities', () => {
+  const error = runInNewContext(
+    'Function.prototype.bind = function () { throw new Error("custom bind ran") }; ' +
+      'function parsePlugin() { return new TypeError("foreign") } parsePlugin()',
+  );
+  const captured = walk({...text('root'), error}, null, {clone: true}).error;
+  assert.equal(captured.stack, error.stack);
+  assert.match(captured.stack, /parsePlugin/);
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(captured, 'stack'),
+    Object.getOwnPropertyDescriptor(error, 'stack'),
+  );
+
+  const details = {error, frames: ['plugin']};
+  for (const dataProperty of [false, true]) {
+    if (dataProperty) {
+      Object.defineProperty(error, 'stack', {value: details, writable: false});
+    } else error.stack = details;
+    const copy = walk({...text('root'), error, details}, null, {clone: true});
+    assert.equal(copy.error.stack, copy.details);
+    assert.equal(copy.details.error, copy.error);
+    assert.notEqual(copy.details, details);
+    copy.details.frames.push('clone');
+    assert.deepEqual(details.frames, ['plugin']);
+  }
+});
+
+test('clone replacements inspect native stack objects without calling custom accessors', () => {
+  for (const mode of ['final', 'revisit']) {
+    for (const late of [false, true]) {
+      const original = {...text('source'), details: {frames: ['source']}};
+      const error = runInNewContext('new Error("replacement")');
+      const replacement = {...text('fresh'), error};
+      if (!late) error.stack = original.details;
+      assert.throws(
+        () =>
+          walk(
+            original,
+            (node, replace) => {
+              assert.notEqual(node, replacement, 'replacement callback ran');
+              replace[mode](replacement);
+              if (late) error.stack = original.details;
+            },
+            {clone: true},
+          ),
+        (err) => err.code === 'INVALID_AST' && err.kind === 'ownership',
+      );
+    }
+  }
+
+  const onlyInStack = {frame: 'source'};
+  const sourceError = runInNewContext('new Error("source")');
+  sourceError.stack = onlyInStack;
+  assert.throws(
+    () =>
+      walk(
+        {...text('source'), sourceError},
+        (node, replace) => {
+          replace.final({...text('fresh'), frame: onlyInStack});
+        },
+        {clone: true},
+      ),
+    (err) => err.code === 'INVALID_AST' && err.kind === 'ownership',
+  );
+
+  const custom = runInNewContext('new Error("custom")');
+  const get = () => assert.fail('custom stack getter ran');
+  const set = () => assert.fail('custom stack setter ran');
+  Object.defineProperty(custom, 'stack', {get, set, configurable: true});
+  const copy = walk({...text('source'), custom}, null, {clone: true});
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(copy.custom, 'stack'),
+    Object.getOwnPropertyDescriptor(custom, 'stack'),
+  );
+  const replacement = {...text('fresh'), custom};
+  assert.equal(
+    walk(text('source'), (node, replace) => replace.final(replacement), {
+      clone: true,
+    }),
+    replacement,
+  );
+});
+
+test('custom stack descriptors do not format a hidden native stack', () => {
+  const plugin = runInNewContext(`
+    let formats = 0, reads = 0;
+    Error.prepareStackTrace = error => { formats++; return error.stack };
+    const get = () => { reads++; return 'custom' };
+    const errors = [get, get.bind(null), new Proxy(get, {})].map(accessor => {
+      const error = new Error('custom');
+      Object.defineProperty(error, 'stack', {get: accessor, configurable: true});
+      return error;
+    });
+    ({errors, counts: () => [formats, reads]})
+  `);
+  const copied = walk({...text('source'), errors: plugin.errors}, null, {
+    clone: true,
+  });
+  for (const [index, error] of plugin.errors.entries()) {
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(copied.errors[index], 'stack'),
+      Object.getOwnPropertyDescriptor(error, 'stack'),
+    );
+  }
+  const fresh = {...text('replacement'), errors: plugin.errors};
+  assert.equal(
+    walk(text('source'), (node, replace) => replace.final(fresh), {
+      clone: true,
+    }),
+    fresh,
+  );
+  assert.deepEqual(Array.from(plugin.counts()), [0, 0]);
 });
 
 test('reentrant callbacks see active ancestry and restore suspended outer frames', () => {

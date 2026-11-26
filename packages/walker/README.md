@@ -104,9 +104,11 @@ The discard-only rule for failed in-place walks below applies here too.
 
 A final replacement checks its current node and immediate owner; more distant
 ancestors are checked when their attachments commit or during final validation.
-A revisited replacement checks all active ancestor attachments before invoking
-new callbacks. Final leaf replacements therefore avoid rescanning the entire
-ancestor chain; revisit retains that additional depth-dependent check.
+A revisited replacement checks active ancestor attachments when requested and
+again after the hook returns, before invoking replacement callbacks. This
+includes the current list positions and any enclosing footnote definition's
+body. Unrelated sibling positions are checked when their containing list
+commits. Final leaf replacements avoid the additional ancestry scan.
 
 Every scalar replacement and every member of an array replacement is
 recursively validated before the current tree is changed. Unknown or malformed
@@ -168,6 +170,8 @@ not schema preflight.
   primitives, errors, fixed-size array buffers (including shared buffers),
   typed arrays and data views. Cloned views share a cloned backing store when
   the original views share one; bytes remain independent of the input.
+  Native errors retain captured and assigned stack values across Node.js VM
+  realms. An object-valued stack is cloned with its other references.
   Accessors are copied without invocation. Functions and accessor code retain
   their identities. Opaque native values such as weak collections, promises,
   URLs, weak references, and resizable/growable buffers are unsupported and

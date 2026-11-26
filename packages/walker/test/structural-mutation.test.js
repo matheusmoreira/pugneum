@@ -83,6 +83,46 @@ test('direct ancestor detachment and attachment fail before replacement callback
   }
 });
 
+test('revisit checks ancestor edits made after the request before invoking new hooks', () => {
+  for (const aliasMode of ['reject', 'per-edge']) {
+    for (const phase of ['before', 'after']) {
+      for (const field of [
+        'list',
+        'member',
+        'definition list',
+        'definition block',
+      ]) {
+        const old = text('old');
+        const fresh = text('fresh');
+        const definition = {name: 'n', block: block(old)};
+        const ast = block({type: 'Footnotes', definitions: [definition]});
+        let visited = false;
+        const hook = (node, replace) => {
+          if (node === fresh) visited = true;
+          if (node !== old) return;
+          replace.revisit(fresh);
+          if (field === 'list') ast.nodes = ast.nodes.slice();
+          else if (field === 'member') ast.nodes[0] = block();
+          else if (field === 'definition list')
+            ast.nodes[0].definitions[0] = {...definition};
+          else definition.block = block();
+        };
+        assert.throws(
+          () =>
+            walk(
+              ast,
+              phase === 'before' ? hook : null,
+              phase === 'after' ? hook : null,
+              {aliasMode},
+            ),
+          structuralError,
+        );
+        assert.equal(visited, false, phase + ' ' + field + ' ' + aliasMode);
+      }
+    }
+  }
+});
+
 test('a controller can reorder and retain children from the outgoing subtree', () => {
   const ast = block(text('A'), text('B'), text('C'));
   const [a, b, c] = ast.nodes;

@@ -9,7 +9,7 @@ const generateAtom = require('./lib/atom');
 const feedError = require('./lib/error');
 const {captureBuildEpoch} = require('./lib/model');
 const generateRss = require('./lib/rss');
-const {resolveDocumentBase} = require('./lib/urls');
+const {resolveDocumentBase} = createSiteMapping;
 
 function invalidOptions(message) {
   throw feedError('FEED_INVALID_OPTIONS', 'Invalid feed options: ' + message);
@@ -419,10 +419,11 @@ module.exports = function generateFeeds(options) {
     site = createSiteMapping(originUrl.origin + '/');
   }
   const indexUrl = site.url(indexFile);
-  const documentBase = resolveDocumentBase(indexData.url, indexUrl.href);
+  const base = resolveDocumentBase(indexData.url, indexUrl.href);
+  const documentBase = base.url;
   const home = configuredValue(
     feedsConfig.url,
-    indexData.url ? documentBase : new URL('.', indexUrl).href,
+    base.authored ? documentBase : new URL('.', indexUrl).href,
   );
   if (!home) throwMissingUrl();
   const homeUrl = parseSiteBaseUrl(home);

@@ -79,3 +79,19 @@ module.exports = function createSiteMapping(siteUrl) {
     },
   });
 };
+
+// Preserve whether an authored base was usable so consumers can distinguish
+// URL resolution from metadata that defaults to the document's directory.
+module.exports.resolveDocumentBase = function resolveDocumentBase(
+  baseHref,
+  documentUrl,
+) {
+  if (baseHref) {
+    try {
+      const url = new URL(baseHref, documentUrl);
+      new URL('.', url);
+      return {url: url.href, authored: true};
+    } catch (_) {}
+  }
+  return {url: String(documentUrl), authored: false};
+};

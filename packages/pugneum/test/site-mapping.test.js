@@ -19,6 +19,30 @@ function project(t) {
 }
 
 describe('site mounting across build, check, feeds and preview', () => {
+  test('unusable HTML bases fall back to the mapped document and its directory', (t) => {
+    const p = project(t);
+    for (const base of ['data:text/plain,x', 'http://[invalid']) {
+      p.write(
+        'src/index.pg',
+        `head\n  base(href="${base}")\n  title Site\narticle(data-published-at="2026-01-01")\n  a(href="post.html") Post`,
+      );
+      p.write('src/post.pg', 'article\n  p Content');
+      const config = {
+        inputDirectory: 'src',
+        outputDirectory: 'site',
+        siteUrl: 'https://example.test/blog/',
+        feeds: {author: 'Author', description: 'Description'},
+      };
+      const checked = pg.build(config, {cwd: p.cwd, check: true});
+      assert.equal(checked.ok, true, JSON.stringify(checked.diagnostics));
+      assert.equal(pg.build(config, {cwd: p.cwd}).ok, true);
+      const atom = fs.readFileSync(path.join(p.cwd, 'site/atom.xml'), 'utf8');
+      assert.match(atom, /<id>https:\/\/example.test\/blog\/<\/id>/);
+      assert.match(atom, /<id>https:\/\/example.test\/blog\/post.html<\/id>/);
+      assert.doesNotMatch(atom, /index.html\//);
+    }
+  });
+
   for (const mounted of [false, true]) {
     test(
       mounted

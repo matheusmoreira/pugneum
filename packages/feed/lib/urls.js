@@ -1,5 +1,6 @@
 const htmlparser2 = require('htmlparser2');
 const DomUtils = htmlparser2.DomUtils;
+const siteMapping = require('pugneum-filesystem/site-mapping');
 
 const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const URL_ATTRS = Object.assign(Object.create(null), {
@@ -84,14 +85,7 @@ function resolveAgainst(value, baseUrl) {
 // resolution. Invalid and non-hierarchical bases follow the HTML fallback and
 // leave the article URL as the effective document base.
 function resolveDocumentBase(baseHref, articleUrl) {
-  if (!baseHref) return articleUrl;
-  try {
-    const baseUrl = new URL(baseHref, articleUrl);
-    new URL('.', baseUrl);
-    return baseUrl.href;
-  } catch (error) {
-    return articleUrl;
-  }
+  return siteMapping.resolveDocumentBase(baseHref, articleUrl).url;
 }
 
 // Follow srcset's URL-token and descriptor-state boundaries rather than treating

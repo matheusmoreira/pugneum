@@ -180,12 +180,10 @@ module.exports = function checkSite({
         node.name === 'base' &&
         node.attribs.href !== undefined,
     );
-    let effectiveBase = url;
-    if (baseElement) {
-      try {
-        effectiveBase = new URL(baseElement.attribs.href, url);
-      } catch (_) {}
-    }
+    const effectiveBase = createSiteMapping.resolveDocumentBase(
+      baseElement?.attribs.href,
+      url,
+    ).url;
     const lines = [0];
     for (let i = 0; i < html.length; i++)
       if (html[i] === '\n') lines.push(i + 1);

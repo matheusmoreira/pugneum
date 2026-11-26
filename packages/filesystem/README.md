@@ -170,6 +170,14 @@ Equivalent percent encodings match; malformed escapes and encoded separators or
 NUL throw. Directory URLs cannot contain credentials, query, or fragment. This
 helper does no IO; use the rooted APIs to verify containment and file type.
 
+### Document bases
+
+`require('pugneum-filesystem/site-mapping').resolveDocumentBase(baseHref, documentUrl)`
+returns `{url, authored}`. A usable authored base resolves against the document
+URL and sets `authored` to `true`; absent, empty, malformed, or opaque bases fall back
+to the document URL with `authored: false`. The flag lets metadata consumers
+default to the document's directory when an authored base cannot be used.
+
 ## License
 
 MIT

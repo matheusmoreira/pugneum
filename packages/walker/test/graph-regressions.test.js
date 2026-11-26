@@ -132,6 +132,50 @@ test('ancestor membership work does not grow with depth at a fixed node count', 
   assert.ok(counts[2] <= counts[0] * 1.05, JSON.stringify(counts));
 });
 
+test('final leaf replacements do not rescan every active ancestor', () => {
+  const counts = [];
+  for (const depth of [16, 32, 64]) {
+    let reads = 0;
+    let ast = block();
+    for (let i = 0; i < depth; i++) {
+      ast = block(text('old'), ast);
+      Object.defineProperty(ast, 'type', {
+        enumerable: true,
+        get() {
+          reads++;
+          return 'Block';
+        },
+      });
+    }
+    let replaced = 0;
+    const result = walk(ast, (node, replace) => {
+      if (node.type === 'Text') {
+        replaced++;
+        replace.final(text('new'));
+      }
+    });
+    counts.push(reads);
+    assert.equal(replaced, depth);
+    for (let node = result; node.nodes.length; node = node.nodes[1])
+      assert.equal(node.nodes[0].val, 'new');
+  }
+  assert.ok(counts[2] <= counts[1] * 2.1, counts.join(', '));
+});
+
+test('final replacements still diagnose captured distant ancestor edits', () => {
+  const ast = block(block(block(text('old'))));
+  assert.throws(
+    () =>
+      walk(ast, (node, replace) => {
+        if (node.type === 'Text') {
+          ast.nodes.push(text('illegal'));
+          replace.final(text('new'));
+        }
+      }),
+    (err) => err.code === 'INVALID_AST' && err.kind === 'structural-mutation',
+  );
+});
+
 test('private active ancestry preserves duplicate seeds and rejects ancestors after reentry', () => {
   const seed = block();
   const parents = [seed, seed];

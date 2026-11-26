@@ -213,6 +213,8 @@ function walkNode(ast, before, after, context, attachment) {
   if (context.parentsAreNearestFirst) parents.unshift(ast);
   else parents.push(ast);
   addAncestor(context, ast);
+  const previousAncestor = context.currentAncestor;
+  context.currentAncestor = ast;
 
   try {
     switch (ast.type) {
@@ -316,6 +318,7 @@ function walkNode(ast, before, after, context, attachment) {
         );
     }
   } finally {
+    context.currentAncestor = previousAncestor;
     removeAncestor(context, ast);
     if (context.parentsAreNearestFirst) parents.shift();
     else parents.pop();
@@ -372,11 +375,17 @@ function invokeHook(
       throw new Error('a hook may request only one replacement');
     }
     assertStructure(context, ast);
-    // Check ancestor pointers and list lengths without rescanning their wide
-    // lists for every child replacement. Full member checks happen on commit.
-    for (const ancestor of context.ancestors.keys()) {
-      if (context.structures.nodes.has(ancestor))
-        assertStructure(context, ancestor, false);
+    // Revisit exposes the replacement to new callbacks immediately, so check
+    // every active ancestor first. Final replacement has no callbacks: check
+    // its owner here and let attachment commits check the remaining ancestors
+    // as traversal unwinds. Full list-member checks happen on commit.
+    if (kind === 'revisit') {
+      for (const ancestor of context.ancestors.keys()) {
+        if (context.structures.nodes.has(ancestor))
+          assertStructure(context, ancestor, false);
+      }
+    } else if (context.structures.nodes.has(context.currentAncestor)) {
+      assertStructure(context, context.currentAncestor, false);
     }
     if (context.sourceCopies)
       assertIsolatedReplacement(replacement, context.sourceCopies);

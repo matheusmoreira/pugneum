@@ -102,6 +102,12 @@ validation boundaries. Detected direct changes throw `INVALID_AST` with
 them; changes through captured references can be diagnosed at a later boundary.
 The discard-only rule for failed in-place walks below applies here too.
 
+A final replacement checks its current node and immediate owner; more distant
+ancestors are checked when their attachments commit or during final validation.
+A revisited replacement checks all active ancestor attachments before invoking
+new callbacks. Final leaf replacements therefore avoid rescanning the entire
+ancestor chain; revisit retains that additional depth-dependent check.
+
 Every scalar replacement and every member of an array replacement is
 recursively validated before the current tree is changed. Unknown or malformed
 nodes, wrong node types for typed attachment slots, structural aliases or

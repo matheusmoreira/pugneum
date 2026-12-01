@@ -313,6 +313,28 @@ test('relocation removes watched symlink routes and retains independent external
       });
 });
 
+test('correcting a failed watch below a file does not republish the replacing directory', async (t) => {
+  const p = project(t);
+  p.write('future/entry', 'regular file');
+  p.configure({
+    inputDirectory: 'src',
+    outputDirectory: 'out',
+    watchTargets: ['future/entry/page'],
+  });
+  const watcher = await p.start();
+  assert.equal(watcher.result.ok, false);
+  assert.equal(watcher.result.diagnostics[0].code, 'ENOTDIR');
+  const recovered = nextBuild(watcher);
+  p.configure({inputDirectory: 'src', outputDirectory: 'future'});
+  assert.equal((await recovered).published, true);
+  await delay(220);
+  assert.deepEqual(
+    p.builds.map((result) => result.ok),
+    [false, true],
+  );
+  assert.equal(p.read('future/index.html'), '<p>Page</p>');
+});
+
 test('output parent creation on a failed build is bookkeeping for every existing alias', async (t) => {
   const p = project(t, 'p(');
   fs.symlinkSync(p.cwd, path.join(p.cwd, 'alias'), 'junction');

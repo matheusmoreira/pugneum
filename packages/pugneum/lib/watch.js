@@ -9,12 +9,11 @@ const {isBuildArtifact} = require('./inventory');
 
 function within(root, candidate, includeRoot = true) {
   const relative = path.relative(root, candidate);
+  if (relative === '') return includeRoot;
   return (
-    (relative === '' && includeRoot) ||
-    (relative !== '' &&
-      !path.isAbsolute(relative) &&
-      relative !== '..' &&
-      !relative.startsWith('..' + path.sep))
+    !path.isAbsolute(relative) &&
+    relative !== '..' &&
+    !relative.startsWith('..' + path.sep)
   );
 }
 
@@ -180,10 +179,11 @@ function fingerprint(
     }
     routes.set(target, route);
   }
+  // Only an alias handoff needs to retain the filesystem samples for replay.
+  if (!routes.size) return {records};
   return {
     records,
     forPublication(directory) {
-      if (!directory || !routes.size) return records;
       const remaining = ordered.filter(
         (name) =>
           !routes.get(name)?.some((part) => within(directory, part, false)),
@@ -210,8 +210,12 @@ function signature(
   createdParents,
   publishedDirectory,
 ) {
+  const records =
+    publishedDirectory && snapshot.forPublication
+      ? snapshot.forPublication(publishedDirectory)
+      : snapshot.records;
   return JSON.stringify(
-    [...snapshot.forPublication(publishedDirectory)]
+    [...records]
       .filter(([name, value]) => {
         // Replacing a disposable output owns its whole tree, including its
         // root and removed hand-added files. Old observation contexts may have

@@ -1395,3 +1395,19 @@ test('initial graph copies bind owned prototypes before hooks and preserve exter
     assert.equal(original.base.options.enabled, false);
   }
 });
+
+test('malformed roots fail before any option provider runs', () => {
+  for (const root of [null, [], {}, {type: 1}])
+    assert.throws(
+      () =>
+        walk(root, null, {
+          get clone() {
+            assert.fail('read option');
+          },
+        }),
+      {
+        name: 'TypeError',
+        message: 'ast must be a single node object with a string type',
+      },
+    );
+});

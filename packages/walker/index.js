@@ -98,9 +98,10 @@ function walkAST(ast, before, after, options) {
   }
   assertHook('before', before);
   assertHook('after', after);
+  const rootFields = new WeakMap();
+  assertRootNode(ast, rootFields);
   options = normalizeOptions(options);
-  const cloneFields = options.clone ? new WeakMap() : undefined;
-  assertRootNode(ast, cloneFields);
+  const cloneFields = options.clone ? rootFields : undefined;
   const context = createWalkContext(options);
   context.ancestors = new Map();
   for (const parent of context.parentSeed || context.parents) {

@@ -97,7 +97,7 @@ function isValidAttributeName(name) {
 lex.isValidAttributeName = isValidAttributeName;
 
 lex.isUnquotedAttributeName = function isUnquotedAttributeName(name) {
-  return isValidAttributeName(name) && !/[(),]/.test(name) && !isNesting(name);
+  return isValidAttributeName(name) && !isNesting(name);
 };
 
 function assertInterpolationSource(source) {

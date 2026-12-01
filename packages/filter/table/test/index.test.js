@@ -1403,7 +1403,15 @@ describe('formatAttrs serialization', () => {
 
 describe('grammar-boundary value preservation', () => {
   test('balanced attribute names can remain unquoted with terminal backslashes', () => {
-    for (const key of ['data[]\\', 'data{}\\', 'data[{x}]\\', 'data[\\]\\'])
+    for (const key of [
+      'data[]\\',
+      'data{}\\',
+      'data[{x}]\\',
+      'data[\\]\\',
+      'data(zoom)\\',
+      '(click)\\',
+      'data,zoom\\',
+    ])
       for (const value of [true, 'target']) {
         const result = roundTrip('| x |', {[key]: value});
         const node = collectNodes(result.ast, 'Tag').find(

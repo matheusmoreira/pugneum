@@ -22,8 +22,6 @@ const CLIENT = `(() => {
         const target = new URL(location.href);
         target.pathname = state.mountPath;
         if (inside) target.pathname += parts.slice(prefix.length).join('/');
-        target.search = location.search;
-        target.hash = location.hash;
         location.replace(target.href);
       } else location.reload();
       return;
@@ -39,6 +37,9 @@ const CLIENT = `(() => {
   };
 })();`;
 function injectClient(html, script) {
+  // Keep the encoding signature first so it cannot become authored body text.
+  const signature = html.startsWith('\ufeff') ? '\ufeff' : '';
+  html = html.slice(signature.length);
   let offset = 0;
   // Insert in the head when present, or before the first content token. Stop
   // before entering authored raw text or inert content, preserving every byte.
@@ -62,7 +63,7 @@ function injectClient(html, script) {
     },
   });
   parser.end(html);
-  return html.slice(0, offset) + script + html.slice(offset);
+  return signature + html.slice(0, offset) + script + html.slice(offset);
 }
 const TYPES = {
   '.html': 'text/html; charset=utf-8',

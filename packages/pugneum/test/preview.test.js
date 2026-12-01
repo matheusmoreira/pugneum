@@ -155,6 +155,31 @@ test('preview insertion preserves authored HTML and avoids inert and raw-text co
   }
 });
 
+test('preview preserves a leading UTF-8 signature and any following literal BOM', async (t) => {
+  for (const body of [
+    'Hello',
+    '<p>Hello</p>',
+    '\ufeffHello',
+    '\ufeff<!doctype html><html><body>Hello</body></html>',
+  ]) {
+    const html = '\ufeff' + body;
+    const p = await site(t, html);
+    const served = Buffer.from(await (await fetch(p.url)).arrayBuffer());
+    assert.deepEqual(served.subarray(0, 3), Buffer.from('\ufeff'));
+    const removeClient = (text) =>
+      text.replace(
+        /<script\b[^>]*src="[^"]*\/__pugneum\/client\.js"[^>]*><\/script>/,
+        '',
+      );
+    assert.equal(removeClient(served.toString('utf8')), html);
+    assert.equal(removeClient(new TextDecoder().decode(served)), body);
+    assert.equal(
+      fs.readFileSync(path.join(p.root, 'index.html'), 'utf8'),
+      html,
+    );
+  }
+});
+
 test('the served client uses the preview origin and displays failure and recovery', async (t) => {
   for (const base of [
     'https://example.test/',
@@ -284,6 +309,29 @@ test('an open preview page follows successful mount changes with its relative pa
     assert.deepEqual(harness.redirects, [
       new URL(p.url + after + 'guide/page.html?view=full#section').href,
     ]);
+    assert.equal(harness.reloads, 0);
+  }
+});
+
+test('mount changes preserve empty query and fragment delimiters', async (t) => {
+  const p = await site(t, '<p>Index</p>');
+  const page = await (await fetch(p.url)).text();
+  for (const suffix of [
+    '',
+    '?',
+    '#',
+    '?#',
+    '?view=full#section',
+    '?q=%2f#%25',
+  ]) {
+    const harness = await client(page, p.url + '/guide.html' + suffix);
+    harness.deliver({
+      revision: 2,
+      ok: true,
+      diagnostics: [],
+      mountPath: '/blog/',
+    });
+    assert.deepEqual(harness.redirects, [p.url + '/blog/guide.html' + suffix]);
     assert.equal(harness.reloads, 0);
   }
 });

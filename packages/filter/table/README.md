@@ -47,7 +47,9 @@ errors.
   only when the opening quote is the first non-whitespace character of the cell;
   the quotes remain in the cell text. Thus `| "left|right" | next |` has two cells.
   Quotes embedded in ordinary prose do not protect pipes: `| say "left|right" | next |`
-  has three cells. Apostrophes in words such as `don't` are ordinary text.
+  has three cells. Apostrophes in words such as `don't` are ordinary text,
+  including inside single-quoted cells. For example, `| 'Ada's A|B' | next |`
+  has two cells.
   At top level, `\|` emits a literal pipe and consumes the escape: write
   `| say "left\|right" | next |` for two cells. `&#124;` also supplies a literal
   pipe. Unclosed recognized quotes/groups, mismatched closers, and

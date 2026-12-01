@@ -4,6 +4,8 @@ const taggedCellHeadLength = require('./tagged-cell');
 const closers = {'(': ')', '[': ']', '{': '}'};
 const closing = new Set(Object.values(closers));
 const inlineStart = /^(?:[!@*_~&^%,?`#]\(|[@!^]\[)/;
+const wordBefore = /(?<=[\p{L}\p{M}\p{N}_])$/u;
+const wordAfter = /^[\p{L}\p{M}\p{N}_]/u;
 
 // Mark payload characters before splitting or normalizing a row. Inline
 // constructs own their grammar; ordinary balanced groups and whole-cell quotes
@@ -40,8 +42,17 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
       emptyCell = false;
       continue;
     }
+    // Include combining marks and complete astral characters on either side.
+    // Inside single quotes a contraction continues the word, while the quote
+    // at the end of that word may close the quotation.
+    const followsWord =
+      char === "'" && wordBefore.test(line.slice(Math.max(0, i - 2), i));
     if (quote !== null) {
-      if (char === quote) quote = null;
+      if (
+        char === quote &&
+        !(followsWord && wordAfter.test(line.slice(i + 1, i + 3)))
+      )
+        quote = null;
       continue;
     }
     if (groups.length === 0 && char === '(') {
@@ -69,10 +80,8 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
         continue;
       }
     }
-    const apostrophe =
-      char === "'" && /[\p{L}\p{N}_]$/u.test(line.slice(Math.max(0, i - 2), i));
     if (
-      (char === '"' || (char === "'" && !apostrophe)) &&
+      (char === '"' || (char === "'" && !followsWord)) &&
       (groups.length > 0 || emptyCell)
     ) {
       quote = char;

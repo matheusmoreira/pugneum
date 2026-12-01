@@ -820,6 +820,36 @@ describe('section markers', () => {
 });
 
 describe('inline cell contexts', () => {
+  test('word apostrophes preserve quoted and grouped cell boundaries', () => {
+    for (const delimiter of ['|', '│']) {
+      for (const name of [
+        'Ada',
+        'André',
+        'André'.normalize('NFD'),
+        'नदी',
+        '𐐀',
+      ]) {
+        for (const [left, right] of [
+          ["'", "'"],
+          ['(', ')'],
+        ]) {
+          const cell = left + name + "'s choice: A " + delimiter + ' B' + right;
+          const row = [delimiter, cell, delimiter, 'next', delimiter].join(' ');
+          assert.equal(
+            roundTrip(row).html,
+            '<table><tbody><tr><td>' +
+              cell +
+              '</td><td>next</td></tr></tbody></table>',
+          );
+        }
+      }
+    }
+    assert.equal(
+      roundTrip("| 'first'| plain\\|pipe |").html,
+      "<table><tbody><tr><td>'first'</td><td>plain|pipe</td></tr></tbody></table>",
+    );
+  });
+
   test('tagged prose, grouped contractions and whole-cell quotes retain inline grammar', () => {
     const prose = "(See *(don't | mind))";
     for (const tag of ['td', 'th']) {

@@ -722,3 +722,62 @@ test('image alternatives and mixin slots follow the nested image namespace', () 
     else assert.throws(compile, {code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'});
   }
 });
+
+test('parameterized MathML annotation encoding selects image-label slots for each call', () => {
+  const declaration = parse(lex('mixin label(encoding)\n  block stable'))
+    .nodes[0];
+  const tag = (name, child, attrs = []) => ({
+    type: 'Tag',
+    name,
+    attrs,
+    block: block(child),
+  });
+  declaration.block.nodes.push(
+    tag(
+      'math',
+      tag(
+        'annotation-xml',
+        tag(
+          'img',
+          {type: 'NamedBlock', name: 'inside', mode: 'replace', nodes: []},
+          [{name: 'alt', val: 'Nested label'}],
+        ),
+        [{name: 'encoding', val: '#{encoding}'}],
+      ),
+    ),
+  );
+  const call = (encoding, supply) => ({
+    type: 'ReferenceImage',
+    name: 'pic',
+    attrs: [],
+    block: block(
+      parse(
+        lex(
+          '+label(' +
+            encoding +
+            ')' +
+            (supply ? '\n  block inside\n    | Visible' : ''),
+        ),
+      ).nodes[0],
+    ),
+  });
+  const render = (...calls) =>
+    pg.render('references\n  pic /pic\n:emit', {
+      warnings: [],
+      filters: {emit: {type: 'syntax', filter: () => [declaration, ...calls]}},
+    });
+  assert.equal(
+    render(call('text/html', false), call('application/xml', true)),
+    '<img src="/pic" alt="Nested label"><img src="/pic" alt="Visible">',
+  );
+  assert.equal(
+    render(call('application/xml', true), call('text/html', false)),
+    '<img src="/pic" alt="Visible"><img src="/pic" alt="Nested label">',
+  );
+  assert.throws(
+    () => render(call('application/xml', true), call('text/html', true)),
+    {
+      code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK',
+    },
+  );
+});

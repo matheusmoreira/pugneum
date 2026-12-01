@@ -465,17 +465,16 @@ class MixinExpander {
     const slotKey = this.imageElement
       ? 'image-' + childNamespaceMode(this.imageElement)
       : projection;
-    if (!binding.slots.has(slotKey)) {
-      binding.slots.set(
-        slotKey,
-        inspectMixinSlots(
-          declared.block,
-          projection,
-          this.imageElement || htmlContext,
-        ),
+    let slots = binding.slots.get(slotKey);
+    if (!slots) {
+      slots = inspectMixinSlots(
+        declared.block,
+        projection,
+        this.imageElement || htmlContext,
+        environment,
       );
+      if (slots.cacheable) binding.slots.set(slotKey, slots);
     }
-    const slots = binding.slots.get(slotKey);
     let namedBlocks = null;
     let unnamedBlock = null;
     if (slots.usesNamedBlocks) {
@@ -718,9 +717,18 @@ class MixinExpander {
   }
 }
 
-function inspectMixinSlots(block, projection, inheritedElement) {
+function inspectMixinSlots(block, projection, inheritedElement, environment) {
   const namedBlockNames = new Set();
   let usesUnnamedBlock = false;
+  let cacheable = true;
+  function resolveEncoding(attr) {
+    if (typeof attr.val !== 'string') return attr.val;
+    return resolveRetainedInterpolation(attr.val, attr, (name) => {
+      // This parameter selects whether descendant img bodies expose slots.
+      cacheable = false;
+      return environment[name] ?? null;
+    });
+  }
   function inspect(node, context, parent) {
     switch (node.type) {
       case 'MixinBlock':
@@ -761,7 +769,13 @@ function inspectMixinSlots(block, projection, inheritedElement) {
       case 'Tag':
       case 'InterpolatedTag': {
         const element =
-          context === 'image' ? elementContext(node, parent) : parent;
+          context === 'image'
+            ? elementContext(
+                node,
+                parent,
+                parent === inheritedElement ? undefined : resolveEncoding,
+              )
+            : parent;
         if (context !== 'image' || !isHtmlImage(node, element))
           inspect(node.block, context, element);
         break;
@@ -777,6 +791,7 @@ function inspectMixinSlots(block, projection, inheritedElement) {
   }
   inspect(block, projection, inheritedElement);
   return {
+    cacheable,
     namedBlockNames,
     usesNamedBlocks: namedBlockNames.size > 0,
     usesUnnamedBlock,

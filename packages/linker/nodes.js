@@ -32,7 +32,7 @@ const storedHtmlElements = new Set([
   'title',
 ]);
 
-function childNamespaceMode(parent) {
+function childNamespaceMode(parent, resolveEncoding) {
   if (
     parent.namespace === 'svg' &&
     ['foreignobject', 'desc', 'title'].includes(parent.name)
@@ -42,27 +42,30 @@ function childNamespaceMode(parent) {
     if (['mi', 'mo', 'mn', 'ms', 'mtext'].includes(parent.name))
       return 'math-text';
     if (parent.name === 'annotation-xml') {
-      const encoding = parent.attrs?.find(
-        (attr) => asciiLowerCase(attr.name) === 'encoding',
-      )?.val;
-      if (
-        typeof encoding === 'string' &&
-        ['text/html', 'application/xhtml+xml'].includes(
-          asciiLowerCase(encoding),
+      for (const attr of parent.attrs || []) {
+        if (asciiLowerCase(attr.name) !== 'encoding') continue;
+        const encoding = resolveEncoding ? resolveEncoding(attr) : attr.val;
+        if (encoding === null) continue;
+        if (
+          typeof encoding === 'string' &&
+          ['text/html', 'application/xhtml+xml'].includes(
+            asciiLowerCase(encoding),
+          )
         )
-      )
-        return 'html';
+          return 'html';
+        break;
+      }
       return 'math-annotation';
     }
   }
   return parent.namespace;
 }
 
-function elementContext(node, parent) {
+function elementContext(node, parent, resolveEncoding) {
   const name = staticElementName(node);
   const live = parent.childrenLive;
   if (name === null) return parent.live === live ? parent : {...parent, live};
-  let namespace = childNamespaceMode(parent);
+  let namespace = childNamespaceMode(parent, resolveEncoding);
   if (namespace === 'math-text')
     namespace = ['mglyph', 'malignmark'].includes(name) ? 'math' : 'html';
   else if (namespace === 'math-annotation')

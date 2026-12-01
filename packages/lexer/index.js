@@ -577,7 +577,13 @@ function scanMixinArguments(str, start, frame, args) {
     }
 
     const closesList = ch === ')' && frame.depth === 1;
-    if (closesList || whitespaceRe.test(ch)) {
+    // Treat illegal padding as a boundary during lookahead so a following
+    // quoted argument still protects its delimiters. Direct lexing diagnoses
+    // the first bad boundary in the original mapped source.
+    const unicodePadding =
+      (frame.atStart || frame.afterQuote) && nonAsciiWhitespaceRe.test(ch);
+    if (unicodePadding) frame.invalidBoundary ??= i;
+    if (closesList || whitespaceRe.test(ch) || unicodePadding) {
       if (args && !frame.atStart) args.push(argument);
       if (closesList) return i;
       argument = '';
@@ -587,7 +593,7 @@ function scanMixinArguments(str, start, frame, args) {
     }
 
     if (frame.afterQuote) {
-      frame.adjacent ??= i;
+      frame.invalidBoundary ??= i;
       frame.afterQuote = false;
     }
     if (frame.atStart && (ch === "'" || ch === '"')) {
@@ -2884,9 +2890,11 @@ class Lexer {
           frame,
           tok.args,
         );
-        if (frame.adjacent !== undefined) {
-          this.advanceLocation(this.input.slice(0, frame.adjacent));
-          this.rejectNonAsciiStructuralWhitespace(this.input[frame.adjacent]);
+        if (frame.invalidBoundary !== undefined) {
+          this.advanceLocation(this.input.slice(0, frame.invalidBoundary));
+          this.rejectNonAsciiStructuralWhitespace(
+            this.input[frame.invalidBoundary],
+          );
           this.error(
             'INVALID_MIXIN_ARGUMENT',
             'Expected whitespace after a quoted mixin argument.',

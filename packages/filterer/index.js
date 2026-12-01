@@ -1676,7 +1676,7 @@ function bodyNodeToTypedValue(
         (candidate.type === 'Given' && mixins.nearest !== 'def') ||
         (candidate.type === 'NamedBlock' && mixins.nearest === undefined)
       )
-        externalContext = candidate;
+        externalContext = {node: candidate, role: candidate.type};
       if (!insideDefinition) {
         if (
           candidate.type === 'Mixin' &&
@@ -1692,7 +1692,7 @@ function bodyNodeToTypedValue(
             );
           })
         )
-          externalContext = candidate;
+          externalContext = {node: candidate, role: candidate.type};
         const attrs = ['Tag', 'InterpolatedTag', 'Mixin'].includes(
           candidate.type,
         )
@@ -1704,7 +1704,8 @@ function bodyNodeToTypedValue(
             typeof attr[attributeInterpolationSource] === 'string'
               ? attr[attributeInterpolationSource]
               : attr.val;
-          if (hasInterpolation(source)) externalContext = attr;
+          if (hasInterpolation(source))
+            externalContext = {node: attr, role: 'attribute interpolation'};
         }
       }
       if (externalContext) control.stop();
@@ -1719,11 +1720,9 @@ function bodyNodeToTypedValue(
   if (externalContext) {
     throw error(
       'UNSUPPORTED_FILTER_CONSTRUCT',
-      `Filter '${invocation.name}' cannot serialize nested ${
-        externalContext.type || 'attribute interpolation'
-      } requiring its enclosing mixin; ` +
+      `Filter '${invocation.name}' cannot serialize nested ${externalContext.role} requiring its enclosing mixin; ` +
         'keep this output structured until mixin expansion',
-      nodeLocation(externalContext, options),
+      nodeLocation(externalContext.node, options),
     );
   }
   if (unresolved) {

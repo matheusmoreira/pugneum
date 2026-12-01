@@ -1976,3 +1976,30 @@ test('binary rollback preserves configurable and inherited setter-backed reads',
     assert.equal(run((input) => input.toString()).nodes[0].val, 'B');
   }
 });
+
+test('early serialization diagnoses attribute interpolation by schema role', () => {
+  for (const name of ['code', 'prismjs']) {
+    const attrs = [
+      {
+        name: 'title',
+        val: '#{v}',
+        get type() {
+          assert.fail('read opaque attribute type');
+        },
+      },
+    ];
+    const gen = {
+      type: 'syntax',
+      filter: () => [
+        {type: 'Tag', name: 'p', attrs, block: {type: 'Block', nodes: []}},
+      ],
+    };
+    const root = parseSource('mixin outer(v)\n  :' + name + ':gen\n+outer(x)');
+    assert.throws(
+      () => applyFilters(root, {gen}),
+      (e) =>
+        e.code === 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT' &&
+        e.msg.includes('attribute interpolation'),
+    );
+  }
+});

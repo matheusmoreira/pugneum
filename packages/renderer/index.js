@@ -213,6 +213,7 @@ class Compiler {
     } catch (failure) {
       if (!failure || failure.code !== 'INVALID_AST') throw failure;
       const invalidNode = failure.node || node || {};
+      const location = this.locate(failure);
       if (
         failure.kind === 'shape' &&
         (invalidNode.type === 'Tag' ||
@@ -222,7 +223,7 @@ class Compiler {
         throw makeError(
           'INVALID_TAG_NAME',
           'Tag names must start with an ASCII letter',
-          this.locate(invalidNode),
+          location,
         );
       }
       if (
@@ -233,10 +234,10 @@ class Compiler {
         throw makeError(
           'UNKNOWN_BLOCK_MODE',
           `Unknown block mode '${invalidNode.mode}'`,
-          this.locate(invalidNode),
+          location,
         );
       }
-      throw makeError('INVALID_AST', failure.message, this.locate(invalidNode));
+      throw makeError('INVALID_AST', failure.message, location);
     }
   }
 

@@ -203,6 +203,38 @@ describe('basic rendering', () => {
   });
 });
 
+test('malformed child records retain their containing node diagnostic location', () => {
+  const filename = '/virtual/generated.pg';
+  const source = '\n'.repeat(11) + '   generated source';
+  for (const malformed of [
+    tag('b', [null]),
+    tag('b', [false]),
+    block([42]),
+    block([null]),
+  ]) {
+    Object.assign(malformed, {filename, line: 12, column: 4});
+    let reads = 0;
+    const sources = Object.defineProperty({}, filename, {
+      get() {
+        reads++;
+        return source;
+      },
+    });
+    assert.throws(
+      () => render(block([malformed]), {filename: 'entry.pg', sources}),
+      (failure) => {
+        assert.equal(failure.code, 'PUGNEUM:INVALID_AST');
+        assert.equal(failure.filename, filename);
+        assert.equal(failure.line, 12);
+        assert.equal(failure.column, 4);
+        assert.equal(failure.source, source);
+        return true;
+      },
+    );
+    assert.equal(reads, 1);
+  }
+});
+
 describe('footnote line joining', () => {
   test('joins only segments that produce meaningful output', () => {
     assert.strictEqual(

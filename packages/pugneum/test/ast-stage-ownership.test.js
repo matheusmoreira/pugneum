@@ -255,6 +255,18 @@ test('malformed dependency records retain their containing source frame', () => 
   assert.throws(() => load(entry, options), expected);
   entry.nodes[0].file.ast = dependency;
   assert.throws(() => link.assemble(entry, options), expected);
+  // The record's own coordinates are optional. Its containing tag supplies
+  // them even for an invalid scalar inside an otherwise valid record.
+  dependency.nodes[0].attrs = [{name: 'title', val: false}];
+  assert.throws(() => load(entry, options), expected);
+  assert.throws(() => link.assemble(entry, options), expected);
+  const freshEntry = parse(lex(source, {filename}), {filename});
+  delete dependency.nodes[0].filename;
+  delete dependency.filename;
+  assert.throws(() => load(freshEntry, options), expected);
+  freshEntry.nodes[0].file.ast = dependency;
+  freshEntry.nodes[0].file.fullPath = child;
+  assert.throws(() => link.assemble(freshEntry, options), expected);
 });
 
 test('linked stages retain source accessor receivers for subsequent render diagnostics', () => {

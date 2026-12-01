@@ -136,13 +136,17 @@ const dependencyAttachments = new Set(['ast', 'raw', 'str', 'fullPath']);
 function createASTCopier(ast, compilation, sourceOptions) {
   const types = new Map();
   const fields = new WeakMap();
-  walk.validate(ast, {
-    compilationContext: compilation,
-    locate: (node) => locationFor(sourceOptions, node),
-    maxDepth: walk.MAX_AST_DEPTH,
-    [Symbol.for('pugneum.collectValidatedTypes')]: types,
-    [Symbol.for('pugneum.collectCloneFields')]: fields,
-  });
+  try {
+    walk.validate(ast, {
+      compilationContext: compilation,
+      locate: (node) => locationFor(sourceOptions, node),
+      maxDepth: walk.MAX_AST_DEPTH,
+      [Symbol.for('pugneum.collectValidatedTypes')]: types,
+      [Symbol.for('pugneum.collectCloneFields')]: fields,
+    });
+  } catch (failure) {
+    throw wrapInvalidAST(failure, sourceOptions);
+  }
   const options = {
     extensible: (source) => types.has(source),
     materialize: (source) => fields.get(source),
@@ -216,18 +220,22 @@ function loadWithOwnership(ast, options, ownsAst) {
     }
     return loadAST(ast, options, 0);
   } catch (failure) {
-    if (thrownProperty(failure, 'code') !== 'INVALID_AST') throw failure;
-    const filename = thrownProperty(failure, 'filename') || options.filename;
-    throw attachCause(
-      makeError('INVALID_AST', thrownDetail(failure), {
-        line: thrownProperty(failure, 'line'),
-        column: thrownProperty(failure, 'column'),
-        filename,
-        source: sourceFor(options, filename),
-      }),
-      failure,
-    );
+    throw wrapInvalidAST(failure, options);
   }
+}
+
+function wrapInvalidAST(failure, options) {
+  if (thrownProperty(failure, 'code') !== 'INVALID_AST') return failure;
+  const filename = thrownProperty(failure, 'filename') || options.filename;
+  return attachCause(
+    makeError('INVALID_AST', thrownDetail(failure), {
+      line: thrownProperty(failure, 'line'),
+      column: thrownProperty(failure, 'column'),
+      filename,
+      source: sourceFor(options, filename),
+    }),
+    failure,
+  );
 }
 
 function loadAST(ast, options, depth) {

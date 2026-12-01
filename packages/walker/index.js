@@ -1306,121 +1306,149 @@ function validateAST(ast, options) {
     });
   }
 
-  while (stack.length > 0) {
-    const entry = stack.pop();
-    const node = entry.node;
-    if (entry.exit) {
-      active.delete(node);
-      completed.add(node);
-      completedDepth.set(node, entry.depth);
-      continue;
-    }
+  let entry;
+  try {
+    while (stack.length > 0) {
+      entry = stack.pop();
+      const node = entry.node;
+      if (entry.exit) {
+        active.delete(node);
+        completed.add(node);
+        completedDepth.set(node, entry.depth);
+        continue;
+      }
 
-    if (!isNode(node)) {
-      throw invalidAST('shape', entry.path, 'expected a node object', node);
-    }
-    if (compilationContext) {
-      compilationContext.charge(
-        'astNodes',
-        1,
-        locate ? locate(node) : validationLocation(node),
-        'validating AST nodes',
-      );
-    }
-    if (forbiddenNodes && forbiddenNodes.has(node)) {
-      throw invalidAST(
-        'ownership',
-        entry.path,
-        'node is already owned by the surrounding AST',
-        node,
-      );
-    }
-    if (entry.depth > maxDepth) {
-      throw invalidAST(
-        'depth',
-        entry.path,
-        'structural depth exceeds maximum of ' + maxDepth,
-        node,
-      );
-    }
-    if (active.has(node)) {
-      throw invalidAST(
-        'cycle',
-        entry.path,
-        'structural cycle reaches an ancestor node',
-        node,
-      );
-    }
-    if (recordObjects.has(node) && !allowAliases) {
-      throw invalidAST(
-        'alias',
-        entry.path,
-        'object is shared by structural and record positions',
-        node,
-      );
-    }
-    if (completed.has(node)) {
-      if (!allowAliases) {
+      if (!isNode(node)) {
+        throw invalidAST('shape', entry.path, 'expected a node object', node);
+      }
+      if (compilationContext) {
+        compilationContext.charge(
+          'astNodes',
+          1,
+          locate ? locate(node) : validationLocation(node),
+          'validating AST nodes',
+        );
+      }
+      if (forbiddenNodes && forbiddenNodes.has(node)) {
         throw invalidAST(
-          'alias',
+          'ownership',
           entry.path,
-          'node object is shared by more than one structural position',
+          'node is already owned by the surrounding AST',
           node,
         );
       }
-      // A completed subtree may be reached at a greater depth through another
-      // incoming edge. Recheck that path before callbacks can observe it.
-      if (maxDepth === Infinity || entry.depth <= completedDepth.get(node))
-        continue;
-    }
-    const type = readEdge(node, 'type', validationState);
-    if (typeof type !== 'string' || !knownNodeTypes.has(type)) {
-      throw invalidAST(
-        'unknown-type',
-        entry.path,
-        "unknown node type '" + String(type) + "'",
-        node,
-      );
-    }
-    if (allowedTypes && !allowedTypes.has(type)) {
-      const err = invalidAST(
-        'disallowed-type',
-        entry.path,
-        "node type '" + type + "' is not allowed at this stage",
-        node,
-      );
-      err.nodeType = type;
-      throw err;
-    }
-
-    if (compilationContext) {
-      const fanout = validationArrayWork(node, type, validationState);
-      if (fanout > 0) {
-        compilationContext.charge(
-          'astNodes',
-          fanout,
-          locate ? locate(node) : validationLocation(node),
-          'validating AST collection entries',
+      if (entry.depth > maxDepth) {
+        throw invalidAST(
+          'depth',
+          entry.path,
+          'structural depth exceeds maximum of ' + maxDepth,
+          node,
         );
       }
-    }
+      if (active.has(node)) {
+        throw invalidAST(
+          'cycle',
+          entry.path,
+          'structural cycle reaches an ancestor node',
+          node,
+        );
+      }
+      if (recordObjects.has(node) && !allowAliases) {
+        throw invalidAST(
+          'alias',
+          entry.path,
+          'object is shared by structural and record positions',
+          node,
+        );
+      }
+      if (completed.has(node)) {
+        if (!allowAliases) {
+          throw invalidAST(
+            'alias',
+            entry.path,
+            'node object is shared by more than one structural position',
+            node,
+          );
+        }
+        // A completed subtree may be reached at a greater depth through another
+        // incoming edge. Recheck that path before callbacks can observe it.
+        if (maxDepth === Infinity || entry.depth <= completedDepth.get(node))
+          continue;
+      }
+      const type = readEdge(node, 'type', validationState);
+      if (typeof type !== 'string' || !knownNodeTypes.has(type)) {
+        throw invalidAST(
+          'unknown-type',
+          entry.path,
+          "unknown node type '" + String(type) + "'",
+          node,
+        );
+      }
+      if (allowedTypes && !allowedTypes.has(type)) {
+        const err = invalidAST(
+          'disallowed-type',
+          entry.path,
+          "node type '" + type + "' is not allowed at this stage",
+          node,
+        );
+        err.nodeType = type;
+        throw err;
+      }
 
-    if (structureObserver) structureObserver.node(node, entry.path);
-    if (typeCollector) typeCollector.set(node, type);
-    if (objectCollector) objectCollector.add(node, type);
-    active.add(node);
-    const children = validateNodeShape(node, type, entry.path, validationState);
-    stack.push({exit: true, node, depth: entry.depth});
-    for (let index = children.length - 1; index >= 0; index--) {
-      const child = children[index];
-      stack.push({
-        depth: entry.depth + 1,
-        node: child.node,
-        path: child.path,
-      });
+      if (compilationContext) {
+        const fanout = validationArrayWork(node, type, validationState);
+        if (fanout > 0) {
+          compilationContext.charge(
+            'astNodes',
+            fanout,
+            locate ? locate(node) : validationLocation(node),
+            'validating AST collection entries',
+          );
+        }
+      }
+
+      if (structureObserver) structureObserver.node(node, entry.path);
+      if (typeCollector) typeCollector.set(node, type);
+      if (objectCollector) objectCollector.add(node, type);
+      active.add(node);
+      const children = validateNodeShape(
+        node,
+        type,
+        entry.path,
+        validationState,
+      );
+      stack.push({exit: true, node, depth: entry.depth});
+      for (let index = children.length - 1; index >= 0; index--) {
+        const child = children[index];
+        stack.push({
+          depth: entry.depth + 1,
+          node: child.node,
+          parent: entry,
+          path: child.path,
+        });
+      }
     }
+  } catch (failure) {
+    if (failure instanceof ASTValidationError) {
+      for (let frame = entry; frame; frame = frame.parent) {
+        failure.inheritLocation(frame.node);
+        const file = frame.parent?.node;
+        if (file?.type === 'FileReference') {
+          // The including occurrence has its own coordinates in another file.
+          if (!failure.filename) {
+            const path = Object.getOwnPropertyDescriptor(
+              file,
+              'fullPath',
+            )?.value;
+            if (typeof path === 'string')
+              failure.inheritLocation({filename: path});
+          }
+          break;
+        }
+      }
+    }
+    throw failure;
   }
-
   if (validationState.deferredRoots?.length)
     collectEffectiveCloneFields(validationState.deferredRoots, validationState);
   return ast;
@@ -2002,28 +2030,53 @@ function invalidField(node, field, path, expected) {
   );
 }
 
-function invalidAST(kind, path, message, node, locationNode) {
-  const location = isNode(locationNode) ? locationNode : node;
-  const sourceLocation = formatSourceLocation(location);
-  const where = sourceLocation ? sourceLocation + ' (' + path + ')' : path;
-  const err = new Error('Invalid AST at ' + where + ': ' + message);
-  err.name = 'ASTValidationError';
-  err.code = 'INVALID_AST';
-  err.kind = kind;
-  err.path = path;
-  err.node = node;
-  if (isNode(location)) {
-    if (typeof location.filename === 'string') {
-      err.filename = location.filename;
-    }
-    if (Number.isSafeInteger(location.line) && location.line >= 0) {
-      err.line = location.line;
-    }
-    if (Number.isSafeInteger(location.column) && location.column >= 0) {
-      err.column = location.column;
-    }
+class ASTValidationError extends Error {
+  #detail;
+  constructor(kind, path, detail, node, location) {
+    super(detail);
+    this.#detail = detail;
+    this.name = 'ASTValidationError';
+    this.code = 'INVALID_AST';
+    this.kind = kind;
+    this.path = path;
+    this.node = node;
+    this.inheritLocation(location);
   }
-  return err;
+
+  inheritLocation(location) {
+    if (
+      isNode(location) &&
+      (!this.filename ||
+        !location.filename ||
+        this.filename === location.filename)
+    ) {
+      if (!this.filename && typeof location.filename === 'string')
+        this.filename = location.filename;
+      for (const key of ['line', 'column']) {
+        if (
+          this[key] === undefined &&
+          Number.isSafeInteger(location[key]) &&
+          location[key] >= 0
+        )
+          this[key] = location[key];
+      }
+    }
+    const sourceLocation = formatSourceLocation(this);
+    const where = sourceLocation
+      ? sourceLocation + ' (' + this.path + ')'
+      : this.path;
+    this.message = 'Invalid AST at ' + where + ': ' + this.#detail;
+  }
+}
+
+function invalidAST(kind, path, message, node, locationNode) {
+  return new ASTValidationError(
+    kind,
+    path,
+    message,
+    node,
+    isNode(locationNode) ? locationNode : node,
+  );
 }
 
 function formatSourceLocation(node) {

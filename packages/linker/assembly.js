@@ -26,7 +26,7 @@ const mutableFields = new Map(
     Filter: filterFields.Filter.input,
     RawInclude: filterFields.RawInclude.input,
     IncludeFilter: ['attrs'],
-    FileReference: ['ast'],
+    FileReference: ['ast', 'raw'],
     Include: ['block', 'file'],
     Extends: ['file'],
     Given: ['block'],

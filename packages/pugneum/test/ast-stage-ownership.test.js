@@ -12,6 +12,35 @@ const pg = require('../');
 const block = (...nodes) => ({type: 'Block', nodes});
 const text = (val) => ({type: 'Text', val});
 
+test('assembly owns decorated binary attachments and their metadata aliases', () => {
+  const options = {lex, parse, read: () => 'ABC', resolve: (name) => name};
+  const loaded = load(parse(lex('include:mutate data.bin')), options);
+  const original = loaded.nodes[0].file;
+  const file = Object.create(original);
+  file.annotation = original.raw;
+  loaded.nodes[0].file = file;
+  for (let pass = 0; pass < 2; pass++) {
+    const assembled = link.assemble(loaded, options);
+    const owned = assembled.nodes[0].file;
+    assert.notEqual(owned.raw, original.raw);
+    assert.equal(owned.raw, owned.annotation);
+    filter(
+      assembled,
+      {
+        mutate: {
+          type: 'text',
+          binary: true,
+          filter: (input) => input.reverse().toString(),
+        },
+      },
+      options,
+    );
+    assert.equal(assembled.nodes[0].val, 'CBA');
+    assert.equal(original.raw.toString(), 'ABC');
+    assert.equal(Object.hasOwn(options.sources, 'data.bin'), false);
+  }
+});
+
 test('successful AST stages leave foreign diagnostic sources lazy', () => {
   let reads = 0;
   const sources = {

@@ -695,7 +695,7 @@ function scanCompleteInline(str, start, frame, cache) {
 }
 
 function escapedBracketOpener(str, state, index, parent) {
-  const context = parent.kind + ':' + parent.referenceText;
+  const context = parent.kind + ':' + parent.referenceText + ':' + parent.rich;
   if (state.line !== undefined) return state.line + ':' + index + ':' + context;
   // All successive direct scans consume suffixes of one input. A paired
   // escape needs its own ']' before the parent's possible closing delimiter.
@@ -760,14 +760,12 @@ function scanInlineContexts(str, state, start) {
       }
       if (delimiter === '[' && bracketShorthandBySigil[next] !== undefined) {
         const child = bracketFrame(next, true, false, frame);
-        if (frame.rich) {
-          const opener = escapedBracketOpener(str, state, i, frame);
-          if (opener === undefined || state.literalOpeners?.has(opener)) {
-            i += 3;
-            continue;
-          }
-          child.escapedOpener = opener;
+        const opener = escapedBracketOpener(str, state, i, frame);
+        if (opener === undefined || state.literalOpeners?.has(opener)) {
+          i += 3;
+          continue;
         }
+        child.escapedOpener = opener;
         state.stack.push(child);
         i += 3;
         continue;

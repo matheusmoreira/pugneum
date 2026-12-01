@@ -5,6 +5,44 @@ const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const pg = require('../');
 
+test('literal image alternatives accept standalone and paired escaped reference openers', () => {
+  const prefix = 'references\n  logo /logo.svg\n';
+  for (const sigil of ['@', '!', '^'])
+    for (const payload of [
+      `Type \\${sigil}[ here`,
+      `Type \\${sigil}[example] now`,
+      `Type \\${sigil}[example ) inside] now`,
+    ]) {
+      const item = '![logo ' + payload + ']';
+      const expected = '<img src="/logo.svg" alt="' + payload + '">';
+      assert.equal(lex.scanInlineGroup(item + ' tail', 0), item.length);
+      assert.equal(pg.render(prefix + 'p ' + item), '<p>' + expected + '</p>');
+      assert.equal(
+        pg.render(prefix + 'p.\r\n  ' + item + '\r\n  Next'),
+        '<p>' + expected + '\nNext</p>',
+      );
+      assert.equal(
+        pg.render(prefix + ':table\n  | ' + item + ' | next |'),
+        '<table><tbody><tr><td>' +
+          expected +
+          '</td><td>next</td></tr></tbody></table>',
+      );
+    }
+  const single = '![logo Type \\![ here]';
+  const paired = '![logo Type \\@[example] now]';
+  const items = [...Array(32).fill(single), paired];
+  assert.equal(lex.scanInlineGroup(items.join(' '), 0), single.length);
+  assert.equal(
+    pg.render(prefix + 'p ' + items.join(' ')),
+    '<p>' +
+      [
+        ...Array(32).fill('<img src="/logo.svg" alt="Type \\![ here">'),
+        '<img src="/logo.svg" alt="Type \\@[example] now">',
+      ].join(' ') +
+      '</p>',
+  );
+});
+
 test('an escaped reference opener can stand alone in a rich inline element', () => {
   for (const sigil of ['@', '!', '^']) {
     for (const rest of [' here', 'name']) {

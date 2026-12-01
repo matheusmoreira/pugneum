@@ -106,6 +106,122 @@ test('syntax provenance follows real roles and owns immutable generated records'
   );
 });
 
+test('assembled and generated invocations own rewrite destinations without reading them', () => {
+  for (const type of ['text', 'html', 'syntax', 'pugneum', 'include']) {
+    const scalar = ['text', 'html', 'include'].includes(type);
+    const source = type === 'include' ? 'include:test data' : ':test';
+    const descriptor = {
+      type: type === 'include' ? 'text' : type,
+      filter: () => (type === 'syntax' ? [{type: 'Text', val: 'NEW'}] : 'NEW'),
+    };
+    if (type === 'pugneum') descriptor.filter = () => '| NEW';
+    for (const owner of type === 'include'
+      ? ['assembly']
+      : ['assembly', 'generated']) {
+      const ast = parseSource(source);
+      const invocation = ast.nodes[0];
+      if (type === 'include') invocation.file.str = 'body';
+      const dormant = {
+        get() {
+          assert.fail('read obsolete destination');
+        },
+      };
+      const active = scalar ? 'val' : 'nodes';
+      Object.defineProperty(invocation, active, {
+        value: scalar ? 'WRONG' : [{type: 'Text', val: 'WRONG'}],
+      });
+      if (type !== 'include') {
+        Object.defineProperty(invocation, scalar ? 'nodes' : 'val', dormant);
+        Object.defineProperty(invocation, 'attributeBlocks', dormant);
+      }
+      Object.defineProperty(invocation, 'annotation', dormant);
+      const tree =
+        owner === 'assembly' ? link.assemble(ast) : parseSource(':emit');
+      applyFilters(tree, {
+        test: descriptor,
+        emit: {type: 'syntax', filter: () => [invocation]},
+      });
+      assert.equal(render(link.resolve(tree)), 'NEW');
+      assert.equal(
+        invocation.type,
+        type === 'include' ? 'RawInclude' : 'Filter',
+      );
+      const rewritten =
+        owner === 'assembly' ? tree.nodes[0] : tree.nodes[0].nodes[0];
+      assert.equal(
+        Object.getOwnPropertyDescriptor(rewritten, 'annotation').get,
+        dormant.get,
+      );
+      if (type !== 'include' && scalar)
+        assert.equal(
+          Object.getOwnPropertyDescriptor(rewritten, 'nodes').get,
+          dormant.get,
+        );
+    }
+  }
+});
+
+test('mutable generated invocations leave inherited and own destination getters lazy', () => {
+  for (const inherited of [false, true]) {
+    const invocation = parseSource(':text\n  OK').nodes[0];
+    const owner = inherited
+      ? Object.create(Object.getPrototypeOf(invocation))
+      : invocation;
+    const get = () => assert.fail('read old destination');
+    for (const key of ['nodes', 'val'])
+      Object.defineProperty(owner, key, {configurable: true, get});
+    if (inherited) Object.setPrototypeOf(invocation, owner);
+    const tree = applyFilters(parseSource(':emit'), {
+      emit: {type: 'syntax', filter: () => [invocation]},
+    });
+    assert.equal(tree.nodes[0].nodes[0], invocation);
+    assert.equal(invocation.val, 'OK');
+    assert.equal(Object.getOwnPropertyDescriptor(owner, 'nodes').get, get);
+  }
+});
+
+test('in-place invocations reject immutable destinations before callbacks and replace configurable accessors', () => {
+  for (const type of ['text', 'html', 'syntax', 'pugneum', 'include']) {
+    const scalar = ['text', 'html', 'include'].includes(type);
+    const source = type === 'include' ? 'include:test data' : ':test';
+    for (const configurable of [false, true]) {
+      const ast = parseSource(source);
+      const invocation = ast.nodes[0];
+      if (type === 'include') invocation.file.str = 'body';
+      const field = scalar ? 'val' : 'nodes';
+      const get = () => assert.fail('read old destination');
+      Object.defineProperty(invocation, field, {get, configurable});
+      let calls = 0;
+      const apply = () =>
+        applyFilters(ast, {
+          test: {
+            type: type === 'include' ? 'text' : type,
+            filter() {
+              calls++;
+              return type === 'syntax'
+                ? [{type: 'Text', val: 'NEW'}]
+                : type === 'pugneum'
+                ? '| NEW'
+                : 'NEW';
+            },
+          },
+        });
+      if (configurable) {
+        apply();
+        assert.equal(render(link.resolve(ast)), 'NEW');
+        assert.equal(calls, 1);
+      } else {
+        assert.throws(apply, {code: 'PUGNEUM:INVALID_AST'});
+        assert.equal(calls, 0);
+        assert.equal(
+          Object.getOwnPropertyDescriptor(invocation, field).get,
+          get,
+        );
+      }
+    }
+  }
+});
+
 test('failed syntax output restores missing and explicit original location descriptors', () => {
   const options = {filename: 'first.pg', source: ':emit\n:fail'};
   const input = parseSource(options.source, options);

@@ -3,6 +3,7 @@ const sourceRegistries = require('pugneum-error/source-registry');
 const escapeFilterText = require('./escape-text');
 const walk = require('pugneum-walker');
 const cloneGraph = require('pugneum-walker/clone-graph');
+const filterFields = require('pugneum-walker/filter-fields');
 
 module.exports = applyFilters;
 
@@ -178,17 +179,7 @@ function validateGeneratedAst(
   return records;
 }
 
-const locationFields = ['filename', 'line', 'column'];
-const filterRewriteFields = [
-  ...locationFields,
-  'type',
-  'name',
-  'attrs',
-  'attributeBlocks',
-  'block',
-  'val',
-  'nodes',
-];
+const locationFields = filterFields.location;
 
 // Accepted syntax edges can be inherited, or exposed through a getter. Their
 // values must belong to the same graph as aliases held in application data.
@@ -236,8 +227,17 @@ function syntaxProjection(ast, records) {
     if (!Object.isExtensible(record)) requiresCopy = true;
     if (!schemaRecordRoles.has(role)) select(record, 'type', false);
     for (const key of syntaxEdges[role] || []) select(record, key, true);
-    for (const key of role === 'Filter' ? filterRewriteFields : locationFields)
+    for (const key of role === 'Filter'
+      ? filterFields.Filter.input
+      : locationFields)
       select(record, key, false);
+    if (role === 'Filter') {
+      for (const key of filterFields.Filter.destinations)
+        if (
+          Object.getOwnPropertyDescriptor(record, key)?.configurable === false
+        )
+          requiresCopy = true;
+    }
   }
   for (const array of arrays)
     for (let i = 0; i < array.length; i++) select(array, String(i), false);
@@ -262,6 +262,14 @@ function acceptGeneratedOutput(
       detail: 'taking ownership of immutable syntax output',
       extensible: (record) => records.has(record),
       materialize: (record) => fields.get(record),
+      property(record, key, descriptor) {
+        if (
+          records.get(record) === 'Filter' &&
+          filterFields.Filter.destinations.has(key)
+        )
+          descriptor.configurable = true;
+        return true;
+      },
     });
     // A structural getter can return different objects on separate reads.
     // Check the exact retained graph against the roles accepted at preflight.
@@ -707,15 +715,60 @@ function validateArrayOutput(result, name, type, node, options) {
   }
 }
 
-// Strip the properties that make a node a Filter so it can be re-typed as a
-// Text or Block node. Keeping this in one place means a new Filter-only
-// property only has to be remembered here. `name` is removed too so the
-// rewritten node carries no stale filter name.
-function stripFilterFields(node) {
-  delete node.block;
-  delete node.attrs;
-  delete node.attributeBlocks;
-  delete node.name;
+function assertCanRewrite(node, type, options) {
+  const {write, remove} = filterFields[node.type].outputs[type];
+  const extensible = Object.isExtensible(node);
+  function invalid(key) {
+    throw error(
+      'INVALID_AST',
+      `Cannot rewrite ${node.type} field '${key}' in place`,
+      nodeLocation(node, options),
+    );
+  }
+  for (const key of write) {
+    const descriptor = Object.getOwnPropertyDescriptor(node, key);
+    if (
+      descriptor
+        ? !descriptor.configurable && !descriptor.writable
+        : !extensible
+    )
+      invalid(key);
+  }
+  // An in-place transaction must be able to restore each deleted field.
+  for (const key of remove) {
+    const descriptor = Object.getOwnPropertyDescriptor(node, key);
+    if (descriptor && (!descriptor.configurable || !extensible)) invalid(key);
+  }
+  if (!extensible && (type === 'text' || type === 'html'))
+    invalid('output type');
+}
+
+function writeFilterField(node, key, value) {
+  const descriptor = Object.getOwnPropertyDescriptor(node, key);
+  if (descriptor && !descriptor.configurable)
+    Object.defineProperty(node, key, {value});
+  else
+    Object.defineProperty(node, key, {
+      value,
+      writable: true,
+      configurable: true,
+      enumerable: descriptor?.enumerable ?? true,
+    });
+}
+
+function rewriteFilter(node, type, value, context, location) {
+  const {remove} = filterFields[node.type].outputs[type];
+  const scalar = type === 'text' || type === 'html';
+  rememberNode(node, context);
+  writeFilterField(node, 'type', scalar ? 'Text' : 'Block');
+  writeFilterField(node, scalar ? 'val' : 'nodes', value);
+  if (location)
+    for (const field of locationFields)
+      writeFilterField(node, field, location[field]);
+  for (const key of remove)
+    if (!Reflect.deleteProperty(node, key))
+      throw new TypeError(`Cannot delete filter field '${key}'`);
+  if (scalar) setFilterOutputType(node, type, context);
 }
 
 function applyFilterResult(
@@ -730,22 +783,10 @@ function applyFilterResult(
 ) {
   switch (type) {
     case 'text':
-      validateStringOutput(result, name, type, node, options);
-      chargeStringOutput(result, name, type, node, options, context);
-      rememberNode(node, context);
-      node.type = 'Text';
-      node.val = result;
-      setFilterOutputType(node, type, context);
-      stripFilterFields(node);
-      break;
     case 'html':
       validateStringOutput(result, name, type, node, options);
       chargeStringOutput(result, name, type, node, options, context);
-      rememberNode(node, context);
-      node.type = 'Text';
-      node.val = result;
-      setFilterOutputType(node, type, context);
-      stripFilterFields(node);
+      rewriteFilter(node, type, result, context);
       break;
     case 'pugneum': {
       validateStringOutput(result, name, type, node, options);
@@ -787,14 +828,7 @@ function applyFilterResult(
         context,
         false,
       );
-      rememberNode(node, context);
-      node.type = 'Block';
-      node.nodes = ast.nodes;
-      node.filename = generated.filename;
-      node.line = 1;
-      node.column = 1;
-      stripFilterFields(node);
-      delete node.val;
+      rewriteFilter(node, type, ast.nodes, context, generatedLocation);
       break;
     }
     case 'syntax': {
@@ -824,11 +858,7 @@ function applyFilterResult(
         context,
         validate,
       );
-      rememberNode(node, context);
-      node.type = 'Block';
-      node.nodes = accepted;
-      stripFilterFields(node);
-      delete node.val;
+      rewriteFilter(node, type, accepted, context);
       break;
     }
     default:
@@ -1125,6 +1155,7 @@ function applyFilters(ast, filters, options, context) {
           attrs.filename = node.filename;
           const resolved = resolveFilter(node.name, filters, node, options);
           validateFilterType(resolved, node.name, node, options);
+          assertCanRewrite(node, resolved.type, options);
           const body = getBodyAsTypedValue(
             node,
             options,
@@ -1166,6 +1197,7 @@ function applyFilters(ast, filters, options, context) {
             });
           }
         } else if (node.type === 'RawInclude' && node.filters.length) {
+          assertCanRewrite(node, 'text', options);
           // Source order [a, b, c] applies right-to-left: c (innermost) wraps the
           // file content, then b, then a (outermost), matching nested `:` order.
           const invocations = node.filters.map((invocation) => ({
@@ -1219,13 +1251,8 @@ function applyFilters(ast, filters, options, context) {
               context,
             );
           }
-          rememberNode(node, context);
-          node.type = 'Text';
-          node.val = typed.value;
-          setFilterOutputType(node, typed.type, context);
-          context.inputOrigins.set(node, {value: node.val});
-          delete node.filters;
-          delete node.file;
+          rewriteFilter(node, typed.type, typed.value, context);
+          context.inputOrigins.set(node, {value: typed.value});
         }
       },
       function (node) {

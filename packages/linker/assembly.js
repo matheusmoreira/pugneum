@@ -1,5 +1,6 @@
 const walk = require('pugneum-walker');
 const cloneGraph = require('pugneum-walker/clone-graph');
+const filterFields = require('pugneum-walker/filter-fields');
 const diagnostics = require('./diagnostics');
 const nodes = require('./nodes');
 
@@ -22,17 +23,8 @@ const mutableFields = new Map(
       Symbol.for('pugneum.mixinEnvironment'),
       Symbol.for('pugneum.referenceImageAltOmitted'),
     ],
-    Filter: [
-      'type',
-      'block',
-      'attrs',
-      'attributeBlocks',
-      'name',
-      'filename',
-      'line',
-      'column',
-    ],
-    RawInclude: ['type', 'file', 'filters'],
+    Filter: filterFields.Filter.input,
+    RawInclude: filterFields.RawInclude.input,
     IncludeFilter: ['attrs'],
     FileReference: ['ast'],
     Include: ['block', 'file'],
@@ -468,10 +460,13 @@ function cloneAst(
     extensible: (source) => nodeTypes.has(source),
     materialize: (source) => fields.get(source),
     property(source, key, descriptor) {
+      const role = nodeTypes.get(source);
+      if (filterFields[role]?.destinations?.has(key))
+        descriptor.configurable = true;
       // Reading a loader text view memoizes it on this owned FileReference.
       if (
         key === 'str' &&
-        nodeTypes.get(source) === 'FileReference' &&
+        role === 'FileReference' &&
         descriptor.get?.[Symbol.for('pugneum.readLazySource')]
       ) {
         descriptor.configurable = true;

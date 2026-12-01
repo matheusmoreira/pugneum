@@ -1432,6 +1432,31 @@ describe('formatAttrs serialization', () => {
 });
 
 describe('grammar-boundary value preservation', () => {
+  test('generated duplicate attributes report the filter invocation', () => {
+    const source = 'main\n  :table(id=example)\n    | one |';
+    assert.throws(() => applyTableSource(source, {ID: 'other'}, 'prices.pg'), {
+      code: 'PUGNEUM:DUPLICATE_TABLE_ATTRIBUTE',
+      filename: 'prices.pg',
+      line: 2,
+      column: 3,
+      source,
+    });
+    assert.throws(
+      () => tableFilter.filter('| one |', {STYLE: 'a', style: 'b'}),
+      {
+        code: 'PUGNEUM:DUPLICATE_TABLE_ATTRIBUTE',
+      },
+    );
+    assert.ok(
+      roundTrip('| one |', {
+        CLASS: 'a',
+        class: 'b',
+        'data-K': 'kelvin',
+        'data-K': 'letter',
+      }).html.startsWith('<table class="a b" data-K="kelvin" data-K="letter">'),
+    );
+  });
+
   test('balanced attribute names can remain unquoted with terminal backslashes', () => {
     for (const key of [
       'data[]\\',

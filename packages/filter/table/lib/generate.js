@@ -317,6 +317,7 @@ function addScopeColToThHead(head) {
 // Returns '' if no relevant attrs, or '(key="value" ...)' otherwise.
 function formatAttrs(attrs, location) {
   const pairs = [];
+  const seenNames = new Set();
   Object.keys(attrs).forEach(function (key) {
     if (key === 'filename') return;
     // A key that is not a single lexable attribute-name token (e.g. one
@@ -331,6 +332,15 @@ function formatAttrs(attrs, location) {
         location,
       );
     }
+    const htmlName = key.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+    if (htmlName !== 'class' && seenNames.has(htmlName)) {
+      throw error(
+        'DUPLICATE_TABLE_ATTRIBUTE',
+        'duplicate table filter attribute: ' + key,
+        location,
+      );
+    }
+    seenNames.add(htmlName);
     const val = attrs[key];
     if (val === true) {
       pairs.push(name);

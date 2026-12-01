@@ -28,6 +28,20 @@ function validatePathString(value, field) {
   }
 }
 
+function directoryKey(directory) {
+  if (path.sep === '\\') return path.resolve(directory).toLowerCase();
+  let base = path.isAbsolute(directory) ? '/' : process.cwd();
+  const parts = directory.split('/').filter((part) => part && part !== '.');
+  // Leading '..' steps only ascend the already known working directory.
+  // A subsequent step can follow an authored symlink and must stay literal.
+  let start = 0;
+  while (parts[start] === '..') {
+    base = path.dirname(base);
+    start++;
+  }
+  return [base === '/' ? '' : base, ...parts.slice(start)].join('/') || '/';
+}
+
 function canonicalDestination(writeDirectory, outputPath) {
   const destination = path.resolve(writeDirectory, outputPath);
   return process.platform === 'win32' ? destination.toLowerCase() : destination;
@@ -153,7 +167,7 @@ function validateOptions(options) {
       : configuredWriteDirectory;
   const feeds = validateFeedConfig(
     configuredFeeds,
-    writeDirectory === outputDirectory,
+    directoryKey(writeDirectory) === directoryKey(outputDirectory),
     feedError,
   );
 

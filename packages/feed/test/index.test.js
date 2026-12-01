@@ -1236,6 +1236,46 @@ describe('option validation', () => {
     assert.equal(fs.existsSync(unreadableRoot), false);
   });
 
+  test('equivalent directory spellings reject index collisions before input IO', () => {
+    const relative = path.relative(process.cwd(), unreadableRoot);
+    for (const writeDirectory of [
+      unreadableRoot + '/',
+      unreadableRoot + '/./',
+      relative,
+    ])
+      for (const enabled of [false, true])
+        assertInvalidOptions(
+          {
+            outputDirectory: unreadableRoot,
+            writeDirectory,
+            feeds: {enabled, atom: 'index.html'},
+          },
+          'feeds.atom',
+        );
+  });
+
+  test('feed preflight keeps a symlink before a parent component', (t) => {
+    if (path.sep !== '/') return t.skip('native POSIX routes');
+    const fixture = boundaryFixture(t);
+    fs.mkdirSync(path.join(fixture.outside, 'deep'));
+    fs.mkdirSync(path.join(fixture.outside, 'input'));
+    const alias = path.join(path.dirname(fixture.input), 'alias');
+    if (!makeSymlinkOrSkip(t, path.join(fixture.outside, 'deep'), alias, 'dir'))
+      return;
+    generateFeeds({
+      outputDirectory: fixture.input,
+      writeDirectory: alias + '/../input',
+      feeds: {atom: 'index.html'},
+    });
+    assertValidAtom(
+      fs.readFileSync(path.join(fixture.outside, 'input/index.html'), 'utf8'),
+    );
+    assert.match(
+      fs.readFileSync(path.join(fixture.input, 'index.html'), 'utf8'),
+      /<!DOCTYPE html>/,
+    );
+  });
+
   test('protects selected article files and directory indexes in overlapping write roots', (t) => {
     const fixture = boundaryFixture(t);
     const articles = path.join(fixture.input, 'articles');

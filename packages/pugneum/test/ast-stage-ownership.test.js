@@ -25,6 +25,40 @@ test('linker distinguishes an empty default from a missing or undefined default'
   }
 });
 
+test('nested linker calls use retained argument spelling only for an unchanged cooked value', () => {
+  const source =
+    'mixin inner(x)\n  p #{x}\nmixin outer(x)\n  +inner(placeholder)\n+outer(Value)';
+  const symbol = Symbol.for('pugneum.mixinArgumentInterpolation');
+  for (const [argument, expected] of [
+    ['#{x}', '#{x}'],
+    ['changed #{x}', 'changed Value'],
+  ]) {
+    const ast = parse(lex(source));
+    const call = ast.nodes[1].block.nodes[0];
+    call.args[0] = argument;
+    Object.defineProperty(call.args, symbol, {
+      value: [{value: '#{x}', source: '\\#{x}'}],
+    });
+    Object.defineProperty(
+      call,
+      Symbol.for('pugneum.attributeInterpolationSource'),
+      {
+        get() {
+          assert.fail('read attribute provenance on a mixin call');
+        },
+      },
+    );
+    for (const result of [
+      link(ast),
+      link.resolve(link.assemble(load(ast, {lex, parse}))),
+    ])
+      assert.equal(
+        require('pugneum-renderer')(result),
+        '<p>' + expected + '</p>',
+      );
+  }
+});
+
 test('assembly owns decorated binary attachments and their metadata aliases', () => {
   const options = {lex, parse, read: () => 'ABC', resolve: (name) => name};
   const loaded = load(parse(lex('include:mutate data.bin')), options);

@@ -20,6 +20,9 @@ const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const mixinCallStack = Symbol.for('pugneum.mixinCallStack');
 const mixinBindingScope = Symbol.for('pugneum.mixinBindingScope');
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
+const mixinArgumentInterpolation = Symbol.for(
+  'pugneum.mixinArgumentInterpolation',
+);
 const attributeVariableNameCharacter = /[-a-zA-Z_?]/;
 const MAX_MIXIN_DEPTH = 256;
 const discardedImageLabelTypes = new Set([
@@ -276,9 +279,12 @@ class MixinExpander {
     return resolved;
   }
 
-  resolveInterpolatedValue(value, record) {
-    return resolveRetainedInterpolation(value, record, (name) =>
-      this.resolveVariable(name, record),
+  resolveInterpolatedValue(value, record, source) {
+    return resolveRetainedInterpolation(
+      value,
+      record,
+      (name) => this.resolveVariable(name, record),
+      source,
     );
   }
 
@@ -398,9 +404,19 @@ class MixinExpander {
     const args =
       this.callStack.length === 0
         ? rawArgs
-        : rawArgs.map((argument) =>
-            this.resolveInterpolatedValue(String(argument), mixin),
-          );
+        : rawArgs.map((argument, index) => {
+            const retained = rawArgs[mixinArgumentInterpolation]?.[index];
+            const source =
+              typeof retained?.source === 'string' &&
+              retained.value === argument
+                ? retained.source
+                : String(argument);
+            return this.resolveInterpolatedValue(
+              String(argument),
+              mixin,
+              source,
+            );
+          });
     const environment = Object.create(null);
     for (let index = 0; index < parameterCount; index++) {
       const parameter = declared.args[index];
@@ -853,13 +869,15 @@ function attributeVariableAt(str, start) {
   return {end: end + 1, name: str.substring(start + 2, end)};
 }
 
-function resolveRetainedInterpolation(value, record, resolveVariable) {
-  const retained = record[attributeInterpolationSource];
-  const source =
-    typeof retained === 'string' &&
-    record[attributeInterpolationValue] === value
-      ? retained
-      : value;
+function resolveRetainedInterpolation(value, record, resolveVariable, source) {
+  if (source === undefined) {
+    const retained = record[attributeInterpolationSource];
+    source =
+      typeof retained === 'string' &&
+      record[attributeInterpolationValue] === value
+        ? retained
+        : value;
+  }
   if (!source.includes('#{')) return source;
 
   const pieces = [];

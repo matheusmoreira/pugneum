@@ -12,6 +12,19 @@ const pg = require('../');
 const block = (...nodes) => ({type: 'Block', nodes});
 const text = (val) => ({type: 'Text', val});
 
+test('linker distinguishes an empty default from a missing or undefined default', () => {
+  const source = 'mixin label(x)\n  p(title="#{x}") #{x}\n+label';
+  for (const [parameter, expected] of [
+    [{name: 'x'}, '<p></p>'],
+    [{name: 'x', default: undefined}, '<p></p>'],
+    [{name: 'x', default: ''}, '<p title=""></p>'],
+  ]) {
+    const ast = parse(lex(source));
+    ast.nodes[0].args = [parameter];
+    assert.equal(require('pugneum-renderer')(link.resolve(ast)), expected);
+  }
+});
+
 test('assembly owns decorated binary attachments and their metadata aliases', () => {
   const options = {lex, parse, read: () => 'ABC', resolve: (name) => name};
   const loaded = load(parse(lex('include:mutate data.bin')), options);

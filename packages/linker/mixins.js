@@ -406,10 +406,8 @@ class MixinExpander {
       const parameter = declared.args[index];
       if (index < args.length) {
         environment[parameter.name] = args[index];
-      } else if ('default' in parameter) {
-        environment[parameter.name] = parameter.default;
       } else {
-        environment[parameter.name] = null;
+        environment[parameter.name] = parameter.default ?? null;
       }
     }
 

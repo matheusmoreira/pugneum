@@ -7,31 +7,39 @@ const rootedFilesystem = require('pugneum-filesystem');
 const createSiteMapping = require('pugneum-filesystem/site-mapping');
 const {Parser} = require('htmlparser2');
 
-function isPageRequest(location, accept = '') {
+function isPageRequest(location, headers) {
   if (!location) return false;
+  const destination = headers['sec-fetch-dest'];
+  const navigation = ['document', 'frame', 'iframe'].includes(destination);
+  if (destination && !navigation) return false;
   const filename = location.path;
   const pagePath =
+    navigation ||
     !path.extname(filename) ||
     filename.endsWith(path.sep) ||
     /\.html?$/i.test(filename);
+  const accept = headers.accept || '';
   if (!accept.trim()) return pagePath;
   const preferences = new Map();
   for (const entry of accept.split(',')) {
     const [type, ...parameters] = entry.split(';');
     const media = type.trim().toLowerCase();
-    const quality = parameters.find((value) => /^\s*q\s*=/i.test(value));
-    preferences.set(
-      media,
-      preferences.get(media) ||
-        quality === undefined ||
-        Number(quality.split('=')[1]) > 0,
-    );
+    const weight = parameters.find((value) => /^\s*q\s*=/i.test(value));
+    const quality = weight === undefined ? 1 : Number(weight.split('=')[1]);
+    if (Number.isFinite(quality))
+      preferences.set(media, Math.max(preferences.get(media) || 0, quality));
   }
-  // An explicit HTML preference applies even to a dotted directory name.
-  // Wildcards recover ordinary page paths unless a more specific range rejects HTML.
+  if (preferences.has('text/html')) return preferences.get('text/html') > 0;
+  const wildcard = preferences.get('text/*') ?? preferences.get('*/*') ?? 0;
+  if (!pagePath || wildcard <= 0) return false;
+  // Browser subresource requests commonly add a low-priority wildcard to a
+  // specific type. Without Fetch Metadata, keep those missing assets a 404.
   return (
-    preferences.get('text/html') ??
-    (pagePath && (preferences.get('text/*') ?? preferences.get('*/*') ?? false))
+    navigation ||
+    ![...preferences].some(
+      ([media, quality]) =>
+        media !== 'text/*' && media !== '*/*' && quality >= wildcard,
+    )
   );
 }
 
@@ -270,7 +278,7 @@ module.exports = function preview(port = 3000, onError = () => {}) {
           throw Object.assign(new Error('File not found', {cause: missing}), {
             code: 'ENOENT',
           });
-      } else if (!state.ok && isPageRequest(location, request.headers.accept)) {
+      } else if (!state.ok && isPageRequest(location, request.headers)) {
         filename = 'index.html';
         bytes = Buffer.from(
           '<!DOCTYPE html><html lang="en"><head><title>Pugneum preview</title></head><body><p>Waiting for a successful build.</p></body></html>',
@@ -296,7 +304,7 @@ module.exports = function preview(port = 3000, onError = () => {}) {
       if (
         !state.ok &&
         ['ENOENT', 'ENOTDIR'].includes(error.code) &&
-        isPageRequest(location, request.headers.accept)
+        isPageRequest(location, request.headers)
       ) {
         response.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'});
         response.end(

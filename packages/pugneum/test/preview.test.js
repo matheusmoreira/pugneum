@@ -415,6 +415,40 @@ test('missing undotted assets keep their media-specific 404 through preview fail
       }
 });
 
+test('recovery serves document destinations and keeps missing browser subresources at 404', async (t) => {
+  const p = await site(t, '<p>Previous</p>');
+  const empty = preview(0);
+  t.after(() => empty.close());
+  const waiting = await empty.ready;
+  const failure = {ok: false, published: false, diagnostics: []};
+  empty.update(failure);
+  p.server.update(failure);
+  for (const url of [waiting, p.url])
+    for (const method of ['GET', 'HEAD'])
+      for (const [accept, destination, status] of [
+        ['image/avif,image/webp,image/*,*/*;q=0.8', 'image', 404],
+        ['text/css,*/*;q=0.1', 'style', 404],
+        ['image/*,*/*;q=0.8', undefined, 404],
+        ['text/css,*/*;q=0.1', undefined, 404],
+        ['text/html', 'image', 404],
+        ['*/*', 'document', 200],
+        ['text/html;q=0,*/*', 'iframe', 404],
+        ['text/html,*/*;q=0.8', 'iframe', 200],
+      ]) {
+        const headers = {accept};
+        if (destination) headers['sec-fetch-dest'] = destination;
+        const response = await fetch(url + '/missing', {method, headers});
+        assert.equal(
+          response.status,
+          status,
+          method + ' ' + accept + ' ' + destination,
+        );
+        if (status === 200 && method === 'GET')
+          assert.match(await response.text(), /Waiting for a successful build/);
+        else assert.equal(await response.text(), '');
+      }
+});
+
 test('preview withholds a rejected source root and recovers after the output is corrected', async (t) => {
   const cwd = fs.mkdtempSync(
     path.join(os.tmpdir(), 'pg-preview-rejected-root-'),

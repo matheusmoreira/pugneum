@@ -43,8 +43,11 @@ function validateFilename(value, field) {
   validatePathString(value, field);
   if (path.parse(value).root !== '')
     invalidOptions(field + ' must be a relative filename');
-  if (path.normalize(value) === '.')
+  const normalized = path.normalize(value);
+  if (normalized === '.')
     invalidOptions(field + ' must name a file below its configured directory');
+  if (normalized === '..' || normalized.startsWith('..' + path.sep))
+    invalidOptions(field + ' must stay below its configured directory');
   if (path.sep === '\\' && value.includes(':'))
     invalidOptions(field + ' must not contain a Windows stream name');
   if ((path.sep === '\\' ? /[\\/]$/ : /\/$/).test(value))

@@ -1251,6 +1251,10 @@ describe('option validation', () => {
         '\\feed.xml',
         'feeds/header:alternate.xml',
         'name:alt.xml',
+        '..',
+        '..\\feed.xml',
+        'nested\\..\\..\\feed.xml',
+        'nested/../../feed.xml',
       ])
         for (const enabled of [false, true])
           assert.throws(
@@ -1292,6 +1296,35 @@ describe('option validation', () => {
     os.tmpdir(),
     'pugneum-feed-options-' + crypto.randomUUID(),
   );
+
+  test('rejects normalized escaping filenames before IO, including disabled feeds', () => {
+    for (const field of ['index', 'atom', 'rss'])
+      for (const filename of ['..', '../outside.xml', 'p/../../outside.xml'])
+        for (const enabled of [false, true])
+          assertInvalidOptions(
+            {
+              outputDirectory: unreadableRoot,
+              feeds: {enabled, [field]: filename},
+            },
+            'feeds.' + field,
+          );
+    assert.equal(fs.existsSync(unreadableRoot), false);
+  });
+
+  test('permits normalized filenames that remain inside their roots', (t) => {
+    const fixture = boundaryFixture(t);
+    fixture.generate({
+      index: 'unused/../index.html',
+      atom: 'unused/../atom.xml',
+      rss: 'unused/../rss.xml',
+    });
+    assertValidAtom(
+      fs.readFileSync(path.join(fixture.output, 'atom.xml'), 'utf8'),
+    );
+    assertValidRss(
+      fs.readFileSync(path.join(fixture.output, 'rss.xml'), 'utf8'),
+    );
+  });
 
   test('rejects feed output directory spellings before reading inputs', () => {
     for (var field of ['atom', 'rss']) {
@@ -1691,7 +1724,7 @@ describe('error handling', () => {
     );
   });
 
-  test('throws FEED_PATH_TRAVERSAL for feed write path escaping write directory', (t) => {
+  test('throws FEED_INVALID_OPTIONS for a feed write path escaping its directory', (t) => {
     var output = temporaryDirectory(t, 'pugneum-feed-output-');
 
     assert.throws(
@@ -1701,7 +1734,7 @@ describe('error handling', () => {
           feeds: {enabled: true, atom: '../../malicious.xml'},
           writeDirectory: output,
         }),
-      (err) => err.code === 'PUGNEUM:FEED_PATH_TRAVERSAL',
+      (err) => err.code === 'PUGNEUM:FEED_INVALID_OPTIONS',
     );
   });
 
@@ -1771,8 +1804,9 @@ describe('feed filesystem boundary', () => {
       feedIndex('nothing.html'),
     );
 
-    assertFeedTraversal(() =>
-      fixture.generate({index: '../outside/external-index.html'}),
+    assert.throws(
+      () => fixture.generate({index: '../outside/external-index.html'}),
+      {code: 'PUGNEUM:FEED_INVALID_OPTIONS'},
     );
     assertNoGeneratedFeeds(fixture);
   });

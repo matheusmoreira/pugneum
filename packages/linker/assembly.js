@@ -506,8 +506,13 @@ function cloneAst(
   detail,
   ownership,
 ) {
-  const {types: nodeTypes, fields} = ownership;
-  return cloneGraph(value, {
+  const {types: nodeTypes, fields, carrierNames} = ownership;
+  const carriers = carrierNames && new WeakMap();
+  let remap = false;
+  const copies = new Map();
+  const fixedCoordinates = [];
+  const result = cloneGraph(value, {
+    copies,
     sharedCopies: ownership.registryCopies,
     compilationContext: compilation,
     location,
@@ -516,6 +521,16 @@ function cloneAst(
     materialize: (source) => fields.get(source),
     property(source, key, descriptor) {
       const role = nodeTypes.get(source);
+      if (
+        carriers &&
+        role &&
+        key === 'filename' &&
+        Object.hasOwn(descriptor, 'value') &&
+        !descriptor.writable
+      ) {
+        descriptor.writable = true;
+        fixedCoordinates.push(copies.get(source));
+      }
       // The surrounding physical tree cannot inspect an unmaterialized child's
       // providers. Its Include/Extends retrieves the child when the edge is followed.
       if (
@@ -548,6 +563,17 @@ function cloneAst(
       nodeTypes.get(source) === 'FileReference',
     copied(source, copy) {
       if (nodeTypes.has(source)) nodeTypes.set(copy, nodeTypes.get(source));
+      if (
+        carriers &&
+        nodeTypes.get(source) === 'Block' &&
+        retainedSources in source
+      ) {
+        const names = carrierNames.get(
+          cloneGraph.readField(source, retainedSources, fields),
+        );
+        carriers.set(copy, names);
+        if (names) remap = true;
+      }
       if (deferDependencies && ownership.structuredFiles.has(source))
         ownership.dependencies.set(
           copy,
@@ -575,6 +601,29 @@ function cloneAst(
       }
     },
   });
+  if (remap) {
+    // A physical source can be included twice. Follow its owned occurrence
+    // and stop inheriting names at the next independent source carrier.
+    walk.validate(result, {
+      allowRootArray: Array.isArray(result),
+      compilationContext: compilation,
+      locate: () => location,
+      [Symbol.for('pugneum.collectValidatedObjects')]: {
+        add(record, role, parent) {
+          const names = carriers.has(record)
+            ? carriers.get(record)
+            : carriers.get(parent);
+          if (!names) return;
+          carriers.set(record, names);
+          if (names.has(record.filename))
+            record.filename = names.get(record.filename);
+        },
+      },
+    });
+  }
+  for (const record of fixedCoordinates)
+    Object.defineProperty(record, 'filename', {writable: false});
+  return result;
 }
 
 // Clone one physical syntax tree while retaining dependency ASTs as deferred

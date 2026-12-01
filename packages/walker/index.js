@@ -1451,7 +1451,7 @@ function validateAST(ast, options) {
 
       if (structureObserver) structureObserver.node(node, entry.path);
       if (typeCollector) typeCollector.set(node, type);
-      if (objectCollector) objectCollector.add(node, type);
+      if (objectCollector) objectCollector.add(node, type, entry.parent?.node);
       active.add(node);
       const children = validateNodeShape(
         node,
@@ -2009,7 +2009,8 @@ function validateRecord(record, path, expected, state, locationNode, role) {
       record,
     );
   }
-  if (state.objectCollector) state.objectCollector.add(record, role);
+  if (state.objectCollector)
+    state.objectCollector.add(record, role, locationNode);
   state.recordObjects.add(record);
 }
 

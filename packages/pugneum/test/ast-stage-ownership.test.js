@@ -1066,3 +1066,50 @@ test('image alternatives resolve only attributes used by text projection', () =>
     assert.throws(() => render(body), {code: 'PUGNEUM:VARIABLE_OUTSIDE_MIXIN'});
   }
 });
+
+test('independently generated dependency names retain the matching source in either include order', () => {
+  for (const filename of [undefined, 'shared.pg']) {
+    const generated = (value) =>
+      filter(parse(lex(':emit', {filename}), {filename}), {
+        emit: {type: 'pugneum', filter: () => value},
+      });
+    const one = generated('p First'),
+      two = generated('p @[missing]');
+    const original = two.nodes[0].filename;
+    for (const order of [
+      [one, two],
+      [two, one],
+    ]) {
+      const entry = parse(lex('include one.pg\ninclude two.pg'));
+      entry.nodes.forEach((node, index) => {
+        node.file.ast = order[index];
+      });
+      const assembled = link.assemble(entry);
+      const identities = assembled.nodes.map((node) => node.nodes[0].filename);
+      assert.notEqual(identities[0], identities[1]);
+      const missing = identities[order.indexOf(two)];
+      const registry = filter.sources(assembled);
+      assert.equal(registry[missing], 'p @[missing]');
+      assert.equal(
+        registry[Symbol.for('pugneum.generatedSourceOrigins')][missing],
+        filename,
+      );
+      for (const resolve of [
+        () => link(entry),
+        () => link.resolve(assembled),
+        () => link.resolve(block(...order)),
+      ]) {
+        assert.throws(resolve, {
+          code: 'PUGNEUM:UNDEFINED_REFERENCE',
+          filename: missing,
+          source: 'p @[missing]',
+        });
+      }
+      assert.throws(
+        () => link(entry, {sources: {[original]: 'explicit source'}}),
+        {code: 'PUGNEUM:UNDEFINED_REFERENCE', source: 'explicit source'},
+      );
+      assert.equal(two.nodes[0].filename, original);
+    }
+  }
+});

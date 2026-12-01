@@ -361,6 +361,19 @@ link.resolve = function (ast, options) {
   );
 };
 
+// Lazy providers cannot be compared without evaluating an unrelated source.
+function sameDataEntry(left, right, key) {
+  const a = Object.getOwnPropertyDescriptor(left, key);
+  const b = Object.getOwnPropertyDescriptor(right, key);
+  return (
+    a &&
+    b &&
+    Object.hasOwn(a, 'value') &&
+    Object.hasOwn(b, 'value') &&
+    a.value === b.value
+  );
+}
+
 function prepareLink(ast, options) {
   options = validateOptions(options);
   const fields = new WeakMap();
@@ -373,6 +386,8 @@ function prepareLink(ast, options) {
   normalized.warnings = compilation.wrapWarnings(options.warnings);
   const roles = new Map();
   const registryCopies = new Map();
+  const generatedNames = new Map();
+  const carrierNames = new Map();
   function addCarrier(record) {
     const original = record[retainedSources];
     if (!original) return;
@@ -384,15 +399,44 @@ function prepareLink(ast, options) {
       registryCopies.set(normalized.sources, normalized.sources);
       const origins = normalized.sources[generatedOrigins];
       registryCopies.set(origins, origins);
-      mergeRegistry(original, false);
-      mergeRegistry(overlay, false);
-    } else mergeRegistry(original, true);
+      mergeRegistry(original, false, true);
+      mergeRegistry(overlay, false, false);
+    } else mergeRegistry(original, true, true);
   }
 
-  function mergeRegistry(registry, fallback) {
+  function mergeRegistry(registry, fallback, carrier) {
     if (!registry || registryCopies.has(registry)) return;
     const origins = registry[generatedOrigins];
     const merged = normalized.sources;
+    let names;
+    if (carrier && origins) {
+      for (const key of Object.getOwnPropertyNames(origins)) {
+        if (!Object.hasOwn(registry, key)) continue;
+        const previous = generatedNames.get(key);
+        if (!previous) {
+          generatedNames.set(key, {registry, origins, next: 2});
+          continue;
+        }
+        if (options.sources && Object.hasOwn(options.sources, key)) continue;
+        if (
+          sameDataEntry(previous.registry, registry, key) &&
+          sameDataEntry(previous.origins, origins, key)
+        )
+          continue;
+        let distinct;
+        do {
+          distinct = key + ' [fragment ' + previous.next++ + ']';
+        } while (
+          generatedNames.has(distinct) ||
+          Object.hasOwn(registry, distinct) ||
+          (Object.hasOwn(merged, distinct) &&
+            !Object.hasOwn(options.sources || {}, distinct))
+        );
+        if (!names) carrierNames.set(registry, (names = new Map()));
+        names.set(key, distinct);
+        generatedNames.set(distinct, {registry, origins, next: 2});
+      }
+    }
     for (const [target, source] of [
       [merged, registry],
       [merged[generatedOrigins], origins],
@@ -402,13 +446,23 @@ function prepareLink(ast, options) {
       else {
         // Including documents and explicit overlays take precedence.
         const entries = sourceRegistry.copyEntries(Object.create(null), source);
-        for (const key of Object.getOwnPropertyNames(entries))
-          if (!Object.hasOwn(target, key))
-            Object.defineProperty(
-              target,
-              key,
-              Object.getOwnPropertyDescriptor(entries, key),
-            );
+        for (const key of Object.getOwnPropertyNames(entries)) {
+          const name = names?.get(key) ?? key;
+          if (Object.hasOwn(target, name)) continue;
+          const entry = Object.getOwnPropertyDescriptor(entries, key);
+          if (names && source === origins) {
+            if (Object.hasOwn(entry, 'value'))
+              entry.value = names.get(entry.value) ?? entry.value;
+            else if (entry.get) {
+              const read = entry.get;
+              entry.get = () => {
+                const value = read();
+                return names.get(value) ?? value;
+              };
+            }
+          }
+          Object.defineProperty(target, name, entry);
+        }
       }
     }
     registryCopies.set(registry, merged);
@@ -441,6 +495,7 @@ function prepareLink(ast, options) {
     );
     if (registryCopies.size) {
       ownership.registryCopies = registryCopies;
+      if (carrierNames.size) ownership.carrierNames = carrierNames;
       if (!fields.has(ast)) fields.set(ast, new Map());
       fields.get(ast).set(retainedSources, normalized.sources);
     }

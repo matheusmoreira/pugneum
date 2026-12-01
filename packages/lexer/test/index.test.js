@@ -999,24 +999,20 @@ describe('mixin call line boundaries', () => {
   });
 
   test('a call head cannot cross a physical line', () => {
-    [
-      '+\nfoo',
-      '+\rfoo',
-      '+\r\nfoo',
-      '+\vfoo',
-      '+\ffoo',
-      '+\u2028foo',
-      '+\u2029foo',
-      '+\u00a0foo',
-    ].forEach((source) => {
-      assert.throws(
-        () => lex(source, {filename: 'call.pg'}),
-        (err) =>
-          err.code === 'PUGNEUM:UNEXPECTED_TEXT' &&
-          err.line === 1 &&
-          err.column === 1,
-      );
-    });
+    for (const separator of ['\n', '\r', '\r\n', '\v', '\f']) {
+      assert.throws(() => lex('+' + separator + 'foo', {filename: 'call.pg'}), {
+        code: 'PUGNEUM:UNEXPECTED_TEXT',
+        line: 1,
+        column: 1,
+      });
+    }
+    for (const separator of ['\u2028', '\u2029', '\u00a0']) {
+      assert.throws(() => lex('+' + separator + 'foo', {filename: 'call.pg'}), {
+        code: 'PUGNEUM:NON_ASCII_WHITESPACE',
+        line: 1,
+        column: 2,
+      });
+    }
   });
 
   test('multiline arguments use whitespace separators and physical locations', () => {

@@ -585,6 +585,39 @@ test('transferred binary inputs retain the failure, other rewrites and retry byt
     }
 });
 
+test('an early transfer restores later writable file views before retry', () => {
+  const ast = parseSource(
+    'include:bytes one.bin\ninclude:bytes two.bin\ninclude:bytes three.bin',
+  );
+  const files = ast.nodes.map((node) => node.file);
+  const backing = Buffer.allocUnsafeSlow(10);
+  backing.write('ABCDEFGHIJ');
+  files[0].raw = backing.subarray(0, 3);
+  files[1].raw = backing.subarray(2, 5);
+  Object.setPrototypeOf(files[2], {raw: backing.subarray(8, 10)});
+  const run = (callback) =>
+    applyFilters(ast, {bytes: {type: 'text', binary: true, filter: callback}});
+  const failure = Error('early');
+  assert.throws(
+    () =>
+      run((input) => {
+        input.buffer.transfer();
+        throw failure;
+      }),
+    (e) => e.cause === failure,
+  );
+  assert.deepEqual(
+    files.map((f) => f.raw.toString()),
+    ['ABC', 'CDE', 'IJ'],
+  );
+  assert.equal(files[0].raw.buffer, files[1].raw.buffer);
+  const result = run((input) => input.toString());
+  assert.deepEqual(
+    result.nodes.map((n) => n.val),
+    ['ABC', 'CDE', 'IJ'],
+  );
+});
+
 test('rollback recovers overlapping transferred byte ranges and skips fixed raw properties', () => {
   for (const fixed of [false, true]) {
     const ast = parseSource('include:first one.bin\ninclude:second two.bin');

@@ -443,24 +443,48 @@ function readIncludeText(file, context) {
 function rememberBinaryInput(input, file, node, options, context) {
   const rollback = context.rollback;
   if (!Buffer.isBuffer(input)) return;
-  const existing = rollback.buffers.get(input);
-  if (existing) {
-    existing.files.push(file);
-    return;
+  if (rollback.files) {
+    // A transfer detaches every view of the backing store, including files
+    // whose callbacks have not run. Index attachments on first binary use.
+    for (const owner of rollback.files) {
+      let view;
+      try {
+        view = owner === file ? input : owner.raw;
+      } catch {
+        // A lazy attachment may have no readable bytes. Its own consumer
+        // reports a read failure if it actually requests that input.
+        continue;
+      }
+      if (!Buffer.isBuffer(view)) continue;
+      const store = backingStore.call(view);
+      if (!rollback.stores.has(store)) rollback.stores.set(store, []);
+      rollback.stores.get(store).push([view, owner]);
+    }
+    rollback.files = null;
   }
-  // The loader already charged the source. Bound the live undo copies without
-  // charging another input read, including for direct calls on a supplied AST.
-  rollback.bytes = context.compilation.assertWithin(
-    'sourceBytes',
-    rollback.bytes + byteLength.call(input),
-    nodeLocation(node, options),
-    'saving binary filter inputs for rollback',
-  );
-  rollback.buffers.set(input, {
-    bytes: new Uint8Array(input),
-    offset: byteOffset.call(input),
-    files: [file],
-  });
+  const store = backingStore.call(input);
+  const views = rollback.stores.get(store) || [];
+  rollback.stores.delete(store);
+  views.push([input, file]);
+  for (const [view, owner] of views) {
+    let copy = rollback.buffers.get(view);
+    if (!copy) {
+      // Bound the undo copies by their individual exposed ranges.
+      rollback.bytes = context.compilation.assertWithin(
+        'sourceBytes',
+        rollback.bytes + byteLength.call(view),
+        nodeLocation(node, options),
+        'saving binary filter inputs for rollback',
+      );
+      copy = {
+        bytes: new Uint8Array(view),
+        offset: byteOffset.call(view),
+        files: new Set(),
+      };
+      rollback.buffers.set(view, copy);
+    }
+    copy.files.add(owner);
+  }
 }
 
 function restoreBinaryInputs(buffers) {
@@ -1216,12 +1240,18 @@ function applyFilters(ast, filters, options, context) {
       options.warnings = compilation.wrapWarnings(options.warnings);
     }
     const ownedNodes = new WeakSet();
+    const files = [];
     walk.validate(ast, {
       allowAliases: false,
       compilationContext: compilation,
       locate: (node) => nodeLocation(node, options),
       maxDepth: walk.MAX_AST_DEPTH,
-      [Symbol.for('pugneum.collectValidatedObjects')]: ownedNodes,
+      [Symbol.for('pugneum.collectValidatedObjects')]: {
+        add(record, role) {
+          ownedNodes.add(record);
+          if (role === 'FileReference') files.push(record);
+        },
+      },
     });
     context = {
       baseDepth: 0,
@@ -1241,6 +1271,8 @@ function applyFilters(ast, filters, options, context) {
         lazyReads: [],
         locations: [],
         buffers: new Map(),
+        files,
+        stores: new Map(),
         bytes: 0,
       },
     };

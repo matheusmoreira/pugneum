@@ -135,3 +135,29 @@ test('discarded image-label comments cannot consume mixin slots', () => {
     );
   }
 });
+
+test('mixin declarations and calls in discarded image-label comments do not execute', () => {
+  const source =
+    'mixin helper\n  p LIVE\nreferences\n  icon /img\n:emit\n+helper';
+  for (const hidden of ['mixin helper\n  p HIDDEN', '+missing']) {
+    const comment = {
+      type: 'BlockComment',
+      buffer: true,
+      val: 'hidden',
+      block: parse(lex(hidden)),
+    };
+    const label = {
+      type: 'ReferenceImage',
+      name: 'icon',
+      attrs: [],
+      block: block(text('Label'), comment),
+    };
+    assert.equal(
+      pg.render(source, {
+        warnings: [],
+        filters: {emit: {type: 'syntax', filter: () => [label]}},
+      }),
+      '<img src="/img" alt="Label"><p>LIVE</p>',
+    );
+  }
+});

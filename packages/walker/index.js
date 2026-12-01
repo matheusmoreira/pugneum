@@ -1,6 +1,4 @@
 const cloneGraph = require('./clone-graph');
-const {types} = require('node:util');
-const nativeErrorStack = require('./native-error-stack');
 const AST_SCHEMA_VERSION = 1;
 const activeParentSeeds = new WeakMap();
 const collectValidatedObjects = Symbol.for('pugneum.collectValidatedObjects');
@@ -482,60 +480,13 @@ function assertIsolatedReplacement(replacement, sourceCopies, schemaFields) {
       checkedPrototypes.add(receiver);
     }
     seen.add(value);
-    const prototype = Object.getPrototypeOf(value);
-    if (prototype) {
-      let entries = inheritedData.get(prototype);
-      if (!entries) {
-        entries = new Map();
-        const keys = new Set();
-        for (
-          let owner = prototype;
-          owner;
-          owner = Object.getPrototypeOf(owner)
-        ) {
-          for (const key of Reflect.ownKeys(owner)) {
-            if (keys.has(key)) continue;
-            keys.add(key);
-            const data = Object.getOwnPropertyDescriptor(owner, key).value;
-            if (data !== null && typeof data === 'object')
-              entries.set(key, data);
-          }
-        }
-        inheritedData.set(prototype, entries);
-      }
-      for (const [key, data] of entries)
-        if (!Object.hasOwn(value, key)) pending.push(data);
-    }
     // Validation follows effective syntax edges, including inherited fields and
     // accessor-backed list entries. Those edges own objects just as data
     // descriptors do; unrelated application accessors remain lazy.
     const fields = schemaFields?.get(value);
     if (fields) for (const item of fields.values()) pending.push(item);
-    if (types.isMap(value)) {
-      for (const [key, item] of Map.prototype.entries.call(value))
-        pending.push(key, item);
-    } else if (types.isSet(value)) {
-      for (const item of Set.prototype.values.call(value)) pending.push(item);
-    } else if (ArrayBuffer.isView(value)) {
-      const prototype = types.isDataView(value)
-        ? DataView.prototype
-        : Object.getPrototypeOf(Uint8Array.prototype);
-      pending.push(
-        Object.getOwnPropertyDescriptor(prototype, 'buffer').get.call(value),
-      );
-    }
-    for (const key of Reflect.ownKeys(value)) {
-      if (
-        types.isTypedArray(value) &&
-        typeof key === 'string' &&
-        /^(0|[1-9]\d*)$/.test(key)
-      )
-        continue;
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (Object.hasOwn(descriptor, 'value')) pending.push(descriptor.value);
-    }
-    const stack = nativeErrorStack.find(value);
-    if (stack) pending.push(stack.get.call(value));
+    for (const child of cloneGraph.objectReferences(value, inheritedData))
+      pending.push(child);
   }
 }
 

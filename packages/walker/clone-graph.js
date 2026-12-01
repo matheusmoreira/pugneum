@@ -140,9 +140,7 @@ module.exports = function cloneGraph(root, options = {}) {
     return copy;
   }
 
-  const result = allocate(root);
-  for (let index = 0; index < pending.length; index++) {
-    const {value, copy, kind} = pending[index];
+  function copyRecord({value, copy, kind}) {
     if (kind === 'map') {
       for (const [key, entry] of Map.prototype.entries.call(value))
         Map.prototype.set.call(copy, allocate(key), allocate(entry));
@@ -185,8 +183,9 @@ module.exports = function cloneGraph(root, options = {}) {
         continue;
       let descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (Array.isArray(value) && key === 'length') {
-        lengthDescriptor = descriptor;
-        if (length !== undefined) lengthDescriptor.value = length;
+        if (length !== undefined) descriptor.value = length;
+        if (!options.property || options.property(value, key, descriptor))
+          lengthDescriptor = descriptor;
         continue;
       }
       if (materialized?.has(key)) {
@@ -258,15 +257,141 @@ module.exports = function cloneGraph(root, options = {}) {
     }
     for (const derived of derivedPrototypes.get(value) || []) allocate(derived);
   }
+
+  const result = allocate(root);
+  let index = 0;
+  let aliases;
+  const inherited = new WeakMap();
+  do {
+    for (; index < pending.length; index++) copyRecord(pending[index]);
+    // Allocating a decorator's visible data can introduce more owned records.
+    // Finish copying them before installing prototypes and sealing outputs.
+    aliases = inheritedAliases(
+      pending,
+      copies,
+      options.sharedCopies,
+      inherited,
+    );
+    for (const entries of aliases.values())
+      for (const descriptor of entries.values()) allocate(descriptor.value);
+  } while (index < pending.length);
+  const decorators = new Map();
+  for (const [prototype, entries] of aliases) {
+    const decorator = Object.create(prototype);
+    for (const [key, descriptor] of entries)
+      Object.defineProperty(decorator, key, {
+        ...descriptor,
+        value: allocate(descriptor.value),
+      });
+    decorators.set(prototype, decorator);
+  }
   for (const {value, copy} of pending) {
     const prototype = Object.getPrototypeOf(value);
     const owned = options.sharedCopies?.get(prototype) ?? copies.get(prototype);
-    if (owned && owned !== prototype) Object.setPrototypeOf(copy, owned);
+    const next = owned || decorators.get(prototype);
+    if (next && next !== prototype) Object.setPrototypeOf(copy, next);
     if (!Object.isExtensible(value) && !options.extensible?.(value))
       Object.preventExtensions(copy);
   }
   return result;
 };
+
+// Only visible data descriptors participate. Arbitrary application accessors
+// stay lazy, and an ordinary external prototype with no aliases stays intact.
+function inheritedObjects(value, cache) {
+  const prototype = Object.getPrototypeOf(value);
+  if (!prototype) return [];
+  let entries = cache.get(prototype);
+  if (!entries) {
+    entries = new Map();
+    const keys = new Set();
+    for (let owner = prototype; owner; owner = Object.getPrototypeOf(owner)) {
+      for (const key of Reflect.ownKeys(owner)) {
+        if (keys.has(key)) continue;
+        keys.add(key);
+        const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+        if (descriptor.value !== null && typeof descriptor.value === 'object')
+          entries.set(key, descriptor);
+      }
+    }
+    cache.set(prototype, entries);
+  }
+  return entries;
+}
+
+function* objectReferences(value, inherited) {
+  for (const [key, descriptor] of inheritedObjects(value, inherited))
+    if (!Object.hasOwn(value, key)) yield descriptor.value;
+  if (types.isMap(value))
+    for (const [key, item] of Map.prototype.entries.call(value)) {
+      yield key;
+      yield item;
+    }
+  else if (types.isSet(value)) yield* Set.prototype.values.call(value);
+  else if (ArrayBuffer.isView(value))
+    yield (types.isDataView(value) ? dataGetters : typedGetters).buffer.call(
+      value,
+    );
+  for (const key of Reflect.ownKeys(value)) {
+    if (
+      types.isTypedArray(value) &&
+      typeof key === 'string' &&
+      /^(0|[1-9]\d*)$/.test(key)
+    )
+      continue;
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (Object.hasOwn(descriptor, 'value')) yield descriptor.value;
+  }
+  const stack = nativeErrorStack.find(value);
+  if (stack) yield stack.get.call(value);
+}
+module.exports.objectReferences = objectReferences;
+
+function inheritedAliases(pending, copies, shared, inherited) {
+  const candidates = new Map();
+  const work = new Set();
+  for (const {value} of pending) {
+    const prototype = Object.getPrototypeOf(value);
+    if (copies.has(prototype) || shared?.has(prototype)) continue;
+    for (const [key, descriptor] of inheritedObjects(value, inherited)) {
+      if (Object.hasOwn(value, key)) continue;
+      if (!candidates.has(prototype)) candidates.set(prototype, new Map());
+      candidates.get(prototype).set(key, descriptor);
+      work.add(descriptor.value);
+    }
+  }
+  const parents = new Map();
+  const owned = new Set();
+  for (const value of work) {
+    if (copies.has(value) || shared?.has(value)) {
+      owned.add(value);
+      continue;
+    }
+    for (
+      let proto = Object.getPrototypeOf(value);
+      proto;
+      proto = Object.getPrototypeOf(proto)
+    )
+      if (copies.has(proto) || shared?.has(proto)) {
+        owned.add(value);
+        break;
+      }
+    for (const child of objectReferences(value, inherited)) {
+      if (!child || typeof child !== 'object') continue;
+      if (!parents.has(child)) parents.set(child, new Set());
+      parents.get(child).add(value);
+      work.add(child);
+    }
+  }
+  for (const value of owned)
+    for (const parent of parents.get(value) || []) owned.add(parent);
+  for (const [prototype, entries] of candidates) {
+    for (const [key, descriptor] of entries)
+      if (!owned.has(descriptor.value)) entries.delete(key);
+    if (!entries.size) candidates.delete(prototype);
+  }
+  return candidates;
+}
 
 const observedData = new WeakMap();
 const absent = Symbol('absent schema field');

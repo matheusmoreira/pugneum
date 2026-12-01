@@ -1411,3 +1411,29 @@ test('malformed roots fail before any option provider runs', () => {
       },
     );
 });
+
+test('initial clone rebinds visible decorator data pointing into its graph', () => {
+  const settings = {enabled: false};
+  const key = Symbol('registry');
+  const map = new Map([['settings', settings]]);
+  const prototype = {[key]: map};
+  const source = Object.assign(Object.create(prototype), text('input'), {
+    settings,
+  });
+  const unrelated = {};
+  Object.setPrototypeOf(source.settings, {unrelated});
+  const copy = walk(
+    source,
+    (value, replace) => {
+      assert.equal(value[key].get('settings'), value.settings);
+      assert.notEqual(value[key], map);
+      assert.equal(value.settings.unrelated, unrelated);
+      value[key].get('settings').enabled = true;
+      replace.final(value);
+    },
+    {clone: true},
+  );
+  assert.equal(copy.settings.enabled, true);
+  assert.equal(settings.enabled, false);
+  assert.equal(Object.hasOwn(copy, key), false);
+});

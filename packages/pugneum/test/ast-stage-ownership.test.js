@@ -54,6 +54,47 @@ test('assembly owns decorated binary attachments and their metadata aliases', ()
   }
 });
 
+test('assembled custom file text reads use the original receiver lazily', () => {
+  for (const inherited of [false, true])
+    for (const mode of ['', ':text', ':bytes']) {
+      const ast = parse(lex('include' + mode + ' f.txt\n:later'));
+      const file = ast.nodes[0].file;
+      const source = new WeakMap([[file, 'a\rb']]);
+      let reads = 0;
+      const owner = inherited
+        ? Object.create(Object.getPrototypeOf(file))
+        : file;
+      if (inherited) Object.setPrototypeOf(file, owner);
+      Object.defineProperty(owner, 'str', {
+        get() {
+          reads++;
+          return source.get(this);
+        },
+      });
+      file.raw = Buffer.from('binary');
+      const assembled = link.assemble(ast);
+      assert.equal(reads, mode ? 0 : 1);
+      const bytes = {type: 'text', binary: true, filter: (b) => b.toString()};
+      const fail = {
+        type: 'text',
+        filter() {
+          throw Error('retry');
+        },
+      };
+      assert.throws(() => filter(assembled, {bytes, later: fail}), {
+        code: 'PUGNEUM:FILTER_ERROR',
+      });
+      assert.equal(reads, mode === ':bytes' ? 0 : 1);
+      filter(assembled, {bytes, later: {type: 'text', filter: () => ''}});
+      assert.equal(
+        require('pugneum-renderer')(assembled),
+        mode === ':bytes' ? 'binary' : 'a\nb',
+      );
+      assert.equal(reads, mode === ':bytes' ? 0 : mode ? 2 : 1);
+      assert.ok(Object.getOwnPropertyDescriptor(owner, 'str').get);
+    }
+});
+
 test('successful AST stages leave foreign diagnostic sources lazy', () => {
   let reads = 0;
   const sources = {

@@ -7,6 +7,7 @@ const nodes = require('./nodes');
 
 const DEFAULT_MAX_DEPTH = 256;
 const retainedSources = Symbol.for('pugneum.sourceRegistry');
+const readLazySource = Symbol.for('pugneum.readLazySource');
 const bodyAndAttributes = ['block', 'attrs'];
 const mutableFields = new Map(
   Object.entries({
@@ -452,6 +453,31 @@ function removeBlocks(ast, state) {
   });
 }
 
+// A custom loader may keep decoded text in receiver-keyed state. Keep it lazy
+// for binary filters and memoize a text read only on the owned attachment.
+function ownedTextView(source, {get: readOriginal, enumerable}) {
+  function read(file, undo) {
+    const value = readOriginal.call(source);
+    const previous = Object.getOwnPropertyDescriptor(file, 'str');
+    undo?.push(() => {
+      if (previous) Object.defineProperty(file, 'str', previous);
+      else Reflect.deleteProperty(file, 'str');
+    });
+    Object.defineProperty(file, 'str', {
+      configurable: true,
+      enumerable,
+      writable: true,
+      value,
+    });
+    return value;
+  }
+  function get() {
+    return read(this);
+  }
+  Object.defineProperty(get, readLazySource, {value: read});
+  return {configurable: true, enumerable, get};
+}
+
 // Clone owned graph state through the shared native-aware copier. Dependency
 // attachments stay deferred by structural identity, never metadata spelling.
 function cloneAst(
@@ -485,11 +511,11 @@ function cloneAst(
       if (filterFields[role]?.destinations?.has(key))
         descriptor.configurable = true;
       // Reading a loader text view memoizes it on this owned FileReference.
-      if (
-        key === 'str' &&
-        role === 'FileReference' &&
-        descriptor.get?.[Symbol.for('pugneum.readLazySource')]
-      ) {
+      if (key === 'str' && role === 'FileReference' && descriptor.get) {
+        if (!descriptor.get[readLazySource])
+          Object.assign(descriptor, ownedTextView(source, descriptor), {
+            set: undefined,
+          });
         descriptor.configurable = true;
       }
       return true;
@@ -500,6 +526,26 @@ function cloneAst(
       nodeTypes.get(source) === 'FileReference',
     copied(source, copy) {
       if (nodeTypes.has(source)) nodeTypes.set(copy, nodeTypes.get(source));
+      if (
+        nodeTypes.get(source) === 'FileReference' &&
+        !Object.hasOwn(source, 'str')
+      ) {
+        for (
+          let proto = Object.getPrototypeOf(source);
+          proto;
+          proto = Object.getPrototypeOf(proto)
+        ) {
+          const descriptor = Object.getOwnPropertyDescriptor(proto, 'str');
+          if (!descriptor) continue;
+          if (descriptor.get && !descriptor.get[readLazySource])
+            Object.defineProperty(
+              copy,
+              'str',
+              ownedTextView(source, descriptor),
+            );
+          break;
+        }
+      }
     },
   });
 }

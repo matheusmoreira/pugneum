@@ -33,12 +33,72 @@ function canonicalDestination(writeDirectory, outputPath) {
   return process.platform === 'win32' ? destination.toLowerCase() : destination;
 }
 
+function sameIdentity(a, b) {
+  return a && b && a.dev === b.dev && a.ino === b.ino;
+}
+
+function sameFileEntry(input, destination, stat) {
+  // One link to this inode can only be one entry. Multiple links may be
+  // replaced independently, including when they are in the same directory.
+  if (stat.nlink === 1n) return true;
+  const parent = path.dirname(destination);
+  if (
+    !sameIdentity(
+      fs.statSync(parent, {bigint: true}),
+      fs.statSync(path.dirname(input), {bigint: true}),
+    )
+  )
+    return false;
+  const names = fs.readdirSync(parent);
+  function storedName(filename) {
+    const name = path.basename(fs.realpathSync.native(filename));
+    if (names.includes(name)) return name;
+    // Some POSIX volumes preserve the lookup spelling even in realpath.
+    // Match an enumerated entry only when its spelling and inode agree.
+    const fold = (value) => value.normalize('NFD').toUpperCase();
+    const folded = fold(name);
+    const matches = names.filter(
+      (entry) =>
+        fold(entry) === folded &&
+        sameIdentity(
+          stat,
+          fs.lstatSync(path.join(parent, entry), {bigint: true}),
+        ),
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+  const source = storedName(input);
+  const output = storedName(destination);
+  // Ambiguous aliases of the same inode cannot safely be replaced.
+  return !source || !output || source === output;
+}
+
 function assertDistinctInputs(writeDirectory, feeds, inputs) {
   for (const role of ['atom', 'rss']) {
-    if (inputs.has(canonicalDestination(writeDirectory, feeds[role])))
+    const destination = path.resolve(writeDirectory, feeds[role]);
+    function collision() {
       invalidOptions(
         `feeds.${role} must not replace a feed input: ${feeds[role]}`,
       );
+    }
+    if (inputs.has(canonicalDestination(writeDirectory, feeds[role])))
+      collision();
+    const stat = fs.lstatSync(destination, {
+      bigint: true,
+      throwIfNoEntry: false,
+    });
+    if (!stat?.isFile()) continue;
+    for (const {filename} of inputs.values()) {
+      const source = fs.lstatSync(filename, {
+        bigint: true,
+        throwIfNoEntry: false,
+      });
+      if (
+        sameIdentity(source, stat) &&
+        sameFileEntry(filename, destination, stat)
+      )
+        collision();
+    }
   }
 }
 
@@ -111,8 +171,9 @@ function validateOptions(options) {
 function cachedBoundedReader(inputFiles, compilation, cache) {
   return function readFile(requestedPath, options) {
     const identity = canonicalDestination(inputFiles.root, requestedPath);
-    let raw = cache.get(identity);
-    if (raw === undefined) {
+    let entry = cache.get(identity);
+    if (entry === undefined) {
+      let raw;
       try {
         raw = inputFiles.readFile(requestedPath, {
           maxBytes: compilation.remaining('sourceBytes'),
@@ -134,12 +195,13 @@ function cachedBoundedReader(inputFiles, compilation, cache) {
         {},
         'reading feed input ' + requestedPath,
       );
-      cache.set(identity, raw);
+      entry = {filename: path.resolve(inputFiles.root, requestedPath), raw};
+      cache.set(identity, entry);
     }
 
     const encoding =
       typeof options === 'string' ? options : options && options.encoding;
-    return encoding ? raw.toString(encoding) : Buffer.from(raw);
+    return encoding ? entry.raw.toString(encoding) : Buffer.from(entry.raw);
   };
 }
 

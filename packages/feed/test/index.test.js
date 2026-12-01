@@ -1282,6 +1282,66 @@ describe('option validation', () => {
     }
   });
 
+  test('protects an input named through a case-folding filesystem lookup', (t) => {
+    const fixture = boundaryFixture(t);
+    const articles = path.join(fixture.input, 'articles');
+    const input = path.join(articles, 'post.html');
+    const alias = path.join(articles, 'POST.HTML');
+    // Exercise a case-insensitive result even on a case-sensitive CI volume.
+    if (!fs.existsSync(alias)) {
+      const lstat = fs.lstatSync;
+      t.mock.method(fs, 'lstatSync', (name, options) =>
+        lstat(name === alias ? input : name, options),
+      );
+    }
+    const original = fs.readFileSync(input);
+    assertInvalidOptions(
+      {
+        outputDirectory: fixture.input,
+        writeDirectory: articles,
+        feeds: {atom: 'POST.HTML'},
+      },
+      'feeds.atom',
+    );
+    assert.deepEqual(fs.readFileSync(input), original);
+  });
+
+  test('replacing an independent feed hard link keeps the selected HTML entry', (t) => {
+    const fixture = boundaryFixture(t);
+    const articles = path.join(fixture.input, 'articles');
+    const input = path.join(articles, 'post.html');
+    const original = fs.readFileSync(input);
+    for (const directory of [articles, fixture.output]) {
+      const output = path.join(directory, 'linked.xml');
+      fs.linkSync(input, output);
+      generateFeeds({
+        outputDirectory: fixture.input,
+        writeDirectory: directory,
+        feeds: {atom: 'linked.xml'},
+      });
+      assert.deepEqual(fs.readFileSync(input), original);
+      assertValidAtom(fs.readFileSync(output, 'utf8'));
+    }
+  });
+
+  test('differently cased hard-link entries remain independent on a case-sensitive volume', (t) => {
+    const fixture = boundaryFixture(t);
+    const articles = path.join(fixture.input, 'articles');
+    const input = path.join(articles, 'post.html');
+    const alternate = path.join(articles, 'POST.HTML');
+    if (fs.existsSync(alternate))
+      return t.skip('requires distinct directory entries');
+    const original = fs.readFileSync(input);
+    fs.linkSync(input, alternate);
+    generateFeeds({
+      outputDirectory: fixture.input,
+      writeDirectory: articles,
+      feeds: {atom: 'POST.HTML'},
+    });
+    assert.deepEqual(fs.readFileSync(input), original);
+    assertValidAtom(fs.readFileSync(alternate, 'utf8'));
+  });
+
   test('rejects invalid extensionless options even when feeds are disabled', () => {
     for (const extensionless of [null, 0, 1, 'true', 'false', {}, []])
       assertInvalidOptions(

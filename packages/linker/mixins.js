@@ -5,6 +5,7 @@ const walk = require('pugneum-walker');
 const cloneGraph = require('pugneum-walker/clone-graph');
 const diagnostics = require('./diagnostics');
 const {
+  asciiLowerCase,
   block,
   childNamespaceMode,
   documentLeaf,
@@ -176,8 +177,21 @@ class MixinExpander {
         'Filter',
       ].includes(node.type) &&
       node.attrs
-    )
-      node.attrs = this.resolveAttributes(node.attrs);
+    ) {
+      if (!this.imageAlternative)
+        node.attrs = this.resolveAttributes(node.attrs);
+      else if (node.type === 'Tag' || node.type === 'InterpolatedTag') {
+        const element = elementContext(node, this.imageElement);
+        const selected = isHtmlImage(node, element)
+          ? 'alt'
+          : element.namespace === 'math' && element.name === 'annotation-xml'
+          ? 'encoding'
+          : null;
+        node.attrs = selected
+          ? this.resolveAttributes(node.attrs, selected)
+          : [];
+      } else node.attrs = [];
+    }
 
     switch (node.type) {
       case 'Block':
@@ -290,21 +304,20 @@ class MixinExpander {
     }
   }
 
-  resolveAttributes(attrs) {
+  resolveAttributes(attrs, selected) {
     const resolved = [];
     for (const attr of attrs) {
-      if (attr.val === true) {
-        resolved.push(attr);
-        continue;
-      }
-      const value = this.resolveInterpolatedValue(String(attr.val), attr);
-      Reflect.deleteProperty(attr, attributeInterpolationSource);
-      Reflect.deleteProperty(attr, attributeInterpolationValue);
-      if (value !== null) {
+      if (selected && asciiLowerCase(attr.name) !== selected) continue;
+      if (attr.val !== true) {
+        const value = this.resolveInterpolatedValue(String(attr.val), attr);
+        Reflect.deleteProperty(attr, attributeInterpolationSource);
+        Reflect.deleteProperty(attr, attributeInterpolationValue);
+        if (value === null) continue;
         attr.val = value;
         setHidden(attr, attributeInterpolationResolved, true);
-        resolved.push(attr);
       }
+      resolved.push(attr);
+      if (selected) break;
     }
     return resolved;
   }

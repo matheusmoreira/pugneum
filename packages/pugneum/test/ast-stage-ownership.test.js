@@ -1030,3 +1030,39 @@ test('syntax output inherits coordinates only within its own source', () => {
     }
   }
 });
+
+test('image alternatives resolve only attributes used by text projection', () => {
+  const render = (body) =>
+    pg.render('references\n  pic /p\n:emit', {
+      filters: {
+        emit: {
+          type: 'syntax',
+          filter: () => [
+            {
+              type: 'ReferenceImage',
+              name: 'pic',
+              attrs: [],
+              block: parse(lex(body)),
+            },
+          ],
+        },
+      },
+    });
+  for (const [body, alternative] of [
+    ['span(title="#{ignored}") Visible', 'Visible'],
+    ['img(alt=Available title="#{ignored}")', 'Available'],
+    ['svg\n  img(alt="#{ignored}") Inside', 'Inside'],
+    ['annotation-xml(encoding="#{ignored}") Inside', 'Inside'],
+    [
+      'math\n  annotation-xml(encoding="text/html" title="#{ignored}")\n    img(alt=Available)',
+      'Available',
+    ],
+  ])
+    assert.equal(render(body), '<img src="/p" alt="' + alternative + '">');
+  for (const body of [
+    'img(alt="#{required}")',
+    'math\n  annotation-xml(encoding="#{required}")\n    img',
+  ]) {
+    assert.throws(() => render(body), {code: 'PUGNEUM:VARIABLE_OUTSIDE_MIXIN'});
+  }
+});

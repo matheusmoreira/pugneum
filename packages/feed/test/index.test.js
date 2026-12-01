@@ -1232,7 +1232,7 @@ describe('option validation', () => {
     );
   });
 
-  test('rejects Windows rooted and drive-relative output names before reading inputs', () => {
+  test('rejects Windows rooted, drive-relative and stream output names before reading inputs', () => {
     const request = createRequire(require.resolve('../'));
     const context = vm.createContext({
       module: {exports: {}},
@@ -1244,15 +1244,23 @@ describe('option validation', () => {
     });
     vm.runInContext(fs.readFileSync(require.resolve('../'), 'utf8'), context);
     for (const field of ['atom', 'rss'])
-      for (const filename of ['C:feed.xml', 'C:', 'C:\\feed.xml', '\\feed.xml'])
-        assert.throws(
-          () =>
-            context.module.exports({
-              outputDirectory: 'unreadable',
-              feeds: {enabled: false, [field]: filename},
-            }),
-          {code: 'PUGNEUM:FEED_INVALID_OPTIONS'},
-        );
+      for (const filename of [
+        'C:feed.xml',
+        'C:',
+        'C:\\feed.xml',
+        '\\feed.xml',
+        'feeds/header:alternate.xml',
+        'name:alt.xml',
+      ])
+        for (const enabled of [false, true])
+          assert.throws(
+            () =>
+              context.module.exports({
+                outputDirectory: 'unreadable',
+                feeds: {enabled, [field]: filename},
+              }),
+            {code: 'PUGNEUM:FEED_INVALID_OPTIONS'},
+          );
   });
 
   var unreadableRoot = path.join(

@@ -43,6 +43,8 @@ function validateOutputName(value, field) {
   validatePathString(value, field);
   if (path.parse(value).root !== '')
     invalidOptions(field + ' must be a relative output filename');
+  if (path.sep === '\\' && value.includes(':'))
+    invalidOptions(field + ' must not contain a Windows stream name');
   if ((path.sep === '\\' ? /[\\/]$/ : /\/$/).test(value))
     invalidOptions(field + ' must name a file without a trailing separator');
 }

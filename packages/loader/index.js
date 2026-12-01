@@ -34,11 +34,14 @@ function zeroLoc() {
 }
 
 function locationFor(options, node) {
+  const filename = node.filename || options.filename;
   return {
     line: node.line,
     column: node.column,
-    filename: node.filename || options.filename,
-    source: sourceFor(options, node),
+    filename,
+    get source() {
+      return sourceFor(options, filename);
+    },
   };
 }
 
@@ -221,7 +224,7 @@ function loadWithOwnership(ast, options, ownsAst) {
         line: thrownProperty(failure, 'line'),
         column: thrownProperty(failure, 'column'),
         filename: thrownProperty(failure, 'filename') || options.filename,
-        source: sourceFor(options, failureNode),
+        source: sourceFor(options, failureNode.filename || options.filename),
       }),
       failure,
     );
@@ -686,8 +689,7 @@ function attachLazyText(file, filePath, sources, entry, loadRevision) {
   });
 }
 
-function sourceFor(options, node) {
-  const filename = node.filename || options.filename;
+function sourceFor(options, filename) {
   const mapped = sourceRegistry.lookup(options.sources, filename);
   if (mapped !== undefined) return mapped;
   return !filename || filename === options.filename ? options.source : '';

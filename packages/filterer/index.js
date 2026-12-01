@@ -438,18 +438,17 @@ function registerGeneratedSource(result, name, invocation, options, state) {
 function nodeLocation(node, options) {
   const sources = options && options.sources;
   const filename = node ? node.filename : '';
-  const mapped = sourceRegistries.lookup(sources, filename);
-  const source =
-    mapped !== undefined
-      ? mapped
-      : options && (!filename || filename === options.filename)
-      ? options.source || ''
-      : '';
   return {
     line: node ? node.line : 0,
     column: node ? node.column : 0,
     filename: filename || '',
-    source,
+    get source() {
+      const mapped = sourceRegistries.lookup(sources, filename);
+      if (mapped !== undefined) return mapped;
+      return options && (!filename || filename === options.filename)
+        ? options.source || ''
+        : '';
+    },
   };
 }
 
@@ -478,7 +477,7 @@ function firstBodyLocation(node) {
 // input when it came from an indented block. Both snapshots are immutable so a
 // plugin cannot alter diagnostics observed by a later stage.
 function createFilterContext(node, options, context, input) {
-  const invocation = Object.freeze(nodeLocation(node, options));
+  const invocation = Object.freeze({...nodeLocation(node, options)});
   let body;
   if (node && node.block) {
     const children = node.block.nodes;
@@ -495,7 +494,7 @@ function createFilterContext(node, options, context, input) {
     ) {
       const start = firstBodyLocation(node);
       if (start !== undefined)
-        body = Object.freeze(nodeLocation(start, options));
+        body = Object.freeze({...nodeLocation(start, options)});
     }
     if (!body && children.length && typeof input === 'string') {
       body = Object.freeze({

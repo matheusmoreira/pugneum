@@ -16,20 +16,19 @@ function sources(options) {
 function context(node, sourceSet) {
   const filename = node && node.filename;
   const byFilename = sourceSet && sourceSet.byFilename;
-  let source = sourceRegistry.lookup(byFilename, filename);
-  if (
-    source === undefined &&
-    sourceSet &&
-    (!filename || filename === sourceSet.entryFilename) &&
-    typeof sourceSet.entrySource === 'string'
-  ) {
-    source = sourceSet.entrySource;
-  }
   return {
     line: node && node.line,
     column: node && node.column,
     filename,
-    source: source === undefined ? '' : source,
+    get source() {
+      const mapped = sourceRegistry.lookup(byFilename, filename);
+      if (mapped !== undefined) return mapped;
+      return sourceSet &&
+        (!filename || filename === sourceSet.entryFilename) &&
+        typeof sourceSet.entrySource === 'string'
+        ? sourceSet.entrySource
+        : '';
+    },
   };
 }
 

@@ -1811,6 +1811,32 @@ describe('quoted reference-definition URLs', () => {
 describe('mixin definition parameter boundaries', () => {
   const quoteCases = ["'", '"'];
 
+  test('Unicode parameter padding reports its physical position and source', () => {
+    for (const space of ['\u00a0', '\u202f', '\u200b'])
+      for (const parameters of [
+        space + 'first',
+        ' \t' + space + 'first',
+        'first' + space + 'second',
+        'first="🌿 hi"' + space + 'second',
+        'first=plain' + space + 'second',
+      ]) {
+        const line = '  mixin label(' + parameters + ')';
+        const source = '\ufeffp Intro\r\n' + line + '\r\n    p A';
+        assert.throws(() => lex(source, {filename: 'mixin.pg'}), {
+          code: 'PUGNEUM:NON_ASCII_WHITESPACE',
+          filename: 'mixin.pg',
+          line: 2,
+          column: line.indexOf(space) + 1,
+          source,
+        });
+        const tokens = lex('mixin label(first="a' + space + 'b")');
+        assert.equal(
+          tokens.find((token) => token.type === 'mixin').args[0].default,
+          'a' + space + 'b',
+        );
+      }
+  });
+
   function mixinToken(source) {
     const tokens = lex(source, {filename: 'mixin.pg'});
     assertPhysicalTokenLocations(source, tokens, source);

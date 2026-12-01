@@ -3014,6 +3014,7 @@ class Lexer {
       // skip whitespace
       while (i < str.length && horizontalWhitespaceRe.test(str[i])) i++;
       if (i >= str.length) break;
+      this.rejectNonAsciiStructuralWhitespace(str[i], paramsStart + i);
 
       // read parameter name: only characters valid for variable interpolation
       let name = '';
@@ -3054,6 +3055,7 @@ class Lexer {
         } else {
           // unquoted default value
           while (i < str.length && !horizontalWhitespaceRe.test(str[i])) {
+            this.rejectNonAsciiStructuralWhitespace(str[i], paramsStart + i);
             dflt += str[i++];
           }
         }

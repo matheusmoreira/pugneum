@@ -1391,6 +1391,48 @@ describe('option validation', () => {
     assert.ok(!fs.existsSync(unreadableRoot));
   });
 
+  test('rejects output roots and ancestor collisions before IO, including disabled feeds', () => {
+    for (const enabled of [false, true]) {
+      for (const name of ['.', 'nested/..'])
+        for (const field of ['atom', 'rss'])
+          assertInvalidOptions(
+            {outputDirectory: unreadableRoot, feeds: {enabled, [field]: name}},
+            'feeds.' + field,
+          );
+      for (const feeds of [
+        {atom: 'feed.xml', rss: 'feed.xml/rss.xml'},
+        {atom: 'feeds/atom.xml', rss: 'feeds'},
+        {atom: 'a/../feed.xml', rss: 'feed.xml/nested/rss.xml'},
+      ])
+        assertInvalidOptions(
+          {outputDirectory: unreadableRoot, feeds: {...feeds, enabled}},
+          'feeds.atom and feeds.rss',
+        );
+    }
+    assert.ok(!fs.existsSync(unreadableRoot));
+  });
+
+  test('an invalid destination pair leaves no artifact that blocks a corrected retry', (t) => {
+    const fixture = boundaryFixture(t);
+    assert.throws(
+      () => fixture.generate({atom: 'feed.xml', rss: 'feed.xml/rss.xml'}),
+      {code: 'PUGNEUM:FEED_INVALID_OPTIONS'},
+    );
+    assert.deepEqual(fs.readdirSync(fixture.output), []);
+    fixture.generate({atom: 'feed.xml', rss: 'rss.xml'});
+    assertValidAtom(
+      fs.readFileSync(path.join(fixture.output, 'feed.xml'), 'utf8'),
+    );
+    assertValidRss(
+      fs.readFileSync(path.join(fixture.output, 'rss.xml'), 'utf8'),
+    );
+    fixture.generate({atom: 'feeds/atom.xml', rss: 'feeds/rss.xml'});
+    assert.ok(
+      fs.statSync(path.join(fixture.output, 'feeds/atom.xml')).isFile(),
+    );
+    assert.ok(fs.statSync(path.join(fixture.output, 'feeds/rss.xml')).isFile());
+  });
+
   test('an invalid build date is rejected before filesystem access', () => {
     assert.throws(
       () =>

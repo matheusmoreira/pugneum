@@ -272,6 +272,9 @@ provided; `extensionless` must be a boolean; `feeds` must be an object;
 other supported `feeds.*` value must be a string. `index`, `atom`, and `rss`
 must be non-empty, and `selector` must be one element tag name. Atom and RSS
 names must also resolve to different destinations after path normalization.
+Neither name may resolve to the output root or serve as the other name's
+parent directory; shared parents such as `feeds/atom.xml` and `feeds/rss.xml`
+are allowed.
 Shape/path failures use `PUGNEUM:FEED_INVALID_OPTIONS`; an invalid
 `feeds.buildDate` uses `PUGNEUM:FEED_INVALID_BUILD_DATE`. Both fail before
 filesystem access. Resolved metadata failures use `PUGNEUM:FEED_MISSING_TITLE`,

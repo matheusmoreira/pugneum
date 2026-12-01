@@ -43,6 +43,8 @@ function validateOutputName(value, field) {
   validatePathString(value, field);
   if (path.parse(value).root !== '')
     invalidOptions(field + ' must be a relative output filename');
+  if (path.normalize(value) === '.')
+    invalidOptions(field + ' must name a file below the output directory');
   if (path.sep === '\\' && value.includes(':'))
     invalidOptions(field + ' must not contain a Windows stream name');
   if ((path.sep === '\\' ? /[\\/]$/ : /\/$/).test(value))
@@ -129,14 +131,20 @@ function validateOptions(options) {
     configuredWriteDirectory === undefined
       ? outputDirectory
       : configuredWriteDirectory;
-  if (
-    canonicalDestination(writeDirectory, atom) ===
-    canonicalDestination(writeDirectory, rss)
-  ) {
+  const atomDestination = canonicalDestination(writeDirectory, atom);
+  const rssDestination = canonicalDestination(writeDirectory, rss);
+  if (atomDestination === rssDestination) {
     invalidOptions(
       'feeds.atom and feeds.rss must resolve to different destinations',
     );
   }
+  if (
+    atomDestination.startsWith(rssDestination + path.sep) ||
+    rssDestination.startsWith(atomDestination + path.sep)
+  )
+    invalidOptions(
+      'feeds.atom and feeds.rss must not contain one another as directories',
+    );
 
   let compilationContext;
   try {

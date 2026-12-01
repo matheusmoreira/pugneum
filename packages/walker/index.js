@@ -1243,7 +1243,7 @@ function isNode(value) {
 // Keep dispatch guards on the same stable, located schema-error path.
 function assertField(node, field, ok, expected) {
   if (!ok) {
-    throw invalidField(node, field, '$', expected);
+    throw invalidField(undefined, node, field, '$', expected);
   }
 }
 
@@ -1355,7 +1355,13 @@ function validateAST(ast, options) {
       }
 
       if (!isNode(node)) {
-        throw invalidAST('shape', entry.path, 'expected a node object', node);
+        throw validationError(
+          validationState,
+          'shape',
+          entry.path,
+          'expected a node object',
+          node,
+        );
       }
       let location;
       if (compilationContext) {
@@ -1372,7 +1378,8 @@ function validateAST(ast, options) {
         );
       }
       if (forbiddenNodes && forbiddenNodes.has(node)) {
-        throw invalidAST(
+        throw validationError(
+          validationState,
           'ownership',
           entry.path,
           'node is already owned by the surrounding AST',
@@ -1380,7 +1387,8 @@ function validateAST(ast, options) {
         );
       }
       if (entry.depth > maxDepth) {
-        throw invalidAST(
+        throw validationError(
+          validationState,
           'depth',
           entry.path,
           'structural depth exceeds maximum of ' + maxDepth,
@@ -1388,7 +1396,8 @@ function validateAST(ast, options) {
         );
       }
       if (active.has(node)) {
-        throw invalidAST(
+        throw validationError(
+          validationState,
           'cycle',
           entry.path,
           'structural cycle reaches an ancestor node',
@@ -1396,7 +1405,8 @@ function validateAST(ast, options) {
         );
       }
       if (recordObjects.has(node) && !allowAliases) {
-        throw invalidAST(
+        throw validationError(
+          validationState,
           'alias',
           entry.path,
           'object is shared by structural and record positions',
@@ -1405,7 +1415,8 @@ function validateAST(ast, options) {
       }
       if (completed.has(node)) {
         if (!allowAliases) {
-          throw invalidAST(
+          throw validationError(
+            validationState,
             'alias',
             entry.path,
             'node object is shared by more than one structural position',
@@ -1419,7 +1430,8 @@ function validateAST(ast, options) {
       }
       const type = readEdge(node, 'type', validationState);
       if (typeof type !== 'string' || !knownNodeTypes.has(type)) {
-        throw invalidAST(
+        throw validationError(
+          validationState,
           'unknown-type',
           entry.path,
           "unknown node type '" + String(type) + "'",
@@ -1427,7 +1439,8 @@ function validateAST(ast, options) {
         );
       }
       if (allowedTypes && !allowedTypes.has(type)) {
-        const err = invalidAST(
+        const err = validationError(
+          validationState,
           'disallowed-type',
           entry.path,
           "node type '" + type + "' is not allowed at this stage",
@@ -1472,13 +1485,20 @@ function validateAST(ast, options) {
   } catch (failure) {
     if (failure instanceof ASTValidationError) {
       for (let frame = entry; frame; frame = frame.parent) {
-        failure.inheritLocation(frame.node);
-        if (frame.definition) failure.inheritLocation(frame.definition);
+        failure.inheritLocation(errorLocation(frame.node, validationState));
+        if (frame.definition)
+          failure.inheritLocation(
+            errorLocation(frame.definition, validationState),
+          );
         if (frame.dependencyFile) {
           // The including occurrence has its own coordinates in another file.
           if (!failure.filename) {
             try {
-              const path = frame.dependencyFile.fullPath;
+              const path = readEdge(
+                frame.dependencyFile,
+                'fullPath',
+                validationState,
+              );
               if (typeof path === 'string')
                 failure.inheritLocation({filename: path});
             } catch {
@@ -1636,7 +1656,13 @@ function validateNodeShape(node, type, path, state) {
           readEdge(node, 'mode', state),
         )
       ) {
-        throw invalidField(node, 'mode', path, 'replace, append, or prepend');
+        throw invalidField(
+          state,
+          node,
+          'mode',
+          path,
+          'replace, append, or prepend',
+        );
       }
       addNodeArray(node, 'nodes', path, children, state);
       break;
@@ -1649,12 +1675,12 @@ function validateNodeShape(node, type, path, state) {
     case 'Mixin':
       expectString(node, 'name', path, state);
       if (typeof readEdge(node, 'call', state) !== 'boolean') {
-        throw invalidField(node, 'call', path, 'a boolean');
+        throw invalidField(state, node, 'call', path, 'a boolean');
       }
       validateMixinArguments(node, path, state);
       if (readEdge(node, 'block', state) == null) {
         if (!readEdge(node, 'call', state)) {
-          throw invalidField(node, 'block', path, 'a node object');
+          throw invalidField(state, node, 'block', path, 'a node object');
         }
       } else {
         addNode(node, 'block', path, children, state);
@@ -1739,7 +1765,7 @@ function validateNodeShape(node, type, path, state) {
           !isNode(dependency) ||
           readEdge(dependency, 'type', state) !== 'Block'
         ) {
-          throw invalidField(node, 'ast', path, 'a Block node');
+          throw invalidField(state, node, 'ast', path, 'a Block node');
         }
         if (state.validateDependencyASTs) {
           children.push({
@@ -1777,9 +1803,10 @@ function readEdge(record, key, state) {
 
 function addNode(node, field, path, children, state, expectedType) {
   const child = readEdge(node, field, state);
-  if (!isNode(child)) throw invalidField(node, field, path, 'a node object');
+  if (!isNode(child))
+    throw invalidField(state, node, field, path, 'a node object');
   if (expectedType && readEdge(child, 'type', state) !== expectedType) {
-    throw invalidField(node, field, path, 'a ' + expectedType + ' node');
+    throw invalidField(state, node, field, path, 'a ' + expectedType + ' node');
   }
   children.push({node: child, path: path + '.' + field});
 }
@@ -1801,7 +1828,8 @@ function addNodeArray(node, field, path, children, state, expectedType) {
       !isNode(child) ||
       (expectedType && readEdge(child, 'type', state) !== expectedType)
     ) {
-      throw invalidAST(
+      throw validationError(
+        state,
         'shape',
         path + '.' + field + '[' + index + ']',
         expectedType
@@ -1830,11 +1858,18 @@ function validateAttributes(node, field, path, state) {
     );
     validateLocation(attr, attrPath, state);
     if (typeof readEdge(attr, 'name', state) !== 'string') {
-      throw invalidAST('shape', attrPath + '.name', 'expected a string', attr);
+      throw validationError(
+        state,
+        'shape',
+        attrPath + '.name',
+        'expected a string',
+        attr,
+      );
     }
     const val = readEdge(attr, 'val', state);
     if (typeof val !== 'string' && val !== true) {
-      throw invalidAST(
+      throw validationError(
+        state,
         'shape',
         attrPath + '.val',
         'expected a string or true',
@@ -1856,7 +1891,8 @@ function validateMixinArguments(node, path, state) {
     const argumentPath = path + '.args[' + index + ']';
     if (readEdge(node, 'call', state)) {
       if (typeof argument !== 'string') {
-        throw invalidAST(
+        throw validationError(
+          state,
           'shape',
           argumentPath,
           'expected a string mixin argument',
@@ -1875,7 +1911,8 @@ function validateMixinArguments(node, path, state) {
       'MixinParameter',
     );
     if (typeof readEdge(argument, 'name', state) !== 'string') {
-      throw invalidAST(
+      throw validationError(
+        state,
         'shape',
         argumentPath + '.name',
         'expected a string',
@@ -1884,7 +1921,8 @@ function validateMixinArguments(node, path, state) {
     }
     const fallback = readEdge(argument, 'default', state);
     if (fallback !== undefined && typeof fallback !== 'string') {
-      throw invalidAST(
+      throw validationError(
+        state,
         'shape',
         argumentPath + '.default',
         'expected a string',
@@ -1911,7 +1949,8 @@ function validateFootnoteDefinitions(node, path, children, state) {
       state.structureObserver.definition(definition, definitionPath);
     validateLocation(definition, definitionPath, state);
     if (typeof readEdge(definition, 'name', state) !== 'string') {
-      throw invalidAST(
+      throw validationError(
+        state,
         'shape',
         definitionPath + '.name',
         'expected a string',
@@ -1920,7 +1959,8 @@ function validateFootnoteDefinitions(node, path, children, state) {
     }
     const body = readEdge(definition, 'block', state);
     if (!isNode(body) || readEdge(body, 'type', state) !== 'Block') {
-      throw invalidAST(
+      throw validationError(
+        state,
         'shape',
         definitionPath + '.block',
         'expected a Block node',
@@ -1951,7 +1991,8 @@ function validateReferenceDefinitions(node, path, state) {
     );
     validateLocation(definition, definitionPath, state);
     if (typeof readEdge(definition, 'name', state) !== 'string') {
-      throw invalidAST(
+      throw validationError(
+        state,
         'shape',
         definitionPath + '.name',
         'expected a string',
@@ -1959,7 +2000,8 @@ function validateReferenceDefinitions(node, path, state) {
       );
     }
     if (typeof readEdge(definition, 'url', state) !== 'string') {
-      throw invalidAST(
+      throw validationError(
+        state,
         'shape',
         definitionPath + '.url',
         'expected a string',
@@ -1968,7 +2010,8 @@ function validateReferenceDefinitions(node, path, state) {
     }
     const fallback = readEdge(definition, 'defaultText', state);
     if (fallback != null && typeof fallback !== 'string') {
-      throw invalidAST(
+      throw validationError(
+        state,
         'shape',
         definitionPath + '.defaultText',
         'expected a string or null',
@@ -1980,7 +2023,8 @@ function validateReferenceDefinitions(node, path, state) {
 
 function validateRecord(record, path, expected, state, locationNode, role) {
   if (!isNode(record)) {
-    throw invalidAST(
+    throw validationError(
+      state,
       'shape',
       path,
       'expected ' + expected,
@@ -1989,7 +2033,8 @@ function validateRecord(record, path, expected, state, locationNode, role) {
     );
   }
   if (state.forbiddenNodes && state.forbiddenNodes.has(record)) {
-    throw invalidAST(
+    throw validationError(
+      state,
       'ownership',
       path,
       'record is already owned by the surrounding AST',
@@ -2002,7 +2047,8 @@ function validateRecord(record, path, expected, state, locationNode, role) {
       state.completed.has(record) ||
       state.recordObjects.has(record))
   ) {
-    throw invalidAST(
+    throw validationError(
+      state,
       'alias',
       path,
       'record object is shared by more than one AST position',
@@ -2017,12 +2063,19 @@ function validateRecord(record, path, expected, state, locationNode, role) {
 function validateLocation(record, path, state) {
   const filename = readEdge(record, 'filename', state);
   if (filename !== undefined && typeof filename !== 'string') {
-    throw invalidAST('shape', path + '.filename', 'expected a string', record);
+    throw validationError(
+      state,
+      'shape',
+      path + '.filename',
+      'expected a string',
+      record,
+    );
   }
   for (const field of ['line', 'column']) {
     const value = readEdge(record, field, state);
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
-      throw invalidAST(
+      throw validationError(
+        state,
         'shape',
         path + '.' + field,
         'expected a non-negative integer',
@@ -2035,7 +2088,7 @@ function validateLocation(record, path, state) {
 function expectArray(node, field, path, state) {
   const value = readEdge(node, field, state);
   if (!Array.isArray(value)) {
-    throw invalidField(node, field, path, 'an array');
+    throw invalidField(state, node, field, path, 'an array');
   }
   return value;
 }
@@ -2051,7 +2104,7 @@ function expectOptionalArray(node, field, path, state) {
 function expectString(node, field, path, state) {
   const value = readEdge(node, field, state);
   if (typeof value !== 'string') {
-    throw invalidField(node, field, path, 'a string');
+    throw invalidField(state, node, field, path, 'a string');
   }
   return value;
 }
@@ -2060,6 +2113,7 @@ function expectTagName(node, field, path, state) {
   const value = expectString(node, field, path, state);
   if (!tagNamePattern.test(value)) {
     throw invalidField(
+      state,
       node,
       field,
       path,
@@ -2071,23 +2125,48 @@ function expectTagName(node, field, path, state) {
 function expectOptionalBoolean(node, field, path, state) {
   const value = readEdge(node, field, state);
   if (value !== undefined && typeof value !== 'boolean') {
-    throw invalidField(node, field, path, 'a boolean');
+    throw invalidField(state, node, field, path, 'a boolean');
   }
 }
 
 function expectOptionalStringOrNull(node, field, path, state) {
   const value = readEdge(node, field, state);
   if (value != null && typeof value !== 'string') {
-    throw invalidField(node, field, path, 'a string or null');
+    throw invalidField(state, node, field, path, 'a string or null');
   }
 }
 
-function invalidField(node, field, path, expected) {
-  return invalidAST(
+function invalidField(state, node, field, path, expected) {
+  const type = state ? readEdge(node, 'type', state) : node.type;
+  return validationError(
+    state,
     'shape',
     path + '.' + field,
-    'expected ' + expected + ' on ' + node.type,
+    'expected ' + expected + ' on ' + type,
     node,
+  );
+}
+
+function errorLocation(node, state) {
+  if (!isNode(node) || !state) return node;
+  const location = {};
+  for (const field of ['filename', 'line', 'column']) {
+    try {
+      location[field] = readEdge(node, field, state);
+    } catch {
+      // Diagnostic-only providers cannot replace the schema failure.
+    }
+  }
+  return location;
+}
+
+function validationError(state, kind, path, message, node, owner) {
+  return new ASTValidationError(
+    kind,
+    path,
+    message,
+    node,
+    errorLocation(isNode(owner) ? owner : node, state),
   );
 }
 

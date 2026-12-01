@@ -1,4 +1,5 @@
 const sourceRegistry = require('pugneum-error/source-registry');
+const {readField} = require('pugneum-walker/clone-graph');
 const walk = require('pugneum-walker');
 const makeError = require('pugneum-error');
 const assemble = require('./assembly');
@@ -506,7 +507,10 @@ function prepareLink(ast, options) {
       'INVALID_AST',
       failure.message,
       {
-        filename: failure.filename || ast.filename || normalized.filename,
+        filename:
+          failure.filename ||
+          readField(ast, 'filename', fields) ||
+          normalized.filename,
         line: failure.line,
         column: failure.column,
       },

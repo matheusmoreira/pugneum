@@ -2466,3 +2466,36 @@ test('late providers cannot exchange already accepted own data edges', () => {
     assert.equal(a.nodes[0].val, 'First');
   }
 });
+
+test('failed validation retains accepted coordinates and discriminator values', () => {
+  for (const fail of ['attribute', 'name']) {
+    for (const [stage, code] of [
+      [(root) => walk(root, null, {clone: true}), 'INVALID_AST'],
+      [(root) => load(root, {lex, parse}), 'PUGNEUM:INVALID_AST'],
+      [link.assemble, 'PUGNEUM:INVALID_AST'],
+      [link.resolve, 'PUGNEUM:INVALID_AST'],
+    ]) {
+      const tag = {
+        name: fail === 'name' ? 5 : 'p',
+        attrs: fail === 'attribute' ? [{name: 'title', val: false}] : [],
+        block: {type: 'Block', nodes: []},
+      };
+      const values = {type: 'Tag', filename: 'node.pg', line: 9, column: 3};
+      const reads = {};
+      for (const key of Object.keys(values))
+        Object.defineProperty(tag, key, {
+          get() {
+            if (reads[key]) throw Error(key + ' read twice');
+            reads[key] = true;
+            return values[key];
+          },
+        });
+      assert.throws(() => stage({type: 'Block', nodes: [tag]}), {
+        code,
+        filename: 'node.pg',
+        line: 9,
+        column: 3,
+      });
+    }
+  }
+});

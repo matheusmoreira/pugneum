@@ -514,12 +514,22 @@ function applyReplacementRequest(
   context,
   attachment,
 ) {
-  if (request && context.sourceCopies)
+  if (request && context.sourceCopies) {
+    // A getter (including one newly installed by the hook) can now expose a
+    // different subtree. Read the current effective graph before transfer.
+    const state = {cloneFields: new WeakMap()};
+    const roots = [];
+    if (Array.isArray(request.value)) {
+      for (let index = 0; index < request.value.length; index++)
+        roots.push(readEdge(request.value, String(index), state));
+    } else roots.push(request.value);
+    collectEffectiveCloneFields(roots, state);
     assertIsolatedReplacement(
       request.value,
       context.sourceCopies,
-      request.ownership?.schemaFields,
+      state.cloneFields,
     );
+  }
   if (!request || request.kind === 'self') {
     return {applied: false};
   }
@@ -605,7 +615,6 @@ function validateReplacement(
     incoming,
     outgoing,
     structures,
-    schemaFields,
     roots: isArray ? replacement.slice() : null,
   };
   if (attachment.expectedType === null) return ownership;
@@ -1413,7 +1422,7 @@ function validateAST(ast, options) {
   }
 
   if (validationState.deferredRoots?.length)
-    collectDeferredCloneFields(validationState);
+    collectEffectiveCloneFields(validationState.deferredRoots, validationState);
   return ast;
 }
 
@@ -1442,8 +1451,7 @@ const deferredScalars = {
 
 // Unvisited dependency syntax still belongs to the clone. Follow its effective
 // edges without requiring it to pass the selected walk's shape/depth checks.
-function collectDeferredCloneFields(state) {
-  const pending = state.deferredRoots;
+function collectEffectiveCloneFields(pending, state) {
   const seen = new WeakSet();
   function captureScalars(record, role) {
     for (const key of ['filename', 'line', 'column'])

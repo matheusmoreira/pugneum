@@ -367,6 +367,53 @@ test('clone replacements reject source objects behind effective syntax edges', (
   }
 });
 
+test('replacement isolation rereads effective edges after the hook returns', () => {
+  for (const mode of ['final', 'revisit'])
+    for (const dependency of [false, true]) {
+      const original = block(text('input'));
+      let active = dependency ? block() : [];
+      const fresh = dependency
+        ? {
+            type: 'FileReference',
+            path: 'dep.pg',
+            get ast() {
+              return active;
+            },
+          }
+        : {
+            type: 'Tag',
+            name: 'p',
+            attrs: [],
+            block: block(),
+            get attributeBlocks() {
+              return active;
+            },
+          };
+      Object.defineProperty(fresh, 'annotation', {
+        get() {
+          assert.fail('read application accessor');
+        },
+      });
+      assert.throws(
+        () =>
+          walk(
+            original,
+            (node, replace) => {
+              assert.notEqual(node, fresh);
+              replace[mode](fresh);
+              active = dependency
+                ? Object.assign(Object.create({nodes: original.nodes}), {
+                    type: 'Block',
+                  })
+                : original.nodes;
+            },
+            {clone: true},
+          ),
+        {code: 'INVALID_AST', kind: 'ownership'},
+      );
+    }
+});
+
 test('replacement isolation rechecks metadata behind inherited edges and root splices', () => {
   for (const mode of ['final', 'revisit']) {
     for (const splice of [false, true]) {

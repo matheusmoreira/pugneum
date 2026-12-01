@@ -123,6 +123,67 @@ test('revisit checks ancestor edits made after the request before invoking new h
   }
 });
 
+test('an earlier swap of future siblings fails before a replacement hook can run', () => {
+  for (const aliasMode of ['reject', 'per-edge']) {
+    for (const phase of ['before', 'after']) {
+      for (const field of ['nodes', 'filters', 'definitions', 'splice']) {
+        const names = ['a', 'b', 'c'];
+        let ast, siblings;
+        if (field === 'definitions') {
+          siblings = names.map((name) => ({name, block: block(text(name))}));
+          ast = {type: 'Footnotes', definitions: siblings};
+        } else if (field === 'filters') {
+          siblings = names.map((name) => ({
+            type: 'IncludeFilter',
+            name,
+            attrs: [],
+          }));
+          ast = {
+            type: 'RawInclude',
+            filters: siblings,
+            file: {type: 'FileReference', path: 'input'},
+          };
+        } else {
+          siblings = names.map(text);
+          ast =
+            field === 'splice'
+              ? block(text('splice'))
+              : {type: 'Block', nodes: siblings};
+        }
+        let visitedReplacement = false;
+        const hook = (node, replace) => {
+          const name = node.val || node.name;
+          if (name === 'splice') replace.revisit(siblings);
+          if (name === 'a')
+            [siblings[1], siblings[2]] = [siblings[2], siblings[1]];
+          if (name === 'c')
+            replace.revisit(
+              node.type === 'IncludeFilter'
+                ? {...node, name: 'new'}
+                : text('new'),
+            );
+          if (name === 'new') visitedReplacement = true;
+        };
+        assert.throws(
+          () =>
+            walk(
+              ast,
+              phase === 'before' ? hook : null,
+              phase === 'after' ? hook : null,
+              {aliasMode},
+            ),
+          structuralError,
+        );
+        assert.equal(
+          visitedReplacement,
+          false,
+          [aliasMode, phase, field].join(' '),
+        );
+      }
+    }
+  }
+});
+
 test('a controller can reorder and retain children from the outgoing subtree', () => {
   const ast = block(text('A'), text('B'), text('C'));
   const [a, b, c] = ast.nodes;

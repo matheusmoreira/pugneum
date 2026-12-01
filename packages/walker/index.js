@@ -225,7 +225,13 @@ function walkNode(ast, before, after, context, attachment) {
         commitAttachment(
           ast,
           'nodes',
-          walkAndMergeNodes(ast.nodes, before, after, context, null),
+          walkAndMergeNodes(
+            listSnapshot(context, ast, 'nodes'),
+            before,
+            after,
+            context,
+            null,
+          ),
           context,
         );
         break;
@@ -257,7 +263,7 @@ function walkNode(ast, before, after, context, attachment) {
           ast,
           'filters',
           walkAndMergeNodes(
-            ast.filters,
+            listSnapshot(context, ast, 'filters'),
             before,
             after,
             context,
@@ -281,7 +287,12 @@ function walkNode(ast, before, after, context, attachment) {
           Array.isArray(ast.definitions),
           'an array',
         );
-        walkFootnoteDefinitions(ast.definitions, before, after, context);
+        walkFootnoteDefinitions(
+          listSnapshot(context, ast, 'definitions'),
+          before,
+          after,
+          context,
+        );
         break;
       case 'Given':
         walkRequiredChild(ast, 'block', 'Block', before, after, context);
@@ -355,12 +366,9 @@ function assertRevisitAncestors(context) {
   // A same-length edit can detach the active branch without replacing the
   // list. Check its current positions without rescanning unrelated siblings.
   for (let edge = context.activeListEdge; edge; edge = edge.previous) {
-    if (edge.list[edge.index] !== edge.member) {
-      const snapshot = context.structures[edge.kind].get(edge.member);
-      throw structuralMutation(edge.member, snapshot?.path || '$');
-    }
+    const member = activeListMember(context, edge);
     if (edge.kind === 'definitions')
-      assertStructure(context, edge.member, true, true);
+      assertStructure(context, member, true, true);
   }
 }
 
@@ -470,8 +478,8 @@ function assertIsolatedReplacement(replacement, sourceCopies) {
         continue;
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (Object.hasOwn(descriptor, 'value')) pending.push(descriptor.value);
-      else if (key === 'stack' && types.isNativeError(value)) {
-        // The native formatted stack may be an object in the source graph.
+      else if (key === 'stack') {
+        // V8 can attach an object-valued stack to an Error or an ordinary record.
         const stack = nativeErrorStack(descriptor.get);
         if (stack) pending.push(stack.get.call(value));
       }
@@ -509,7 +517,7 @@ function applyReplacementRequest(
       return {
         applied: true,
         value: walkAndMergeNodes(
-          request.value,
+          {value: request.value, items: request.ownership.roots},
           before,
           after,
           context,
@@ -695,16 +703,44 @@ function isSelfReplacement(ast, replacement, arrayAllowed) {
   );
 }
 
-function walkAndMergeNodes(nodes, before, after, context, expectedType) {
+function listSnapshot(context, owner, field) {
+  return context.structures.nodes
+    .get(owner)
+    .fields.find((entry) => entry.field === field);
+}
+
+function activeListMember(context, edge) {
+  const member = edge.items[edge.index];
+  if (
+    edge.list.length !== edge.items.length ||
+    edge.list[edge.index] !== member
+  ) {
+    const snapshot = context.structures[edge.kind].get(member);
+    throw structuralMutation(member, snapshot?.path || '$');
+  }
+  return member;
+}
+
+function walkAndMergeNodes(
+  {value: nodes, items},
+  before,
+  after,
+  context,
+  expectedType,
+) {
   let merged;
   const attachment = {arrayAllowed: true, expectedType};
-  const edge = {kind: 'nodes', list: nodes, previous: context.activeListEdge};
+  const edge = {
+    kind: 'nodes',
+    list: nodes,
+    items,
+    previous: context.activeListEdge,
+  };
   context.activeListEdge = edge;
   try {
     for (let index = 0; index < nodes.length; index++) {
-      const node = nodes[index];
       edge.index = index;
-      edge.member = node;
+      const node = activeListMember(context, edge);
       const result = walkNode(node, before, after, context, attachment);
       if (Array.isArray(result)) {
         if (!merged) merged = nodes.slice(0, index);
@@ -730,19 +766,24 @@ function walkAndMergeNodes(nodes, before, after, context, expectedType) {
   }
 }
 
-function walkFootnoteDefinitions(definitions, before, after, context) {
+function walkFootnoteDefinitions(
+  {value: definitions, items},
+  before,
+  after,
+  context,
+) {
   const edge = {
     kind: 'definitions',
     list: definitions,
+    items,
     previous: context.activeListEdge,
   };
   context.activeListEdge = edge;
   try {
     for (let index = 0; index < definitions.length; index++) {
       edge.index = index;
-      edge.member = definitions[index];
       walkRequiredChild(
-        edge.member,
+        activeListMember(context, edge),
         'block',
         'Block',
         before,
@@ -1327,7 +1368,7 @@ function validateAST(ast, options) {
 
     if (structureObserver) structureObserver.node(node, entry.path);
     if (typeCollector) typeCollector.set(node, type);
-    if (objectCollector) objectCollector.add(node);
+    if (objectCollector) objectCollector.add(node, type);
     active.add(node);
     const children = validateNodeShape(node, type, entry.path, validationState);
     stack.push({exit: true, node, depth: entry.depth});
@@ -1569,7 +1610,14 @@ function validateAttributes(node, field, path, state) {
   for (let index = 0; index < attrs.length; index++) {
     const attr = attrs[index];
     const attrPath = path + '.' + field + '[' + index + ']';
-    validateRecord(attr, attrPath, 'an attribute object', state, node);
+    validateRecord(
+      attr,
+      attrPath,
+      'an attribute object',
+      state,
+      node,
+      'Attribute',
+    );
     validateLocation(attr, attrPath);
     if (typeof attr.name !== 'string') {
       throw invalidAST('shape', attrPath + '.name', 'expected a string', attr);
@@ -1612,6 +1660,7 @@ function validateMixinArguments(node, path, state) {
       'a mixin parameter object',
       state,
       node,
+      'MixinParameter',
     );
     if (typeof argument.name !== 'string') {
       throw invalidAST(
@@ -1646,6 +1695,7 @@ function validateFootnoteDefinitions(node, path, children, state) {
       'a footnote definition object',
       state,
       node,
+      'FootnoteDefinition',
     );
     if (state.structureObserver)
       state.structureObserver.definition(definition, definitionPath);
@@ -1685,6 +1735,7 @@ function validateReferenceDefinitions(node, path, state) {
       'a reference definition object',
       state,
       node,
+      'ReferenceDefinition',
     );
     validateLocation(definition, definitionPath);
     if (typeof definition.name !== 'string') {
@@ -1718,7 +1769,7 @@ function validateReferenceDefinitions(node, path, state) {
   }
 }
 
-function validateRecord(record, path, expected, state, locationNode) {
+function validateRecord(record, path, expected, state, locationNode, role) {
   if (!isNode(record)) {
     throw invalidAST(
       'shape',
@@ -1749,7 +1800,7 @@ function validateRecord(record, path, expected, state, locationNode) {
       record,
     );
   }
-  if (state.objectCollector) state.objectCollector.add(record);
+  if (state.objectCollector) state.objectCollector.add(record, role);
   state.recordObjects.add(record);
 }
 

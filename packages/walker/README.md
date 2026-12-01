@@ -107,8 +107,9 @@ ancestors are checked when their attachments commit or during final validation.
 A revisited replacement checks active ancestor attachments when requested and
 again after the hook returns, before invoking replacement callbacks. This
 includes the current list positions and any enclosing footnote definition's
-body. Unrelated sibling positions are checked when their containing list
-commits. Final leaf replacements avoid the additional ancestry scan.
+body. Each sibling's position is checked against the validated list before
+its hooks run. Skipped positions are checked when their containing list commits.
+Final leaf replacements avoid the additional ancestry scan.
 
 Every scalar replacement and every member of an array replacement is
 recursively validated before the current tree is changed. Unknown or malformed
@@ -170,13 +171,16 @@ not schema preflight.
   primitives, errors, fixed-size array buffers (including shared buffers),
   typed arrays and data views. Cloned views share a cloned backing store when
   the original views share one; bytes remain independent of the input.
-  Native errors retain captured and assigned stack values across Node.js VM
-  realms. An object-valued stack is cloned with its other references.
+  Native errors and records initialized with `Error.captureStackTrace()` retain
+  captured and assigned stack values across Node.js VM realms. An object-valued
+  stack is cloned with its other references. To clone structured stack traces,
+  have `Error.prepareStackTrace` return plain frame records or strings.
   Accessors are copied without invocation. Functions and accessor code retain
   their identities. Opaque native values such as weak collections, promises,
-  URLs, weak references, and resizable/growable buffers are unsupported and
-  throw `UNSUPPORTED_CLONE_VALUE` before hooks run. Custom record prototypes
-  are preserved; copying cannot recreate a custom class's private fields.
+  URLs, weak references, V8 CallSite frames, and resizable/growable buffers
+  are unsupported and throw `UNSUPPORTED_CLONE_VALUE` before hooks run.
+  Custom record prototypes are preserved; copying cannot recreate a custom
+  class's private fields.
 - `includeDependencies` (boolean): walk the syntax trees of dependencies (includes and extends); default `false`
 - `maxDepth` (integer): maximum total structural edge depth across syntax and
   traversed dependencies; defaults to `walk.MAX_AST_DEPTH` (`512`) and may be

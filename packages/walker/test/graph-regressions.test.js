@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {runInNewContext} = require('node:vm');
 const walk = require('../');
+const cloneGraph = require('../clone-graph');
 
 function block(...nodes) {
   return {type: 'Block', nodes};
@@ -11,6 +12,60 @@ function block(...nodes) {
 function text(val) {
   return {type: 'Text', val};
 }
+
+test('phase-owned fields use snapshot values while other clone descriptors remain lazy', () => {
+  const lazy = {
+    get() {
+      assert.fail('clone re-read an application accessor');
+    },
+  };
+  const prototype = Object.defineProperty({}, 'inherited', lazy);
+  const record = Object.create(prototype, {
+    owned: {...lazy, enumerable: true},
+    metadata: lazy,
+  });
+  const shared = {n: 1};
+  const source = {record, shared};
+  const ordinary = cloneGraph(source);
+  assert.equal(Object.hasOwn(ordinary.record, 'inherited'), false);
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(ordinary.record, 'owned'),
+    Object.getOwnPropertyDescriptor(record, 'owned'),
+  );
+
+  const values = new Map([
+    ['inherited', shared],
+    ['owned', shared],
+    ['added', shared],
+    ['reference', shared],
+    ['discard', shared],
+  ]);
+  const copy = cloneGraph(source, {
+    materialize: (value) => (value === record ? values : undefined),
+    property: (value, key) => key !== 'discard',
+    reference: (value, key) => key === 'reference',
+  });
+  for (const [key, enumerable] of [
+    ['inherited', false],
+    ['owned', true],
+    ['added', true],
+  ]) {
+    assert.deepEqual(Object.getOwnPropertyDescriptor(copy.record, key), {
+      value: copy.shared,
+      writable: true,
+      configurable: true,
+      enumerable,
+    });
+    assert.equal(copy.record[key], copy.shared);
+  }
+  assert.notEqual(copy.shared, shared);
+  assert.equal(copy.record.reference, shared);
+  assert.equal(Object.hasOwn(copy.record, 'discard'), false);
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(copy.record, 'metadata'),
+    Object.getOwnPropertyDescriptor(record, 'metadata'),
+  );
+});
 
 test('controller attachment edits update every active role of a shared object', () => {
   for (const reversed of [false, true]) {
@@ -423,6 +478,91 @@ test('cross-realm errors retain stack state, descriptors, and graph identities',
   }
 });
 
+test('ordinary records retain their captured stacks and own the assigned stack graph', () => {
+  const local = Object.create(null);
+  Error.captureStackTrace(local);
+  const foreign = runInNewContext(
+    'const record = {}; Error.captureStackTrace(record); record',
+  );
+  for (const record of [local, foreign]) {
+    const captured = walk({...text('source'), record}, null, {
+      clone: true,
+    }).record;
+    assert.equal(typeof record.stack, 'string');
+    assert.equal(captured.stack, record.stack);
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(captured, 'stack'),
+      Object.getOwnPropertyDescriptor(record, 'stack'),
+    );
+
+    const details = {record};
+    record.stack = details;
+    const result = walk({...text('source'), record, details}, null, {
+      clone: true,
+    });
+    assert.equal(result.record.stack, result.details);
+    assert.equal(result.details.record, result.record);
+    assert.notEqual(result.details, details);
+    result.record.stack = 'reformatted';
+    assert.equal(record.stack, details);
+  }
+});
+
+test('captured ordinary stacks reject source-owned replacements at either hook boundary', () => {
+  for (const phase of ['before', 'after']) {
+    for (const mode of ['final', 'revisit']) {
+      for (const late of [false, true]) {
+        const original = {...text('source'), details: {frames: ['source']}};
+        const record = {};
+        Error.captureStackTrace(record);
+        if (!late) record.stack = original.details;
+        const fresh = {...text('fresh'), record};
+        const hook = (node, replace) => {
+          assert.notEqual(node, fresh, 'replacement callback ran');
+          replace[mode](fresh);
+          if (late) record.stack = original.details;
+        };
+        assert.throws(
+          () =>
+            walk(
+              original,
+              phase === 'before' ? hook : null,
+              phase === 'after' ? hook : null,
+              {clone: true},
+            ),
+          (err) => err.code === 'INVALID_AST' && err.kind === 'ownership',
+        );
+      }
+    }
+  }
+});
+
+test('V8 CallSites in structured stacks reject the clone before hooks run', () => {
+  const {error, record, frame} = runInNewContext(`
+    Error.prepareStackTrace = (_, frames) => frames;
+    const error = new Error(), record = {};
+    Error.captureStackTrace(record);
+    ({error, record, frame: error.stack[0]})
+  `);
+  assert.equal(typeof frame.getFileName(), 'string');
+  for (const metadata of [error, record, {nested: [frame]}]) {
+    let hooks = 0;
+    assert.throws(
+      () => walk({...text('source'), metadata}, () => hooks++, {clone: true}),
+      (err) => err.code === 'UNSUPPORTED_CLONE_VALUE',
+    );
+    assert.equal(hooks, 0);
+  }
+  const ordinary = Object.create(Object.getPrototypeOf(frame));
+  ordinary.label = 'plain record';
+  const copy = walk({...text('source'), ordinary}, null, {clone: true});
+  assert.equal(copy.ordinary.label, 'plain record');
+  assert.equal(
+    Object.getPrototypeOf(copy.ordinary),
+    Object.getPrototypeOf(ordinary),
+  );
+});
+
 test('clone replacements inspect native stack objects without calling custom accessors', () => {
   for (const mode of ['final', 'revisit']) {
     for (const late of [false, true]) {
@@ -484,10 +624,13 @@ test('custom stack descriptors do not format a hidden native stack', () => {
     let formats = 0, reads = 0;
     Error.prepareStackTrace = error => { formats++; return error.stack };
     const get = () => { reads++; return 'custom' };
-    const errors = [get, get.bind(null), new Proxy(get, {})].map(accessor => {
+    const errors = [get, get.bind(null), new Proxy(get, {})].flatMap(accessor => {
       const error = new Error('custom');
+      const record = {};
+      Error.captureStackTrace(record);
       Object.defineProperty(error, 'stack', {get: accessor, configurable: true});
-      return error;
+      Object.defineProperty(record, 'stack', {get: accessor, configurable: true});
+      return [error, record];
     });
     ({errors, counts: () => [formats, reads]})
   `);

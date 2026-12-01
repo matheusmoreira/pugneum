@@ -113,11 +113,12 @@ module.exports = function cloneGraph(root, options = {}) {
       kind = 'error';
     } else {
       const prototype = Object.getPrototypeOf(value);
-      const tag = inheritedTag(value);
+      const tag = propertyDescriptor(value, Symbol.toStringTag)?.value;
       if (
         types.isWeakMap(value) ||
         types.isWeakSet(value) ||
         types.isPromise(value) ||
+        isCallSite(value, prototype) ||
         (tag !== undefined &&
           tag !== 'Object' &&
           prototype !== Object.prototype &&
@@ -145,7 +146,15 @@ module.exports = function cloneGraph(root, options = {}) {
       for (const entry of Set.prototype.values.call(value))
         Set.prototype.add.call(copy, allocate(entry));
     }
-    for (const key of Reflect.ownKeys(value)) {
+    // A phase can supply already-read values for the fields it owns, including
+    // inherited fields. Other properties keep their original descriptors.
+    const materialized = options.materialize?.(value);
+    const keys = Reflect.ownKeys(value);
+    if (materialized) {
+      for (const key of materialized.keys())
+        if (!Object.hasOwn(value, key)) keys.push(key);
+    }
+    for (const key of keys) {
       // Indexed elements were copied in bulk through the backing store. Own
       // named and symbol metadata still uses the same graph and descriptors.
       if (
@@ -154,13 +163,29 @@ module.exports = function cloneGraph(root, options = {}) {
         /^(0|[1-9]\d*)$/.test(key)
       )
         continue;
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      let descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (materialized?.has(key)) {
+        descriptor = {
+          value: materialized.get(key),
+          writable: true,
+          configurable: true,
+          enumerable:
+            (
+              descriptor ||
+              propertyDescriptor(Object.getPrototypeOf(value), key)
+            )?.enumerable ?? true,
+        };
+      }
       if (options.property && !options.property(value, key, descriptor))
         continue;
-      if (kind === 'error' && key === 'stack') {
+      if (key === 'stack') {
         const stack = nativeErrorStack(descriptor.get);
-        // Initialize the native slot before installing the original accessor.
-        if (stack) stack.set.call(copy, allocate(stack.get.call(value)));
+        if (stack) {
+          // Errors already have V8's stack slot. Captured ordinary records
+          // need that slot before the original descriptor can read or write it.
+          if (kind !== 'error') Error.captureStackTrace(copy);
+          stack.set.call(copy, allocate(stack.get.call(value)));
+        }
       }
       if (
         Object.hasOwn(descriptor, 'value') &&
@@ -175,18 +200,44 @@ module.exports = function cloneGraph(root, options = {}) {
   return result;
 };
 
-function inheritedTag(value) {
+function propertyDescriptor(value, key) {
   for (
     let prototype = value;
     prototype !== null;
     prototype = Object.getPrototypeOf(prototype)
   ) {
-    const descriptor = Object.getOwnPropertyDescriptor(
-      prototype,
-      Symbol.toStringTag,
-    );
-    if (descriptor) return descriptor.value;
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, key);
+    if (descriptor) return descriptor;
   }
+}
+
+// V8's CallSite has no toStringTag. A genuine frame's native method checks
+// the receiver across realms. Read descriptors so user accessors stay lazy.
+function isCallSite(value, prototype) {
+  for (
+    ;
+    prototype && prototype !== Object.prototype;
+    prototype = Object.getPrototypeOf(prototype)
+  ) {
+    const method = Object.getOwnPropertyDescriptor(
+      prototype,
+      'isNative',
+    )?.value;
+    if (
+      typeof method !== 'function' ||
+      Function.prototype.toString.call(method) !==
+        'function isNative() { [native code] }'
+    )
+      continue;
+    try {
+      Reflect.apply(method, value, []);
+      return true;
+    } catch {
+      // An ordinary object can inherit a CallSite method.
+      return false;
+    }
+  }
+  return false;
 }
 
 function unsupported() {

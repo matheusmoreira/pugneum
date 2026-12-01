@@ -1422,6 +1422,25 @@ describe('option validation', () => {
     assertValidAtom(fs.readFileSync(alternate, 'utf8'));
   });
 
+  test('selectors begin with an HTML tag-opening ASCII letter', (t) => {
+    for (const enabled of [false, true])
+      for (const selector of ['3section', '_article'])
+        assertInvalidOptions(
+          {outputDirectory: unreadableRoot, feeds: {enabled, selector}},
+          'feeds.selector',
+        );
+    const fixture = boundaryFixture(t);
+    fs.writeFileSync(
+      path.join(fixture.input, 'articles/post.html'),
+      '<MY-ARTICLE>Selected custom element</MY-ARTICLE>',
+    );
+    fixture.generate({selector: 'My-Article'});
+    assert.match(
+      fs.readFileSync(path.join(fixture.output, 'atom.xml'), 'utf8'),
+      /Selected custom element/,
+    );
+  });
+
   test('rejects invalid extensionless options even when feeds are disabled', () => {
     for (const extensionless of [null, 0, 1, 'true', 'false', {}, []])
       assertInvalidOptions(

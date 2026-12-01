@@ -184,8 +184,8 @@ preview; enable it when the deployed host serves extensionless HTML URLs.
 Each article page provides per-entry metadata via `<meta>` tags.
 The content of the configured `selector` element (default `<article>`) becomes
 the feed entry content. Despite its historical option name, `selector` accepts
-one element tag name, not CSS selector syntax; CSS-like values are rejected as
-invalid options. Accepted tag names are matched ASCII-case-insensitively.
+one element tag name beginning with an ASCII letter. The generator rejects CSS
+selector syntax as an invalid option. Accepted tag names are matched ASCII-case-insensitively.
 A valid tag name that does not occur in an article page
 produces an empty entry body.
 Metadata `name` values are matched ASCII-case-insensitively, as in HTML; when

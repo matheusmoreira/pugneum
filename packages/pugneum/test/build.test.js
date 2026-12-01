@@ -149,6 +149,19 @@ describe('directory build API', () => {
             assert.equal(diagnostic.cause.code, 'PUGNEUM:FEED_INVALID_OPTIONS');
             assert.ok(diagnostic.cause.message.includes('feeds.' + field));
           }
+    for (const check of [false, true])
+      for (const enabled of [false, true])
+        for (const selector of ['3section', '_article']) {
+          const result = p.build(
+            {inputDirectory: 'not-yet-created', feeds: {enabled, selector}},
+            {check},
+          );
+          assert.equal(result.exitCode, 7);
+          assert.equal(
+            result.diagnostics[0].cause.code,
+            'PUGNEUM:FEED_INVALID_OPTIONS',
+          );
+        }
     for (const [feeds, code] of [
       [{enabled: false, selector: 'a[href]'}, 'PUGNEUM:FEED_INVALID_OPTIONS'],
       [

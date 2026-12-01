@@ -38,7 +38,10 @@ function validateFeedConfig(feeds = {}, sharedDirectory, makeError) {
       ? undefined
       : captureBuildEpoch(buildDate, makeError);
   validateFilename(index, 'feeds.index', invalidOptions);
-  if (typeof selector !== 'string' || !/^\w(?:[-:\w]*\w)?$/.test(selector))
+  if (
+    typeof selector !== 'string' ||
+    !/^[A-Za-z](?:[-:\w]*\w)?$/.test(selector)
+  )
     invalidOptions('feeds.selector must be one element tag name');
   validateFilename(atom, 'feeds.atom', invalidOptions);
   validateFilename(rss, 'feeds.rss', invalidOptions);

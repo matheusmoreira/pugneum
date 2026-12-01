@@ -12,6 +12,38 @@ function absolutePath(cwd, filename) {
   return path.resolve(cwd, filename);
 }
 
+// Yield the physical entries a route needs, including a symlink itself and
+// directories traversed before '..'. The caller supplies its filesystem view.
+function* pathComponents(filename, linkTarget) {
+  const absolute = absolutePath(process.cwd(), filename);
+  let current = path.parse(absolute).root;
+  const pending = absolute.slice(current.length).split(path.sep).reverse();
+  let links = 0;
+  while (pending.length) {
+    const part = pending.pop();
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      current = path.dirname(current);
+      continue;
+    }
+    const candidate = path.join(current, part);
+    yield candidate;
+    const target = linkTarget(candidate);
+    if (target === undefined) {
+      current = candidate;
+      continue;
+    }
+    if (++links > 40) {
+      const error = new Error(`Too many source symlinks: ${filename}`);
+      error.code = 'ELOOP';
+      throw error;
+    }
+    const root = path.parse(target).root;
+    if (path.isAbsolute(target)) current = root;
+    pending.push(...target.slice(root.length).split(path.sep).reverse());
+  }
+}
+
 function inputError(message, cause) {
   const error = new Error(message, cause ? {cause} : undefined);
   error.code = 'PUGNEUM:CLI_INPUT_ERROR';
@@ -172,4 +204,5 @@ module.exports = {
   inputError,
   validateWarningPolicy,
   absolutePath,
+  pathComponents,
 };

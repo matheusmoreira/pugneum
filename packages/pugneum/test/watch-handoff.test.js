@@ -243,6 +243,76 @@ test('replacing formerly watched directory descendants with a file does not dupl
       });
 });
 
+test('relocation removes watched symlink routes and retains independent external observations', async (t) => {
+  for (const kind of ['file', 'directory', 'ancestor'])
+    for (const independent of ['absent', 'stable', 'edited'])
+      await t.test(`${kind}/${independent}`, async (t) => {
+        const p = project(t);
+        p.write('external/nested/item.txt', 'original');
+        p.write('src/site/obsolete', 'disposable');
+        const target =
+          kind === 'file' ? 'external/nested/item.txt' : 'external';
+        try {
+          fs.symlinkSync(
+            path.join(p.cwd, target),
+            path.join(p.cwd, 'src/site/link'),
+            kind === 'file' ? 'file' : 'junction',
+          );
+          fs.symlinkSync(
+            path.join(p.cwd, 'src/site'),
+            path.join(p.cwd, 'relay'),
+            'junction',
+          );
+          fs.symlinkSync(
+            path.join(p.cwd, 'external'),
+            path.join(p.cwd, 'independent'),
+            'junction',
+          );
+        } catch (error) {
+          if (['EACCES', 'EPERM', 'ENOTSUP'].includes(error.code))
+            return t.skip('symlinks unavailable');
+          throw error;
+        }
+        const watched =
+          kind === 'ancestor' ? 'relay/link/nested' : 'src/site/link';
+        const retained = independent === 'absent' ? [] : ['independent'];
+        p.configure({
+          inputDirectory: 'src',
+          outputDirectory: 'out',
+          watchTargets: [watched, ...retained],
+        });
+        const watcher = await p.start();
+        assert.equal(watcher.result.ok, true);
+        let edited = false;
+        const rename = fs.renameSync;
+        t.mock.method(fs, 'renameSync', function (from, to) {
+          const value = Reflect.apply(rename, this, arguments);
+          if (
+            independent === 'edited' &&
+            !edited &&
+            path.basename(to) === 'site' &&
+            path.basename(from).startsWith('.site.pugneum-stage-')
+          ) {
+            edited = true;
+            p.write('external/nested/item.txt', 'independent edit');
+          }
+          return value;
+        });
+        const moved = nextBuild(watcher);
+        p.configure({
+          inputDirectory: 'src',
+          outputDirectory: 'src/site',
+          watchTargets: retained,
+        });
+        assert.equal((await moved).ok, true);
+        assert.equal(edited, independent === 'edited');
+        if (edited) assert.equal((await nextBuild(watcher)).ok, true);
+        await delay(170);
+        assert.equal(p.builds.length, edited ? 3 : 2);
+        assert.equal(fs.existsSync(path.join(p.cwd, 'src/site/link')), false);
+      });
+});
+
 test('output parent creation on a failed build is bookkeeping for every existing alias', async (t) => {
   const p = project(t, 'p(');
   fs.symlinkSync(p.cwd, path.join(p.cwd, 'alias'), 'junction');

@@ -4,14 +4,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {EventEmitter} = require('node:events');
 const build = require('./build');
-const {inputError, absolutePath} = require('./config');
+const {inputError, absolutePath, pathComponents} = require('./config');
 const {isBuildArtifact} = require('./inventory');
 
-function within(root, candidate) {
+function within(root, candidate, includeRoot = true) {
   const relative = path.relative(root, candidate);
   return (
-    relative === '' ||
-    (!path.isAbsolute(relative) &&
+    (relative === '' && includeRoot) ||
+    (relative !== '' &&
+      !path.isAbsolute(relative) &&
       relative !== '..' &&
       !relative.startsWith('..' + path.sep))
   );
@@ -24,6 +25,7 @@ function fingerprint(
   observations = new Map(),
   shallow = false,
   shallowTargets = new Set(),
+  captureRoutes = false,
 ) {
   // A handoff can query several target sets. Share their filesystem samples so
   // the next poll baseline is exactly the observation compared with the build.
@@ -155,19 +157,61 @@ function fingerprint(
       rememberFailure(filename, error);
     }
   }
-  for (const target of [...targets].sort()) visit(target, true);
-  return records;
+  const routes = new Map();
+  const ordered = [...targets].sort();
+  for (const target of ordered) {
+    visit(target, true);
+    if (!captureRoutes) continue;
+    const value = records.get(target);
+    const physical = value?.directory || value?.file || value?.expectedPath;
+    if (target === physical) continue;
+    // A noncanonical root may reach external files through a link that the
+    // next publication removes. Capture that route before the build changes it.
+    const route = [];
+    try {
+      for (const component of pathComponents(target, (name) => {
+        if (sample('lstatSync', name, {bigint: true}).isSymbolicLink())
+          return sample('readlinkSync', name);
+      }))
+        route.push(component);
+    } catch (error) {
+      // The yielded prefix includes the entry at which traversal stopped.
+      if (!error.code) throw error;
+    }
+    routes.set(target, route);
+  }
+  return {
+    records,
+    forPublication(directory) {
+      if (!directory || !routes.size) return records;
+      const remaining = ordered.filter(
+        (name) =>
+          !routes.get(name)?.some((part) => within(directory, part, false)),
+      );
+      if (remaining.length === ordered.length) return records;
+      // Replay the surviving recursive roots from their original samples. A
+      // second route to the same external directory still observes its edits.
+      return fingerprint(
+        remaining,
+        outputDirectory,
+        watchDirectories,
+        observations,
+        shallow,
+        shallowTargets,
+      ).records;
+    },
+  };
 }
 
 function signature(
-  records,
+  snapshot,
   generated,
   targets,
   createdParents,
   publishedDirectory,
 ) {
   return JSON.stringify(
-    [...records]
+    [...snapshot.forPublication(publishedDirectory)]
       .filter(([name, value]) => {
         // Replacing a disposable output owns its whole tree, including its
         // root and removed hand-added files. Old observation contexts may have
@@ -299,6 +343,7 @@ module.exports = function watch(configuration, options = {}) {
           new Map(),
           shallow,
           shallowTargets,
+          true,
         ),
       });
     }
@@ -353,10 +398,11 @@ module.exports = function watch(configuration, options = {}) {
           observations,
           shallow,
           shallowTargets,
+          result.published,
         );
         const createdParents = new Set();
-        for (const [name, value] of after) {
-          const prior = before.get(name);
+        for (const [name, value] of after.records) {
+          const prior = before.records.get(name);
           const expected =
             prior === undefined
               ? name

@@ -11,6 +11,7 @@ const {
   readConfiguration,
   validateWarningPolicy,
   absolutePath,
+  pathComponents,
 } = require('./config');
 const {
   BUILD_JSON_VERSION,
@@ -363,38 +364,17 @@ function assertOutsideOutput(
       );
   }
   check(canonicalPath(filename));
-  // Consume symlink targets in filesystem order: a directory before '..'
-  // still has to exist after publication. Lexical normalization loses it.
-  const absolute = absolutePath(process.cwd(), filename);
-  let current = path.parse(absolute).root;
-  const pending = absolute.slice(current.length).split(path.sep).reverse();
-  let links = 0;
-  while (pending.length) {
-    const part = pending.pop();
-    if (!part || part === '.') continue;
-    if (part === '..') {
-      current = path.dirname(current);
-      continue;
-    }
-    const candidate = path.join(current, part);
-    // The root directory is recreated at the same name; its old descendants
-    // are disposable, including symlinks used by the configured output path.
-    check(candidate, true);
-    let stat;
-    try {
-      stat = fs.lstatSync(candidate);
-    } catch (error) {
-      if (error.code === 'ENOENT') return;
-      throw error;
-    }
-    if (stat.isSymbolicLink()) {
-      if (++links > 40)
-        throw outputError(`Too many source symlinks: ${filename}`);
-      const target = fs.readlinkSync(candidate);
-      const root = path.parse(target).root;
-      if (path.isAbsolute(target)) current = root;
-      pending.push(...target.slice(root.length).split(path.sep).reverse());
-    } else current = candidate;
+  function linkTarget(candidate) {
+    if (fs.lstatSync(candidate).isSymbolicLink())
+      return fs.readlinkSync(candidate);
+  }
+  try {
+    for (const component of pathComponents(filename, linkTarget))
+      check(component, true);
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    if (error.code === 'ELOOP') throw outputError(error.message, error);
+    throw error;
   }
 }
 

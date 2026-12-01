@@ -272,7 +272,8 @@ provided; `extensionless` must be a boolean; `feeds` must be an object;
 other supported `feeds.*` value must be a string. `index`, `atom`, and `rss`
 must be non-empty relative filenames that stay below their configured roots
 after normalization, and `selector` must be one element tag name. Internal
-parent components such as `unused/../index.html` are allowed. Atom and RSS
+parent components such as `unused/../index.html` are allowed; terminal
+directory components such as `index.html/.` are rejected. Atom and RSS
 names must also resolve to different destinations after path normalization.
 Neither name may resolve to the output root or serve as the other name's
 parent directory; shared parents such as `feeds/atom.xml` and `feeds/rss.xml`

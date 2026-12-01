@@ -48,6 +48,10 @@ function validateFilename(value, field) {
     invalidOptions(field + ' must name a file below its configured directory');
   if (normalized === '..' || normalized.startsWith('..' + path.sep))
     invalidOptions(field + ' must stay below its configured directory');
+  if (['.', '..'].includes(path.basename(value)))
+    invalidOptions(
+      field + ' must name a file without a terminal directory component',
+    );
   if (path.sep === '\\' && value.includes(':'))
     invalidOptions(field + ' must not contain a Windows stream name');
   if ((path.sep === '\\' ? /[\\/]$/ : /\/$/).test(value))

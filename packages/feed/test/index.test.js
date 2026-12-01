@@ -1255,6 +1255,9 @@ describe('option validation', () => {
         '..\\feed.xml',
         'nested\\..\\..\\feed.xml',
         'nested/../../feed.xml',
+        'feed.xml\\.',
+        'feed.xml/.',
+        'feed.xml/child/..',
       ])
         for (const enabled of [false, true])
           assert.throws(
@@ -1309,6 +1312,19 @@ describe('option validation', () => {
             'feeds.' + field,
           );
     assert.equal(fs.existsSync(unreadableRoot), false);
+  });
+
+  test('rejects terminal directory components in feed filenames before IO', () => {
+    for (const field of ['index', 'atom', 'rss'])
+      for (const filename of ['feed.xml/.', 'feed.xml/child/..'])
+        for (const enabled of [false, true])
+          assertInvalidOptions(
+            {
+              outputDirectory: unreadableRoot,
+              feeds: {enabled, [field]: filename},
+            },
+            'feeds.' + field,
+          );
   });
 
   test('permits normalized filenames that remain inside their roots', (t) => {

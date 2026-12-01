@@ -449,17 +449,24 @@ function invokeHook(
 function assertIsolatedReplacement(replacement, sourceCopies, schemaFields) {
   const pending = [replacement];
   const seen = new WeakSet();
+  const checkedPrototypes = new WeakSet();
   while (pending.length) {
     const value = pending.pop();
     if (value === null || typeof value !== 'object' || seen.has(value))
       continue;
-    if (sourceCopies.has(value)) {
-      throw invalidAST(
-        'ownership',
-        '$',
-        'clone-mode replacements cannot contain objects from the original input graph',
-        value,
-      );
+    for (
+      let receiver = value;
+      receiver !== null && !checkedPrototypes.has(receiver);
+      receiver = Object.getPrototypeOf(receiver)
+    ) {
+      if (sourceCopies.has(receiver))
+        throw invalidAST(
+          'ownership',
+          '$',
+          'clone-mode replacements cannot contain objects from the original input graph',
+          receiver,
+        );
+      checkedPrototypes.add(receiver);
     }
     seen.add(value);
     // Validation follows effective syntax edges, including inherited fields and

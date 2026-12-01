@@ -188,6 +188,45 @@ test('clone replacement isolation is checked again after the requesting hook', (
   }
 });
 
+test('clone replacements reject original objects in their prototype chain', () => {
+  for (const mode of ['revisit', 'final']) {
+    for (const late of [false, true]) {
+      const original = Object.assign(text('before'), {
+        settings: {changed: false},
+      });
+      const fresh = text('after');
+      const prototype = Object.create(original);
+      let reached = false;
+      assert.throws(
+        () =>
+          walk(
+            original,
+            (node, replace) => {
+              if (node.val === 'after') {
+                reached = true;
+                node.settings.changed = true;
+              } else {
+                if (!late) Object.setPrototypeOf(fresh, prototype);
+                replace[mode](fresh);
+                if (late) Object.setPrototypeOf(fresh, prototype);
+              }
+            },
+            {clone: true},
+          ),
+        {code: 'INVALID_AST', kind: 'ownership'},
+      );
+      assert.equal(reached, false);
+      assert.equal(original.settings.changed, false);
+    }
+  }
+  const external = {application: true};
+  const fresh = Object.assign(Object.create(external), text('new'));
+  assert.equal(
+    walk(text('old'), (_, replace) => replace.final(fresh), {clone: true}),
+    fresh,
+  );
+});
+
 test('clone replacements reject source objects behind effective syntax edges', () => {
   const cases = {
     inheritedList: (source) =>

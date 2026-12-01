@@ -105,7 +105,9 @@ function attributeVariableAt(str, start) {
 
 function sourceOrigin(sources, filename) {
   const origins = sources && sources[generatedSourceOrigins];
-  return origins && Object.prototype.hasOwnProperty.call(origins, filename)
+  return typeof filename === 'string' &&
+    origins &&
+    Object.hasOwn(origins, filename)
     ? origins[filename]
     : filename;
 }
@@ -242,17 +244,22 @@ class Compiler {
   // options.source for entry-file nodes, then to '' (no ±3-line context).
   locate(node) {
     const sources = this.sources;
-    const hasMappedSource =
-      sources && Object.prototype.hasOwnProperty.call(sources, node.filename);
+    const filename = node.filename;
+    const options = this.options;
     return {
       line: node.line,
       column: node.column,
-      filename: node.filename,
-      source: hasMappedSource
-        ? sources[node.filename]
-        : !node.filename || node.filename === this.options.filename
-        ? this.options.source || ''
-        : '',
+      filename,
+      // Successful resource charges need only coordinates. Resolve source text
+      // when a diagnostic actually consumes this location.
+      get source() {
+        const mapped = sourceRegistry.lookup(sources, filename);
+        return mapped !== undefined
+          ? mapped
+          : !filename || filename === options.filename
+          ? options.source || ''
+          : '';
+      },
     };
   }
 

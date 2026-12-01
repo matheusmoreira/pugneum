@@ -1,4 +1,5 @@
 const makeError = require('pugneum-error');
+const sourceRegistry = require('pugneum-error/source-registry');
 
 function sources(options) {
   return {
@@ -15,11 +16,7 @@ function sources(options) {
 function context(node, sourceSet) {
   const filename = node && node.filename;
   const byFilename = sourceSet && sourceSet.byFilename;
-  let source;
-  if (filename && byFilename && Object.hasOwn(byFilename, filename)) {
-    const registered = byFilename[filename];
-    if (typeof registered === 'string') source = registered;
-  }
+  let source = sourceRegistry.lookup(byFilename, filename);
   if (
     source === undefined &&
     sourceSet &&

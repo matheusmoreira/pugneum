@@ -866,7 +866,9 @@ function resolveRetainedInterpolation(value, record, resolveVariable) {
 
 function sourceOrigin(sources, filename) {
   const origins = sources && sources[generatedSourceOrigins];
-  return origins && Object.prototype.hasOwnProperty.call(origins, filename)
+  return typeof filename === 'string' &&
+    origins &&
+    Object.hasOwn(origins, filename)
     ? origins[filename]
     : filename;
 }

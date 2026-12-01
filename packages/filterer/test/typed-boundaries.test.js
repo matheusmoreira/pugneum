@@ -431,6 +431,36 @@ test('syntax filter diagnostics use only source text belonging to their filename
   }
 });
 
+test('anonymous filter diagnostics stay distinct from a file named undefined', () => {
+  for (const filename of [undefined, 'undefined']) {
+    const options = {
+      filename,
+      source: ':broken',
+      sources: {undefined: 'named file source'},
+    };
+    assert.throws(
+      () =>
+        applyFilters(
+          parseSource(options.source, options),
+          {
+            broken: {
+              type: 'text',
+              filter() {
+                throw new Error('failure');
+              },
+            },
+          },
+          options,
+        ),
+      (error) => {
+        assert.equal(error.code, 'PUGNEUM:FILTER_ERROR');
+        assert.equal(error.source, filename ? 'named file source' : ':broken');
+        return true;
+      },
+    );
+  }
+});
+
 test('explicit downstream sources override retained generated text', () => {
   const options = {filename: 'entry.pg', source: ':generated', warnings: []};
   const ast = applyFilters(

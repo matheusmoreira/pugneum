@@ -2798,6 +2798,61 @@ describe('mixin depth and recursion boundaries', () => {
 });
 
 describe('aggregate compilation limits', () => {
+  test('successful rendering leaves diagnostic sources lazy', () => {
+    for (const retained of [false, true]) {
+      const ast = block([tag('p', [], [text('OK')])]);
+      if (retained)
+        Object.defineProperty(ast, Symbol.for('pugneum.sourceRegistry'), {
+          value: {other: 'retained source'},
+        });
+      let reads = 0;
+      let diagnosing = false;
+      const sources = {
+        get test() {
+          assert.equal(this, sources);
+          assert.ok(diagnosing, 'successful rendering read diagnostic text');
+          reads++;
+          return 'p OK';
+        },
+      };
+      assert.equal(render(ast, {sources}), '<p>OK</p>');
+      assert.equal(reads, 0);
+      diagnosing = true;
+      assert.throws(
+        () => render(ast, {sources, compilationLimits: {outputBytes: 0}}),
+        (error) => {
+          assert.equal(error.code, 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED');
+          assert.equal(error.source, 'p OK');
+          assert.equal(error.filename, 'test');
+          return true;
+        },
+      );
+      assert.ok(reads > 0);
+    }
+  });
+
+  test('anonymous diagnostics do not select a file literally named undefined', () => {
+    for (const filename of [undefined, 'undefined']) {
+      const ast = block([tag('img', [], [text('child')], {filename})]);
+      assert.throws(
+        () =>
+          render(ast, {
+            filename,
+            source: 'img child',
+            sources: {undefined: 'named file source'},
+          }),
+        (error) => {
+          assert.equal(error.code, 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT');
+          assert.equal(
+            error.source,
+            filename ? 'named file source' : 'img child',
+          );
+          return true;
+        },
+      );
+    }
+  });
+
   test('bounds direct-AST validation before recursive rendering', () => {
     const ast = block([text('first'), text('second'), text('third')]);
 

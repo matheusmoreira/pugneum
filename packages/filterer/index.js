@@ -313,7 +313,11 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   sources[identity] = result;
   let authoredOrigin = invocation.filename;
   const seen = new Set();
-  while (Object.hasOwn(origins, authoredOrigin) && !seen.has(authoredOrigin)) {
+  while (
+    typeof authoredOrigin === 'string' &&
+    Object.hasOwn(origins, authoredOrigin) &&
+    !seen.has(authoredOrigin)
+  ) {
     seen.add(authoredOrigin);
     authoredOrigin = origins[authoredOrigin];
   }
@@ -332,9 +336,10 @@ function registerGeneratedSource(result, name, invocation, options, state) {
 function nodeLocation(node, options) {
   const sources = options && options.sources;
   const filename = node ? node.filename : '';
+  const mapped = sourceRegistries.lookup(sources, filename);
   const source =
-    sources && Object.hasOwn(sources, filename)
-      ? sources[filename]
+    mapped !== undefined
+      ? mapped
       : options && (!filename || filename === options.filename)
       ? options.source || ''
       : '';

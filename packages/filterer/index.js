@@ -1566,7 +1566,13 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
       };
     });
     return bodyNodeToTypedValue(
-      {type: 'Block', nodes},
+      {
+        type: 'Block',
+        nodes,
+        filename: node.filename,
+        line: node.line,
+        column: node.column,
+      },
       node,
       options,
       context,

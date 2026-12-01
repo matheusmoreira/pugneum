@@ -168,3 +168,29 @@ test('locationless generated leaves inherit the filter invocation during each va
     );
   }
 });
+
+test('early serialization charges the temporary sibling block at its filter invocation', () => {
+  const filename = 'entry.pg',
+    source = 'p before\n:outer:inner';
+  for (const astNodes of [56, 64, 72, 80]) {
+    const ast = parse(lex(source, {filename}), {filename});
+    assert.throws(
+      () =>
+        filter(
+          ast,
+          {
+            inner: {type: 'pugneum', filter: () => 'p generated'},
+            outer: {type: 'html', filter: (input) => input},
+          },
+          {filename, source, compilationLimits: {astNodes}},
+        ),
+      {
+        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+        filename,
+        line: 2,
+        column: 1,
+        source,
+      },
+    );
+  }
+});

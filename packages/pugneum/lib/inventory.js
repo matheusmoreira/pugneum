@@ -73,6 +73,8 @@ function assetInventory(mappings, cwd, outputDirectory) {
     const stat = fs.lstatSync(source);
     const destination = mapping.to.split('/').join(path.sep);
     if (stat.isFile()) {
+      if (destination !== '.' && path.basename(destination) === '.')
+        throw inputError(`Invalid asset output path: ${mapping.to}`);
       add(
         fs.realpathSync.native(path.dirname(source)),
         path.basename(source),

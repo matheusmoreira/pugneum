@@ -476,7 +476,13 @@ describe('entry selection and assets', () => {
     p.write('site/user.txt', 'authored');
     const manifest = p.read('site/.pugneum-manifest.json');
     const configurations = [
-      ...['user.txt/', 'index.html/', '.pugneum-manifest.json/'].map((to) => ({
+      ...[
+        'user.txt/',
+        'index.html/',
+        '.pugneum-manifest.json/',
+        'css/.',
+        'css//.',
+      ].map((to) => ({
         assets: [{from: 'static/file', to}],
       })),
       {
@@ -517,9 +523,17 @@ describe('entry selection and assets', () => {
         );
       }
     }
-    const valid = p.build({assets: [{from: 'static', to: 'assets/'}]});
+    const valid = p.build({
+      assets: [
+        {from: 'static', to: 'assets/'},
+        {from: 'static', to: 'css/.'},
+        {from: 'static/file', to: '.'},
+      ],
+    });
     assert.strictEqual(valid.ok, true, JSON.stringify(valid.diagnostics));
     assert.strictEqual(p.read('site/assets/file'), 'replacement');
+    assert.strictEqual(p.read('site/css/file'), 'replacement');
+    assert.strictEqual(p.read('site/file'), 'replacement');
   });
 
   test('excludes pages while retaining includes and retires prior generated fragments', (t) => {

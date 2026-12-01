@@ -10,20 +10,29 @@ const {Parser} = require('htmlparser2');
 function isPageRequest(location, accept = '') {
   if (!location) return false;
   const filename = location.path;
-  if (
+  const pagePath =
     !path.extname(filename) ||
     filename.endsWith(path.sep) ||
-    /\.html?$/i.test(filename)
-  )
-    return true;
-  // Dotted paths can select directory indexes in either lookup mode. Only
-  // document navigations need recovery; missing asset requests keep their 404.
-  return accept.split(',').some((entry) => {
+    /\.html?$/i.test(filename);
+  if (!accept.trim()) return pagePath;
+  const preferences = new Map();
+  for (const entry of accept.split(',')) {
     const [type, ...parameters] = entry.split(';');
-    if (type.trim().toLowerCase() !== 'text/html') return false;
+    const media = type.trim().toLowerCase();
     const quality = parameters.find((value) => /^\s*q\s*=/i.test(value));
-    return quality === undefined || Number(quality.split('=')[1]) > 0;
-  });
+    preferences.set(
+      media,
+      preferences.get(media) ||
+        quality === undefined ||
+        Number(quality.split('=')[1]) > 0,
+    );
+  }
+  // An explicit HTML preference applies even to a dotted directory name.
+  // Wildcards recover ordinary page paths unless a more specific range rejects HTML.
+  return (
+    preferences.get('text/html') ??
+    (pagePath && (preferences.get('text/*') ?? preferences.get('*/*') ?? false))
+  );
 }
 
 const CLIENT = `(() => {

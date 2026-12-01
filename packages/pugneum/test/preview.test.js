@@ -384,6 +384,37 @@ test('slashless dotted directory navigations retain recovery clients in both loo
   }
 });
 
+test('missing undotted assets keep their media-specific 404 through preview failures', async (t) => {
+  const p = await site(t, '<p>Previous</p>');
+  const empty = preview(0);
+  t.after(() => empty.close());
+  const waiting = await empty.ready;
+  const failure = {ok: false, published: false, diagnostics: []};
+  empty.update(failure);
+  p.server.update(failure);
+  for (const url of [waiting, p.url])
+    for (const method of ['GET', 'HEAD'])
+      for (const [accept, status] of [
+        ['image/png', 404],
+        ['text/css', 404],
+        ['text/html;q=0, image/png, */*', 404],
+        ['text/*;q=0, */*', 404],
+        ['*/*', 200],
+        ['text/*', 200],
+        ['text/html, image/png', 200],
+      ]) {
+        const response = await fetch(url + '/logo', {
+          method,
+          headers: {Accept: accept},
+        });
+        assert.equal(response.status, status, method + ' ' + accept);
+        const body = await response.text();
+        if (method === 'GET' && status === 200)
+          assert.match(body, /Waiting for a successful build/);
+        else assert.equal(body, '');
+      }
+});
+
 test('preview withholds a rejected source root and recovers after the output is corrected', async (t) => {
   const cwd = fs.mkdtempSync(
     path.join(os.tmpdir(), 'pg-preview-rejected-root-'),

@@ -65,6 +65,7 @@ const packages = Object.freeze([
     'LICENSE.MIT',
     'README.md',
     'clone-graph.js',
+    'filter-fields.js',
     'index.js',
     'native-error-stack.js',
     'package.json',

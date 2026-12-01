@@ -7,6 +7,7 @@ const {isUint8Array} = require('node:util').types;
 const walk = require('pugneum-walker');
 const cloneGraph = require('pugneum-walker/clone-graph');
 const makeError = require('pugneum-error');
+const sourceRegistry = require('pugneum-error/source-registry');
 
 module.exports = load;
 module.exports.resolve = resolve;
@@ -20,6 +21,8 @@ module.exports.decodeSource = decodeSource;
 const DEFAULT_MAX_LOAD_DEPTH = 256;
 const loadState = Symbol('pugneumLoaderState');
 const observeDependencyPath = Symbol.for('pugneum.observeDependencyPath');
+const readLazySource = Symbol.for('pugneum.readLazySource');
+const lazySourceRevisions = new WeakMap();
 
 // Resolve/resolveLibrary throw before they have access to the AST node, so
 // they cannot supply a real source location. load()'s catch re-stamps the
@@ -90,6 +93,11 @@ function wrapLoadFailure(failure, options, node) {
 }
 
 function registerSource(sources, filename, source) {
+  lazySourceRevisions.get(sources)?.delete(filename);
+  writeSource(sources, filename, source);
+}
+
+function writeSource(sources, filename, source) {
   Object.defineProperty(sources, filename, {
     configurable: true,
     enumerable: true,
@@ -376,7 +384,13 @@ function loadAST(ast, options, depth) {
         const lazy = node.type === 'RawInclude' && node.filters.length > 0;
         file.fullPath = filePath;
         if (lazy) {
-          attachLazyText(file, filePath, options.sources, cacheEntry);
+          attachLazyText(
+            file,
+            filePath,
+            options.sources,
+            cacheEntry,
+            options[loadState].revision,
+          );
         } else {
           file.str = originalText(cacheEntry, filePath);
           registerSource(options.sources, filePath, file.str);
@@ -602,57 +616,78 @@ function originalText(entry, filePath) {
   return entry.str;
 }
 
-function attachLazyText(file, filePath, sources, entry) {
+function attachLazyText(file, filePath, sources, entry, loadRevision) {
+  let revisions = lazySourceRevisions.get(sources);
+  if (!revisions) {
+    revisions = new Map();
+    lazySourceRevisions.set(sources, revisions);
+  }
+  let revision = revisions.get(filePath);
+  // Equal occurrences in this load may provide the same frame. A fresh load
+  // supersedes them even when an older attachment's getter runs much later.
+  if (
+    revision?.load !== loadRevision ||
+    !revision.bytes.deref()?.equals(entry.raw)
+  ) {
+    revision = {load: loadRevision, bytes: new WeakRef(entry.raw)};
+    revisions.set(filePath, revision);
+  }
+  function readText(file, undo) {
+    const unchanged = Buffer.isBuffer(file.raw) && file.raw.equals(entry.raw);
+    const str = unchanged
+      ? originalText(entry, filePath)
+      : decodeSource(file.raw, filePath);
+    const current = revisions.get(filePath) === revision;
+    if (undo) {
+      const view = Object.getOwnPropertyDescriptor(file, 'str');
+      const previous =
+        current && Object.getOwnPropertyDescriptor(sources, filePath);
+      undo.push(() => {
+        Object.defineProperty(file, 'str', view);
+        if (current && revisions.get(filePath) === revision) {
+          if (previous) Object.defineProperty(sources, filePath, previous);
+          else Reflect.deleteProperty(sources, filePath);
+        }
+      });
+    }
+    if (current) {
+      let original;
+      try {
+        original = originalText(entry, filePath);
+      } catch (failure) {
+        if (
+          failure.code !== 'PUGNEUM:INVALID_UTF8' &&
+          failure.code !== 'PUGNEUM:DISALLOWED_SOURCE_CONTROL'
+        )
+          throw failure;
+      }
+      if (original !== undefined) writeSource(sources, filePath, original);
+      else Reflect.deleteProperty(sources, filePath);
+    }
+    Object.defineProperty(file, 'str', {
+      configurable: true,
+      enumerable: true,
+      value: str,
+      writable: true,
+    });
+    return str;
+  }
+  function get() {
+    return readText(this);
+  }
+  Object.defineProperty(get, readLazySource, {value: readText});
   Object.defineProperty(file, 'str', {
     configurable: true,
     enumerable: true,
-    get() {
-      const unchanged = Buffer.isBuffer(this.raw) && this.raw.equals(entry.raw);
-      const str = unchanged
-        ? originalText(entry, filePath)
-        : decodeSource(this.raw, filePath);
-      if (unchanged) {
-        registerSource(sources, filePath, str);
-      } else if (!Object.hasOwn(sources, filePath)) {
-        // An edited attachment can be valid text even when its original was
-        // binary. Only authentic decodable text can supply a diagnostic frame.
-        let original;
-        try {
-          original = originalText(entry, filePath);
-        } catch (failure) {
-          if (
-            failure.code !== 'PUGNEUM:INVALID_UTF8' &&
-            failure.code !== 'PUGNEUM:DISALLOWED_SOURCE_CONTROL'
-          )
-            throw failure;
-        }
-        if (original !== undefined) registerSource(sources, filePath, original);
-      }
-      Object.defineProperty(this, 'str', {
-        configurable: true,
-        enumerable: true,
-        value: str,
-        writable: true,
-      });
-      return str;
-    },
+    get,
   });
 }
 
-// Resolve the source text for a node's error context, preferring the
-// per-file `sources` map (keyed on the node's own filename, as the linker and
-// renderer do) and falling back to the scalar current source.
 function sourceFor(options, node) {
-  const sources = options && options.sources;
   const filename = node.filename || options.filename;
-  if (
-    sources &&
-    filename &&
-    Object.prototype.hasOwnProperty.call(sources, filename)
-  ) {
-    return sources[filename];
-  }
-  return options.source;
+  const mapped = sourceRegistry.lookup(options.sources, filename);
+  if (mapped !== undefined) return mapped;
+  return !filename || filename === options.filename ? options.source : '';
 }
 
 // Is `resolved` contained within `base` (equal to it or a descendant)?
@@ -680,7 +715,10 @@ function realpathBoundary(candidate, options) {
   const tail = [];
   for (;;) {
     try {
-      const resolved = path.join(fs.realpathSync(current), ...tail.reverse());
+      const resolved = path.join(
+        fs.realpathSync.native(current),
+        ...tail.reverse(),
+      );
       if (cache) {
         cache.set(cacheKey, resolved);
         // Default resolution returns the checked canonical path. Cache that
@@ -849,7 +887,7 @@ function resolveLibrary(filename, source, options) {
 
   const lookupRoots = libraryLookupRoots(source, options);
   const request = pkg + '/' + subpath;
-  const installed = findInstalledPackage(pkg, lookupRoots, options);
+  const installed = findInstalledPackage(pkg, subpath, lookupRoots, options);
   if (!installed) {
     throw makeError(
       'PACKAGE_NOT_FOUND',
@@ -861,9 +899,6 @@ function resolveLibrary(filename, source, options) {
   let target;
   try {
     if (!installed.inspected) {
-      // This spelling also records the symlinks used to reach the selected
-      // installation. The watch can poll this file without scanning the package.
-      observe?.(path.join(installed.directory, 'package.json'));
       let manifest;
       try {
         manifest = JSON.parse(
@@ -944,10 +979,16 @@ function libraryLookupRoots(source, options) {
   return [...new Set(roots)];
 }
 
-function findInstalledPackage(pkg, roots, options) {
+function findInstalledPackage(pkg, subpath, roots, options) {
   const cache = options[loadState]?.packages;
   const key = JSON.stringify([pkg, roots]);
-  if (cache?.has(key)) return cache.get(key);
+  const observe = options[observeDependencyPath];
+  if (cache?.has(key)) {
+    const {installed, missing} = cache.get(key);
+    if (observe)
+      for (const candidate of missing) observe(path.join(candidate, subpath));
+    return installed;
+  }
   const packageSegments = pkg.split('/');
   const search = new Map();
   for (const root of roots) {
@@ -967,19 +1008,27 @@ function findInstalledPackage(pkg, roots, options) {
     const candidate = path.join(directory, ...packageSegments);
     if (!search.has(candidate)) search.set(candidate, undefined);
   }
+  const missing = [];
   for (const [candidate, lookupRoot] of search) {
+    // Watch each prior candidate without scanning node_modules. An exact
+    // legacy resource may appear even if its package has no manifest.
+    observe?.(path.join(candidate, 'package.json'));
     try {
-      const real = fs.realpathSync(candidate);
+      const real = fs.realpathSync.native(candidate);
       if (fs.statSync(real).isDirectory()) {
         const installed = {root: real, directory: candidate, lookupRoot};
-        if (cache) cache.set(key, installed);
+        if (cache) cache.set(key, {installed, missing});
         return installed;
       }
     } catch (_error) {
       // Keep searching the caller-rooted module path.
     }
+    if (observe) {
+      missing.push(candidate);
+      observe(path.join(candidate, subpath));
+    }
   }
-  if (cache) cache.set(key, undefined);
+  if (cache) cache.set(key, {installed: undefined, missing});
   return undefined;
 }
 
@@ -1119,6 +1168,7 @@ function getOptions(options, entryFilename) {
     value: {
       containmentRoot,
       realpaths: new Map(),
+      revision: {},
       visiting: new Set(),
       packages: new Map(),
     },

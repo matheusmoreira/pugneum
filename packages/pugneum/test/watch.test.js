@@ -49,6 +49,59 @@ async function project(t, source = 'p Initial', serve = false) {
 }
 
 describe('watch and preview', () => {
+  test('library lookup watches missing and nearer installations with or without manifests', async (t) => {
+    for (const existing of [false, true])
+      for (const manifest of [false, true])
+        await t.test(
+          `existing=${existing}, manifest=${manifest}`,
+          async (t) => {
+            const cwd = fs.mkdtempSync(
+              path.join(os.tmpdir(), 'pg-watch-library-'),
+            );
+            fs.mkdirSync(path.join(cwd, 'src'));
+            fs.mkdirSync(path.join(cwd, 'node_modules'));
+            fs.writeFileSync(
+              path.join(cwd, 'src/index.pg'),
+              'include @pg-watch-library/part.pg',
+            );
+            const outer = path.join(cwd, 'node_modules/pg-watch-library');
+            const install = (directory, text, withManifest) => {
+              fs.mkdirSync(directory, {recursive: true});
+              if (withManifest)
+                fs.writeFileSync(path.join(directory, 'package.json'), '{}');
+              fs.writeFileSync(path.join(directory, 'part.pg'), 'p ' + text);
+            };
+            if (existing) install(outer, 'Outer', true);
+            const watcher = pg.watch(
+              {inputDirectory: 'src', outputDirectory: 'site'},
+              {cwd, pollInterval: 50, debounce: 0},
+            );
+            t.after(async () => {
+              await watcher.close();
+              fs.rmSync(cwd, {recursive: true, force: true});
+            });
+            await watcher.ready;
+            assert.equal(watcher.result.ok, existing);
+            const selected = existing
+              ? path.join(cwd, 'src/node_modules/pg-watch-library')
+              : outer;
+            for (const name of ['package.json', 'part.pg'])
+              assert.ok(
+                watcher.result.dependencies.includes(path.join(selected, name)),
+              );
+            const next = once(watcher, 'build', {
+              signal: AbortSignal.timeout(2500),
+            });
+            install(selected, 'Installed', manifest);
+            assert.equal((await next)[0].ok, true);
+            assert.equal(
+              fs.readFileSync(path.join(cwd, 'site/index.html'), 'utf8'),
+              '<p>Installed</p>',
+            );
+          },
+        );
+  });
+
   test('initial missing inputs recover when they appear after the failing validation probe', async (t) => {
     for (const configuredByFile of [false, true])
       await t.test(String(configuredByFile), async (t) => {

@@ -101,7 +101,10 @@ provenance are copied with their property descriptors.
    the loader populates (on the passed `options` object) and that the linker
    and renderer read to attach source context to their own diagnostics. A
    supplied map is preserved, and its entry-file value is refreshed. A
-   filtered binary raw include is added only if its lazy `str` view is read
+   filtered raw include contributes its original text when its lazy `str`
+   view is read. Editing an attachment's bytes changes that view. The
+   diagnostic frame still comes from the original bytes for the current
+   load, and reading an older attachment preserves the newer frame
 
 The normalized `options` object is passed to `resolve`, `read`, and
 `canonicalize` hooks. Hook failures retain their original value as `err.cause`;

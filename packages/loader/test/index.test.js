@@ -300,6 +300,34 @@ describe('source registry and input ownership', () => {
         !/p stale/.test(err.message),
     );
   });
+
+  test('foreign loader diagnostics use only that filename’s own source', () => {
+    const source = 'include part.pg';
+    const filename = 'foreign.pg';
+    for (const mapped of [undefined, '', source]) {
+      const sources = Object.create({[filename]: 'wrong inherited frame'});
+      if (mapped !== undefined) sources[filename] = mapped;
+      assert.throws(
+        () =>
+          load(parseSource(source, filename), {
+            lex,
+            parse,
+            filename: 'entry.pg',
+            source: 'wrong entry frame',
+            sources,
+            resolve() {
+              throw new Error('lookup failed');
+            },
+          }),
+        (failure) => {
+          assert.equal(failure.code, 'PUGNEUM:LOAD_ERROR');
+          assert.equal(failure.filename, filename);
+          assert.equal(failure.source, mapped || '');
+          return true;
+        },
+      );
+    }
+  });
 });
 
 describe('AST boundary', () => {
@@ -735,6 +763,78 @@ describe('path resolution', () => {
 });
 
 describe('library includes', () => {
+  test('observes absent and higher-priority installations for each requested resource', (t) => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'loader-missing-install-'),
+    );
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    const directory = path.join(root, 'site');
+    const filename = path.join(directory, 'entry.pg');
+    const name = 'pugneum-test-absent-kit';
+    const near = path.join(directory, 'node_modules', name);
+    const far = path.join(root, 'node_modules', name);
+    const seen = new Set();
+    const options = {
+      lex,
+      parse,
+      filename,
+      [Symbol.for('pugneum.observeDependencyPath')]: (file) => seen.add(file),
+    };
+    const run = (source) => load(parseSource(source, filename), options);
+    assert.throws(() => run('include @' + name + '/one.pg'), {
+      code: 'PUGNEUM:PACKAGE_NOT_FOUND',
+    });
+    for (const candidate of [near, far]) {
+      assert.ok(seen.has(path.join(candidate, 'package.json')));
+      assert.ok(seen.has(path.join(candidate, 'one.pg')));
+      assert.ok(!seen.has(candidate));
+    }
+    fs.mkdirSync(far, {recursive: true});
+    for (const file of ['one.pg', 'two.pg'])
+      fs.writeFileSync(path.join(far, file), 'p far');
+    seen.clear();
+    const source = 'include @' + name + '/one.pg\ninclude @' + name + '/two.pg';
+    assert.equal(run(source).nodes[1].file.str, 'p far');
+    assert.ok(seen.has(path.join(near, 'one.pg')));
+    assert.ok(seen.has(path.join(near, 'two.pg')));
+    fs.mkdirSync(near, {recursive: true});
+    fs.writeFileSync(path.join(near, 'two.pg'), 'p near');
+    assert.equal(
+      run('include @' + name + '/two.pg').nodes[0].file.str,
+      'p near',
+    );
+  });
+
+  test('native canonical paths agree with reading nested directory symlinks containing a parent segment', (t) => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'loader-native-realpath-'),
+    );
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    fs.mkdirSync(path.join(root, 'real/deep'), {recursive: true});
+    fs.mkdirSync(path.join(root, 'real/site'));
+    fs.mkdirSync(path.join(root, 'site'));
+    fs.writeFileSync(path.join(root, 'real/site/part.pg'), 'p physical');
+    fs.writeFileSync(path.join(root, 'site/part.pg'), 'p lexical');
+    fs.symlinkSync('real/deep', path.join(root, 'pivot'), 'dir');
+    fs.symlinkSync('pivot/../site', path.join(root, 'public'), 'dir');
+    const filename = path.join(root, 'entry.pg');
+    const requested = path.join(root, 'public/part.pg');
+    assert.equal(
+      load.resolve('public/part.pg', filename),
+      fs.realpathSync.native(requested),
+    );
+    fs.mkdirSync(path.join(root, 'node_modules'));
+    fs.symlinkSync(
+      '../public',
+      path.join(root, 'node_modules/physical-kit'),
+      'dir',
+    );
+    assert.equal(
+      load.resolve('@physical-kit/part.pg', filename),
+      fs.realpathSync.native(requested),
+    );
+  });
+
   test('observes selected package manifest and resource spellings through installation aliases', (t) => {
     const root = fs.mkdtempSync(
       path.join(os.tmpdir(), 'loader-library-observe-'),
@@ -2085,9 +2185,9 @@ describe('aggregate compilation limits', () => {
 
 describe('canonical identity work', () => {
   test('virtual custom resolvers do not probe the filesystem', () => {
-    const originalRealpath = fs.realpathSync;
+    const originalRealpath = fs.realpathSync.native;
     let probes = 0;
-    fs.realpathSync = () => {
+    fs.realpathSync.native = () => {
       probes++;
       throw new Error('unexpected realpath');
     };
@@ -2104,14 +2204,14 @@ describe('canonical identity work', () => {
       assert.equal(findNode(loaded, 'Text').val, 'virtual');
       assert.strictEqual(probes, 0);
     } finally {
-      fs.realpathSync = originalRealpath;
+      fs.realpathSync.native = originalRealpath;
     }
   });
 
   test('default resolution caches entry, root, and repeated target realpaths', () => {
-    const originalRealpath = fs.realpathSync;
+    const originalRealpath = fs.realpathSync.native;
     let realpaths = 0;
-    fs.realpathSync = function (...args) {
+    fs.realpathSync.native = function (...args) {
       realpaths++;
       return originalRealpath.apply(this, args);
     };
@@ -2125,7 +2225,7 @@ describe('canonical identity work', () => {
       });
       assert.equal(realpaths, 3);
     } finally {
-      fs.realpathSync = originalRealpath;
+      fs.realpathSync.native = originalRealpath;
     }
   });
 

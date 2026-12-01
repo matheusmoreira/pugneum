@@ -212,6 +212,40 @@ test('mutating one lazy raw attachment cannot alter cached source for later load
   assert.equal(warm.str, 'First');
 });
 
+test('current lazy revisions refresh shared diagnostics and older views cannot overwrite them', () => {
+  const sources = {};
+  let bytes = Buffer.from('old');
+  const options = {
+    lex,
+    parse,
+    sources,
+    resolve: (name) => name,
+    read: () => bytes,
+  };
+  const run = (kind) =>
+    load(parse(lex(kind + ' data.txt')), options).nodes[0].file;
+  const old = run('include:text');
+  run('include');
+  assert.equal(sources['data.txt'], 'old');
+  bytes = Buffer.from('new');
+  const fresh = run('include:text');
+  fresh.raw[0] = 88;
+  assert.equal(fresh.str, 'Xew');
+  assert.equal(old.str, 'old');
+  assert.equal(sources['data.txt'], 'new');
+  bytes = Buffer.from('next');
+  const stale = run('include:text');
+  bytes = Buffer.from('latest');
+  run('include');
+  assert.equal(stale.str, 'next');
+  assert.equal(sources['data.txt'], 'latest');
+  bytes = Buffer.from([0xff]);
+  const binary = run('include:text');
+  binary.raw[0] = 65;
+  assert.equal(binary.str, 'A');
+  assert.equal(Object.hasOwn(sources, 'data.txt'), false);
+});
+
 test('reloading binary dependencies preserves lazy input and reconstructs fresh attachments', () => {
   for (const bytes of [Buffer.from([0xff, 0, 65]), Buffer.from('valid text')]) {
     const source = 'include:binary payload.bin';

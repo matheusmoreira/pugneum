@@ -203,6 +203,11 @@ lint facts. A buffered reference keeps only its local label/alt text, a footnote
 reference remains readable literal `^[name]` text, and declarations/`toc` emit
 nothing inside the comment.
 
+A mixin invoked inside a buffered comment exposes the slots that can render
+in that comment. A reference-image label contributes its alternative text.
+Children of a footnote marker contribute no heading text, document references
+or mixin slots.
+
 An unused footnote definition is discarded content. Its reference links and
 reference declarations do not participate in resolution or mark global
 definitions as used. When a footnote is reached from the document—or
@@ -216,7 +221,8 @@ content consumed by a named or unnamed slot participates. Parameter values are
 resolved while lowering, including values used by heading IDs, visible TOC
 text, attributes, reachable footnote bodies, and deferred reference URLs.
 Deferred footnote bodies capture the visible mixin declaration environment at
-registration, so later redefinitions cannot replace those lexical bindings.
+registration. A helper declared while rendering one reached footnote is local
+to that evaluation, including declarations supplied through caller slots.
 
 ## License
 

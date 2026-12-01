@@ -26,6 +26,49 @@ function tocEntries(document) {
   );
 }
 
+test('discarded footnote-marker and image-label children create no document facts', () => {
+  for (const image of [true, false]) {
+    const source = [
+      'toc',
+      'h2#shown Visible',
+      ...(image ? [] : ['  :emit']),
+      'p ^[live]',
+      ...(image ? [':emit'] : []),
+      ...(image ? ['references', '  icon /icon.png'] : []),
+      'footnotes',
+      '  live Known',
+      '  dead #(h2#ghost Ghost) @[missing]',
+    ].join('\n');
+    const hidden = {
+      type: 'Block',
+      nodes: [
+        {type: 'Text', val: 'Icon'},
+        {type: 'FootnoteRef', name: 'dead'},
+        {
+          type: 'ReferenceLink',
+          name: 'ghost',
+          attrs: [],
+          block: {type: 'Block', nodes: [{type: 'Text', val: ' label'}]},
+        },
+      ],
+    };
+    const node = image
+      ? {type: 'ReferenceImage', name: 'icon', attrs: [], block: hidden}
+      : {type: 'FootnoteRef', name: 'live', block: hidden};
+    const result = compile(source, {
+      filters: {emit: {type: 'syntax', filter: () => [node]}},
+    });
+    assert.deepEqual(tocEntries(result.document), [['#shown', 'Visible']]);
+    assert.ok(!result.html.includes('#ghost'));
+    assert.deepEqual(
+      result.warnings.map((w) => w.code),
+      ['PUGNEUM:UNUSED_FOOTNOTE'],
+    );
+    if (image)
+      assert.equal(tags(result.document, 'img')[0].attribs.alt, 'Icon label');
+  }
+});
+
 test('script dot bodies bypass inline syntax without changing surrounding compilation', () => {
   const body = [
     'const letters = /^[a-z]+$/;',

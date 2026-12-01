@@ -18,7 +18,7 @@ var basedir = __dirname;
 test('owned structural records accept phase annotations while metadata stays sealed', () => {
   const source =
     'mixin item(value)\n  p(title="#{value}") ^[note]\n  footnotes\n    note body\n+item(hello)';
-  for (const harden of [Object.preventExtensions, Object.seal]) {
+  for (const harden of [Object.preventExtensions, Object.seal, Object.freeze]) {
     for (const staged of [false, true]) {
       const ast = parse(lex(source));
       const attr = ast.nodes[0].block.nodes[0].attrs[0];
@@ -45,6 +45,138 @@ test('owned structural records accept phase annotations while metadata stays sea
       assert.ok(Object.isFrozen(copiedAttr.metadata));
       assert.deepEqual(Object.getOwnPropertyDescriptors(attr), before);
       assert.equal(Object.isExtensible(definition), false);
+    }
+  }
+});
+
+test('frozen syntax and literals can be lowered without loosening application descriptors', () => {
+  const ast = parse(lex('p(title="plain") hi'));
+  const tag = ast.nodes[0];
+  const attr = tag.attrs[0];
+  const metadata = {attr};
+  Object.freeze(metadata);
+  Object.defineProperty(attr, 'application', {value: metadata});
+  Object.defineProperty(tag, 'application', {value: metadata});
+  for (const value of [
+    tag.block.nodes[0],
+    tag.block.nodes,
+    tag.block,
+    attr,
+    tag.attrs,
+    tag,
+    ast.nodes,
+    ast,
+  ])
+    Object.freeze(value);
+  const linked = link.resolve(ast, {warnings: []}).nodes[0];
+  assert.equal(linked.attrs[0].val, 'plain');
+  assert.equal(linked.block.nodes[0].val, 'hi');
+  assert.notEqual(linked.application, metadata);
+  assert.equal(linked.application, linked.attrs[0].application);
+  assert.equal(linked.application.attr, linked.attrs[0]);
+  assert.ok(Object.isFrozen(linked.application));
+  for (const record of [linked, linked.attrs[0]]) {
+    const field = Object.getOwnPropertyDescriptor(record, 'application');
+    assert.deepEqual(
+      [field.writable, field.enumerable, field.configurable],
+      [false, false, false],
+    );
+  }
+  const layout = parse(lex('block body\n  p base'));
+  const child = parse(lex('extends layout.pg\nblock body\n  p changed'));
+  child.nodes[0].file.ast = layout;
+  Object.freeze(child.nodes);
+  Object.freeze(child);
+  Object.freeze(layout.nodes[0]);
+  assert.equal(
+    link(child, {warnings: []}).nodes[0].nodes[0].block.nodes[0].val,
+    'changed',
+  );
+  assert.equal(layout.nodes[0].nodes[0].block.nodes[0].val, 'base');
+});
+
+test('linking owns inherited frozen fields and accessor-backed structural members', () => {
+  for (const staged of [true, false]) {
+    const ast = parse(
+      lex('mixin card(value)\n  p(title="#{value}") hello\n+card(done)'),
+    );
+    const tag = ast.nodes[0].block.nodes[0];
+    const attr = Object.create(Object.freeze(tag.attrs[0]));
+    const attrs = [];
+    Object.defineProperty(attrs, 0, {get: () => attr, enumerable: true});
+    Object.defineProperty(tag, 'attrs', {get: () => attrs});
+    const meta = {attr};
+    Object.defineProperty(meta, 'block', {
+      get() {
+        assert.fail('application accessor was evaluated');
+      },
+    });
+    Object.defineProperty(tag, 'application', {value: meta});
+    const options = {warnings: []};
+    const result = (
+      staged
+        ? link.resolve(link.assemble(ast, options), options)
+        : link(ast, options)
+    ).nodes[0];
+    assert.equal(result.attrs[0].val, 'done');
+    assert.equal(result.application.attr, result.attrs[0]);
+    assert.notEqual(result.application.attr, attr);
+    assert.equal(attr.val, '#{value}');
+    assert.ok(Object.getOwnPropertyDescriptor(result.application, 'block').get);
+  }
+  const unstable = {
+    type: 'Block',
+    get nodes() {
+      return [{type: 'Text', val: 'unstable'}];
+    },
+  };
+  assert.throws(() => link.resolve(unstable, {}), {
+    code: 'PUGNEUM:INVALID_AST',
+  });
+});
+
+test('frozen shared nodes retain every validated role through lowering', () => {
+  for (const reversed of [false, true]) {
+    for (const retained of [false, true]) {
+      const shared = Object.freeze({type: 'Text', name: 'title', val: 'plain'});
+      const tag = {
+        type: 'Tag',
+        name: 'p',
+        attrs: [shared],
+        block: {type: 'Block', nodes: []},
+      };
+      Object.defineProperty(tag, 'application', {value: shared});
+      const template = retained
+        ? shared
+        : {
+            type: 'Mixin',
+            call: false,
+            name: 'unused',
+            args: [],
+            block: {type: 'Block', nodes: [shared]},
+          };
+      const ast = {
+        type: 'Block',
+        nodes: reversed ? [tag, template] : [template, tag],
+      };
+      walk.validate(ast);
+      if (retained) {
+        assert.throws(() => link.resolve(ast, {warnings: []}), {
+          code: 'INVALID_AST',
+          kind: 'alias',
+        });
+      } else {
+        const result = link.resolve(ast, {warnings: []}).nodes[0];
+        assert.equal(result.attrs[0].val, 'plain');
+        assert.equal(result.application, result.attrs[0]);
+        assert.notEqual(result.attrs[0], shared);
+      }
+      assert.equal(tag.application, shared);
+      assert.equal(tag.attrs[0], shared);
+      assert.equal(
+        Object.getOwnPropertyDescriptor(shared, 'val').writable,
+        false,
+      );
     }
   }
 });

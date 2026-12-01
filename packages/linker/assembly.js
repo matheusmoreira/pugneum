@@ -4,6 +4,144 @@ const diagnostics = require('./diagnostics');
 const nodes = require('./nodes');
 
 const DEFAULT_MAX_DEPTH = 256;
+const bodyAndAttributes = ['block', 'attrs'];
+const mutableFields = new Map(
+  Object.entries({
+    Block: ['nodes'],
+    NamedBlock: ['nodes'],
+    Tag: bodyAndAttributes,
+    InterpolatedTag: bodyAndAttributes,
+    BlockComment: ['block'],
+    Mixin: [...bodyAndAttributes, 'args'],
+    ReferenceLink: [
+      ...bodyAndAttributes,
+      Symbol.for('pugneum.mixinEnvironment'),
+    ],
+    ReferenceImage: [
+      ...bodyAndAttributes,
+      Symbol.for('pugneum.mixinEnvironment'),
+      Symbol.for('pugneum.referenceImageAltOmitted'),
+    ],
+    Filter: [
+      'type',
+      'block',
+      'attrs',
+      'attributeBlocks',
+      'name',
+      'filename',
+      'line',
+      'column',
+    ],
+    RawInclude: ['type', 'file', 'filters'],
+    IncludeFilter: ['attrs'],
+    FileReference: ['ast'],
+    Include: ['block', 'file'],
+    Extends: ['file'],
+    Given: ['block'],
+    FootnoteRef: ['block'],
+    Footnotes: ['definitions'],
+    References: ['definitions'],
+    FootnoteDefinition: [
+      'block',
+      Symbol.for('pugneum.mixinCallStack'),
+      Symbol.for('pugneum.mixinBindingScope'),
+    ],
+    Attribute: [
+      'val',
+      Symbol.for('pugneum.attributeInterpolationSource'),
+      Symbol.for('pugneum.attributeInterpolationValue'),
+      Symbol.for('pugneum.attributeInterpolationResolved'),
+    ],
+  }),
+);
+
+const edgeFields = new Set([
+  'nodes',
+  'block',
+  'attrs',
+  'args',
+  'definitions',
+  'file',
+  'ast',
+  'filters',
+]);
+const recordRoles = new Set([
+  'Attribute',
+  'MixinParameter',
+  'FootnoteDefinition',
+  'ReferenceDefinition',
+]);
+
+function syntaxOwnership(roles, sources) {
+  const types = new WeakMap();
+  const fields = new WeakMap();
+  function remember(source, key, value) {
+    if (!fields.has(source)) fields.set(source, new Map());
+    fields.get(source).set(key, value);
+  }
+  function checkMember(value, owner, expected) {
+    if (!value || typeof value !== 'object') return;
+    const known = roles.get(value);
+    const matches = (role) =>
+      expected ? role === expected : !recordRoles.has(role);
+    if (
+      typeof known === 'string'
+        ? matches(known)
+        : known && [...known].some(matches)
+    )
+      return;
+    diagnostics.error(
+      'INVALID_AST',
+      'A structural field changed while taking ownership of the AST',
+      owner,
+      sources,
+    );
+  }
+  function checkEdge(value, owner, key, role) {
+    let expected;
+    if (key === 'attrs') expected = 'Attribute';
+    else if (key === 'args') expected = 'MixinParameter';
+    else if (key === 'definitions')
+      expected =
+        role === 'Footnotes' ? 'FootnoteDefinition' : 'ReferenceDefinition';
+    if (!Array.isArray(value)) return checkMember(value, owner, expected);
+    for (let i = 0; i < value.length; i++) {
+      const index = String(i);
+      const item = Object.getOwnPropertyDescriptor(value, index);
+      if (item && Object.hasOwn(item, 'value'))
+        checkMember(item.value, owner, expected);
+      else {
+        if (!fields.get(value)?.has(index)) remember(value, index, value[i]);
+        checkMember(fields.get(value).get(index), owner, expected);
+      }
+    }
+  }
+  function collect(record, role) {
+    if (!types.has(record) || !recordRoles.has(role)) types.set(record, role);
+    const selected = mutableFields.get(role) || [];
+    for (const key of selected) {
+      const descriptor = Object.getOwnPropertyDescriptor(record, key);
+      if (!descriptor && !(key in record)) continue;
+      const value =
+        descriptor && Object.hasOwn(descriptor, 'value')
+          ? descriptor.value
+          : record[key];
+      if (edgeFields.has(key)) checkEdge(value, record, key, role);
+      if (!descriptor?.writable || !descriptor.configurable)
+        remember(record, key, value);
+    }
+    if (!recordRoles.has(role)) {
+      const type = Object.getOwnPropertyDescriptor(record, 'type');
+      if (!type || !Object.hasOwn(type, 'value'))
+        remember(record, 'type', role);
+    }
+  }
+  for (const [record, role] of roles) {
+    if (typeof role === 'string') collect(record, role);
+    else for (const item of role) collect(record, item);
+  }
+  return {types, fields};
+}
 
 function assemble(ast, options) {
   return linkInner(ast, options, createState(options), 0);
@@ -39,7 +177,7 @@ function validateRoot(ast, sources) {
 function createState(options) {
   return {
     compilation: options.compilationContext,
-    nodeTypes: options[Symbol.for('pugneum.linkerNodeTypes')],
+    ownership: options[Symbol.for('pugneum.linkerOwnership')],
     declaredBlocks: new WeakMap(),
     slotSummaries: new WeakMap(),
     slotParents: new WeakMap(),
@@ -66,7 +204,7 @@ function linkInner(ast, options, state, depth) {
     if (hasExtends) {
       extendsNode = ast.nodes[0];
       assertLinkEdge(depth, state.maxDepth, extendsNode, sources);
-      ast.nodes.shift();
+      ast.nodes = ast.nodes.slice(1);
     }
   }
   ast = applyIncludes(ast, options, state, depth);
@@ -166,7 +304,6 @@ function inheritanceChildren(node) {
     case 'Filter':
     case 'ReferenceLink':
     case 'ReferenceImage':
-    case 'FootnoteRef':
     case 'Given':
       return node.block ? [node.block] : [];
     case 'Footnotes':
@@ -210,7 +347,7 @@ function extend(parent, overrides, sources, state) {
         state.compilation,
         diagnostics.context(node, sources),
         'materializing inheritance block ' + node.name,
-        state.nodeTypes,
+        state.ownership,
       );
       const previous = slotSummary(parentBlock, state).children;
       let summaries = childSlotSummaries(children, parentBlock, state);
@@ -320,14 +457,16 @@ function cloneAst(
   compilation,
   location,
   detail,
-  nodeTypes,
+  ownership,
 ) {
+  const {types: nodeTypes, fields} = ownership;
   return cloneGraph(value, {
     copies,
     compilationContext: compilation,
     location,
     detail,
     extensible: (source) => nodeTypes.has(source),
+    materialize: (source) => fields.get(source),
     reference: (source, key) =>
       deferDependencies &&
       key === 'ast' &&
@@ -350,7 +489,7 @@ function cloneOwnedAst(value, state, location) {
     state.compilation,
     location,
     'taking ownership of an assembled AST',
-    state.nodeTypes,
+    state.ownership,
   );
 }
 
@@ -372,7 +511,7 @@ function applyYield(ast, block, includeNode, options, state) {
             options.compilationContext,
             diagnostics.context(includeNode, diagnostics.sources(options)),
             'materializing an include yield',
-            state.nodeTypes,
+            state.ownership,
           ),
         ]),
       );
@@ -408,6 +547,7 @@ function checkExtendPosition(ast, hasExtends, sources) {
 }
 
 assemble.cloneAst = cloneAst;
+assemble.syntaxOwnership = syntaxOwnership;
 assemble.DEFAULT_MAX_DEPTH = DEFAULT_MAX_DEPTH;
 assemble.validateRoot = validateRoot;
 

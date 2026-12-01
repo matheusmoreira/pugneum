@@ -40,6 +40,12 @@ function resolvedAttribute(origin, name, value) {
   return result;
 }
 
+// Their own marker/image is visible, but their children never emit separate
+// document nodes. The reference-image resolver consumes its label as alt text.
+function documentLeaf(node) {
+  return node.type === 'FootnoteRef' || node.type === 'ReferenceImage';
+}
+
 function tag(origin, properties) {
   const result = {
     type: 'Tag',
@@ -62,6 +68,7 @@ module.exports = {
   at,
   attribute,
   block,
+  documentLeaf,
   resolvedAttribute,
   tag,
   text,

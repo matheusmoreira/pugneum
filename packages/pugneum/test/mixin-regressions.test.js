@@ -346,6 +346,98 @@ test('comment-local footnote declarations cannot advertise mixin slots', () => {
   }
 });
 
+test('a discarded footnote-marker body cannot advertise named or unnamed mixin slots', () => {
+  for (const named of [false, true]) {
+    const source =
+      'mixin card\n  block title\n  :mark\n+card\n' +
+      (named ? '  block ghost\n    p supplied' : '  p supplied') +
+      '\nfootnotes\n  note body';
+    const slot = named
+      ? {type: 'NamedBlock', name: 'ghost', mode: 'replace', nodes: []}
+      : {type: 'MixinBlock'};
+    assert.throws(
+      () =>
+        pg.render(source, {
+          warnings: [],
+          filters: {
+            mark: {
+              type: 'syntax',
+              filter: () => [
+                {
+                  type: 'FootnoteRef',
+                  name: 'note',
+                  block: {type: 'Block', nodes: [slot]},
+                },
+              ],
+            },
+          },
+        }),
+      {
+        code: named
+          ? 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'
+          : 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+      },
+    );
+  }
+});
+
+test('mixin slots follow the buffered comment at the invocation site', () => {
+  for (const named of [false, true]) {
+    const slot = named
+      ? {type: 'NamedBlock', name: 'ghost', mode: 'replace', nodes: []}
+      : {type: 'MixinBlock'};
+    const lines = [
+      'mixin card',
+      '  block title',
+      '  p ^[note]',
+      '  :notes',
+      'mixin example',
+      '  +card',
+      ...(named ? ['    block ghost', '      p supplied'] : ['    p supplied']),
+    ];
+    function options() {
+      return {
+        warnings: [],
+        filters: {
+          notes: {
+            type: 'syntax',
+            filter: () => [
+              {
+                type: 'Footnotes',
+                definitions: [
+                  {
+                    name: 'note',
+                    block: {type: 'Block', nodes: [structuredClone(slot)]},
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      };
+    }
+    assert.match(
+      pg.render([...lines, '+example'].join('\n'), options()),
+      /supplied/,
+    );
+    for (const priorCall of [false, true]) {
+      const calls = priorCall ? ['+example'] : [];
+      assert.throws(
+        () =>
+          pg.render(
+            [...lines, ...calls, '// Example', '  #(+example)'].join('\n'),
+            options(),
+          ),
+        {
+          code: named
+            ? 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'
+            : 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+        },
+      );
+    }
+  }
+});
+
 test('deferred footnotes snapshot effective slots while retaining supplied names', () => {
   for (const mode of ['append', 'prepend']) {
     const source =
@@ -471,6 +563,57 @@ test('transitively reached notes retain captured arguments and helper scope', ()
     warnings.map((warning) => [warning.code, warning.line]),
     [['PUGNEUM:UNUSED_MIXIN', 8]],
   );
+});
+
+test('sibling footnotes isolate local and caller-contributed helper bindings', () => {
+  function nodes(source) {
+    return parse(lex(source, {}), {}).nodes;
+  }
+  for (const contributed of [false, true]) {
+    for (const order of [['a', 'b'], ['b', 'a'], ['b']]) {
+      const source = [
+        'mixin helper',
+        '  b ROOT',
+        'mixin wrapper',
+        '  p ' + order.map((name) => '^[' + name + ']').join(' '),
+        '  :notes',
+        '+wrapper',
+        ...(contributed ? ['  mixin helper', '    b A-LOCAL'] : []),
+      ].join('\n');
+      const html = pg.render(source, {
+        warnings: [],
+        filters: {
+          notes: {
+            type: 'syntax',
+            filter: () => [
+              {
+                type: 'Footnotes',
+                definitions: [
+                  {
+                    name: 'a',
+                    block: {
+                      type: 'Block',
+                      nodes: [
+                        ...(contributed
+                          ? [{type: 'MixinBlock'}]
+                          : nodes('mixin helper\n  b A-LOCAL')),
+                        ...nodes('+helper'),
+                      ],
+                    },
+                  },
+                  {name: 'b', block: {type: 'Block', nodes: nodes('+helper')}},
+                ],
+              },
+            ],
+          },
+        },
+      });
+      assert.deepEqual(
+        [...html.matchAll(/<b>(.*?)<\/b>/g)].map((match) => match[1]),
+        order.map((name) => (name === 'a' ? 'A-LOCAL' : 'ROOT')),
+      );
+    }
+  }
 });
 
 test('named slots forward through caller-owned nested contributions', () => {

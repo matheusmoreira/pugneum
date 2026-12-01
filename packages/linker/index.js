@@ -157,7 +157,7 @@ function isolateCommentBlock(block) {
       node.type === 'Footnotes' ||
       node.type === 'Toc'
     ) {
-      replace.revisit(commentBlock(node, ''));
+      replace.final(nodes.block(node, []));
     }
   });
 }
@@ -179,7 +179,8 @@ function walkDocumentContent(
         contexts.get(parents[0]) || inheritedContext,
       );
       contexts.set(node, context);
-      return before(node, replace, control, context);
+      const descend = before(node, replace, control, context);
+      return nodes.documentLeaf(node) ? false : descend;
     },
     after,
     {parents},
@@ -390,7 +391,7 @@ link.resolve = function (ast, options) {
       options.compilationContext,
       diagnostics.context(ast, diagnosticSources(options)),
       'taking ownership for document resolution',
-      options[Symbol.for('pugneum.linkerNodeTypes')],
+      options[Symbol.for('pugneum.linkerOwnership')],
     ),
     options,
   );
@@ -409,21 +410,23 @@ function prepareLink(ast, options) {
   delete normalized.compilationLimits;
   normalized.compilationContext = compilation;
   normalized.warnings = compilation.wrapWarnings(options.warnings);
-  const nodeTypes = new WeakMap();
-  normalized[Symbol.for('pugneum.linkerNodeTypes')] = nodeTypes;
+  const roles = new Map();
   try {
     walk.validate(ast, {
       compilationContext: compilation,
       maxDepth: walk.MAX_AST_DEPTH,
-      [Symbol.for('pugneum.collectValidatedTypes')]: nodeTypes,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
-        add(record) {
-          // A null role marks structural records whose owned copies may need
-          // phase annotations, without interpreting their application metadata.
-          if (!nodeTypes.has(record)) nodeTypes.set(record, null);
+        add(record, role) {
+          const previous = roles.get(record);
+          if (previous === undefined) roles.set(record, role);
+          else if (previous instanceof Set) previous.add(role);
+          else if (previous !== role)
+            roles.set(record, new Set([previous, role]));
         },
       },
     });
+    normalized[Symbol.for('pugneum.linkerOwnership')] =
+      assemble.syntaxOwnership(roles, diagnosticSources(normalized));
   } catch (failure) {
     if (!failure || failure.code !== 'INVALID_AST') throw failure;
     error(
@@ -571,7 +574,8 @@ function visitProjectedDocument(ast, reachableFootnotes, visit) {
 function walkReferenceContent(ast, reachableFootnotes, before) {
   function visit(node, replace, control) {
     if (node.type === 'Footnotes' || node.type === 'BlockComment') return false;
-    return before(node, replace, control);
+    const descend = before(node, replace, control);
+    return nodes.documentLeaf(node) ? false : descend;
   }
 
   ast = walk(ast, visit);
@@ -1050,7 +1054,7 @@ function extractText(nodes, html = false, inheritedContext = htmlContext) {
     const {node, parent} = pending.pop();
     const context = elementContext(node, parent);
     if (html && !context.live) continue;
-    if (node.type === 'BlockComment') continue;
+    if (node.type === 'BlockComment' || node.type === 'FootnoteRef') continue;
     if (node.type === 'Text') {
       text += node.val;
       continue;

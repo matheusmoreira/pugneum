@@ -2435,3 +2435,34 @@ describe('warnings option robustness', () => {
     assert.ok(options.warnings.some((w) => w.code === 'PUGNEUM:DUPLICATE_ID'));
   });
 });
+
+test('late providers cannot exchange already accepted own data edges', () => {
+  for (const stage of [
+    (root) => walk(root, null, {clone: true}),
+    (root) => load(root, {lex, parse}),
+    link.assemble,
+    link.resolve,
+  ]) {
+    const root = parse(lex('p First\nh2 Second\ndiv Third'));
+    const [first, second, third] = root.nodes;
+    const a = first.block,
+      b = second.block,
+      c = third.block;
+    Object.defineProperty(third, 'block', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        first.block = b;
+        second.block = a;
+        return c;
+      },
+    });
+    const result = stage(root);
+    assert.deepEqual(
+      result.nodes.map((n) => n.block.nodes[0].val),
+      ['First', 'Second', 'Third'],
+    );
+    result.nodes[0].block.nodes[0].val = 'Edited';
+    assert.equal(a.nodes[0].val, 'First');
+  }
+});

@@ -240,18 +240,47 @@ module.exports = function cloneGraph(root, options = {}) {
   return result;
 };
 
+const observedData = new WeakMap();
+
 // Ownership preflight and its consumers must agree on a provider's first value.
 module.exports.readField = function readField(record, key, fields) {
   if (!fields) return record[key];
   let captured = fields.get(record);
   if (captured?.has(key)) return captured.get(key);
   const descriptor = Object.getOwnPropertyDescriptor(record, key);
-  if (descriptor && Object.hasOwn(descriptor, 'value')) return descriptor.value;
+  let records = observedData.get(fields);
+  let data = records?.get(record);
+  if (data?.has(key)) return data.get(key);
+  if (descriptor && Object.hasOwn(descriptor, 'value')) {
+    if (!records) observedData.set(fields, (records = new Map()));
+    if (!data) records.set(record, (data = new Map()));
+    data.set(key, descriptor.value);
+    return descriptor.value;
+  }
   if (!descriptor && !(key in record)) return;
   if (!captured) fields.set(record, (captured = new Map()));
   const value = record[key];
   captured.set(key, value);
   return value;
+};
+
+// A later provider can edit another record's ordinary data properties. Only
+// changed fields need materialization, preserving frozen descriptors and the
+// in-place filter path when providers left accepted data alone.
+module.exports.retainObservedData = function retainObservedData(fields) {
+  const records = observedData.get(fields);
+  if (!records) return;
+  for (const [record, data] of records) {
+    for (const [key, value] of data) {
+      const current = Object.getOwnPropertyDescriptor(record, key);
+      if (current && Object.hasOwn(current, 'value') && current.value === value)
+        continue;
+      let captured = fields.get(record);
+      if (!captured) fields.set(record, (captured = new Map()));
+      if (!captured.has(key)) captured.set(key, value);
+    }
+  }
+  observedData.delete(fields);
 };
 
 function propertyDescriptor(value, key) {

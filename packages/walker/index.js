@@ -1493,6 +1493,8 @@ function validateAST(ast, options) {
   }
   if (validationState.deferredRoots?.length)
     collectEffectiveCloneFields(validationState.deferredRoots, validationState);
+  if (validationState.cloneFields)
+    cloneGraph.retainObservedData(validationState.cloneFields);
   return ast;
 }
 

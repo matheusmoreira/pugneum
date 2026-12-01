@@ -485,7 +485,7 @@ function scanInlineGroup(str, start) {
   let frame;
   let attributes = false;
   if (str[start + 1] === '(' && parenShorthandBySigil[sigil] !== undefined) {
-    frame = sigil === '#' ? interpolationFrame() : textParenFrame(sigil, false);
+    frame = parenFrame(sigil, false);
     attributes = sigil === '!';
   } else if (
     str[start + 1] === '[' &&
@@ -508,18 +508,28 @@ lex.scanInlineGroup = scanInlineGroup;
  * Find a shorthand boundary using the same contexts as multiline scanning.
  * Prose quotes remain literal; nested constructs own their delimiters.
  */
-function parseTextUntil(str, start, sigil) {
-  const frame = textParenFrame(sigil, false);
+function parseTextUntil(str, start, sigil, referenceText) {
+  const frame = parenFrame(sigil, false, referenceText);
   frame.stop = true;
   const end = scanInlineContexts(str, {stack: [frame]}, start);
   if (end === -1) throwUnclosed(')', str.length);
   return {end, src: str.substring(start, end)};
 }
 
-function textParenFrame(sigil, escaped) {
+function parenFrame(sigil, escaped, referenceText = false) {
+  if (sigil === '#' && !escaped)
+    return {
+      kind: 'interpolation',
+      depth: 0,
+      head: 'start',
+      rich: true,
+      referenceText,
+      stop: false,
+    };
   return {
     kind: 'text-paren',
     depth: 1,
+    referenceText,
     rich: escaped || (sigil !== '!' && sigil !== '?' && sigil !== '`'),
     resource: !escaped && ['@', '!', '?'].includes(sigil) ? 'start' : null,
     trailingAttributes: !escaped && sigil === '!',
@@ -527,17 +537,14 @@ function textParenFrame(sigil, escaped) {
   };
 }
 
-function interpolationFrame() {
-  return {kind: 'interpolation', depth: 0, head: 'start', stop: false};
-}
-
-function bracketFrame(sigil, escaped, stop, inheritedRich) {
-  const nested = inheritedRich !== undefined;
+function bracketFrame(sigil, escaped, stop, parent) {
+  const nested = parent?.referenceText;
   return {
     kind: 'bracket',
     // A reference inside another reference is literal bracketed text. Its
     // payload inherits the enclosing text grammar, not the nested sigil's.
-    rich: nested ? inheritedRich : escaped || sigil !== '!',
+    rich: nested ? parent.rich : escaped || sigil !== '!',
+    referenceText: nested || !escaped,
     trailingAttributes:
       !nested && !escaped && !stop && (sigil === '@' || sigil === '!'),
     stop,
@@ -571,9 +578,7 @@ function scanInlineContexts(str, state, start) {
       if (ch === '\\') {
         i += next === undefined ? 1 : 2;
       } else if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
-        state.stack.push(
-          ch === '#' ? interpolationFrame() : textParenFrame(ch, false),
-        );
+        state.stack.push(parenFrame(ch, false));
         i += 2;
       } else if (next === '[' && bracketShorthandBySigil[ch] !== undefined) {
         state.stack.push(bracketFrame(ch, false, false));
@@ -582,6 +587,32 @@ function scanInlineContexts(str, state, start) {
         i++;
       }
       continue;
+    }
+
+    // Escaped shorthand openers retain their paired closer. Rich text inside
+    // those pairs can still contain active markup.
+    if (
+      ch === '\\' &&
+      (frame.kind === 'bracket' ||
+        (frame.kind === 'text-paren' &&
+          frame.rich &&
+          frame.resource === null) ||
+        (frame.kind === 'interpolation' && frame.head === 'text'))
+    ) {
+      if (
+        frame.rich &&
+        delimiter === '(' &&
+        parenShorthandBySigil[next] !== undefined
+      ) {
+        state.stack.push(parenFrame(next, true, frame.referenceText));
+        i += 3;
+        continue;
+      }
+      if (delimiter === '[' && bracketShorthandBySigil[next] !== undefined) {
+        state.stack.push(bracketFrame(next, true, false, frame));
+        i += 3;
+        continue;
+      }
     }
 
     if (frame.kind === 'text-paren') {
@@ -612,33 +643,13 @@ function scanInlineContexts(str, state, start) {
       }
 
       if (frame.rich && frame.resource === null) {
-        if (
-          ch === '\\' &&
-          delimiter === '(' &&
-          parenShorthandBySigil[next] !== undefined
-        ) {
-          state.stack.push(textParenFrame(next, true));
-          i += 3;
-          continue;
-        }
-        if (
-          ch === '\\' &&
-          delimiter === '[' &&
-          bracketShorthandBySigil[next] !== undefined
-        ) {
-          state.stack.push(bracketFrame(next, true, false));
-          i += 3;
-          continue;
-        }
         if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
-          state.stack.push(
-            ch === '#' ? interpolationFrame() : textParenFrame(ch, false),
-          );
+          state.stack.push(parenFrame(ch, false, frame.referenceText));
           i += 2;
           continue;
         }
         if (next === '[' && bracketShorthandBySigil[ch] !== undefined) {
-          state.stack.push(bracketFrame(ch, false, false));
+          state.stack.push(bracketFrame(ch, false, false, frame));
           i += 2;
           continue;
         }
@@ -741,14 +752,12 @@ function scanInlineContexts(str, state, start) {
 
       if (frame.head === 'text') {
         if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
-          state.stack.push(
-            ch === '#' ? interpolationFrame() : textParenFrame(ch, false),
-          );
+          state.stack.push(parenFrame(ch, false, frame.referenceText));
           i += 2;
           continue;
         }
         if (next === '[' && bracketShorthandBySigil[ch] !== undefined) {
-          state.stack.push(bracketFrame(ch, false, false));
+          state.stack.push(bracketFrame(ch, false, false, frame));
           i += 2;
           continue;
         }
@@ -773,35 +782,18 @@ function scanInlineContexts(str, state, start) {
     }
 
     if (ch === '\\') {
-      if (
-        frame.rich &&
-        delimiter === '(' &&
-        parenShorthandBySigil[next] !== undefined
-      ) {
-        state.stack.push(textParenFrame(next, true));
-        i += 3;
-      } else if (
-        delimiter === '[' &&
-        bracketShorthandBySigil[next] !== undefined
-      ) {
-        state.stack.push(bracketFrame(next, true, false, frame.rich));
-        i += 3;
-      } else {
-        i += next === undefined ? 1 : 2;
-      }
+      i += next === undefined ? 1 : 2;
       continue;
     }
 
     if (frame.rich && next === '(' && parenShorthandBySigil[ch] !== undefined) {
-      state.stack.push(
-        ch === '#' ? interpolationFrame() : textParenFrame(ch, false),
-      );
+      state.stack.push(parenFrame(ch, false, frame.referenceText));
       i += 2;
       continue;
     }
 
     if (next === '[' && bracketShorthandBySigil[ch] !== undefined) {
-      state.stack.push(bracketFrame(ch, false, false, frame.rich));
+      state.stack.push(bracketFrame(ch, false, false, frame));
       i += 2;
       continue;
     }
@@ -834,8 +826,8 @@ function parseBracketContent(str, start, sigil = '@') {
   return end === -1 ? null : {end, src: str.substring(start, end)};
 }
 
-function findInterpolationEnd(str) {
-  const frame = interpolationFrame();
+function findInterpolationEnd(str, referenceText) {
+  const frame = parenFrame('#', false, referenceText);
   frame.stop = true;
   return scanInlineContexts(str, {stack: [frame]}, 0);
 }
@@ -1182,8 +1174,9 @@ class Lexer {
     );
   }
 
-  rejectNonAsciiStructuralWhitespace(char) {
+  rejectNonAsciiStructuralWhitespace(char, columnOffset = 0) {
     if (!char || !nonAsciiWhitespaceRe.test(char)) return;
+    this.incrementColumn(columnOffset);
     this.error(
       'NON_ASCII_WHITESPACE',
       'Unexpected non-ASCII whitespace ' +
@@ -1882,9 +1875,10 @@ class Lexer {
     return child;
   }
 
-  spawnChildLexer(input, locationMap) {
+  spawnChildLexer(input, locationMap, boundedText) {
     const child = this.createChildLexer(input, locationMap, {
       interpolated: true,
+      boundedText,
       nested: true,
     });
     child.getTokens();
@@ -2007,7 +2001,7 @@ class Lexer {
     this.incrementColumn(2);
     this.tokens.push(this.tokEnd(tok));
     const remainder = value.slice(pos + 2);
-    const end = findInterpolationEnd(remainder);
+    const end = findInterpolationEnd(remainder, this.referenceText);
     // Keep the trailing caller text out of the child. Passing the whole suffix
     // makes a dense run of sibling #() tags normalize and scan shrinking tails,
     // turning linear source into quadratic work. An unclosed interpolation is
@@ -2016,6 +2010,7 @@ class Lexer {
     const child = this.spawnChildLexer(
       childInput,
       this.sourceLocationMap(childInput),
+      end !== -1,
     );
     const consumed = childInput.length - child.input.length - 1;
     this.advanceLocation(childInput.slice(0, consumed));
@@ -2031,7 +2026,7 @@ class Lexer {
   parseShorthandContent(rest, sigil, errorPrefix, errorCode, label) {
     let range;
     try {
-      range = parseTextUntil(rest, 1, sigil);
+      range = parseTextUntil(rest, 1, sigil, this.referenceText);
     } catch (ex) {
       if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
         if (readLeadingField(rest.slice(1)).unclosed)
@@ -2050,7 +2045,10 @@ class Lexer {
     }
     if (field.quoted) {
       const afterUrl = content.substring(field.afterStart);
-      this.rejectNonAsciiStructuralWhitespace(afterUrl[0]);
+      this.rejectNonAsciiStructuralWhitespace(
+        afterUrl[0],
+        2 + field.afterStart,
+      );
       const trimmed = trimAsciiWhitespaceStart(afterUrl);
       text = trimmed || null;
       textStart = text === null ? null : content.length - trimmed.length;
@@ -2239,7 +2237,7 @@ class Lexer {
     const rest = value.substring(pos + 1);
     let range;
     try {
-      range = parseTextUntil(rest, 1, sigil);
+      range = parseTextUntil(rest, 1, sigil, this.referenceText);
     } catch (ex) {
       if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
         this.error(
@@ -2476,6 +2474,19 @@ class Lexer {
       this.scan(/^([ \t])/, 'text') ||
       this.scan(/^\|([ \t]?)/, 'text');
     if (tok) {
+      // A bounded inline tag already owns its final closing parenthesis.
+      // Leave it for endInterpolation, so literal parentheses inside nested
+      // reference text cannot terminate the tag early.
+      if (
+        this.interpolated &&
+        this.boundedText &&
+        !this.input &&
+        tok.val.endsWith(')')
+      ) {
+        this.input = ')';
+        tok.val = tok.val.slice(0, -1);
+        if (!tok.val) return true;
+      }
       this.addText('text', tok.val);
       return true;
     }
@@ -2524,6 +2535,7 @@ class Lexer {
       return true;
     }
     if (this.scan(/^extends(?![-:A-Za-z0-9_])/)) {
+      this.rejectNonAsciiStructuralWhitespace(this.input[0]);
       this.error('MALFORMED_EXTENDS', 'malformed extends');
     }
   }
@@ -2617,6 +2629,7 @@ class Lexer {
       return true;
     }
     if (this.scan(/^include(?![-:A-Za-z0-9_])/)) {
+      this.rejectNonAsciiStructuralWhitespace(this.input[0]);
       this.error('MALFORMED_INCLUDE', 'malformed include');
     }
   }
@@ -2713,7 +2726,6 @@ class Lexer {
         const increment = range.end + 1;
         const consumed = this.input.slice(0, increment);
         this.consume(increment);
-        this.advanceLocation(consumed);
 
         // Parse arguments respecting quoted strings and escape sequences
         let j = 0;
@@ -2730,6 +2742,14 @@ class Lexer {
               arg += argsStr[j++];
             }
             if (j < argsStr.length) j++; // skip closing quote
+            if (j < argsStr.length && !whitespaceRe.test(argsStr[j])) {
+              this.advanceLocation(consumed.slice(0, leading.length + j));
+              this.rejectNonAsciiStructuralWhitespace(argsStr[j]);
+              this.error(
+                'INVALID_MIXIN_ARGUMENT',
+                'Expected whitespace after a quoted mixin argument.',
+              );
+            }
             tok.args.push(arg);
           } else {
             let arg = '';
@@ -2739,6 +2759,7 @@ class Lexer {
             tok.args.push(arg);
           }
         }
+        this.advanceLocation(consumed);
       }
       this.tokens.push(this.tokEnd(tok));
       return true;
@@ -2930,6 +2951,10 @@ class Lexer {
           const decodedUrl = decodeResource(field.raw);
           url = decodedUrl.value;
           urlInterpolationSource = decodedUrl.interpolationSource;
+          this.rejectNonAsciiStructuralWhitespace(
+            rest[field.afterStart],
+            restStart + field.afterStart,
+          );
           const afterUrl = trimAsciiWhitespace(
             rest.substring(field.afterStart),
           );
@@ -3008,6 +3033,11 @@ class Lexer {
       return true;
     }
     if (/^given(?![-:A-Za-z0-9_])/.test(this.input)) {
+      const keywordEnd = 'given'.length;
+      this.rejectNonAsciiStructuralWhitespace(
+        this.input[keywordEnd],
+        keywordEnd,
+      );
       this.error('MALFORMED_GIVEN', 'given requires a block name');
     }
   }

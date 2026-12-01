@@ -384,6 +384,57 @@ test('literal nested references inherit their enclosing payload grammar', () => 
   }
 });
 
+test('reference suppression follows rich children through folding and table scanning', () => {
+  const definitions = 'references\n  x /x\n';
+  for (const [inner, markup] of [
+    ["*(@[demo](don't | split))", "<strong>@[demo](don't | split)</strong>"],
+    [
+      "*(read ![draft](don't) here)",
+      "<strong>read ![draft](don't) here</strong>",
+    ],
+    [
+      "#(span Read @[draft](don't) here)",
+      "<span>Read @[draft](don't) here</span>",
+    ],
+    [
+      '*(#(i Read ^[draft ) example] here))',
+      '<strong><i>Read ^[draft ) example] here</i></strong>',
+    ],
+    [
+      '#(i Read \\![draft ) example] here)',
+      '<i>Read ![draft ) example] here</i>',
+    ],
+    [
+      '*(Read ![draft #(i(title="]") word)] here)',
+      '<strong>Read ![draft <i title="]">word</i>] here</strong>',
+    ],
+  ]) {
+    const inline = '@[x ' + inner + ']';
+    const expected = '<a href="/x">' + markup + '</a>';
+    assert.equal(lex.scanInlineGroup(inline, 0), inline.length);
+    assert.equal(
+      pg.render(definitions + 'p ' + inline + ' tail'),
+      '<p>' + expected + ' tail</p>',
+    );
+    const folded = inline.replace(' ', '\n    ').replace(' here', '\n    here');
+    assert.equal(
+      pg.render(definitions + 'p.\n  ' + folded + '\n  next'),
+      '<p>' + expected + '\nnext</p>',
+    );
+    assert.equal(
+      pg.render(definitions + ':table\n  | ' + inline + ' | next |'),
+      '<table><tbody><tr><td>' +
+        expected +
+        '</td><td>next</td></tr></tbody></table>',
+    );
+  }
+  const active = '#(b Read ![x](title=")") here)';
+  assert.equal(
+    pg.render(definitions + 'p ' + active),
+    '<p><b>Read <img src="/x" alt="" title=")"> here</b></p>',
+  );
+});
+
 test('inline colon expansions retain child expression boundaries', () => {
   for (const value of ['(', ')', '(both)', "don't ("])
     for (const parent of ['span: ', 'span: i: ', 'svg:g: ']) {
@@ -501,6 +552,92 @@ test('quoted boolean names retain the dedicated Unicode separator diagnostic', (
         (error) =>
           error.code === 'PUGNEUM:NON_ASCII_WHITESPACE' && error.column === 17,
       );
+});
+
+test('quoted resource separators use their physical column and preserve subsequent prose', () => {
+  for (const separator of ['\u00a0', '\u202f']) {
+    for (const sigil of ['@', '!', '?']) {
+      for (const source of [
+        '\uFEFFp See ' + sigil + '("/🌿guide"' + separator + 'Label)',
+        '\uFEFFp.\r\n  See ' +
+          sigil +
+          '("/🌿\r\n    guide"' +
+          separator +
+          'Label)',
+      ]) {
+        const lines = source.split(/\r?\n/);
+        assert.throws(() => lex(source), {
+          code: 'PUGNEUM:NON_ASCII_WHITESPACE',
+          line: lines.length,
+          column: lines.at(-1).indexOf(separator) + 1,
+          source,
+        });
+      }
+    }
+    const definition = '  r "/🌿guide"';
+    const source =
+      '\uFEFFreferences\n' + definition + separator + 'Label\np @[r]';
+    assert.throws(() => pg.render(source), {
+      code: 'PUGNEUM:NON_ASCII_WHITESPACE',
+      line: 2,
+      column: definition.length + 1,
+    });
+    const expected = '<p><a href="/🌿guide">' + separator + 'Label</a></p>';
+    assert.equal(
+      pg.render(source.replace(separator, ' ' + separator)),
+      expected,
+    );
+    assert.equal(pg.render('p @("/🌿guide" ' + separator + 'Label)'), expected);
+  }
+});
+
+test('a quoted mixin argument requires a separator at its physical boundary', () => {
+  for (const [between, code] of [
+    ['', 'PUGNEUM:INVALID_MIXIN_ARGUMENT'],
+    ['\u00a0', 'PUGNEUM:NON_ASCII_WHITESPACE'],
+  ]) {
+    for (const source of [
+      '\uFEFF+pair("🌿first"' + between + '"b")',
+      '+pair( "🌿\r\nfirst"' + between + '"b")',
+      'p.\n  #(+pair("🌿\n    first"' + between + '"b"))',
+    ]) {
+      const lines = source.split(/\r?\n/);
+      assert.throws(() => lex(source), {
+        code,
+        line: lines.length,
+        column: lines.at(-1).indexOf('"b"') - between.length + 1,
+        source,
+      });
+    }
+  }
+  for (const sep of [' ', '\t', '\n  ']) {
+    const source = '+pair("🌿\u00a0word"' + sep + "'two words')";
+    assert.deepEqual(lex(source)[0].args, ['🌿\u00a0word', 'two words']);
+  }
+  const source = 'mixin pair(x y)\n  p #{x} / #{y}\n+pair("left"right)';
+  assert.throws(() => pg.render(source), {
+    code: 'PUGNEUM:INVALID_MIXIN_ARGUMENT',
+    line: 3,
+    column: source.split('\n').at(-1).indexOf('right') + 1,
+  });
+});
+
+test('malformed directive guards locate Unicode separators after the keyword', () => {
+  for (const [keyword, operand] of [
+    ['extends', 'base.pg'],
+    ['include', 'child.pg'],
+    ['given', 'title'],
+  ]) {
+    for (const separator of ['\u00a0', '\u202f', '\u200b']) {
+      const source = '\uFEFF' + keyword + separator + operand;
+      assert.throws(() => lex(source), {
+        code: 'PUGNEUM:NON_ASCII_WHITESPACE',
+        line: 1,
+        column: keyword.length + 2,
+        source,
+      });
+    }
+  }
 });
 
 test('horizontal tabs separate directive keywords from their operands', () => {

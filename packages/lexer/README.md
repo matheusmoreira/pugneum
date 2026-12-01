@@ -168,6 +168,10 @@ Non-ASCII whitespace at a grammar boundary—including before, between, or
 around attributes—throws `PUGNEUM:NON_ASCII_WHITESPACE`; the same code points
 remain ordinary data inside text and quoted attribute values.
 
+Mixin call arguments use the same ASCII separators. After a quoted argument,
+an adjacent argument without a separator raises `PUGNEUM:INVALID_MIXIN_ARGUMENT`
+at the first character of the adjacent argument.
+
 Every `tag` token value begins with an ASCII letter. Later characters may be
 ASCII letters, digits, underscores, hyphens, or colons. Hyphen and colon runs
 are allowed internally; names end in a letter, digit, or underscore. The same rule applies inside `#(...)` and after

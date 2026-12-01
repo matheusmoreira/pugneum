@@ -327,6 +327,42 @@ test('dependency lookup routes must survive disposable output replacement', (t) 
   }
 });
 
+test('non-directory package probes retain their traversed prefix without blocking an independent installation', (t) => {
+  const p = project(t);
+  p.write('src/index.pg', 'include @pg-probe-test/page.pg');
+  p.write('src/node_modules/pg-probe-test', 'not a package');
+  p.write('node_modules/pg-probe-test/page.pg', 'p Parent package');
+  for (const check of [true, false]) {
+    const result = p.build({}, {check});
+    success(result);
+    assert.ok(
+      result.dependencies.includes(
+        path.join(p.cwd, 'src/node_modules/pg-probe-test/package.json'),
+      ),
+    );
+  }
+  assert.equal(p.read('site/index.html'), '<p>Parent package</p>');
+
+  const candidate = path.join(p.cwd, 'src/node_modules/pg-probe-test');
+  fs.unlinkSync(candidate);
+  p.write('site/placeholder', 'obstruction inside disposable output');
+  try {
+    fs.symlinkSync(path.join(p.site, 'placeholder'), candidate, 'file');
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) return;
+    throw error;
+  }
+  const blocked = p.build();
+  assert.equal(blocked.published, false);
+  assert.ok(
+    blocked.diagnostics.some((d) => d.code === 'PUGNEUM:CLI_OUTPUT_ERROR'),
+  );
+  assert.equal(
+    p.read('site/placeholder'),
+    'obstruction inside disposable output',
+  );
+});
+
 test('required symlink target components are checked before parent traversal', (t) => {
   if (process.platform === 'win32')
     return t.skip('POSIX relative symlink traversal');

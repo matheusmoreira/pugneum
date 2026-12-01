@@ -355,6 +355,7 @@ function assertOutsideOutput(
   filename,
   kind,
   allowRoot = false,
+  lookupProbe = false,
 ) {
   function check(candidate, intermediate = false) {
     if (candidate === outputDirectory && (allowRoot || intermediate)) return;
@@ -363,16 +364,25 @@ function assertOutsideOutput(
         `The disposable output directory must not contain ${kind}: ${filename}`,
       );
   }
-  check(canonicalPath(filename));
+  let blocked;
+  try {
+    check(canonicalPath(filename));
+  } catch (error) {
+    if (!lookupProbe || error.code !== 'ENOTDIR') throw error;
+    blocked = error;
+  }
   function linkTarget(candidate) {
-    if (fs.lstatSync(candidate).isSymbolicLink())
-      return fs.readlinkSync(candidate);
+    const stat = fs.lstatSync(candidate);
+    if (stat.isSymbolicLink()) return fs.readlinkSync(candidate);
+    // Only the prefix through the obstructing file participates in a failed
+    // lookup. Its replacement could change package selection on the next build.
+    if (blocked && !stat.isDirectory()) throw blocked;
   }
   try {
     for (const component of pathComponents(filename, linkTarget))
       check(component, true);
   } catch (error) {
-    if (error.code === 'ENOENT') return;
+    if (error.code === 'ENOENT' || error === blocked) return;
     if (error.code === 'ELOOP') throw outputError(error.message, error);
     throw error;
   }
@@ -435,7 +445,11 @@ function resolveOutputDirectory(directory) {
   }
 }
 
-function validateOutputDependencies(state) {
+function validateOutputDependencies(state, dependencyCache) {
+  for (const filename of dependencyCache.keys()) {
+    state.dependencies.add(filename);
+    state.lookupProbes.delete(filename);
+  }
   if (!state.outputDirectory) return;
   try {
     for (const filename of state.dependencies)
@@ -443,6 +457,8 @@ function validateOutputDependencies(state) {
         state.outputDirectory,
         filename,
         'a loaded source dependency',
+        false,
+        state.lookupProbes.has(filename),
       );
   } catch (error) {
     // Discovery can invalidate a previously eligible preview root, including
@@ -723,7 +739,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     }
 
     state.files = collectStagedFiles(stagingDirectory);
-    validateOutputDependencies(state);
+    validateOutputDependencies(state, pgOptions.dependencyCache);
     const manifest = serializeOutputManifest(
       state.files,
       pgOptions.compilationContext,
@@ -803,12 +819,14 @@ module.exports = function build(configuration, options = {}, observer) {
     postPublicationWarnings: [],
     published: false,
     dependencies: new Set(),
+    lookupProbes: new Set(),
     observer,
   };
   pgOptions[Symbol.for('pugneum.observeDependencyPath')] = (
     filename,
     {shallow = false} = {},
   ) => {
+    if (!state.dependencies.has(filename)) state.lookupProbes.add(filename);
     state.dependencies.add(filename);
     if (observer)
       observer.dependency(
@@ -827,11 +845,9 @@ module.exports = function build(configuration, options = {}, observer) {
   } finally {
     require('pugneum-error').clearSourceCache();
   }
-  for (const dependency of pgOptions.dependencyCache.keys())
-    state.dependencies.add(dependency);
   if (!state.published) {
     try {
-      validateOutputDependencies(state);
+      validateOutputDependencies(state, pgOptions.dependencyCache);
     } catch (error) {
       state.failures.push(error);
     }

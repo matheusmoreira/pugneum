@@ -989,6 +989,27 @@ describe('tag-name boundary', () => {
 });
 
 describe('mixin call line boundaries', () => {
+  test('raw inline scans apply folded separators in child, call and resource heads', () => {
+    for (const newline of ['\n', '\r', '\r\n'])
+      for (const delimiter of ['(', ')'])
+        for (const indent of ['', '    ']) {
+          const gap = newline + indent;
+          for (const item of [
+            `#(span:${gap}b(title="${delimiter}") text)`,
+            `#(+${gap}show("${delimiter}"))`,
+            `#(+show ${gap}("${delimiter}"))`,
+            `@(/p${gap}#(span(title="${delimiter}") T))`,
+          ]) {
+            assert.equal(
+              lex.scanInlineGroup('pre ' + item + ' tail', 4),
+              4 + item.length,
+            );
+            const folded = item.replace(/\r\n|\r|\n/g, ' ');
+            assert.equal(lex.scanInlineGroup(folded, 0), folded.length);
+          }
+        }
+  });
+
   test('inline group offsets account for raw physical newline forms', () => {
     for (const newline of ['\n', '\r', '\r\n']) {
       for (const label of ['caption ( A', 'caption ) A']) {

@@ -790,7 +790,7 @@ function scanInlineContexts(str, state, start) {
         }
         frame.resource = 'unquoted';
       } else if (frame.resource === 'unquoted') {
-        if (ch === ' ' || ch === '\t') frame.resource = null;
+        if (whitespaceRe.test(ch)) frame.resource = null;
       } else if (frame.resource !== null) {
         if (ch === '\\' && next !== undefined) {
           i += 2;
@@ -868,9 +868,9 @@ function scanInlineContexts(str, state, start) {
     if (frame.kind === 'interpolation') {
       if (frame.pendingColon) {
         frame.pendingColon = false;
-        if (ch === ' ' || ch === '\t') {
+        if (whitespaceRe.test(ch)) {
           frame.head = 'start';
-          i++;
+          i += ch === '\r' && next === '\n' ? 2 : 1;
           continue;
         }
       }
@@ -881,19 +881,16 @@ function scanInlineContexts(str, state, start) {
 
       if (frame.depth === 0 && frame.head !== 'text') {
         // A colon begins a new child expression. Mixin call heads also permit
-        // horizontal spacing around their name, before the argument list.
+        // folded spacing around their name, before the argument list.
         // Other head whitespace begins prose, whose quotes are ordinary text.
-        if (
-          ch === ':' &&
-          (next === ' ' || next === '\t' || next === undefined)
-        ) {
+        if (ch === ':' && (whitespaceRe.test(next) || next === undefined)) {
           if (next === undefined) {
             frame.pendingColon = true;
             i++;
             continue;
           }
           frame.head = 'start';
-          i += 2;
+          i += next === '\r' && str[i + 2] === '\n' ? 3 : 2;
           continue;
         }
         if (ch === '(') {
@@ -904,9 +901,8 @@ function scanInlineContexts(str, state, start) {
           continue;
         }
         if (whitespaceRe.test(ch)) {
-          const lineBreak = ch === '\n' || ch === '\r';
           if (frame.head === 'call-name') frame.head = 'call-args';
-          else if (frame.head === 'tag' || lineBreak) frame.head = 'text';
+          else if (frame.head === 'tag') frame.head = 'text';
           // Public grammar scans retain raw offsets, even for CRLF input.
           i += ch === '\r' && next === '\n' ? 2 : 1;
           continue;

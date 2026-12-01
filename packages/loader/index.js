@@ -216,13 +216,13 @@ function loadWithOwnership(ast, options, ownsAst) {
     return loadAST(ast, options, 0);
   } catch (failure) {
     if (thrownProperty(failure, 'code') !== 'INVALID_AST') throw failure;
-    const failureNode = thrownProperty(failure, 'node') || ast;
+    const filename = thrownProperty(failure, 'filename') || options.filename;
     throw attachCause(
       makeError('INVALID_AST', thrownDetail(failure), {
         line: thrownProperty(failure, 'line'),
         column: thrownProperty(failure, 'column'),
-        filename: thrownProperty(failure, 'filename') || options.filename,
-        source: sourceFor(options, failureNode.filename || options.filename),
+        filename,
+        source: sourceFor(options, filename),
       }),
       failure,
     );

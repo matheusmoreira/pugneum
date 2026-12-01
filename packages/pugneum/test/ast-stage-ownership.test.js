@@ -90,6 +90,37 @@ test('successful AST stages leave foreign diagnostic sources lazy', () => {
   assert.ok(reads > 0);
 });
 
+test('malformed dependency records retain their containing source frame', () => {
+  const filename = '/virtual/entry.pg',
+    child = '/virtual/child.pg';
+  const source = 'include child.pg',
+    childSource = 'p child text';
+  const entry = parse(lex(source, {filename}), {filename});
+  const dependency = parse(lex(childSource, {filename: child}), {
+    filename: child,
+  });
+  dependency.nodes[0].attrs = [17];
+  const options = {
+    filename,
+    source,
+    lex,
+    parse: () => dependency,
+    sources: {[filename]: source, [child]: childSource},
+    resolve: () => child,
+    read: () => childSource,
+  };
+  const expected = {
+    code: 'PUGNEUM:INVALID_AST',
+    filename: child,
+    line: 1,
+    column: 1,
+    source: childSource,
+  };
+  assert.throws(() => load(entry, options), expected);
+  entry.nodes[0].file.ast = dependency;
+  assert.throws(() => link.assemble(entry, options), expected);
+});
+
 test('heading labels and image alternatives read only rendered syntax edges', () => {
   for (const image of [false, true]) {
     const span = {

@@ -438,7 +438,11 @@ function prepareLink(ast, options) {
     error(
       'INVALID_AST',
       failure.message,
-      failure.node || ast,
+      {
+        filename: failure.filename || ast.filename || normalized.filename,
+        line: failure.line,
+        column: failure.column,
+      },
       diagnosticSources(normalized),
     );
   }

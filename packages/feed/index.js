@@ -87,22 +87,92 @@ function sameFileEntry(input, destination, stat) {
   return !source || !output || source === output;
 }
 
-function assertDistinctInputs(
-  writeDirectory,
-  feeds,
-  inputs,
-  earlierCandidates,
-) {
+// Identify the existing directory and the missing tail that publication would
+// create. Directory identity also covers overlapping roots with different names.
+function prospectiveEntry(filename, directories) {
+  let directory = path.dirname(filename);
+  for (;;) {
+    if (!directories.has(directory))
+      directories.set(
+        directory,
+        fs.statSync(directory, {bigint: true, throwIfNoEntry: false}),
+      );
+    const stat = directories.get(directory);
+    if (stat)
+      return stat.isDirectory()
+        ? {directory, stat, tail: path.relative(directory, filename)}
+        : undefined;
+    const parent = path.dirname(directory);
+    if (parent === directory) return;
+    directory = parent;
+  }
+}
+
+function possibleSpelling(a, b) {
+  // Distinct ASCII spellings beyond letter case cannot be case or Unicode
+  // normalization aliases. Ask the actual volume about other differing names.
+  return a.toLowerCase() === b.toLowerCase() || /[^\x00-\x7f]/.test(a + b);
+}
+
+function shadowsEarlierCandidate(files, requested, candidates) {
+  if (!candidates.size) return false;
+  if (candidates.has(canonicalDestination(files.root, requested))) return true;
+  const destination = path.resolve(files.root, requested);
+  const directories = new Map();
+  let output, probe;
+  try {
+    for (const name of candidates) {
+      if (!possibleSpelling(path.basename(requested), path.basename(name)))
+        continue;
+      output ||= prospectiveEntry(destination, directories);
+      if (!output) return false;
+      const candidate = prospectiveEntry(name, directories);
+      if (!candidate || !sameIdentity(output.stat, candidate.stat)) continue;
+      if (output.tail === candidate.tail) return true;
+      if (
+        output.tail.split(path.sep).length !==
+          candidate.tail.split(path.sep).length ||
+        !possibleSpelling(output.tail, candidate.tail)
+      )
+        continue;
+      // An absent name has no inode. Try the proposed spelling privately on
+      // its own volume, leaving the article route and both feed names intact.
+      if (!probe) {
+        files.ensureDirectory(
+          path.relative(files.root, output.directory) || '.',
+        );
+        probe = fs.mkdtempSync(
+          path.join(output.directory, '.feed-names.pugneum-stage-'),
+        );
+        const spelling = path.join(probe, output.tail);
+        fs.mkdirSync(path.dirname(spelling), {recursive: true});
+        fs.writeFileSync(spelling, '', {flag: 'wx'});
+      }
+      if (
+        fs
+          .statSync(path.join(probe, candidate.tail), {throwIfNoEntry: false})
+          ?.isFile()
+      )
+        return true;
+    }
+    return false;
+  } finally {
+    if (probe)
+      fs.rmSync(probe, {recursive: true, maxRetries: 2, retryDelay: 10});
+  }
+}
+
+function assertDistinctInputs(outputFiles, feeds, inputs, earlierCandidates) {
   for (const role of ['atom', 'rss']) {
-    const destination = path.resolve(writeDirectory, feeds[role]);
+    const destination = path.resolve(outputFiles.root, feeds[role]);
     function collision() {
       invalidOptions(
         `feeds.${role} must not replace a feed input: ${feeds[role]}`,
       );
     }
-    const key = canonicalDestination(writeDirectory, feeds[role]);
-    if (inputs.has(key)) collision();
-    if (earlierCandidates.has(key))
+    if (inputs.has(canonicalDestination(outputFiles.root, feeds[role])))
+      collision();
+    if (shadowsEarlierCandidate(outputFiles, feeds[role], earlierCandidates))
       invalidOptions(
         `feeds.${role} must not shadow a feed article URL: ${feeds[role]}`,
       );
@@ -598,12 +668,7 @@ module.exports = function generateFeeds(options) {
     const outputFiles = openWriteDirectory(writeDir);
     // The cache contains the index and actual article candidates that supplied
     // content. A nested or symlinked write root may name the same entries.
-    assertDistinctInputs(
-      outputFiles.root,
-      feedsConfig,
-      inputs,
-      earlierCandidates,
-    );
+    assertDistinctInputs(outputFiles, feedsConfig, inputs, earlierCandidates);
 
     // Create each contained parent chain without following symlinks. The batch
     // writer then preflights both final names, stages and syncs both documents,

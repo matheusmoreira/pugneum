@@ -1362,6 +1362,58 @@ describe('option validation', () => {
     );
   });
 
+  for (const [label, alternate, index] of [
+    ['case', 'CAFÉ', 'INDEX.HTML'],
+    ['normalization', 'cafe\u0301', 'index.html'],
+  ])
+    test(
+      'prospective article candidates use the volume’s ' +
+        label +
+        ' equivalence',
+      (t) => {
+        const fixture = boundaryFixture(t);
+        const articles = path.join(fixture.input, 'articles');
+        fs.writeFileSync(
+          path.join(articles, 'café.html'),
+          feedArticle('Article contents'),
+        );
+        fs.writeFileSync(
+          path.join(fixture.input, 'index.html'),
+          feedIndex('articles/caf%C3%A9'),
+        );
+        const config = {
+          outputDirectory: fixture.input,
+          writeDirectory: articles,
+          extensionless: true,
+        };
+        if (!fs.existsSync(path.join(articles, alternate + '.html'))) {
+          // Distinct names on the actual volume remain legal.
+          generateFeeds({...config, feeds: {atom: alternate}});
+          fs.unlinkSync(path.join(articles, alternate));
+          // Simulate this equivalence only when the native volume lacks it.
+          const stat = fs.statSync;
+          t.mock.method(fs, 'statSync', (name, options) => {
+            if (
+              typeof name === 'string' &&
+              name.includes('.feed-names.pugneum-stage-')
+            )
+              name = name
+                .replace('café', alternate)
+                .replace('index.html', index);
+            return stat(name, options);
+          });
+        }
+        for (const atom of [alternate, alternate + '/' + index])
+          assertInvalidOptions({...config, feeds: {atom}}, 'feeds.atom');
+        assert.equal(fs.existsSync(path.join(articles, alternate)), false);
+        assert.ok(
+          !fs
+            .readdirSync(articles)
+            .some((name) => name.startsWith('.feed-names.pugneum-stage-')),
+        );
+      },
+    );
+
   test('protects an input named through a case-folding filesystem lookup', (t) => {
     const fixture = boundaryFixture(t);
     const articles = path.join(fixture.input, 'articles');

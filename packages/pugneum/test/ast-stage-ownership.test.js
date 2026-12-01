@@ -106,6 +106,33 @@ test('heading labels and image alternatives read only rendered syntax edges', ()
   }
 });
 
+test('an empty transparent reference label uses its default without dropping authored markup', () => {
+  function render(type, ...children) {
+    const node = {type, name: 'ref', attrs: [], block: block(...children)};
+    return pg.render('references\n  ref /target Readable\n:emit', {
+      warnings: [],
+      filters: {emit: {type: 'syntax', filter: () => [node]}},
+    });
+  }
+  for (const type of ['ReferenceLink', 'ReferenceImage']) {
+    assert.equal(render(type, block(block())), render(type));
+    assert.match(render(type, block(block())), /Readable/);
+    assert.doesNotMatch(render(type, block(text(''))), /Readable/);
+  }
+  assert.equal(
+    render(
+      'ReferenceLink',
+      block({
+        type: 'Tag',
+        name: 'span',
+        attrs: [],
+        block: block(),
+      }),
+    ),
+    '<a href="/target"><span></span></a>',
+  );
+});
+
 test('a missing binding omits an image alternative through transparent blocks', () => {
   for (const grouped of [false, true]) {
     const variable = {type: 'Variable', name: 'x?'};

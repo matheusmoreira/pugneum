@@ -127,8 +127,14 @@ function commentText(node, value) {
   return nodes.text(node, value);
 }
 
+function hasLabelContent(node) {
+  return node.type === 'Block' || node.type === 'NamedBlock'
+    ? node.nodes.some(hasLabelContent)
+    : true;
+}
+
 function commentBlock(node, fallback) {
-  if (node.block && node.block.nodes.length > 0) {
+  if (node.block && hasLabelContent(node.block)) {
     return node.block;
   }
   return nodes.block(
@@ -620,7 +626,7 @@ function resolveReferences(ast, sources, warnings, reachableFootnotes) {
       const url = resolvedReferenceUrl(def.node, node, sources);
 
       let block = node.block;
-      if (!block || block.nodes.length === 0) {
+      if (!block || !hasLabelContent(block)) {
         const fallbackText = def.defaultText || node.name;
         block = nodes.block(node, [nodes.text(node, fallbackText)]);
       }
@@ -650,7 +656,7 @@ function resolveReferences(ast, sources, warnings, reachableFootnotes) {
       const url = resolvedReferenceUrl(def.node, node, sources);
 
       let altBlock = node.block;
-      if (!altBlock || altBlock.nodes.length === 0) {
+      if (!altBlock || !hasLabelContent(altBlock)) {
         const fallbackAlt = def.defaultText || '';
         altBlock = nodes.block(node, [nodes.text(node, fallbackAlt)]);
       }

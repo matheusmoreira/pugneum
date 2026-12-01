@@ -211,6 +211,26 @@ test('a revisited splice checks previously visited positions on completion and s
   }
 });
 
+test('shrinking a revisited splice cannot silently skip a sibling', () => {
+  for (const stop of [false, true]) {
+    const inserted = ['a', 'b'].map(text);
+    const visited = [];
+    assert.throws(
+      () =>
+        walk(block(text('splice')), (node, replace, control) => {
+          if (node.val === 'splice') replace.revisit(inserted);
+          if (node.val === 'a') {
+            inserted.shift();
+            if (stop) control.stop();
+          }
+          if (node.val) visited.push(node.val);
+        }),
+      structuralError,
+    );
+    assert.ok(!visited.includes('b'));
+  }
+});
+
 test('a controller can reorder and retain children from the outgoing subtree', () => {
   const ast = block(text('A'), text('B'), text('C'));
   const [a, b, c] = ast.nodes;

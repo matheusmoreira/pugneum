@@ -345,6 +345,16 @@ function restoreSourceState(state) {
   }
   for (let index = state.originDescriptors.length - 1; index >= 0; index--) {
     const record = state.originDescriptors[index];
+    // Another public filter pass can commit to this same registry from a
+    // callback. Leave its active table and independently registered keys live.
+    if (
+      Object.getOwnPropertyDescriptor(record.sources, generatedSourceOrigins)
+        ?.value !== record.origins ||
+      Reflect.ownKeys(record.origins).some(
+        (key) => !record.previous || !Object.hasOwn(record.previous, key),
+      )
+    )
+      continue;
     if (record.descriptor) {
       Object.defineProperty(
         record.sources,
@@ -426,8 +436,6 @@ function rememberBinaryInput(input, node, options, context) {
 
 function registerGeneratedSource(result, name, invocation, options, state) {
   let sources = options.sources;
-  let origins;
-  let copiedSources = false;
   if (
     sources == null ||
     (typeof sources !== 'object' && typeof sources !== 'function')
@@ -435,17 +443,18 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     sources = Object.create(null);
     options.sources = sources;
   } else if (!Object.isExtensible(sources)) {
-    origins = sources[generatedSourceOrigins];
     sources = sourceRegistries.merge(sources);
     options.sources = sources;
-    copiedSources = true;
   }
 
-  origins = origins || sources[generatedSourceOrigins];
-  if (copiedSources || origins == null || !Object.isExtensible(origins)) {
-    origins = sourceRegistries.copyEntries(Object.create(null), origins);
+  let origins = sources[generatedSourceOrigins];
+  if (origins == null || !Object.isExtensible(origins)) {
+    const previous = origins;
+    origins = sourceRegistries.copyEntries(Object.create(null), previous);
     state.originDescriptors.push({
       sources,
+      previous,
+      origins,
       descriptor: Object.getOwnPropertyDescriptor(
         sources,
         generatedSourceOrigins,

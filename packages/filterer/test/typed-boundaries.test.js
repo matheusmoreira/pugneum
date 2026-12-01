@@ -906,6 +906,76 @@ test("repeated filtering reuses a frozen root's retained mutable registry", () =
   assert.equal(new Set(ast.nodes.map((node) => node.filename)).size, 3);
 });
 
+test('a failed outer pass preserves independently committed source origins', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const prior of [undefined, Object.freeze({'kept.pg': 'authored.pg'})]) {
+    const sources = {};
+    if (prior)
+      Object.defineProperty(sources, origins, {
+        value: prior,
+        configurable: true,
+      });
+    const outer = parseSource(':generated\n:sub', {filename: 'outer.pg'});
+    let inner;
+    const innerSource = 'mixin idle\n  p hidden\np inner';
+    const generated = {type: 'pugneum', filter: () => 'p discarded'};
+    assert.throws(
+      () =>
+        applyFilters(
+          outer,
+          {
+            generated,
+            sub: {
+              type: 'text',
+              filter() {
+                const options = {filename: 'inner.pg', sources};
+                inner = applyFilters(
+                  parseSource(':generated', options),
+                  {
+                    generated: {type: 'pugneum', filter: () => innerSource},
+                  },
+                  options,
+                );
+                throw Error('outer failed');
+              },
+            },
+          },
+          {filename: 'outer.pg', sources},
+        ),
+      {code: 'PUGNEUM:FILTER_ERROR'},
+    );
+    const identity = inner.nodes[0].filename;
+    assert.equal(applyFilters.sources(inner), sources);
+    assert.deepEqual(Object.keys(sources), [identity]);
+    assert.equal(sources[identity], innerSource);
+    assert.deepEqual({...sources[origins]}, {...prior, [identity]: 'inner.pg'});
+    const warnings = [];
+    assert.equal(
+      render(link.resolve(inner, {filename: 'inner.pg', warnings})),
+      '<p>inner</p>',
+    );
+    assert.deepEqual(
+      warnings.map((warning) => warning.code),
+      ['PUGNEUM:UNUSED_MIXIN'],
+    );
+
+    const fresh = {};
+    if (prior)
+      Object.defineProperty(fresh, origins, {value: prior, configurable: true});
+    assert.throws(
+      () =>
+        applyFilters(
+          outer,
+          {generated, sub: null},
+          {filename: 'outer.pg', sources: fresh},
+        ),
+      {code: 'PUGNEUM:INVALID_FILTER_DESCRIPTOR'},
+    );
+    assert.equal(fresh[origins], prior);
+    assert.equal(Object.hasOwn(fresh, origins), !!prior);
+  }
+});
+
 test('a new source registry requires a publishable root carrier before the callback', () => {
   const options = {filename: 'entry.pg', source: 'p entry\n:generated'};
   const ast = parseSource(options.source, options);

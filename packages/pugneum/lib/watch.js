@@ -22,6 +22,7 @@ function fingerprint(
   outputDirectory,
   watchDirectories,
   observations = new Map(),
+  shallow = false,
 ) {
   // A handoff can query several target sets. Share their filesystem samples so
   // the next poll baseline is exactly the observation compared with the build.
@@ -75,6 +76,7 @@ function fingerprint(
         // Every explicit alias needs its own identity even when another root
         // has already enumerated the same physical directory.
         records.set(filename, {directory: real});
+        if (shallow) return;
         if (visited.has(real)) return;
         visited.add(real);
         for (const entry of sample('readdirSync', real).sort())
@@ -95,10 +97,17 @@ function fingerprint(
   return records;
 }
 
-function signature(records, generated, targets, outputDirectory) {
+function signature(
+  records,
+  generated,
+  targets,
+  outputDirectory,
+  createdParents,
+) {
   return JSON.stringify(
     [...records]
       .filter(([name, value]) => {
+        if (createdParents?.has(name)) return false;
         if (targets.has(name)) return true;
         if (generated.has(name)) return false;
         // Creating an output parent is publication bookkeeping. Files beneath
@@ -193,8 +202,9 @@ module.exports = function watch(configuration, options = {}) {
     const oldOutput = outputDirectory;
     const oldDirectories = watchDirectories;
     const snapshots = [];
-    const observed = new Set();
-    function capture(names, output, directories) {
+    const observedKinds = [new Set(), new Set()];
+    function capture(names, output, directories, shallow = false) {
+      const observed = observedKinds[Number(shallow)];
       const targets = new Set(names.filter((name) => !observed.has(name)));
       if (!targets.size) return;
       for (const name of targets) observed.add(name);
@@ -202,7 +212,8 @@ module.exports = function watch(configuration, options = {}) {
         targets,
         output,
         directories,
-        before: fingerprint(targets, output, directories),
+        shallow,
+        before: fingerprint(targets, output, directories, new Map(), shallow),
       });
     }
     capture([...oldTargets], oldOutput, oldDirectories);
@@ -228,13 +239,36 @@ module.exports = function watch(configuration, options = {}) {
     const ignored = new Set([...previousGenerated, ...generated]);
     const observations = new Map();
     const changedDuringBuild = snapshots.some(
-      ({targets, output, directories, before}) =>
-        signature(
-          fingerprint(targets, output, directories, observations),
-          ignored,
+      ({targets, output, directories, shallow, before}) => {
+        const after = fingerprint(
           targets,
-          outputDirectory,
-        ) !== signature(before, ignored, targets, outputDirectory),
+          output,
+          directories,
+          observations,
+          shallow,
+        );
+        const createdParents = new Set();
+        // Ignore only the publication's absent-to-directory handoff. The poll
+        // baseline keeps explicit parents, including their future removal.
+        if (result.published)
+          for (const [name, value] of after)
+            if (
+              before.get(name) === 'ENOENT' &&
+              value?.directory &&
+              within(value.directory, outputDirectory)
+            )
+              createdParents.add(name);
+        return (
+          signature(
+            after,
+            ignored,
+            targets,
+            outputDirectory,
+            createdParents,
+          ) !==
+          signature(before, ignored, targets, outputDirectory, createdParents)
+        );
+      },
     );
     last = signature(
       fingerprint(targets, outputDirectory, watchDirectories, observations),

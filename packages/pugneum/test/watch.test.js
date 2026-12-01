@@ -49,6 +49,96 @@ async function project(t, source = 'p Initial', serve = false) {
 }
 
 describe('watch and preview', () => {
+  test('initial missing inputs recover when they appear after the failing validation probe', async (t) => {
+    for (const configuredByFile of [false, true])
+      await t.test(String(configuredByFile), async (t) => {
+        const cwd = fs.mkdtempSync(
+          path.join(os.tmpdir(), 'pg-watch-early-input-'),
+        );
+        const input = path.join(cwd, 'src');
+        const config = {inputDirectory: 'src', outputDirectory: 'site'};
+        fs.writeFileSync(
+          path.join(cwd, 'pugneum.json'),
+          JSON.stringify(config),
+        );
+        const realpath = fs.realpathSync.native;
+        let appeared = false;
+        t.mock.method(fs.realpathSync, 'native', function (filename) {
+          try {
+            return Reflect.apply(realpath, this, arguments);
+          } catch (error) {
+            if (!appeared && filename === input && error.code === 'ENOENT') {
+              appeared = true;
+              fs.mkdirSync(input);
+              fs.writeFileSync(path.join(input, 'index.pg'), 'p Appeared');
+            }
+            throw error;
+          }
+        });
+        const watcher = pg.watch(configuredByFile ? undefined : config, {
+          cwd,
+          pollInterval: 50,
+          debounce: 0,
+        });
+        t.after(async () => {
+          await watcher.close();
+          fs.rmSync(cwd, {recursive: true, force: true});
+        });
+        await watcher.ready;
+        assert.equal(appeared, true);
+        assert.equal(watcher.result.ok, false);
+        const next = once(watcher, 'build', {
+          signal: AbortSignal.timeout(2500),
+        });
+        assert.equal((await next)[0].ok, true);
+        assert.equal(
+          fs.readFileSync(path.join(cwd, 'site/index.html'), 'utf8'),
+          '<p>Appeared</p>',
+        );
+      });
+  });
+
+  test('an explicit output parent ignores its publication creation but retains later edits and removal', async (t) => {
+    const cwd = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'pg-watch-explicit-parent-'),
+    );
+    fs.mkdirSync(path.join(cwd, 'src'));
+    fs.writeFileSync(path.join(cwd, 'src/index.pg'), 'p Initial');
+    const watcher = pg.watch(
+      {
+        inputDirectory: 'src',
+        outputDirectory: 'generated/site',
+        watchTargets: ['generated'],
+      },
+      {cwd, pollInterval: 50, debounce: 0},
+    );
+    let builds = 0;
+    watcher.on('build', () => builds++);
+    t.after(async () => {
+      await watcher.close();
+      fs.rmSync(cwd, {recursive: true, force: true});
+    });
+    await watcher.ready;
+    await delay(220);
+    assert.equal(builds, 1);
+    const authored = path.join(cwd, 'generated/authored.txt');
+    for (const edit of [
+      () => fs.writeFileSync(authored, 'one'),
+      () => fs.writeFileSync(authored, 'two'),
+      () => fs.rmSync(path.join(cwd, 'generated'), {recursive: true}),
+    ]) {
+      const next = once(watcher, 'build', {signal: AbortSignal.timeout(2500)});
+      edit();
+      assert.equal((await next)[0].ok, true);
+    }
+    await delay(180);
+    assert.equal(builds, 4);
+    assert.equal(
+      fs.readFileSync(path.join(cwd, 'generated/site/index.html'), 'utf8'),
+      '<p>Initial</p>',
+    );
+  });
+
   test('retargeting an explicit directory alias remains visible beneath a shared base', async (t) => {
     for (const kind of ['input', 'asset'])
       await t.test(kind, async (t) => {

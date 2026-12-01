@@ -414,6 +414,15 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     ...config.assets.map((mapping) => path.resolve(cwd, mapping.from)),
     ...config.watchTargets,
   ];
+  // Remember root identity before any validation probe can fail. Recursive
+  // content capture follows once the physical output exclusion is known.
+  if (state.observeInputs)
+    state.observeInputs(
+      state.watchDirectories,
+      config.outputDirectory,
+      state.watchDirectories,
+      true,
+    );
   state.policy =
     options.warningsAsErrors === undefined
       ? config.warningsAsErrors

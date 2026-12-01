@@ -49,6 +49,108 @@ async function project(t, source = 'p Initial', serve = false) {
 }
 
 describe('watch and preview', () => {
+  test('retargeting an explicit directory alias remains visible beneath a shared base', async (t) => {
+    for (const kind of ['input', 'asset'])
+      await t.test(kind, async (t) => {
+        const cwd = fs.mkdtempSync(
+          path.join(os.tmpdir(), 'pg-watch-retarget-'),
+        );
+        for (const name of ['one', 'two', 'src'])
+          fs.mkdirSync(path.join(cwd, name));
+        fs.writeFileSync(path.join(cwd, 'src/index.pg'), 'p Page');
+        for (const name of ['one', 'two'])
+          fs.writeFileSync(
+            path.join(cwd, name, kind === 'input' ? 'index.pg' : 'data.txt'),
+            kind === 'input' ? 'p ' + name : name,
+          );
+        const alias = path.join(cwd, 'live');
+        fs.symlinkSync(path.join(cwd, 'one'), alias, 'junction');
+        const watcher = pg.watch(
+          {
+            baseDirectory: '.',
+            inputDirectory: kind === 'input' ? 'live' : 'src',
+            outputDirectory: 'site',
+            assets: kind === 'asset' ? [{from: 'live', to: 'assets'}] : [],
+          },
+          {cwd, pollInterval: 50, debounce: 0},
+        );
+        t.after(async () => {
+          await watcher.close();
+          fs.rmSync(cwd, {recursive: true, force: true});
+        });
+        await watcher.ready;
+        assert.equal(watcher.result.ok, true);
+        const next = once(watcher, 'build', {
+          signal: AbortSignal.timeout(2500),
+        });
+        fs.unlinkSync(alias);
+        fs.symlinkSync(path.join(cwd, 'two'), alias, 'junction');
+        assert.equal((await next)[0].ok, true);
+        const output =
+          kind === 'input' ? 'site/index.html' : 'site/assets/data.txt';
+        assert.equal(
+          fs.readFileSync(path.join(cwd, output), 'utf8'),
+          kind === 'input' ? '<p>two</p>' : 'two',
+        );
+      });
+  });
+
+  test('directory edits between stat and enumeration keep watch available', async (t) => {
+    for (const phase of ['realpath', 'readdir'])
+      await t.test(phase, async (t) => {
+        const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-rename-'));
+        const old = path.join(cwd, 'src/old');
+        const moved = path.join(cwd, 'src/new');
+        fs.mkdirSync(old, {recursive: true});
+        fs.writeFileSync(path.join(old, 'item.pg'), 'p Before');
+        const watcher = pg.watch(
+          {inputDirectory: 'src', outputDirectory: 'site'},
+          {cwd, pollInterval: 50, debounce: 0},
+        );
+        const errors = [];
+        watcher.on('watchError', (error) => errors.push(error));
+        t.after(async () => {
+          await watcher.close();
+          fs.rmSync(cwd, {recursive: true, force: true});
+        });
+        await watcher.ready;
+        const owner = phase === 'realpath' ? fs.realpathSync : fs;
+        const method = phase === 'realpath' ? 'native' : 'readdirSync';
+        const operation = owner[method];
+        let movedOnce = false;
+        t.mock.method(owner, method, function (filename) {
+          if (!movedOnce && filename === old) {
+            movedOnce = true;
+            fs.renameSync(old, moved);
+          }
+          return Reflect.apply(operation, this, arguments);
+        });
+        const next = once(watcher, 'build', {
+          signal: AbortSignal.timeout(2500),
+        });
+        assert.equal((await next)[0].ok, true);
+        assert.equal(movedOnce, true);
+        assert.deepEqual(errors, []);
+        assert.equal(
+          fs.existsSync(path.join(cwd, 'site/old/item.html')),
+          false,
+        );
+        assert.equal(
+          fs.readFileSync(path.join(cwd, 'site/new/item.html'), 'utf8'),
+          '<p>Before</p>',
+        );
+        const edited = once(watcher, 'build', {
+          signal: AbortSignal.timeout(2500),
+        });
+        fs.writeFileSync(path.join(moved, 'item.pg'), 'p After');
+        assert.equal((await edited)[0].ok, true);
+        assert.equal(
+          fs.readFileSync(path.join(cwd, 'site/new/item.html'), 'utf8'),
+          '<p>After</p>',
+        );
+      });
+  });
+
   test('an edit after a final stat is not absorbed by the poll baseline', async (t) => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-final-stat-'));
     fs.mkdirSync(path.join(cwd, 'src'));

@@ -66,21 +66,30 @@ function fingerprint(
       records.set(filename, error.code);
       return;
     }
-    if (stat.isSymbolicLink()) return;
-    if (stat.isDirectory()) {
-      if (!explicit && isBuildArtifact(name)) return;
-      const real = sample('realpathSync', filename);
-      if (excluded(real, explicit)) return;
-      if (visited.has(real)) return;
-      visited.add(real);
-      records.set(filename, 'directory');
-      for (const entry of sample('readdirSync', real).sort())
-        visit(path.join(real, entry), false);
-    } else
-      records.set(
-        filename,
-        [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':'),
-      );
+    try {
+      if (stat.isSymbolicLink()) return;
+      if (stat.isDirectory()) {
+        if (!explicit && isBuildArtifact(name)) return;
+        const real = sample('realpathSync', filename);
+        if (excluded(real, explicit)) return;
+        // Every explicit alias needs its own identity even when another root
+        // has already enumerated the same physical directory.
+        records.set(filename, {directory: real});
+        if (visited.has(real)) return;
+        visited.add(real);
+        for (const entry of sample('readdirSync', real).sort())
+          visit(path.join(real, entry), false);
+      } else
+        records.set(
+          filename,
+          [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':'),
+        );
+    } catch (error) {
+      // Renames and directory-to-file edits can race any inventory probe.
+      // Keep the failed observation so the handoff or next poll retries it.
+      if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
+      records.set(filename, error.code);
+    }
   }
   for (const target of [...targets].sort()) visit(target, true);
   return records;
@@ -95,7 +104,7 @@ function signature(records, generated, targets, outputDirectory) {
         // Creating an output parent is publication bookkeeping. Files beneath
         // that directory still have their own records and remain watched.
         return !(
-          value === 'directory' &&
+          value?.directory &&
           outputDirectory &&
           within(name, outputDirectory)
         );

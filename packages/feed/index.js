@@ -30,16 +30,22 @@ function validatePathString(value, field) {
 
 function directoryKey(directory) {
   if (path.sep === '\\') return path.resolve(directory).toLowerCase();
-  let base = path.isAbsolute(directory) ? '/' : process.cwd();
-  const parts = directory.split('/').filter((part) => part && part !== '.');
-  // Leading '..' steps only ascend the already known working directory.
-  // A subsequent step can follow an authored symlink and must stay literal.
-  let start = 0;
-  while (parts[start] === '..') {
-    base = path.dirname(base);
-    start++;
+  const cwd = process.cwd().split('/').filter(Boolean);
+  const parts = path.isAbsolute(directory) ? [] : cwd.slice();
+  let knownPrefix = true;
+  for (const part of directory.split('/')) {
+    if (!part || part === '.') continue;
+    // The working directory and its ancestors are known physical components,
+    // whether written explicitly or supplied by a relative path. Preserve
+    // every '..' after leaving that chain, where it can follow a symlink.
+    if (knownPrefix && part === '..') {
+      parts.pop();
+    } else {
+      knownPrefix = knownPrefix && part === cwd[parts.length];
+      parts.push(part);
+    }
   }
-  return [base === '/' ? '' : base, ...parts.slice(start)].join('/') || '/';
+  return '/' + parts.join('/');
 }
 
 function canonicalDestination(writeDirectory, outputPath) {

@@ -1260,6 +1260,24 @@ describe('option validation', () => {
         );
   });
 
+  test('absolute and relative working-directory ascents share pure feed preflight', () => {
+    const relative = '../missing-pugneum-' + crypto.randomUUID();
+    const explicit = process.cwd() + path.sep + './' + relative;
+    for (const [outputDirectory, writeDirectory] of [
+      [relative, explicit],
+      [explicit, relative],
+    ])
+      for (const enabled of [false, true])
+        assertInvalidOptions(
+          {
+            outputDirectory,
+            writeDirectory,
+            feeds: {enabled, atom: 'index.html'},
+          },
+          'feeds.atom',
+        );
+  });
+
   test('feed preflight keeps a symlink before a parent component', (t) => {
     if (path.sep !== '/') return t.skip('native POSIX routes');
     const fixture = boundaryFixture(t);

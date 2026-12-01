@@ -26,6 +26,8 @@ const getter = (prototype, name, value) =>
 module.exports = function cloneGraph(root, options = {}) {
   const copies = options.copies || new Map();
   const pending = [];
+  const seenPrototypes = new Set();
+  const derivedPrototypes = new Map();
 
   function allocate(value) {
     if (value === null || typeof value !== 'object') return value;
@@ -212,6 +214,26 @@ module.exports = function cloneGraph(root, options = {}) {
       stack.set.call(copy, allocate(stack.get.call(value)));
     }
     if (stackDescriptor) Object.defineProperty(copy, 'stack', stackDescriptor);
+
+    // A prototype can also be a member elsewhere in this graph, discovered
+    // before or after this record. Own any intervening decorator prototypes.
+    let prototype = Object.getPrototypeOf(value);
+    while (prototype && !seenPrototypes.has(prototype)) {
+      seenPrototypes.add(prototype);
+      const parent = Object.getPrototypeOf(prototype);
+      if (!parent) break;
+      if (!derivedPrototypes.has(parent)) derivedPrototypes.set(parent, []);
+      derivedPrototypes.get(parent).push(prototype);
+      if (copies.has(parent) || options.sharedCopies?.has(parent))
+        allocate(prototype);
+      prototype = parent;
+    }
+    for (const derived of derivedPrototypes.get(value) || []) allocate(derived);
+  }
+  for (const {value, copy} of pending) {
+    const prototype = Object.getPrototypeOf(value);
+    const owned = options.sharedCopies?.get(prototype) ?? copies.get(prototype);
+    if (owned && owned !== prototype) Object.setPrototypeOf(copy, owned);
     if (!Object.isExtensible(value) && !options.extensible?.(value))
       Object.preventExtensions(copy);
   }

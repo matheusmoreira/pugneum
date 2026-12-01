@@ -1358,3 +1358,40 @@ test('replacement ownership checks visible data metadata on decorator prototypes
       );
     }
 });
+
+test('initial graph copies bind owned prototypes before hooks and preserve external classes', () => {
+  class External {}
+  for (const frozen of [false, true]) {
+    const original = text('input');
+    const base = {options: {enabled: false}};
+    original.variant = Object.create(base);
+    const decorator = Object.create(base);
+    original.derived = Object.create(decorator);
+    original.external = new External();
+    original.base = base;
+    if (frozen) Object.freeze(original.variant);
+    const failure = Error('discard');
+    assert.throws(
+      () =>
+        walk(
+          original,
+          (copy) => {
+            assert.equal(
+              Object.getPrototypeOf(copy.external),
+              External.prototype,
+            );
+            copy.variant.options.enabled = true;
+            assert.equal(copy.base.options.enabled, true);
+            assert.equal(copy.derived.options, copy.base.options);
+            assert.notEqual(Object.getPrototypeOf(copy.derived), decorator);
+            assert.equal(Object.getPrototypeOf(copy.variant), copy.base);
+            assert.equal(Object.isExtensible(copy.variant), !frozen);
+            throw failure;
+          },
+          {clone: true},
+        ),
+      (error) => error === failure,
+    );
+    assert.equal(original.base.options.enabled, false);
+  }
+});

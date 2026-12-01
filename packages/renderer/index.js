@@ -91,7 +91,7 @@ function asciiLowerCase(value) {
   });
 }
 
-function hasVoidContent(nodes) {
+function hasVoidContent(nodes, namedBlocks) {
   const lists = [nodes];
   while (lists.length) {
     for (const child of lists.pop()) {
@@ -100,7 +100,11 @@ function hasVoidContent(nodes) {
         !child.buffer
       )
         continue;
-      if (child.type === 'Block') lists.push(child.nodes);
+      if (
+        child.type === 'Block' ||
+        (child.type === 'NamedBlock' && !namedBlocks?.[child.name])
+      )
+        lists.push(child.nodes);
       else if (child.type !== 'Text' || /[^ \t\r\n\f]/.test(child.val))
         return true;
     }
@@ -599,7 +603,7 @@ class Compiler {
     if (isHtmlVoid) {
       // HTML void elements may carry whitespace-only source formatting but not
       // substantive AST content. Blocks only group their descendants.
-      if (hasVoidContent(nodes)) {
+      if (hasVoidContent(nodes, this.callStack.at(-1)?.namedBlocks)) {
         this.error(
           'VOID_ELEMENT_WITH_CONTENT',
           name +

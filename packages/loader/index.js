@@ -136,6 +136,7 @@ const dependencyAttachments = new Set(['ast', 'raw', 'str', 'fullPath']);
 function createASTCopier(ast, compilation, sourceOptions) {
   const types = new Map();
   const fields = new WeakMap();
+  const sourceRegistries = new WeakSet();
   try {
     walk.validate(ast, {
       compilationContext: compilation,
@@ -143,11 +144,13 @@ function createASTCopier(ast, compilation, sourceOptions) {
       maxDepth: walk.MAX_AST_DEPTH,
       [Symbol.for('pugneum.collectValidatedTypes')]: types,
       [Symbol.for('pugneum.collectCloneFields')]: fields,
+      [Symbol.for('pugneum.collectSourceRegistries')]: sourceRegistries,
     });
   } catch (failure) {
     throw wrapInvalidAST(failure, sourceOptions);
   }
   const options = {
+    sourceRegistries,
     extensible: (source) => types.has(source),
     materialize: (source) => fields.get(source),
     property(source, key, descriptor) {

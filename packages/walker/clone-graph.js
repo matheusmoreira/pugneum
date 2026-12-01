@@ -182,6 +182,14 @@ module.exports = function cloneGraph(root, options = {}) {
       }
       if (options.property && !options.property(value, key, descriptor))
         continue;
+      // Source entries can be backed by state keyed to the providing registry.
+      // Keep lookup lazy while ordinary metadata retains its accessor receiver.
+      if (
+        typeof key === 'string' &&
+        descriptor.get &&
+        options.sourceRegistries?.has(value)
+      )
+        descriptor.get = Function.prototype.bind.call(descriptor.get, value);
       if (
         Object.hasOwn(descriptor, 'value') &&
         !options.reference?.(value, key)

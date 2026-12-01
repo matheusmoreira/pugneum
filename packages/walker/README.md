@@ -177,6 +177,9 @@ not schema preflight.
   have `Error.prepareStackTrace` return plain frame records or strings.
   Inherited and accessor-backed syntax attachments and list entries are
   materialized from schema preflight so their contents belong to the clone.
+  A retained source registry and its generated origin table are copied with
+  their aliases. Their filename getters stay lazy and run on the registry
+  that supplied them.
   Application accessors are copied without invocation. Functions and accessor code retain
   their identities. Opaque native values such as weak collections, promises,
   URLs, weak references, V8 CallSite frames, and resizable/growable buffers

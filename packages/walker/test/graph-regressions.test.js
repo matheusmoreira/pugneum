@@ -414,6 +414,30 @@ test('replacement isolation rereads effective edges after the hook returns', () 
     }
 });
 
+test('replacement source carriers stay isolated when a hook retargets their getter', () => {
+  const symbol = Symbol.for('pugneum.sourceRegistry');
+  for (const mode of ['final', 'revisit']) {
+    const input = block();
+    input[symbol] = {'main.pg': 'source'};
+    assert.throws(
+      () =>
+        walk(
+          input,
+          (node, replace) => {
+            let registry = {};
+            const fresh = Object.defineProperty(block(), symbol, {
+              get: () => registry,
+            });
+            replace[mode](fresh);
+            registry = input[symbol];
+          },
+          {clone: true},
+        ),
+      {code: 'INVALID_AST', kind: 'ownership'},
+    );
+  }
+});
+
 test('replacement isolation rechecks metadata behind inherited edges and root splices', () => {
   for (const mode of ['final', 'revisit']) {
     for (const splice of [false, true]) {

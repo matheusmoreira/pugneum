@@ -8,6 +8,9 @@ const observeStructure = Symbol('observeStructure');
 const validateDependencyASTs = Symbol('validateDependencyASTs');
 const collectValidatedTypes = Symbol.for('pugneum.collectValidatedTypes');
 const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
+const collectSourceRegistries = Symbol.for('pugneum.collectSourceRegistries');
+const retainedSources = Symbol.for('pugneum.sourceRegistry');
+const generatedOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 // The parser permits 256 nested expressions. Each nested element contributes
 // a semantic node plus its Block container, so its deepest valid tree has 512
 // structural edges. Generated-source boundaries use the same ceiling.
@@ -108,9 +111,11 @@ function walkAST(ast, before, after, options) {
     context.aliasMode === 'reject' ? new WeakSet() : undefined;
   context.structures = {nodes: new WeakMap(), definitions: new WeakMap()};
   const cloneFields = context.clone ? new WeakMap() : undefined;
+  const sourceRegistries = context.clone ? new WeakSet() : undefined;
   const locate = options.locate;
   validateAST(ast, {
     [collectCloneFields]: cloneFields,
+    [collectSourceRegistries]: sourceRegistries,
     allowAliases: context.aliasMode === 'per-edge',
     [collectValidatedObjects]: context.clone ? undefined : context.ownedObjects,
     compilationContext: context.compilationContext,
@@ -125,6 +130,7 @@ function walkAST(ast, before, after, options) {
     context.sourceCopies = new Map();
     ast = cloneGraph(ast, {
       copies: context.sourceCopies,
+      sourceRegistries,
       materialize: (record) => cloneFields.get(record),
     });
     validateAST(ast, {
@@ -517,7 +523,7 @@ function applyReplacementRequest(
   if (request && context.sourceCopies) {
     // A getter (including one newly installed by the hook) can now expose a
     // different subtree. Read the current effective graph before transfer.
-    const state = {cloneFields: new WeakMap()};
+    const state = {cloneFields: new WeakMap(), sourceRegistries: new WeakSet()};
     const roots = [];
     if (Array.isArray(request.value)) {
       for (let index = 0; index < request.value.length; index++)
@@ -604,6 +610,7 @@ function validateReplacement(
     maxDepth: context.maxDepth - currentDepth,
     [collectValidatedObjects]: incoming,
     [collectCloneFields]: schemaFields,
+    [collectSourceRegistries]: schemaFields ? new WeakSet() : undefined,
     [validateDependencyASTs]: context.includeDependencies,
     [observeStructure]: structuralObserver(context, structures),
   });
@@ -1287,6 +1294,7 @@ function validateAST(ast, options) {
     allowAliases,
     objectCollector,
     cloneFields: options[collectCloneFields],
+    sourceRegistries: options[collectSourceRegistries],
     deferredRoots:
       options[collectCloneFields] && options[validateDependencyASTs] === false
         ? []
@@ -1492,6 +1500,7 @@ function collectEffectiveCloneFields(pending, state) {
     seen.add(node);
     const type = readEdge(node, 'type', state);
     if (!knownNodeTypes.has(type)) continue;
+    captureSourceRegistry(node, state);
     captureScalars(node, type);
     let fields =
       type === 'FileReference'
@@ -1573,6 +1582,7 @@ function validationArrayWork(node, type, state) {
 
 function validateNodeShape(node, type, path, state) {
   const children = [];
+  captureSourceRegistry(node, state);
   validateLocation(node, path, state);
   switch (type) {
     case 'Block':
@@ -1700,6 +1710,15 @@ function validateNodeShape(node, type, path, state) {
       break;
   }
   return children;
+}
+
+function captureSourceRegistry(node, state) {
+  if (!state.sourceRegistries || !(retainedSources in node)) return;
+  const registry = readEdge(node, retainedSources, state);
+  if (!isNode(registry) || state.sourceRegistries.has(registry)) return;
+  state.sourceRegistries.add(registry);
+  const origins = readEdge(registry, generatedOrigins, state);
+  if (isNode(origins)) state.sourceRegistries.add(origins);
 }
 
 // Preflight records the actual inherited or accessor-backed edges it follows.

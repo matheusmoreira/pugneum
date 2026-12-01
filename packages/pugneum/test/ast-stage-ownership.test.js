@@ -363,6 +363,69 @@ test('linked stages retain source accessor receivers for subsequent render diagn
   assert.equal(registry['foreign.pg'], 'br child');
 });
 
+test('walk and load preserve lazy source and origin providers across graph aliases', () => {
+  const walk = require('pugneum-walker'),
+    render = require('pugneum-renderer'),
+    originsKey = Symbol.for('pugneum.generatedSourceOrigins');
+  const entry = {filename: 'main.pg'},
+    foreign = {filename: 'foreign.pg'};
+  let reads = 0;
+  const sources = {
+    get ['foreign.pg']() {
+      reads++;
+      return frames.get(this);
+    },
+  };
+  const frames = new WeakMap([[sources, 'br child']]);
+  const ast = parse(lex(':gen', entry), entry);
+  ast.nodes.push(...parse(lex('br child', foreign), foreign).nodes);
+  filter(
+    ast,
+    {gen: {type: 'pugneum', filter: () => 'p generated'}},
+    {...entry, sources},
+  );
+  ast.sourceAlias = sources;
+  ast.originAlias = sources[originsKey];
+  const origins = new WeakMap([[ast.originAlias, 'main.pg']]);
+  Object.defineProperty(ast.originAlias, 'extra.pg', {
+    get() {
+      reads++;
+      return origins.get(this);
+    },
+  });
+  ast.metadata = {
+    get value() {
+      return this;
+    },
+  };
+  for (const stage of [
+    (root) => walk(root, null, {clone: true}),
+    (root) =>
+      walk({type: 'FileReference', path: 'main.pg', ast: root}, null, {
+        clone: true,
+      }).ast,
+    (root) => load(root, {lex, parse}),
+    (root) => load(walk(root, null, {clone: true}), {lex, parse}),
+  ]) {
+    const previous = reads;
+    const copy = stage(ast);
+    const registry = filter.sources(copy);
+    assert.equal(reads, previous);
+    assert.notEqual(registry, sources);
+    assert.equal(registry, copy.sourceAlias);
+    assert.equal(registry[originsKey], copy.originAlias);
+    assert.notEqual(copy.originAlias, ast.originAlias);
+    assert.equal(copy.originAlias['extra.pg'], 'main.pg');
+    assert.equal(copy.metadata.value, copy.metadata);
+    assert.throws(() => render(copy), {
+      code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+      filename: 'foreign.pg',
+      source: 'br child',
+    });
+    assert.equal(reads, previous + 2);
+  }
+});
+
 test('prefiltered includes and layouts publish their sources to the whole document', () => {
   const child = 'child.pg',
     input = ':gen',

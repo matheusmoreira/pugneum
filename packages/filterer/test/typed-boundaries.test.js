@@ -255,6 +255,70 @@ test('a failed pass restores loader lazy views and authentic source entries', ()
   assert.equal(options.sources['/virtual/data.txt'], 'alpha');
 });
 
+test('retry restores bytes exposed to binary include filters in place', () => {
+  const load = require('pugneum-loader');
+  const source = 'include:bytes data.bin\n:again';
+  const options = {
+    lex: require('pugneum-lexer'),
+    parse: require('pugneum-parser'),
+    filename: '/virtual/main.pg',
+    resolve: () => '/virtual/data.bin',
+    read: () => Buffer.from('AB'),
+  };
+  const ast = load(parseSource(source, options), options);
+  const raw = ast.nodes[0].file.raw;
+  const bytes = {
+    type: 'text',
+    binary: true,
+    filter(input) {
+      assert.equal(input, raw);
+      return input.reverse().toString();
+    },
+  };
+  assert.throws(
+    () =>
+      applyFilters(ast, {
+        bytes,
+        again: {
+          type: 'text',
+          filter: () => {
+            throw Error('retry');
+          },
+        },
+      }),
+    {code: 'PUGNEUM:FILTER_ERROR'},
+  );
+  assert.equal(raw.toString(), 'AB');
+  let calls = 0;
+  assert.throws(
+    () =>
+      applyFilters(
+        ast,
+        {
+          bytes: {
+            ...bytes,
+            filter: () => {
+              calls++;
+              return '';
+            },
+          },
+        },
+        {compilationLimits: {sourceBytes: 1}},
+      ),
+    {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      resource: 'sourceBytes',
+    },
+  );
+  assert.equal(calls, 0);
+  const output = applyFilters(ast, {
+    bytes,
+    again: {type: 'text', filter: () => ''},
+  });
+  assert.equal(output.nodes[0].val, 'BA');
+  assert.equal(raw.toString(), 'BA');
+});
+
 test('assembled sealed file references and decorated lazy reads preserve ownership', () => {
   const lex = require('pugneum-lexer'),
     parse = require('pugneum-parser'),

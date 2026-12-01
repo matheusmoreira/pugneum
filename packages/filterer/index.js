@@ -10,6 +10,10 @@ const packagePrefix = 'pugneum-filter-';
 const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const sourceRegistry = Symbol.for('pugneum.sourceRegistry');
 const readLazySource = Symbol.for('pugneum.readLazySource');
+const byteLength = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteLength',
+).get;
 applyFilters.sources = (ast) => ast && ast[sourceRegistry];
 const filterOutputType = Symbol('pugneum.filterOutputType');
 const attributeInterpolationSource = Symbol.for(
@@ -347,6 +351,9 @@ function rememberNode(node, context) {
 }
 
 function rollbackFilterPass(context) {
+  // Restore overlapping views in reverse order of first exposure.
+  for (const [input, original] of [...context.rollback.buffers].reverse())
+    Uint8Array.prototype.set.call(input, original);
   for (let index = context.rollback.nodes.length - 1; index >= 0; index--) {
     const record = context.rollback.nodes[index];
     for (const key of Reflect.ownKeys(record.node)) {
@@ -374,6 +381,20 @@ function readIncludeText(file, context) {
     return read ? read(file, context.rollback.lazyReads) : file.str;
   }
   return undefined;
+}
+
+function rememberBinaryInput(input, node, options, context) {
+  const rollback = context.rollback;
+  if (!Buffer.isBuffer(input) || rollback.buffers.has(input)) return;
+  // The loader already charged the source. Bound the live undo copies without
+  // charging another input read, including for direct calls on a supplied AST.
+  rollback.bytes = context.compilation.assertWithin(
+    'sourceBytes',
+    rollback.bytes + byteLength.call(input),
+    nodeLocation(node, options),
+    'saving binary filter inputs for rollback',
+  );
+  rollback.buffers.set(input, new Uint8Array(input));
 }
 
 function registerGeneratedSource(result, name, invocation, options, state) {
@@ -1068,7 +1089,14 @@ function applyFilters(ast, filters, options, context) {
       ),
       ownedNodes,
       sourceState: createSourceState(options),
-      rollback: {nodes: [], seen: new WeakSet(), lazyReads: [], locations: []},
+      rollback: {
+        nodes: [],
+        seen: new WeakSet(),
+        lazyReads: [],
+        locations: [],
+        buffers: new Map(),
+        bytes: 0,
+      },
     };
   }
   const parents = [];
@@ -1179,6 +1207,8 @@ function applyFilters(ast, filters, options, context) {
             const filterAttrs = getAttributes(f, options);
             filterAttrs.filename = node.file.fullPath;
             validateIncludeFilterType(resolved, f.name, f, options);
+            if (index === innermostIndex && resolved.binary)
+              rememberBinaryInput(typed.value, f, options, context);
             typed = runIncludeFilter(
               resolved,
               f.name,

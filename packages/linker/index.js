@@ -9,6 +9,7 @@ const resolveRetainedInterpolation =
   expandMixinInstances.resolveRetainedInterpolation;
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
+const retainedSources = Symbol.for('pugneum.sourceRegistry');
 
 const diagnosticSources = diagnostics.sources;
 const error = diagnostics.error;
@@ -408,10 +409,12 @@ function prepareLink(ast, options) {
   assemble.validateRoot(ast, diagnosticSources(options));
   if (options.warnings === undefined) options.warnings = [];
   const normalized = Object.assign({}, options);
-  const retained = ast[Symbol.for('pugneum.sourceRegistry')];
-  if (retained && retained !== normalized.sources) {
-    normalized.sources = sourceRegistry.merge(retained, normalized.sources);
-  }
+  const retained = ast[retainedSources];
+  if (retained)
+    normalized.sources = sourceRegistry.merge(
+      retained,
+      normalized.sources === retained ? undefined : normalized.sources,
+    );
   const compilation = makeError.getCompilationContext(normalized);
   delete normalized.compilationLimits;
   normalized.compilationContext = compilation;
@@ -433,8 +436,17 @@ function prepareLink(ast, options) {
         },
       },
     });
-    normalized[Symbol.for('pugneum.linkerOwnership')] =
-      assemble.syntaxOwnership(roles, diagnosticSources(normalized), fields);
+    const ownership = assemble.syntaxOwnership(
+      roles,
+      diagnosticSources(normalized),
+      fields,
+    );
+    if (retained) {
+      ownership.registry = {original: retained, sources: normalized.sources};
+      if (!fields.has(ast)) fields.set(ast, new Map());
+      fields.get(ast).set(retainedSources, retained);
+    }
+    normalized[Symbol.for('pugneum.linkerOwnership')] = ownership;
   } catch (failure) {
     if (!failure || failure.code !== 'INVALID_AST') throw failure;
     error(

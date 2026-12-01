@@ -1,10 +1,12 @@
 const walk = require('pugneum-walker');
 const cloneGraph = require('pugneum-walker/clone-graph');
 const filterFields = require('pugneum-walker/filter-fields');
+const sourceRegistry = require('pugneum-error/source-registry');
 const diagnostics = require('./diagnostics');
 const nodes = require('./nodes');
 
 const DEFAULT_MAX_DEPTH = 256;
+const retainedSources = Symbol.for('pugneum.sourceRegistry');
 const bodyAndAttributes = ['block', 'attrs'];
 const mutableFields = new Map(
   Object.entries({
@@ -135,7 +137,17 @@ function syntaxOwnership(roles, sources, fields) {
 }
 
 function assemble(ast, options) {
-  return linkInner(ast, options, createState(options), 0);
+  const state = createState(options);
+  const result = linkInner(ast, options, state, 0);
+  // An extends chain returns the layout root, which can have a different
+  // source carrier from the entry that supplied this stage's registry.
+  if (state.ownership.registry && !result[retainedSources])
+    Object.defineProperty(result, retainedSources, {
+      configurable: true,
+      writable: true,
+      value: options.sources,
+    });
+  return result;
 }
 
 function validateRoot(ast, sources) {
@@ -168,6 +180,7 @@ function validateRoot(ast, sources) {
 function createState(options) {
   return {
     compilation: options.compilationContext,
+    sources: options.sources,
     ownership: options[Symbol.for('pugneum.linkerOwnership')],
     declaredBlocks: new WeakMap(),
     slotSummaries: new WeakMap(),
@@ -451,6 +464,13 @@ function cloneAst(
   ownership,
 ) {
   const {types: nodeTypes, fields} = ownership;
+  if (ownership.registry) {
+    // Registry getters are bound to their owner by the source overlay. Keep
+    // that same overlay for the carrier and any aliases in cloned metadata.
+    copies ||= new Map();
+    copies.set(ownership.registry.original, ownership.registry.sources);
+    copies.set(ownership.registry.sources, ownership.registry.sources);
+  }
   return cloneGraph(value, {
     copies,
     compilationContext: compilation,
@@ -460,6 +480,8 @@ function cloneAst(
     materialize: (source) => fields.get(source),
     property(source, key, descriptor) {
       const role = nodeTypes.get(source);
+      if (ownership.registry && key === retainedSources && role === 'Block')
+        descriptor.configurable = true;
       if (filterFields[role]?.destinations?.has(key))
         descriptor.configurable = true;
       // Reading a loader text view memoizes it on this owned FileReference.
@@ -487,9 +509,21 @@ function cloneAst(
 // is followed, which gives every rendered occurrence single ownership even if
 // a direct API caller reuses the same FileReference.ast object.
 function cloneOwnedAst(value, state, location) {
+  const retained = value[retainedSources];
+  let copies;
+  if (retained && retained !== state.ownership.registry?.original) {
+    // A separately filtered layout can contribute its own source entries.
+    // Its carrier also needs an owned overlay when it becomes the result root.
+    copies = new Map([
+      [retained, sourceRegistry.merge(retained, state.sources)],
+    ]);
+    const fields = state.ownership.fields;
+    if (!fields.has(value)) fields.set(value, new Map());
+    fields.get(value).set(retainedSources, retained);
+  }
   return cloneAst(
     value,
-    undefined,
+    copies,
     true,
     state.compilation,
     location,

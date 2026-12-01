@@ -182,6 +182,68 @@ test('malformed dependency records retain their containing source frame', () => 
   assert.throws(() => link.assemble(entry, options), expected);
 });
 
+test('linked stages retain source accessor receivers for subsequent render diagnostics', () => {
+  const render = require('pugneum-renderer');
+  let reads = 0;
+  const sources = {
+    get ['foreign.pg']() {
+      reads++;
+      return frames.get(this);
+    },
+  };
+  const frames = new WeakMap([[sources, 'br child']]);
+  const entry = {filename: 'entry.pg'},
+    foreign = {filename: 'foreign.pg'};
+  const generated = {type: 'pugneum', filter: () => 'p generated'};
+  const ast = parse(lex(':generated', entry), entry);
+  ast.nodes.push(...parse(lex('br child', foreign), foreign).nodes);
+  filter(ast, {generated}, {...entry, sources});
+  ast.registryAlias = sources;
+  for (const stage of [link, link.assemble, link.resolve]) {
+    for (const overlay of [undefined, sources, {'foreign.pg': ''}]) {
+      const previous = reads;
+      const linked = stage(ast, {sources: overlay, warnings: []});
+      assert.equal(reads, previous);
+      const registry = filter.sources(linked);
+      assert.notEqual(registry, sources);
+      assert.equal(registry, linked.registryAlias);
+      assert.throws(() => render(linked), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        filename: 'foreign.pg',
+        source: overlay && overlay !== sources ? '' : 'br child',
+      });
+      assert.equal(reads === previous, !!overlay && overlay !== sources);
+    }
+  }
+  const extending = parse(
+    lex('extends layout.pg\nblock body\n  :generated', entry),
+    entry,
+  );
+  extending.nodes[0].file.ast = parse(
+    lex('block body\nbr child', foreign),
+    foreign,
+  );
+  filter(extending, {generated}, {...entry, sources});
+  assert.throws(() => render(link.assemble(extending)), {
+    code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+    filename: 'foreign.pg',
+    source: 'br child',
+  });
+  const localSources = {'layout.pg': 'layout source'};
+  const layout = filter(
+    parse(lex('block body\n:generated', foreign), foreign),
+    {generated},
+    {...foreign, sources: localSources},
+  );
+  layout.registryAlias = localSources;
+  extending.nodes[0].file.ast = layout;
+  const combined = link.assemble(extending);
+  const registry = filter.sources(combined);
+  assert.equal(registry, combined.registryAlias);
+  assert.equal(registry['layout.pg'], 'layout source');
+  assert.equal(registry['foreign.pg'], 'br child');
+});
+
 test('heading labels and image alternatives read only rendered syntax edges', () => {
   for (const image of [false, true]) {
     const span = {

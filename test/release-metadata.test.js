@@ -110,7 +110,12 @@ const expectedReleaseManifests = Object.freeze({
   'packages/walker': {
     name: 'pugneum-walker',
     version: '3.0.0',
-    files: ['clone-graph.js', 'index.js', 'native-error-stack.js'],
+    files: [
+      'clone-graph.js',
+      'filter-fields.js',
+      'index.js',
+      'native-error-stack.js',
+    ],
     devDependencies: {
       'pugneum-lexer': '^2.0.0',
       'pugneum-parser': '^2.0.0',

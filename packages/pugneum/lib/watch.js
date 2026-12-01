@@ -186,7 +186,7 @@ function fingerprint(
   return {
     records,
     routes,
-    openedByBuild(before, published, createdDirectories) {
+    openedByBuild(before, published, createdDirectories, createdParents) {
       const opened = new Set();
       for (const [name, route] of before.routes || []) {
         const blocked = route.missing;
@@ -195,11 +195,28 @@ function fingerprint(
         // usable for the first time. Confirm our exact parent identity.
         const stat = observations.get('lstatSync\0' + blocked)?.value;
         if (
-          stat?.isDirectory() &&
-          ((published && path.relative(published, blocked) === '') ||
-            stat.dev + ':' + stat.ino === createdDirectories.get(blocked))
+          !stat?.isDirectory() ||
+          !(
+            (published && path.relative(published, blocked) === '') ||
+            stat.dev + ':' + stat.ino === createdDirectories.get(blocked)
+          )
         )
-          opened.add(name);
+          continue;
+        const value = records.get(name);
+        const physical = value?.directory || value?.file;
+        if (
+          physical &&
+          within(blocked, physical) &&
+          !(published && within(published, physical))
+        ) {
+          // A build-created parent has no prior contents. Keep its recursive
+          // observations, including authored siblings of the output itself.
+          if (
+            value.directory &&
+            createdDirectories.get(value.directory) === value.identity
+          )
+            createdParents.add(name);
+        } else opened.add(name);
       }
       return opened;
     },
@@ -432,12 +449,13 @@ module.exports = function watch(configuration, options = {}) {
           result.published || createdDirectories.size > 0,
         );
         const published = result.published ? result.outputDirectory : undefined;
+        const createdParents = new Set();
         const opened = after.openedByBuild?.(
           before,
           published,
           createdDirectories,
+          createdParents,
         );
-        const createdParents = new Set();
         for (const [name, value] of after.records) {
           const prior = before.records.get(name);
           const expected =

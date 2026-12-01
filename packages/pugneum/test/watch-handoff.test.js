@@ -379,6 +379,42 @@ test('authorizing a parent traversal by publishing its missing directory does no
       });
 });
 
+test('a recursive alias observes authored siblings inside a build-created parent', async (t) => {
+  if (path.sep !== '/') return t.skip('POSIX dangling directory symlinks');
+  for (const edited of [false, true]) {
+    await t.test(String(edited), async (t) => {
+      const p = project(t);
+      fs.symlinkSync('generated', path.join(p.cwd, 'alias'), 'dir');
+      p.configure({
+        inputDirectory: 'src',
+        outputDirectory: 'generated/site',
+        watchTargets: ['alias'],
+      });
+      let wrote = false;
+      const rename = fs.renameSync;
+      t.mock.method(fs, 'renameSync', function (from, to) {
+        const result = Reflect.apply(rename, this, arguments);
+        if (
+          edited &&
+          !wrote &&
+          path.basename(to) === 'site' &&
+          path.basename(from).startsWith('.site.pugneum-stage-')
+        ) {
+          wrote = true;
+          p.write('generated/author.txt', 'authored while publishing');
+        }
+        return result;
+      });
+      const watcher = await p.start();
+      assert.equal(watcher.result.published, true);
+      assert.equal(wrote, edited);
+      if (edited) assert.equal((await nextBuild(watcher)).published, true);
+      await delay(180);
+      assert.equal(p.builds.length, edited ? 2 : 1);
+    });
+  }
+});
+
 test('output parent creation on a failed build is bookkeeping for every existing alias', async (t) => {
   const p = project(t, 'p(');
   fs.symlinkSync(p.cwd, path.join(p.cwd, 'alias'), 'junction');
@@ -443,7 +479,8 @@ test('manifestless package selection observes directory identity without scannin
     // node_modules subtree. Watch's directory-name scans must stay shallow.
     if (
       !options?.withFileTypes &&
-      String(filename).split(path.sep).includes('node_modules')
+      typeof filename === 'string' &&
+      filename.split(path.sep).includes('node_modules')
     )
       scanned.push(filename);
     return Reflect.apply(readdir, this, arguments);

@@ -2901,6 +2901,35 @@ describe('aggregate compilation limits', () => {
     );
   });
 
+  test('validation limits resolve the same diagnostic source as rendering', () => {
+    const ast = block([text('Hi')]);
+    let reads = 0;
+    const sources = {
+      get test() {
+        assert.equal(this, sources);
+        reads++;
+        return '| Hi';
+      },
+    };
+    assert.equal(render(ast, {sources}), 'Hi');
+    assert.equal(reads, 0);
+    for (const limit of [1, 2]) {
+      assert.throws(
+        () => render(ast, {sources, compilationLimits: {astNodes: limit}}),
+        {
+          code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+          resource: 'astNodes',
+          limit,
+          attempted: limit + 1,
+          filename: 'test',
+          line: 1,
+          source: '| Hi',
+        },
+      );
+      assert.equal(reads, limit);
+    }
+  });
+
   test('counts rendered output as UTF-8 bytes', () => {
     assert.throws(
       () => render(block([text('é')]), {compilationLimits: {outputBytes: 1}}),

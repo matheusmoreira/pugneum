@@ -348,12 +348,13 @@ function restoreSourceState(state) {
   }
 }
 
-function rememberNode(node, context) {
+function rememberNode(node, context, remove = []) {
   const rollback = context.rollback;
   if (rollback.seen.has(node)) return;
   rollback.seen.add(node);
   rollback.nodes.push({
     node,
+    remove,
     descriptors: Object.getOwnPropertyDescriptors(node),
   });
 }
@@ -759,15 +760,12 @@ function writeFilterField(node, key, value) {
 function rewriteFilter(node, type, value, context, location) {
   const {remove} = filterFields[node.type].outputs[type];
   const scalar = type === 'text' || type === 'html';
-  rememberNode(node, context);
+  rememberNode(node, context, remove);
   writeFilterField(node, 'type', scalar ? 'Text' : 'Block');
   writeFilterField(node, scalar ? 'val' : 'nodes', value);
   if (location)
     for (const field of locationFields)
       writeFilterField(node, field, location[field]);
-  for (const key of remove)
-    if (!Reflect.deleteProperty(node, key))
-      throw new TypeError(`Cannot delete filter field '${key}'`);
   if (scalar) setFilterOutputType(node, type, context);
 }
 
@@ -1274,6 +1272,12 @@ function applyFilters(ast, filters, options, context) {
           value: options.sources,
         });
       }
+      // Deleting and re-adding an input field changes its enumeration order.
+      // Its output type already selects the live children during this pass.
+      for (const {node, remove} of context.rollback.nodes)
+        for (const key of remove)
+          if (!Reflect.deleteProperty(node, key))
+            throw new TypeError(`Cannot delete filter field '${key}'`);
     }
     return ast;
   } catch (failure) {

@@ -1357,6 +1357,38 @@ test('a failed outer callback restores descendants finalized for serialization',
   assert.deepEqual(ast, original);
 });
 
+test('rollback preserves invocation key order around fixed application metadata', () => {
+  const ast = parseSource(':text\n  first\n:fail');
+  const invocation = ast.nodes[0];
+  Object.defineProperty(invocation, 'annotation', {
+    value: 'application data',
+    enumerable: true,
+  });
+  invocation[Symbol('marker')] = true;
+  const keys = Reflect.ownKeys(invocation);
+  const descriptors = Object.getOwnPropertyDescriptors(invocation);
+  const serialized = JSON.stringify(ast);
+  assert.throws(
+    () =>
+      applyFilters(ast, {
+        fail: {
+          type: 'text',
+          filter() {
+            throw Error('retry');
+          },
+        },
+      }),
+    {code: 'PUGNEUM:FILTER_ERROR'},
+  );
+  assert.deepEqual(Reflect.ownKeys(invocation), keys);
+  assert.deepEqual(Object.getOwnPropertyDescriptors(invocation), descriptors);
+  assert.equal(JSON.stringify(ast), serialized);
+  applyFilters(ast, {fail: {type: 'text', filter: () => 'second'}});
+  assert.equal(render(ast), 'firstsecond');
+  for (const key of ['name', 'block', 'attrs'])
+    assert.equal(Object.hasOwn(invocation, key), false);
+});
+
 test('large mixed and homogeneous bodies keep exact typed segment order with linear copying', () => {
   for (const mixed of [false, true]) {
     for (const count of [64, 128]) {

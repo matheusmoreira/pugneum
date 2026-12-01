@@ -216,11 +216,11 @@ class Compiler {
     } catch (failure) {
       if (!failure || failure.code !== 'INVALID_AST') throw failure;
       const invalidNode = failure.node || node || {};
+      const invalidType = this.validatedNodeTypes.get(invalidNode);
       const location = this.locate(failure);
       if (
         failure.kind === 'shape' &&
-        (invalidNode.type === 'Tag' ||
-          invalidNode.type === 'InterpolatedTag') &&
+        (invalidType === 'Tag' || invalidType === 'InterpolatedTag') &&
         /\.(?:name|expr)$/.test(failure.path)
       ) {
         throw makeError(
@@ -231,14 +231,10 @@ class Compiler {
       }
       if (
         failure.kind === 'shape' &&
-        invalidNode.type === 'NamedBlock' &&
+        invalidType === 'NamedBlock' &&
         /\.mode$/.test(failure.path)
       ) {
-        throw makeError(
-          'UNKNOWN_BLOCK_MODE',
-          `Unknown block mode '${invalidNode.mode}'`,
-          location,
-        );
+        throw makeError('UNKNOWN_BLOCK_MODE', failure.message, location);
       }
       throw makeError('INVALID_AST', failure.message, location);
     }

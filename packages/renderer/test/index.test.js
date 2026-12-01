@@ -1536,6 +1536,51 @@ describe('named block', () => {
 });
 
 describe('error handling', () => {
+  test('attribute metadata cannot change a structural validation diagnostic', () => {
+    for (const metadata of [
+      {value: 'Tag'},
+      {value: 'InterpolatedTag'},
+      {
+        get() {
+          assert.fail('attribute type is application metadata');
+        },
+      },
+    ]) {
+      for (const malformed of [{val: 'x'}, {name: 'title', val: false}]) {
+        Object.defineProperty(malformed, 'type', metadata);
+        const node = tag('div', [malformed]);
+        Object.assign(node, {filename: 'chap.pg', line: 9, column: 3});
+        assert.throws(
+          () => render(node),
+          (error) => {
+            assert.equal(error.code, 'PUGNEUM:INVALID_AST');
+            assert.equal(error.filename, 'chap.pg');
+            assert.equal(error.line, 9);
+            assert.equal(error.column, 3);
+            assert.match(error.message, /\$\.attrs\[0\]\.(?:name|val)/);
+            return true;
+          },
+        );
+      }
+    }
+  });
+
+  test('a rejected block mode is not read again while translating its diagnostic', () => {
+    const node = namedBlock('content', 'replace', []);
+    let reads = 0;
+    Object.defineProperty(node, 'mode', {
+      get() {
+        assert.equal(++reads, 1);
+        return 'unknown';
+      },
+    });
+    assert.throws(
+      () => render(node),
+      (error) => error.code === 'PUGNEUM:UNKNOWN_BLOCK_MODE',
+    );
+    assert.equal(reads, 1);
+  });
+
   test('README direct-render boundary matches the implemented node visitors', () => {
     var readme = fs.readFileSync(path.join(packageRoot, 'README.md'), 'utf8');
     var implementation = fs.readFileSync(

@@ -127,6 +127,47 @@ describe('directory build API', () => {
     }
   });
 
+  test('feed preflight preserves the same diagnostic for each filename in check and publication', (t) => {
+    const p = project(t);
+    assert.equal(p.build().published, true);
+    const manifest = p.read('site/.pugneum-manifest.json');
+    for (const check of [false, true])
+      for (const enabled of [false, true])
+        for (const field of ['index', 'atom', 'rss'])
+          for (const name of ['../outside.xml', 'nested/file.xml/.']) {
+            const result = p.build(
+              {
+                inputDirectory: 'not-yet-created',
+                feeds: {enabled, [field]: name},
+              },
+              {check},
+            );
+            assert.equal(result.published, false);
+            assert.equal(result.exitCode, 7);
+            const [diagnostic] = result.diagnostics;
+            assert.equal(diagnostic.code, 'PUGNEUM:CLI_FEED_ERROR');
+            assert.equal(diagnostic.cause.code, 'PUGNEUM:FEED_INVALID_OPTIONS');
+            assert.ok(diagnostic.cause.message.includes('feeds.' + field));
+          }
+    for (const [feeds, code] of [
+      [{enabled: false, selector: 'a[href]'}, 'PUGNEUM:FEED_INVALID_OPTIONS'],
+      [
+        {enabled: false, buildDate: '2026-02-30'},
+        'PUGNEUM:FEED_INVALID_BUILD_DATE',
+      ],
+      [
+        {enabled: false, atom: 'same', rss: 'unused/../same'},
+        'PUGNEUM:FEED_INVALID_OPTIONS',
+      ],
+    ]) {
+      const result = p.build({feeds});
+      assert.equal(result.published, false);
+      assert.equal(result.diagnostics[0].cause.code, code);
+    }
+    assert.equal(p.read('site/index.html'), '<p>Hello</p>');
+    assert.equal(p.read('site/.pugneum-manifest.json'), manifest);
+  });
+
   test('postpublication cleanup warnings cannot retroactively fail a committed build', (t) => {
     const p = project(t);
     assert.equal(p.build().ok, true);
@@ -513,7 +554,13 @@ describe('entry selection and assets', () => {
         const result = p.build(config, {check});
         assert.strictEqual(result.ok, false, JSON.stringify({config, check}));
         assert.strictEqual(result.published, false);
-        assert.match(result.diagnostics[0].message, /Invalid .*output path/);
+        if (config.feeds)
+          assert.equal(
+            result.diagnostics[0].cause.code,
+            'PUGNEUM:FEED_INVALID_OPTIONS',
+          );
+        else
+          assert.match(result.diagnostics[0].message, /Invalid .*output path/);
         assert.strictEqual(p.read('site/user.txt'), 'authored');
         assert.strictEqual(p.read('site/index.html'), '<p>Hello</p>');
         assert.strictEqual(p.read('site/.pugneum-manifest.json'), manifest);

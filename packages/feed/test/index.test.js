@@ -1318,13 +1318,29 @@ describe('option validation', () => {
 
   test('rejects Windows rooted, drive-relative and stream input/output names before reading inputs', () => {
     const request = createRequire(require.resolve('../'));
+    const config = vm.createContext({
+      module: {exports: {}},
+      require: (name) => (name === 'node:path' ? path.win32 : request(name)),
+    });
+    vm.runInContext(
+      fs.readFileSync(
+        request.resolve('pugneum-filesystem/feed-config'),
+        'utf8',
+      ),
+      config,
+    );
     const context = vm.createContext({
       module: {exports: {}},
       exports: {},
       URL,
       Buffer,
       process,
-      require: (name) => (name === 'path' ? path.win32 : request(name)),
+      require: (name) =>
+        name === 'path'
+          ? path.win32
+          : name === 'pugneum-filesystem/feed-config'
+          ? config.module.exports
+          : request(name),
     });
     vm.runInContext(fs.readFileSync(require.resolve('../'), 'utf8'), context);
     for (const field of ['index', 'atom', 'rss'])

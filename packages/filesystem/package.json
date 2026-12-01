@@ -9,6 +9,7 @@
     "atomic"
   ],
   "files": [
+    "feed-config.js",
     "index.js",
     "site-mapping.js"
   ],

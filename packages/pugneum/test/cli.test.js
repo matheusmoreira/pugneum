@@ -1068,6 +1068,20 @@ describe('CLI', () => {
     assert.ok(fs.existsSync(path.join(project.outputDirectory, 'index.html')));
     assert.ok(!fs.existsSync(path.join(project.outputDirectory, 'atom.xml')));
     assert.ok(!fs.existsSync(path.join(project.outputDirectory, 'rss.xml')));
+    writeConfiguration(project.tmp, {
+      feeds: {enabled: false, atom: '../outside.xml'},
+    });
+    const invalid = spawnCli(['--diagnostics=json'], {
+      cwd: project.tmp,
+      preload,
+    });
+    assert.equal(invalid.status, 7);
+    const failure = JSON.parse(invalid.stdout);
+    assert.equal(failure.published, false);
+    assert.equal(
+      failure.diagnostics[0].cause.code,
+      'PUGNEUM:FEED_INVALID_OPTIONS',
+    );
   });
 
   test('warns and preserves HTML when enabled feeds lack the optional package', (t) => {

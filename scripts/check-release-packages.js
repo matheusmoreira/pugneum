@@ -73,6 +73,7 @@ const packages = Object.freeze([
   packagePolicy('packages/filesystem', 'pugneum-filesystem', '2.0.0', [
     'LICENSE.MIT',
     'README.md',
+    'feed-config.js',
     'index.js',
     'package.json',
     'site-mapping.js',

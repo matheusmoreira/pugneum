@@ -481,13 +481,25 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     inputDirectory,
     outputDirectory,
     compilationLimits,
-    feeds,
+    feeds: configuredFeeds,
     exclude,
     assets,
     siteUrl,
     extensionless,
     checks,
   } = config;
+  let feeds;
+  if (configuredFeeds !== undefined) {
+    try {
+      feeds = require('pugneum-filesystem/feed-config')(
+        configuredFeeds,
+        true,
+        require('pugneum-error'),
+      );
+    } catch (error) {
+      rethrowFeedError(error);
+    }
+  }
   try {
     pgOptions.compilationContext =
       pg.createCompilationContext(compilationLimits);
@@ -691,11 +703,8 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
         }
         try {
           const generateFeeds = require('pugneum-feed');
-          claim(
-            feeds.atom === undefined ? 'atom.xml' : feeds.atom,
-            'Atom feed',
-          );
-          claim(feeds.rss === undefined ? 'rss.xml' : feeds.rss, 'RSS feed');
+          claim(feeds.atom, 'Atom feed');
+          claim(feeds.rss, 'RSS feed');
           generateFeeds({
             compilationContext: pgOptions.compilationContext,
             outputDirectory: stagingDirectory,

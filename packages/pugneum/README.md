@@ -253,8 +253,9 @@ All configured paths are interpreted relative to the directory where the
 command runs. `inputDirectory` and `outputDirectory` are required non-empty
 strings. `baseDirectory` is optional; an omitted or empty value defaults to
 `inputDirectory`. A `feeds` object enables feed generation unless its
-`enabled` property is `false`; this requires the optional `pugneum-feed`
-package.
+`enabled` property is `false`. The build validates feed option types, filenames
+and the configured build date even when feeds are disabled. Only enabled feed
+generation needs the optional `pugneum-feed` package.
 
 The command recursively visits the input tree in deterministic name order and
 compiles files whose names end in the case-sensitive `.pg` extension. It

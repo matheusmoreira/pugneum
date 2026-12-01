@@ -7,7 +7,7 @@ const filesystemErrors = createRootedFilesystem.ERROR_CODES;
 const extract = require('./lib/extract');
 const generateAtom = require('./lib/atom');
 const feedError = require('./lib/error');
-const {captureBuildEpoch} = require('./lib/model');
+const validateFeedConfig = require('pugneum-filesystem/feed-config');
 const generateRss = require('./lib/rss');
 const {resolveDocumentBase} = createSiteMapping;
 
@@ -17,12 +17,6 @@ function invalidOptions(message) {
 
 function isOptionsObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function validateOptionalString(value, field) {
-  if (value !== undefined && typeof value !== 'string') {
-    invalidOptions(field + ' must be a string when provided');
-  }
 }
 
 function validatePathString(value, field) {
@@ -46,25 +40,6 @@ function assertDistinctInputs(writeDirectory, feeds, inputs) {
         `feeds.${role} must not replace a feed input: ${feeds[role]}`,
       );
   }
-}
-
-function validateFilename(value, field) {
-  validatePathString(value, field);
-  if (path.parse(value).root !== '')
-    invalidOptions(field + ' must be a relative filename');
-  const normalized = path.normalize(value);
-  if (normalized === '.')
-    invalidOptions(field + ' must name a file below its configured directory');
-  if (normalized === '..' || normalized.startsWith('..' + path.sep))
-    invalidOptions(field + ' must stay below its configured directory');
-  if (['.', '..'].includes(path.basename(value)))
-    invalidOptions(
-      field + ' must name a file without a terminal directory component',
-    );
-  if (path.sep === '\\' && value.includes(':'))
-    invalidOptions(field + ' must not contain a Windows stream name');
-  if ((path.sep === '\\' ? /[\\/]$/ : /\/$/).test(value))
-    invalidOptions(field + ' must name a file without a trailing separator');
 }
 
 function configuredValue(configured, extracted) {
@@ -103,70 +78,15 @@ function validateOptions(options) {
   if (configuredWriteDirectory !== undefined) {
     validatePathString(configuredWriteDirectory, 'writeDirectory');
   }
-  if (configuredFeeds !== undefined && !isOptionsObject(configuredFeeds)) {
-    invalidOptions('feeds must be an object when provided');
-  }
-
-  const feeds = configuredFeeds === undefined ? {} : configuredFeeds;
-  const enabled = feeds.enabled;
-  const url = feeds.url;
-  const title = feeds.title;
-  const author = feeds.author;
-  const description = feeds.description;
-  const buildDate = feeds.buildDate;
-  const configuredIndex = feeds.index;
-  const configuredSelector = feeds.selector;
-  const configuredAtom = feeds.atom;
-  const configuredRss = feeds.rss;
-
-  if (enabled !== undefined && typeof enabled !== 'boolean') {
-    invalidOptions('feeds.enabled must be a boolean when provided');
-  }
-  validateOptionalString(url, 'feeds.url');
-  validateOptionalString(title, 'feeds.title');
-  validateOptionalString(author, 'feeds.author');
-  validateOptionalString(description, 'feeds.description');
-  validateOptionalString(buildDate, 'feeds.buildDate');
-  const buildEpoch =
-    buildDate === undefined ? undefined : captureBuildEpoch(buildDate);
-
-  const index = configuredIndex === undefined ? 'index.html' : configuredIndex;
-  const selector =
-    configuredSelector === undefined ? 'article' : configuredSelector;
-  const atom = configuredAtom === undefined ? 'atom.xml' : configuredAtom;
-  const rss = configuredRss === undefined ? 'rss.xml' : configuredRss;
-
-  validateFilename(index, 'feeds.index');
-  if (typeof selector !== 'string' || !/^\w(?:[-:\w]*\w)?$/.test(selector)) {
-    invalidOptions('feeds.selector must be one element tag name');
-  }
-  validateFilename(atom, 'feeds.atom');
-  validateFilename(rss, 'feeds.rss');
-
   const writeDirectory =
     configuredWriteDirectory === undefined
       ? outputDirectory
       : configuredWriteDirectory;
-  const atomDestination = canonicalDestination(writeDirectory, atom);
-  const rssDestination = canonicalDestination(writeDirectory, rss);
-  if (atomDestination === rssDestination) {
-    invalidOptions(
-      'feeds.atom and feeds.rss must resolve to different destinations',
-    );
-  }
-  if (
-    atomDestination.startsWith(rssDestination + path.sep) ||
-    rssDestination.startsWith(atomDestination + path.sep)
-  )
-    invalidOptions(
-      'feeds.atom and feeds.rss must not contain one another as directories',
-    );
-  if (writeDirectory === outputDirectory)
-    assertDistinctInputs(
-      writeDirectory,
-      {atom, rss},
-      new Set([canonicalDestination(outputDirectory, index)]),
-    );
+  const feeds = validateFeedConfig(
+    configuredFeeds,
+    writeDirectory === outputDirectory,
+    feedError,
+  );
 
   let compilationContext;
   try {
@@ -184,19 +104,7 @@ function validateOptions(options) {
     writeDirectory,
     site,
     extensionless: extensionless === true,
-    feeds: {
-      enabled: enabled === undefined ? true : enabled,
-      url,
-      title,
-      author,
-      description,
-      buildDate,
-      buildEpoch,
-      index,
-      selector: selector.toLowerCase(),
-      atom: path.normalize(atom),
-      rss: path.normalize(rss),
-    },
+    feeds,
   };
 }
 

@@ -1,23 +1,13 @@
 const feedError = require('./error');
-const {parseAuthoredDate} = require('./date');
+const {
+  parseAuthoredDate,
+  captureBuildEpoch,
+} = require('pugneum-filesystem/feed-config');
 
 const hasOwn = Function.call.bind(Object.prototype.hasOwnProperty);
 
 function isNonemptyText(value) {
   return typeof value === 'string' && value.trim() !== '';
-}
-
-function captureBuildEpoch(configuredBuildDate) {
-  if (configuredBuildDate === undefined) return Date.now();
-
-  const parsed = parseAuthoredDate(configuredBuildDate);
-  if (!parsed) {
-    throw feedError(
-      'FEED_INVALID_BUILD_DATE',
-      'Feed build date must be a valid ISO-8601 date or datetime. Correct feeds.buildDate in pugneum.json.',
-    );
-  }
-  return parsed.getTime();
 }
 
 function prepareFeed(feed, format) {
@@ -90,7 +80,7 @@ function resolveBuildEpoch(feed) {
       'Feed build date must resolve to a finite instant.',
     );
   }
-  return captureBuildEpoch(feed.buildDate);
+  return captureBuildEpoch(feed.buildDate, feedError);
 }
 
 // Extracted entries already carry publishedEpoch, including null for an
@@ -104,5 +94,6 @@ function resolveAuthoredEpoch(entry) {
   return parsed ? parsed.getTime() : null;
 }
 
-exports.captureBuildEpoch = captureBuildEpoch;
+exports.captureBuildEpoch = (buildDate) =>
+  captureBuildEpoch(buildDate, feedError);
 exports.prepareFeed = prepareFeed;

@@ -2128,6 +2128,20 @@ describe('named mixin blocks', () => {
     assert.strictEqual(metadataReads(100), metadataReads(1));
   });
 
+  test('slot discovery follows only the structural fields of renderer nodes', () => {
+    const label = text('OK');
+    label.block = namedBlock('unused', 'replace');
+    const span = tag('span', [], [label]);
+    Object.defineProperty(span, 'nodes', {
+      get() {
+        assert.fail('Tag.nodes is application metadata');
+      },
+    });
+    const decl = mixinDef('label', [], [span]);
+    const call = mixinCall('label', [], [text('unconsumed caller body')]);
+    assert.equal(render(block([decl, call])), '<span>OK</span>');
+  });
+
   for (const [mode, expected] of [
     ['append', 'default:inner|caller'],
     ['prepend', 'caller|default:inner'],

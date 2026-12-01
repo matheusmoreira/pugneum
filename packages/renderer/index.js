@@ -1018,65 +1018,43 @@ class Compiler {
 
   inspectMixinSlots(block) {
     const namedBlockNames = new Set();
-    this.collectNamedBlockNames(block, namedBlockNames);
+    let usesUnnamedBlock = false;
+    function inspect(node) {
+      switch (node.type) {
+        case 'MixinBlock':
+          usesUnnamedBlock = true;
+          break;
+        case 'NamedBlock':
+        case 'Block':
+          if (node.type === 'NamedBlock') namedBlockNames.add(node.name);
+          for (const child of node.nodes) inspect(child);
+          break;
+        case 'Given':
+        case 'Tag':
+        case 'InterpolatedTag':
+          if (node.type === 'Given') namedBlockNames.add(node.name);
+          inspect(node.block);
+          break;
+        case 'BlockComment':
+          if (node.buffer) inspect(node.block);
+          break;
+        case 'Mixin':
+          if (!node.call || !node.block) break;
+          // A contribution names the inner callee's slot. Its body may
+          // forward named or unnamed slots belonging to the outer caller.
+          for (const contribution of callerBlockNodes(node.block)) {
+            if (contribution.type === 'NamedBlock') {
+              for (const child of contribution.nodes) inspect(child);
+            } else inspect(contribution);
+          }
+          break;
+      }
+    }
+    inspect(block);
     return {
       namedBlockNames,
       usesNamedBlocks: namedBlockNames.size > 0,
-      usesUnnamedBlock: this.containsUnnamedSlot(block),
+      usesUnnamedBlock,
     };
-  }
-
-  containsUnnamedSlot(node) {
-    if (!node) return false;
-    if (
-      (node.type === 'Comment' || node.type === 'BlockComment') &&
-      !node.buffer
-    )
-      return false;
-    if (node.type === 'MixinBlock') return true;
-    // A nested declaration owns its own slots. A nested call remains in the
-    // enclosing lexical scope, so its caller block may deliberately forward
-    // the enclosing unnamed slot through one or more helper calls.
-    if (node.type === 'Mixin' && node.call === false) return false;
-    if (node.nodes) {
-      for (let i = 0; i < node.nodes.length; ++i) {
-        if (this.containsUnnamedSlot(node.nodes[i])) return true;
-      }
-    }
-    if (node.block) return this.containsUnnamedSlot(node.block);
-    return false;
-  }
-
-  collectNamedBlockNames(node, names) {
-    if (!node) return;
-    if (
-      (node.type === 'Comment' || node.type === 'BlockComment') &&
-      !node.buffer
-    )
-      return;
-    // NamedBlock declares a fillable slot; Given declares a presence name a
-    // caller may fill. Both contribute a declarable block name.
-    if (node.type === 'NamedBlock' || node.type === 'Given') {
-      names.add(node.name);
-    }
-    if (node.type === 'Mixin') {
-      if (!node.call || !node.block) return;
-      // Skip inner contribution labels, but inspect their caller-owned bodies.
-      for (const contribution of callerBlockNodes(node.block)) {
-        if (contribution.type === 'NamedBlock') {
-          for (const child of contribution.nodes)
-            this.collectNamedBlockNames(child, names);
-        } else this.collectNamedBlockNames(contribution, names);
-      }
-      return;
-    }
-    if (node.nodes) {
-      for (let i = 0; i < node.nodes.length; ++i) {
-        this.collectNamedBlockNames(node.nodes[i], names);
-      }
-    }
-    if (node.block) {
-      this.collectNamedBlockNames(node.block, names);
-    }
   }
 }

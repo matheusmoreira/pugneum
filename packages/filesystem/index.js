@@ -1262,9 +1262,10 @@ module.exports = function createRootedFilesystem(root) {
       modeChanged = true;
       if (existing) {
         const backupName = privateSiblingName('directory-rollback');
-        backupPath = path.join(handle.basePath, backupName);
+        const candidate = path.join(handle.basePath, backupName);
+        fs.mkdirSync(candidate, {mode: 0o700});
+        backupPath = candidate;
         backupDirectory = path.join(parent.expectedRealpath, backupName);
-        fs.mkdirSync(backupPath, {mode: 0o700});
         backupStat = fs.lstatSync(backupPath);
         let backupBase = backupPath;
         if (process.platform !== 'win32') {

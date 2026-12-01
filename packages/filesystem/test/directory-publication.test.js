@@ -212,6 +212,49 @@ test('a rollback sync failure identifies the restored output rather than a remov
   assert.deepEqual(fs.readdirSync(p.root).sort(), ['site', 'stage']);
 });
 
+for (const code of ['EACCES', 'EEXIST']) {
+  test(`failed backup creation with ${code} does not claim a cleanup artifact`, (t) => {
+    const p = fixture(t);
+    const publish = p.files.prepareDirectoryReplacement('site');
+    const mkdir = fs.mkdirSync;
+    let attempted;
+    t.mock.method(fs, 'mkdirSync', (name, options) => {
+      if (!path.basename(name).endsWith('.directory-rollback'))
+        return mkdir(name, options);
+      attempted = path.join(p.root, path.basename(name));
+      if (code === 'EEXIST') {
+        mkdir(name, options);
+        fs.writeFileSync(path.join(name, 'unrelated'), 'keep');
+      }
+      throw Object.assign(new Error('backup creation failed'), {code});
+    });
+    assert.throws(
+      () => publish('stage'),
+      (error) => {
+        assert.equal(error.code, rooted.ERROR_CODES.WRITE_FAILED);
+        assert.equal(error.cause.code, code);
+        assert.equal(error.cleanupError, undefined);
+        return true;
+      },
+    );
+    assert.ok(attempted);
+    if (code === 'EEXIST')
+      assert.equal(
+        fs.readFileSync(path.join(attempted, 'unrelated'), 'utf8'),
+        'keep',
+      );
+    else assert.equal(fs.existsSync(attempted), false);
+    assert.equal(
+      fs.readFileSync(path.join(p.site, 'old.html'), 'utf8'),
+      'old site',
+    );
+    assert.equal(
+      fs.readFileSync(path.join(p.stage, 'new.html'), 'utf8'),
+      'new site',
+    );
+  });
+}
+
 test('a promotion failure retains the cause and names a leftover rollback container', (t) => {
   const p = fixture(t);
   const publish = p.files.prepareDirectoryReplacement('site');

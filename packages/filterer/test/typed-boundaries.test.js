@@ -887,6 +887,64 @@ test('generated source carrier is restored on failed repeated filtering', () => 
   assert.deepEqual(ast, before);
 });
 
+test("repeated filtering reuses a frozen root's retained mutable registry", () => {
+  const filename = 'entry.pg';
+  const sources = {};
+  const generated = {type: 'pugneum', filter: () => 'p output'};
+  const ast = applyFilters(
+    parseSource(':generated', {filename}),
+    {generated},
+    {filename, sources},
+  );
+  Object.freeze(ast);
+  for (const options of [{filename, sources}, {filename}]) {
+    ast.nodes.push(...parseSource(':generated', options).nodes);
+    assert.equal(applyFilters(ast, {generated}, options), ast);
+    assert.equal(applyFilters.sources(ast), sources);
+    assert.equal(sources[ast.nodes.at(-1).filename], 'p output');
+  }
+  assert.equal(new Set(ast.nodes.map((node) => node.filename)).size, 3);
+});
+
+test('a new source registry requires a publishable root carrier before the callback', () => {
+  const options = {filename: 'entry.pg', source: 'p entry\n:generated'};
+  const ast = parseSource(options.source, options);
+  const carrier = Symbol.for('pugneum.sourceRegistry');
+  Object.preventExtensions(ast);
+  let calls = 0;
+  const generated = {
+    type: 'pugneum',
+    filter() {
+      calls++;
+      return 'p output';
+    },
+  };
+  assert.throws(() => applyFilters(ast, {generated}, options), {
+    code: 'PUGNEUM:INVALID_AST',
+    filename: 'entry.pg',
+    line: 2,
+    column: 1,
+  });
+  assert.equal(calls, 0);
+  assert.equal(Object.hasOwn(ast, carrier), false);
+
+  const writable = parseSource(options.source, options);
+  const oldSources = Object.freeze({'foreign.pg': 'p foreign'});
+  Object.defineProperty(writable, carrier, {value: oldSources, writable: true});
+  applyFilters(writable, {generated}, options);
+  assert.equal(calls, 1);
+  assert.notEqual(applyFilters.sources(writable), oldSources);
+  assert.equal(applyFilters.sources(writable)['foreign.pg'], 'p foreign');
+  assert.equal(
+    applyFilters.sources(writable)[writable.nodes[1].filename],
+    'p output',
+  );
+  assert.equal(
+    Object.getOwnPropertyDescriptor(writable, carrier).configurable,
+    false,
+  );
+});
+
 test('extending a populated frozen registry owns and retains warning origins', () => {
   const options = {filename: 'entry.pg', source: ':generated', sources: {}};
   const first = applyFilters(

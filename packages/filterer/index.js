@@ -306,9 +306,10 @@ function acceptGeneratedOutput(
   return ast;
 }
 
-function createSourceState(options) {
+function createSourceState(options, root) {
   return {
     next: 1,
+    root,
     options,
     optionsSourcesDescriptor: Object.getOwnPropertyDescriptor(
       options,
@@ -317,6 +318,23 @@ function createSourceState(options) {
     entries: [],
     originDescriptors: [],
   };
+}
+
+function assertCanRetainSources(root, node, options) {
+  const carrier = Object.getOwnPropertyDescriptor(root, sourceRegistry);
+  if (
+    (carrier
+      ? carrier.configurable || carrier.writable
+      : Object.isExtensible(root)) ||
+    (Object.isExtensible(options.sources) &&
+      root[sourceRegistry] === options.sources)
+  )
+    return;
+  throw error(
+    'INVALID_AST',
+    'Cannot retain generated sources on the filter root',
+    nodeLocation(node, options),
+  );
 }
 
 function restoreSourceState(state) {
@@ -1090,7 +1108,10 @@ function applyFilters(ast, filters, options, context) {
     if (options.filename === undefined && ast) options.filename = ast.filename;
     const retained = ast && ast[sourceRegistry];
     if (retained && retained !== options.sources) {
-      options.sources = sourceRegistries.merge(retained, options.sources);
+      options.sources =
+        options.sources == null
+          ? retained
+          : sourceRegistries.merge(retained, options.sources);
     }
     const compilation = error.getCompilationContext(options);
     delete options.compilationLimits;
@@ -1116,7 +1137,7 @@ function applyFilters(ast, filters, options, context) {
         normalizeMixinContext(options.mixinContext),
       ),
       ownedNodes,
-      sourceState: createSourceState(options),
+      sourceState: createSourceState(options, ast),
       rollback: {
         nodes: [],
         seen: new WeakSet(),
@@ -1154,6 +1175,8 @@ function applyFilters(ast, filters, options, context) {
           const resolved = resolveFilter(node.name, filters, node, options);
           validateFilterType(resolved, node.name, node, options);
           assertCanRewrite(node, resolved.type, options);
+          if (resolved.type === 'pugneum')
+            assertCanRetainSources(context.sourceState.root, node, options);
           const body = getBodyAsTypedValue(
             node,
             options,
@@ -1264,10 +1287,14 @@ function applyFilters(ast, filters, options, context) {
     if (rootCall) {
       for (const node of context.typedOutputs)
         finalizeTypedFilterOutput(node, context);
-      if (context.sourceState.entries.length) {
+      if (
+        context.sourceState.entries.length &&
+        ast[sourceRegistry] !== options.sources
+      ) {
         rememberNode(ast, context);
+        const carrier = Object.getOwnPropertyDescriptor(ast, sourceRegistry);
         Object.defineProperty(ast, sourceRegistry, {
-          configurable: true,
+          configurable: carrier?.configurable ?? true,
           writable: true,
           value: options.sources,
         });

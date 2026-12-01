@@ -1076,15 +1076,17 @@ function extractText(nodes, html = false, inheritedContext = htmlContext) {
       }
       continue;
     }
-    const children = Array.isArray(node.nodes)
-      ? node.nodes
-      : node.block && Array.isArray(node.block.nodes)
-      ? node.block.nodes
-      : null;
-    if (children) {
-      for (let index = children.length - 1; index >= 0; index--) {
-        pending.push({node: children[index], parent: context});
+    if (node.type === 'Block' || node.type === 'NamedBlock') {
+      for (let index = node.nodes.length - 1; index >= 0; index--) {
+        pending.push({node: node.nodes[index], parent: context});
       }
+    } else if (
+      node.type === 'Tag' ||
+      node.type === 'InterpolatedTag' ||
+      node.type === 'ReferenceLink' ||
+      node.type === 'ReferenceImage'
+    ) {
+      pending.push({node: node.block, parent: context});
     }
   }
   return text;

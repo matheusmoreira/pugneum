@@ -47,3 +47,91 @@ test('successful AST stages leave foreign diagnostic sources lazy', () => {
   });
   assert.ok(reads > 0);
 });
+
+test('heading labels and image alternatives read only rendered syntax edges', () => {
+  for (const image of [false, true]) {
+    const span = {
+      type: 'Tag',
+      name: 'span',
+      attrs: [],
+      block: block(text('Visible')),
+    };
+    Object.defineProperty(span, 'nodes', {
+      get() {
+        assert.fail('read Tag application metadata');
+      },
+    });
+    const result = image
+      ? {type: 'ReferenceImage', name: 'pic', attrs: [], block: block(span)}
+      : span;
+    const source = image
+      ? 'references\n  pic /p\n:emit'
+      : 'toc\nh2#id\n  :emit';
+    const html = pg.render(source, {
+      warnings: [],
+      filters: {
+        emit: {type: 'syntax', filter: () => [result]},
+      },
+    });
+    assert.match(html, image ? /alt="Visible"/ : /href="#id">Visible<\/a>/);
+  }
+});
+
+test('a missing binding omits an image alternative through transparent blocks', () => {
+  for (const grouped of [false, true]) {
+    const variable = {type: 'Variable', name: 'x?'};
+    const warnings = [];
+    const source =
+      'references\n  pic /p Default\nmixin image(x?)\n  :emit\n+image';
+    const image = {
+      type: 'ReferenceImage',
+      name: 'pic',
+      attrs: [],
+      block: block(text('prefix'), grouped ? block(block(variable)) : variable),
+    };
+    const html = pg.render(source, {
+      warnings,
+      filters: {emit: {type: 'syntax', filter: () => [image]}},
+    });
+    assert.equal(html, '<img src="/p">');
+    assert.deepEqual(
+      warnings.map((w) => w.code),
+      ['PUGNEUM:IMG_WITHOUT_ALT'],
+    );
+  }
+});
+
+test('discarded image-label comments cannot consume mixin slots', () => {
+  for (const named of [false, true]) {
+    const slot = named
+      ? {type: 'NamedBlock', name: 'absent', mode: 'replace', nodes: []}
+      : {type: 'MixinBlock'};
+    const body = {
+      type: 'BlockComment',
+      buffer: true,
+      val: 'annotation',
+      block: block(slot),
+    };
+    const image = {
+      type: 'ReferenceImage',
+      name: 'pic',
+      attrs: [],
+      block: block(body),
+    };
+    const source =
+      'references\n  pic /p\nmixin card\n  block title\n  :emit\n+card\n' +
+      (named ? '  block absent\n    p supplied' : '  p supplied');
+    assert.throws(
+      () =>
+        pg.render(source, {
+          warnings: [],
+          filters: {emit: {type: 'syntax', filter: () => [image]}},
+        }),
+      {
+        code: named
+          ? 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'
+          : 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+      },
+    );
+  }
+});

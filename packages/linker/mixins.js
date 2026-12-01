@@ -67,7 +67,7 @@ class MixinExpander {
     this.footnoteDefinitions = Object.create(null);
     this.expandedFootnotes = new WeakSet();
     this.commentDepth = 0;
-    this.imageAltDepth = 0;
+    this.imageAlternative = null;
     this.finished = false;
   }
 
@@ -129,8 +129,14 @@ class MixinExpander {
 
   expandNode(node) {
     if (
-      this.imageAltDepth &&
-      ['FootnoteRef', 'Footnotes', 'References', 'Toc'].includes(node.type)
+      this.imageAlternative &&
+      [
+        'BlockComment',
+        'FootnoteRef',
+        'Footnotes',
+        'References',
+        'Toc',
+      ].includes(node.type)
     )
       return [];
     // Calls may introduce these nodes after the authored comment was isolated.
@@ -170,22 +176,13 @@ class MixinExpander {
       case 'ReferenceLink':
       case 'ReferenceImage':
         if (node.type === 'ReferenceImage') {
-          const expanded = [];
-          this.imageAltDepth++;
+          const previous = this.imageAlternative;
+          this.imageAlternative = previous || node;
           try {
-            for (const child of node.block.nodes) {
-              const result = this.expandNode(child);
-              // As in immediate-image attributes, an omitted optional binding
-              // removes the whole alt value rather than selecting fallback text.
-              if (child.type === 'Variable' && result.length === 0) {
-                setHidden(node, referenceImageAltOmitted, true);
-              }
-              appendItems(expanded, result);
-            }
+            this.expandBlock(node.block);
           } finally {
-            this.imageAltDepth--;
+            this.imageAlternative = previous;
           }
-          node.block.nodes = expanded;
         } else {
           this.expandBlock(node.block);
         }
@@ -303,7 +300,11 @@ class MixinExpander {
 
   expandVariable(variable) {
     const value = this.resolveVariable(variable.name, variable);
-    if (value === null) return [];
+    if (value === null) {
+      if (this.imageAlternative)
+        setHidden(this.imageAlternative, referenceImageAltOmitted, true);
+      return [];
+    }
     return [
       {
         type: 'Text',
@@ -413,11 +414,18 @@ class MixinExpander {
       }
     }
 
-    const local = this.commentDepth > 0 || this.imageAltDepth > 0;
-    if (!binding.slots.has(local)) {
-      binding.slots.set(local, inspectMixinSlots(declared.block, local));
+    const projection = this.imageAlternative
+      ? 'image'
+      : this.commentDepth
+      ? 'comment'
+      : 'document';
+    if (!binding.slots.has(projection)) {
+      binding.slots.set(
+        projection,
+        inspectMixinSlots(declared.block, projection),
+      );
     }
-    const slots = binding.slots.get(local);
+    const slots = binding.slots.get(projection);
     let namedBlocks = null;
     let unnamedBlock = null;
     if (slots.usesNamedBlocks) {
@@ -658,10 +666,10 @@ class MixinExpander {
   }
 }
 
-function inspectMixinSlots(block, localDocumentContent) {
+function inspectMixinSlots(block, projection) {
   const namedBlockNames = new Set();
   let usesUnnamedBlock = false;
-  function inspect(node, local) {
+  function inspect(node, context) {
     switch (node.type) {
       case 'MixinBlock':
         usesUnnamedBlock = true;
@@ -669,7 +677,7 @@ function inspectMixinSlots(block, localDocumentContent) {
       case 'NamedBlock':
       case 'Block':
         if (node.type === 'NamedBlock') namedBlockNames.add(node.name);
-        for (const child of node.nodes) inspect(child, local);
+        for (const child of node.nodes) inspect(child, context);
         break;
       case 'Mixin':
         if (!node.call || !node.block) break;
@@ -677,20 +685,20 @@ function inspectMixinSlots(block, localDocumentContent) {
           // A contribution names the inner callee's slot; its body can
           // forward slots that belong to the enclosing caller.
           if (contribution.type === 'NamedBlock') {
-            for (const child of contribution.nodes) inspect(child, local);
-          } else inspect(contribution, local);
+            for (const child of contribution.nodes) inspect(child, context);
+          } else inspect(contribution, context);
         }
         break;
       case 'Footnotes':
-        if (!local)
+        if (context === 'document')
           for (const definition of node.definitions)
-            inspect(definition.block, local);
+            inspect(definition.block, context);
         break;
       case 'BlockComment':
-        if (node.buffer) inspect(node.block, true);
+        if (node.buffer && context !== 'image') inspect(node.block, 'comment');
         break;
       case 'ReferenceImage':
-        inspect(node.block, true);
+        inspect(node.block, context === 'comment' ? 'comment' : 'image');
         break;
       case 'Given':
       case 'Tag':
@@ -699,11 +707,11 @@ function inspectMixinSlots(block, localDocumentContent) {
       case 'ReferenceLink':
       case 'Include':
         if (node.type === 'Given') namedBlockNames.add(node.name);
-        if (node.block) inspect(node.block, local);
+        if (node.block) inspect(node.block, context);
         break;
     }
   }
-  inspect(block, localDocumentContent);
+  inspect(block, projection);
   return {
     namedBlockNames,
     usesNamedBlocks: namedBlockNames.size > 0,

@@ -326,9 +326,13 @@ function acceptGeneratedOutput(
   for (const original of records.keys()) {
     const record = copies ? copies.get(original) : original;
     context.ownedNodes.add(record);
+    const location = nodeLocation(record, undefined, invocation);
     for (const field of locationFields) {
       const value = record[field];
-      if (value == null || (field === 'filename' && value === '')) {
+      if (
+        location[field] != null &&
+        (value == null || (field === 'filename' && value === ''))
+      ) {
         const descriptor = Object.getOwnPropertyDescriptor(record, field);
         if (validateCopy && !copies)
           context.rollback.locations.push({record, field, descriptor});
@@ -336,7 +340,7 @@ function acceptGeneratedOutput(
           configurable: true,
           enumerable: descriptor?.enumerable ?? true,
           writable: true,
-          value: invocation[field],
+          value: location[field],
         });
       }
     }

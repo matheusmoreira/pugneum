@@ -984,3 +984,49 @@ test('frozen syntax fragments retain receiver-backed source frames', () => {
     );
   }
 });
+
+test('syntax output inherits coordinates only within its own source', () => {
+  const source = 'p first\np second\n:emit';
+  for (const filename of ['foreign.pg', 'main.pg', undefined]) {
+    for (const coordinates of [{}, {line: 1}, {column: 4}]) {
+      const br = {
+        type: 'Tag',
+        name: 'br',
+        attrs: [],
+        block: block(text('child')),
+        filename,
+        ...coordinates,
+      };
+      const options = {
+        filename: 'main.pg',
+        sources: {'foreign.pg': 'br child'},
+        filters: {
+          emit: {type: 'syntax', filter: () => [br]},
+        },
+      };
+      const foreign = filename === 'foreign.pg';
+      assert.throws(
+        () => pg.render(source, options),
+        (error) => {
+          assert.equal(error.code, 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT');
+          assert.equal(error.filename, filename || 'main.pg');
+          assert.equal(
+            br.column,
+            coordinates.column ?? (foreign ? undefined : 1),
+          );
+          assert.equal(
+            error.line,
+            coordinates.line ?? (foreign ? undefined : 3),
+          );
+          assert.equal(
+            error.column,
+            error.line === undefined
+              ? undefined
+              : coordinates.column ?? (foreign ? undefined : 1),
+          );
+          return true;
+        },
+      );
+    }
+  }
+});

@@ -275,15 +275,16 @@ function acceptGeneratedOutput(
   }
   for (const original of records.keys()) {
     const record = copies ? copies.get(original) : original;
-    context.ownedNodes.add(original);
-    if (copies) context.ownedNodes.add(record);
+    context.ownedNodes.add(record);
     for (const field of locationFields) {
       const value = record[field];
       if (value == null || (field === 'filename' && value === '')) {
+        const descriptor = Object.getOwnPropertyDescriptor(record, field);
+        if (validateCopy && !copies)
+          context.rollback.locations.push({record, field, descriptor});
         Object.defineProperty(record, field, {
           configurable: true,
-          enumerable:
-            Object.getOwnPropertyDescriptor(record, field)?.enumerable ?? true,
+          enumerable: descriptor?.enumerable ?? true,
           writable: true,
           value: invocation[field],
         });
@@ -355,6 +356,11 @@ function rollbackFilterPass(context) {
       }
     }
     Object.defineProperties(record.node, record.descriptors);
+  }
+  for (let index = context.rollback.locations.length - 1; index >= 0; index--) {
+    const {record, field, descriptor} = context.rollback.locations[index];
+    if (descriptor) Object.defineProperty(record, field, descriptor);
+    else Reflect.deleteProperty(record, field);
   }
   for (let index = context.rollback.lazyReads.length - 1; index >= 0; index--)
     context.rollback.lazyReads[index]();
@@ -1058,7 +1064,7 @@ function applyFilters(ast, filters, options, context) {
       ),
       ownedNodes,
       sourceState: createSourceState(options),
-      rollback: {nodes: [], seen: new WeakSet(), lazyReads: []},
+      rollback: {nodes: [], seen: new WeakSet(), lazyReads: [], locations: []},
     };
   }
   const parents = [];

@@ -106,6 +106,58 @@ test('syntax provenance follows real roles and owns immutable generated records'
   );
 });
 
+test('failed syntax output restores missing and explicit original location descriptors', () => {
+  const options = {filename: 'first.pg', source: ':emit\n:fail'};
+  const input = parseSource(options.source, options);
+  const child = {type: 'Text', val: 'fresh'};
+  Object.defineProperty(child, 'filename', {
+    configurable: true,
+    writable: true,
+    value: '',
+  });
+  input.annotation = child;
+  const before = Object.getOwnPropertyDescriptors(child);
+  assert.throws(
+    () =>
+      applyFilters(
+        input,
+        {
+          emit: {type: 'syntax', filter: () => [child]},
+          fail: {
+            type: 'text',
+            filter() {
+              throw new Error('later');
+            },
+          },
+        },
+        options,
+      ),
+    {code: 'PUGNEUM:FILTER_ERROR'},
+  );
+  assert.equal(input.annotation, child);
+  assert.deepEqual(Object.getOwnPropertyDescriptors(child), before);
+  const retry = parseSource('p before\n:emit', {filename: 'retry.pg'});
+  applyFilters(retry, {emit: {type: 'syntax', filter: () => [child]}});
+  assert.equal(child.filename, 'retry.pg');
+  assert.equal(child.line, 2);
+});
+
+test('copies of reusable immutable syntax receive independent call-site locations', () => {
+  const source = ':emit\n:emit';
+  const fragment = Object.freeze({type: 'Text', val: 'X'});
+  const root = applyFilters(parseSource(source), {
+    emit: {type: 'syntax', filter: () => [fragment]},
+  });
+  const copies = root.nodes.map((node) => node.nodes[0]);
+  assert.notEqual(copies[0], copies[1]);
+  assert.deepEqual(
+    copies.map((node) => node.line),
+    [1, 2],
+  );
+  assert.equal(Object.hasOwn(fragment, 'line'), false);
+  assert.equal(render(root), 'XX');
+});
+
 test('a failed pass restores loader lazy views and authentic source entries', () => {
   const load = require('pugneum-loader');
   const lex = require('pugneum-lexer');

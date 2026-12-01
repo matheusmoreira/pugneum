@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {EventEmitter} = require('node:events');
 const build = require('./build');
-const {inputError} = require('./config');
+const {inputError, absolutePath} = require('./config');
 const {isBuildArtifact} = require('./inventory');
 
 function within(root, candidate) {
@@ -158,12 +158,12 @@ module.exports = function watch(configuration, options = {}) {
     throw new TypeError(
       'Preview requires publication; --serve and --check cannot be combined',
     );
-  const cwd = path.resolve(options.cwd || process.cwd());
+  const cwd = absolutePath(process.cwd(), options.cwd || process.cwd());
   const controller = new EventEmitter();
   let targets = new Set(
     typeof configuration === 'object'
       ? []
-      : [path.resolve(cwd, configuration || 'pugneum.json')],
+      : [absolutePath(cwd, configuration || 'pugneum.json')],
   );
   let outputDirectory,
     last,

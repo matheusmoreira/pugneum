@@ -155,8 +155,9 @@ module.exports = function createRootedFilesystem(root) {
     throw new TypeError('root must be a non-empty string');
   }
 
-  const lexicalRoot = path.resolve(root);
-  const realRoot = fs.realpathSync.native(lexicalRoot);
+  // Resolve the supplied components in filesystem order. Normalizing first
+  // would erase a symlink followed by '..' and select a different root.
+  const realRoot = fs.realpathSync.native(root);
   const rootStat = fs.statSync(realRoot);
   if (!rootStat.isDirectory()) {
     throw rootedError(
@@ -237,8 +238,8 @@ module.exports = function createRootedFilesystem(root) {
       throw pathEscaped(requestedPath);
     }
 
-    const lexicalPath = path.resolve(lexicalRoot, requestedPath);
-    const relative = path.relative(lexicalRoot, lexicalPath);
+    const lexicalPath = path.resolve(realRoot, requestedPath);
+    const relative = path.relative(realRoot, lexicalPath);
     if ((!allowRoot && relative === '') || escapesRoot(relative)) {
       throw pathEscaped(requestedPath);
     }

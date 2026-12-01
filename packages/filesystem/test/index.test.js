@@ -379,6 +379,33 @@ describe('rooted regular-file reads', () => {
     );
   });
 
+  test('configured root components follow symlinks before taking parents', (t) => {
+    if (process.platform === 'win32') return t.skip('POSIX path traversal');
+    const sandbox = temporaryRoot(t);
+    fs.mkdirSync(path.join(sandbox, 'real/deep'), {recursive: true});
+    for (const [directory, text] of [
+      ['real/data', 'actual'],
+      ['data', 'other'],
+    ]) {
+      fs.mkdirSync(path.join(sandbox, directory));
+      fs.writeFileSync(path.join(sandbox, directory, 'index.html'), text);
+    }
+    if (!makeSymlinkOrSkip(t, 'real/deep', path.join(sandbox, 'pivot'), 'dir'))
+      return;
+    const files = createRootedFilesystem(sandbox + '/pivot/../data');
+    assert.equal(files.root, path.join(sandbox, 'real/data'));
+    assert.equal(files.readFile('index.html', 'utf8'), 'actual');
+    files.writeFileAtomic('index.html', 'updated');
+    assert.equal(
+      fs.readFileSync(path.join(sandbox, 'real/data/index.html'), 'utf8'),
+      'updated',
+    );
+    assert.equal(
+      fs.readFileSync(path.join(sandbox, 'data/index.html'), 'utf8'),
+      'other',
+    );
+  });
+
   test('rejects replacement of the configured root identity', (t) => {
     const sandbox = temporaryRoot(t);
     const root = path.join(sandbox, 'root');

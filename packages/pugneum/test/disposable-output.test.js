@@ -422,6 +422,100 @@ test('publication follows nested symlinks before parent components', (t) => {
   }
 });
 
+test('literal configured paths follow symlinks before parent traversal', (t) => {
+  if (process.platform === 'win32') return t.skip('POSIX path traversal');
+  for (const suffix of ['', '/nested/site']) {
+    const p = project(t);
+    fs.mkdirSync(path.join(p.cwd, 'real/deep'), {recursive: true});
+    p.write('real/site/old', 'previous target');
+    p.write('site/unrelated', 'keep this tree');
+    fs.symlinkSync('real/deep', path.join(p.cwd, 'pivot'), 'dir');
+    const config = {outputDirectory: 'pivot/../site' + suffix};
+    const expected = path.join(p.cwd, 'real/site' + suffix);
+    const check = p.build(config, {check: true});
+    success(check);
+    assert.equal(check.outputDirectory, expected);
+    assert.equal(p.read('real/site/old'), 'previous target');
+    const result = p.build(config);
+    success(result);
+    assert.equal(result.outputDirectory, expected);
+    assert.equal(
+      fs.readFileSync(expected + '/index.html', 'utf8'),
+      '<p>Hello</p>',
+    );
+    assert.equal(p.read('site/unrelated'), 'keep this tree');
+  }
+});
+
+test('configuration, working directory, inputs, include base and assets retain physical paths', (t) => {
+  if (process.platform === 'win32') return t.skip('POSIX path traversal');
+  const p = project(t);
+  fs.mkdirSync(path.join(p.cwd, 'real/deep'), {recursive: true});
+  fs.symlinkSync('real/deep', path.join(p.cwd, 'pivot'), 'dir');
+  p.write('real/src/index.pg', 'include /part.pg');
+  p.write('real/base/part.pg', 'p Physical');
+  p.write('real/assets/value', 'physical asset');
+  const config = {
+    inputDirectory: 'pivot/../src',
+    outputDirectory: 'site',
+    baseDirectory: 'pivot/../base',
+    assets: [
+      {from: 'pivot/../assets', to: 'assets'},
+      {from: 'pivot/../assets/value', to: 'value'},
+    ],
+    watchTargets: ['pivot/../assets'],
+  };
+  p.write('real/config.json', JSON.stringify(config));
+  const result = pg.build('pivot/../config.json', {cwd: p.cwd});
+  success(result);
+  assert.equal(p.read('site/index.html'), '<p>Physical</p>');
+  assert.equal(p.read('site/assets/value'), 'physical asset');
+  assert.equal(p.read('site/value'), 'physical asset');
+  assert.ok(result.watchDirectories.includes(p.cwd + '/pivot/../assets'));
+  p.write('real/src/index.pg', 'p Working directory');
+  p.write(
+    'real/config.json',
+    JSON.stringify({inputDirectory: 'src', outputDirectory: 'site'}),
+  );
+  success(pg.build('config.json', {cwd: p.cwd + '/pivot/..'}));
+  assert.equal(p.read('real/site/index.html'), '<p>Working directory</p>');
+});
+
+test('literal required path components cannot pass through disposable descendants', (t) => {
+  if (process.platform === 'win32') return t.skip('POSIX path traversal');
+  const p = project(t);
+  fs.mkdirSync(path.join(p.site, 'old'), {recursive: true});
+  const prefix = 'site/old/../../';
+  p.write(
+    'config.json',
+    JSON.stringify({inputDirectory: 'src', outputDirectory: 'site'}),
+  );
+  for (const config of [
+    {inputDirectory: prefix + 'src'},
+    {baseDirectory: prefix + 'src'},
+    {outputDirectory: 'site/old/..'},
+    {assets: [{from: prefix + 'static', to: 'assets'}]},
+    {watchTargets: [prefix + 'static']},
+  ]) {
+    const result = p.build(config);
+    assert.equal(result.ok, false, JSON.stringify(config));
+    assert.match(result.diagnostics[0].message, /disposable output directory/);
+  }
+  const result = pg.build(prefix + 'config.json', {cwd: p.cwd});
+  assert.equal(result.ok, false);
+  assert.match(result.diagnostics[0].message, /configuration file/);
+  assert.ok(fs.statSync(path.join(p.site, 'old')).isDirectory());
+});
+
+test('an absent component before a parent traversal cannot select an unrelated output', (t) => {
+  if (process.platform === 'win32') return t.skip('POSIX path traversal');
+  const p = project(t);
+  p.write('site/keep', 'unrelated');
+  const result = p.build({outputDirectory: 'missing/../site'});
+  assert.equal(result.ok, false);
+  assert.equal(p.read('site/keep'), 'unrelated');
+});
+
 test('a configured symlinked output root keeps the link and replaces its target tree', (t) => {
   const p = project(t);
   p.write('site/old', 'old');

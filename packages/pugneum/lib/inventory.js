@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const {inputError} = require('./config');
+const {inputError, absolutePath} = require('./config');
 
 const MAX_FILES = 1000000;
 
@@ -69,7 +69,7 @@ function assetInventory(mappings, cwd, outputDirectory) {
     files.push({root, relative, destination});
   }
   for (const mapping of mappings) {
-    const source = path.resolve(cwd, mapping.from);
+    const source = absolutePath(cwd, mapping.from);
     const stat = fs.lstatSync(source);
     const destination = mapping.to.split('/').join(path.sep);
     if (stat.isFile()) {

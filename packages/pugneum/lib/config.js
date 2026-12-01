@@ -4,6 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const createSiteMapping = require('pugneum-filesystem/site-mapping');
 
+function absolutePath(cwd, filename) {
+  // POSIX resolves symlinks before later '..' components. Keep the route for
+  // native filesystem probes and disposable-output dependency checks.
+  if (path.sep === '/')
+    return path.isAbsolute(filename) ? filename : cwd + path.sep + filename;
+  return path.resolve(cwd, filename);
+}
+
 function inputError(message, cause) {
   const error = new Error(message, cause ? {cause} : undefined);
   error.code = 'PUGNEUM:CLI_INPUT_ERROR';
@@ -13,7 +21,7 @@ function inputError(message, cause) {
 function readConfiguration(configuration, cwd) {
   if (configuration === undefined) configuration = 'pugneum.json';
   if (typeof configuration === 'string') {
-    const filename = path.resolve(cwd, configuration);
+    const filename = absolutePath(cwd, configuration);
     const input = fs.readFileSync(filename, 'utf8');
     try {
       configuration = JSON.parse(input);
@@ -131,14 +139,14 @@ function readConfiguration(configuration, cwd) {
   }
   return {
     ...configuration,
-    inputDirectory: path.resolve(cwd, inputDirectory),
-    outputDirectory: path.resolve(cwd, outputDirectory),
-    baseDirectory: path.resolve(cwd, baseDirectory || inputDirectory),
+    inputDirectory: absolutePath(cwd, inputDirectory),
+    outputDirectory: absolutePath(cwd, outputDirectory),
+    baseDirectory: absolutePath(cwd, baseDirectory || inputDirectory),
     exclude: exclude.slice(),
     assets: assets.map((mapping) => ({...mapping})),
     siteUrl: siteUrl && siteUrl.href,
     extensionless: extensionless === true,
-    watchTargets: watchTargets.map((name) => path.resolve(cwd, name)),
+    watchTargets: watchTargets.map((name) => absolutePath(cwd, name)),
   };
 }
 
@@ -159,4 +167,9 @@ function validateWarningPolicy(value) {
     );
 }
 
-module.exports = {readConfiguration, inputError, validateWarningPolicy};
+module.exports = {
+  readConfiguration,
+  inputError,
+  validateWarningPolicy,
+  absolutePath,
+};

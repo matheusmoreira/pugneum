@@ -7,7 +7,11 @@ const pg = require('../');
 const compileEntry = require('./compile');
 const readInput = require('./read-input');
 const createRootedFilesystem = require('pugneum-filesystem');
-const {readConfiguration, validateWarningPolicy} = require('./config');
+const {
+  readConfiguration,
+  validateWarningPolicy,
+  absolutePath,
+} = require('./config');
 const {
   BUILD_JSON_VERSION,
   diagnostic,
@@ -335,7 +339,7 @@ function assertOutsideOutput(
   check(canonicalPath(filename));
   // Consume symlink targets in filesystem order: a directory before '..'
   // still has to exist after publication. Lexical normalization loses it.
-  const absolute = path.resolve(filename);
+  const absolute = absolutePath(process.cwd(), filename);
   let current = path.parse(absolute).root;
   const pending = absolute.slice(current.length).split(path.sep).reverse();
   let links = 0;
@@ -375,6 +379,9 @@ function canonicalPath(filename) {
     return fs.realpathSync.native(filename);
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
+    // Missing descendants can be created, but an unresolved traversal through
+    // '.' or '..' must not silently select an unrelated existing directory.
+    if (['.', '..'].includes(path.basename(filename))) throw error;
     return path.join(
       canonicalPath(path.dirname(filename)),
       path.basename(filename),
@@ -411,7 +418,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   state.watchDirectories = [
     config.inputDirectory,
     config.baseDirectory,
-    ...config.assets.map((mapping) => path.resolve(cwd, mapping.from)),
+    ...config.assets.map((mapping) => absolutePath(cwd, mapping.from)),
     ...config.watchTargets,
   ];
   // Remember root identity before any validation probe can fail. Recursive
@@ -450,11 +457,10 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   }
   // baseDirectory is the include-containment root; default it to the input
   // tree so default-deny is always on even when the config omits it.
-  pgOptions.basedir = baseDirectory || inputDirectory;
-
   const resolvedInputDir = fs.realpathSync.native(inputDirectory);
+  pgOptions.basedir = canonicalPath(baseDirectory || inputDirectory);
   const inputFiles = createRootedFilesystem(resolvedInputDir);
-  const resolvedOutputDir = path.resolve(outputDirectory);
+  const resolvedOutputDir = outputDirectory;
   const realOutputDir = resolveOutputDirectory(resolvedOutputDir);
   state.outputDirectory = realOutputDir;
   assertOutsideOutput(
@@ -475,7 +481,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   for (const mapping of assets)
     assertOutsideOutput(
       realOutputDir,
-      path.resolve(cwd, mapping.from),
+      absolutePath(cwd, mapping.from),
       'an asset source',
     );
   for (const target of config.watchTargets)
@@ -513,7 +519,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   for (const asset of copied)
     state.dependencies.add(path.join(asset.root, asset.relative));
   for (const mapping of assets)
-    state.watchDirectories.push(path.resolve(cwd, mapping.from));
+    state.watchDirectories.push(absolutePath(cwd, mapping.from));
   for (const input of inputs) state.dependencies.add(input);
   const claim = createClaims();
   for (const input of inputs)
@@ -735,7 +741,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
 module.exports = function build(configuration, options = {}, observeInputs) {
   if (!options || typeof options !== 'object' || Array.isArray(options))
     throw new TypeError('Build options must be an object');
-  const cwd = path.resolve(options.cwd || process.cwd());
+  const cwd = absolutePath(process.cwd(), options.cwd || process.cwd());
   if (options.check !== undefined && typeof options.check !== 'boolean')
     throw new TypeError('Build check option must be a boolean');
   const warnings = pg.createWarningCollector();
@@ -755,7 +761,7 @@ module.exports = function build(configuration, options = {}, observeInputs) {
       observeInputs([filename], state.outputDirectory, state.watchDirectories);
   };
   if (configuration === undefined || typeof configuration === 'string')
-    state.dependencies.add(path.resolve(cwd, configuration || 'pugneum.json'));
+    state.dependencies.add(absolutePath(cwd, configuration || 'pugneum.json'));
   try {
     runBuild(configuration, cwd, pgOptions, warnings, options, state);
   } catch (error) {

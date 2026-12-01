@@ -3,6 +3,11 @@ const path = require('path');
 const makeError = require('pugneum-error');
 const createRootedFilesystem = require('pugneum-filesystem');
 const createSiteMapping = require('pugneum-filesystem/site-mapping');
+const {
+  matchesEntry,
+  sameFileEntry,
+  sameIdentity,
+} = require('pugneum-filesystem/path-identity');
 const filesystemErrors = createRootedFilesystem.ERROR_CODES;
 const extract = require('./lib/extract');
 const generateAtom = require('./lib/atom');
@@ -53,121 +58,6 @@ function canonicalDestination(writeDirectory, outputPath) {
   return process.platform === 'win32' ? destination.toLowerCase() : destination;
 }
 
-function sameIdentity(a, b) {
-  return a && b && a.dev === b.dev && a.ino === b.ino;
-}
-
-function sameFileEntry(input, destination, stat) {
-  // One link to this inode can only be one entry. Multiple links may be
-  // replaced independently, including when they are in the same directory.
-  if (stat.nlink === 1n) return true;
-  const parent = path.dirname(destination);
-  if (
-    !sameIdentity(
-      fs.statSync(parent, {bigint: true}),
-      fs.statSync(path.dirname(input), {bigint: true}),
-    )
-  )
-    return false;
-  const names = fs.readdirSync(parent);
-  function storedName(filename) {
-    const name = path.basename(fs.realpathSync.native(filename));
-    if (names.includes(name)) return name;
-    // Some POSIX volumes preserve the lookup spelling even in realpath.
-    // Match an enumerated entry only when its spelling and inode agree.
-    const fold = (value) => value.normalize('NFD').toUpperCase();
-    const folded = fold(name);
-    const matches = names.filter(
-      (entry) =>
-        fold(entry) === folded &&
-        sameIdentity(
-          stat,
-          fs.lstatSync(path.join(parent, entry), {bigint: true}),
-        ),
-    );
-    return matches.length === 1 ? matches[0] : undefined;
-  }
-  const source = storedName(input);
-  const output = storedName(destination);
-  // Ambiguous aliases of the same inode cannot safely be replaced.
-  return !source || !output || source === output;
-}
-
-// Identify the existing directory and the missing tail that publication would
-// create. Directory identity also covers overlapping roots with different names.
-function prospectiveEntry(filename, directories) {
-  let directory = path.dirname(filename);
-  for (;;) {
-    if (!directories.has(directory))
-      directories.set(
-        directory,
-        fs.statSync(directory, {bigint: true, throwIfNoEntry: false}),
-      );
-    const stat = directories.get(directory);
-    if (stat)
-      return stat.isDirectory()
-        ? {directory, stat, tail: path.relative(directory, filename)}
-        : undefined;
-    const parent = path.dirname(directory);
-    if (parent === directory) return;
-    directory = parent;
-  }
-}
-
-function possibleSpelling(a, b) {
-  // Distinct ASCII spellings beyond letter case cannot be case or Unicode
-  // normalization aliases. Ask the actual volume about other differing names.
-  return a.toLowerCase() === b.toLowerCase() || /[^\x00-\x7f]/.test(a + b);
-}
-
-function shadowsEarlierCandidate(files, requested, candidates) {
-  if (!candidates.size) return false;
-  if (candidates.has(canonicalDestination(files.root, requested))) return true;
-  const destination = path.resolve(files.root, requested);
-  const directories = new Map();
-  let output, probe;
-  try {
-    for (const name of candidates) {
-      if (!possibleSpelling(path.basename(requested), path.basename(name)))
-        continue;
-      output ||= prospectiveEntry(destination, directories);
-      if (!output) return false;
-      const candidate = prospectiveEntry(name, directories);
-      if (!candidate || !sameIdentity(output.stat, candidate.stat)) continue;
-      if (output.tail === candidate.tail) return true;
-      if (
-        output.tail.split(path.sep).length !==
-          candidate.tail.split(path.sep).length ||
-        !possibleSpelling(output.tail, candidate.tail)
-      )
-        continue;
-      // An absent name has no inode. Try the proposed spelling privately on
-      // its own volume, leaving the article route and both feed names intact.
-      if (!probe) {
-        files.ensureDirectory(
-          path.relative(files.root, output.directory) || '.',
-        );
-        probe = fs.mkdtempSync(
-          path.join(output.directory, '.feed-names.pugneum-stage-'),
-        );
-        const spelling = path.join(probe, output.tail);
-        fs.mkdirSync(path.dirname(spelling), {recursive: true});
-        fs.writeFileSync(spelling, '', {flag: 'wx'});
-      }
-      if (
-        fs
-          .statSync(path.join(probe, candidate.tail), {throwIfNoEntry: false})
-          ?.isFile()
-      )
-        return true;
-    }
-    return false;
-  } finally {
-    if (probe)
-      fs.rmSync(probe, {recursive: true, maxRetries: 2, retryDelay: 10});
-  }
-}
-
 function assertDistinctInputs(outputFiles, feeds, inputs, earlierCandidates) {
   for (const role of ['atom', 'rss']) {
     const destination = path.resolve(outputFiles.root, feeds[role]);
@@ -178,7 +68,16 @@ function assertDistinctInputs(outputFiles, feeds, inputs, earlierCandidates) {
     }
     if (inputs.has(canonicalDestination(outputFiles.root, feeds[role])))
       collision();
-    if (shadowsEarlierCandidate(outputFiles, feeds[role], earlierCandidates))
+    if (
+      earlierCandidates.has(
+        canonicalDestination(outputFiles.root, feeds[role]),
+      ) ||
+      matchesEntry(destination, earlierCandidates, (directory) =>
+        outputFiles.ensureDirectory(
+          path.relative(outputFiles.root, directory) || '.',
+        ),
+      )
+    )
       invalidOptions(
         `feeds.${role} must not shadow a feed article URL: ${feeds[role]}`,
       );

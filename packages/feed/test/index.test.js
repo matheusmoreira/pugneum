@@ -1413,7 +1413,7 @@ describe('option validation', () => {
           t.mock.method(fs, 'statSync', (name, options) => {
             if (
               typeof name === 'string' &&
-              name.includes('.feed-names.pugneum-stage-')
+              name.includes('.names.pugneum-stage-')
             )
               name = name
                 .replace('café', alternate)
@@ -1427,7 +1427,7 @@ describe('option validation', () => {
         assert.ok(
           !fs
             .readdirSync(articles)
-            .some((name) => name.startsWith('.feed-names.pugneum-stage-')),
+            .some((name) => name.startsWith('.names.pugneum-stage-')),
         );
       },
     );

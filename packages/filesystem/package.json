@@ -11,6 +11,7 @@
   "files": [
     "feed-config.js",
     "index.js",
+    "path-identity.js",
     "site-mapping.js"
   ],
   "repository": {

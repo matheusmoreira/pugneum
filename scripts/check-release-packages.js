@@ -76,6 +76,7 @@ const packages = Object.freeze([
     'feed-config.js',
     'index.js',
     'package.json',
+    'path-identity.js',
     'site-mapping.js',
   ]),
   packagePolicy(

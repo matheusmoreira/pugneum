@@ -158,6 +158,57 @@ test('copies of reusable immutable syntax receive independent call-site location
   assert.equal(render(root), 'XX');
 });
 
+test('include execution uses effective schema fields and preserves application accessors', () => {
+  for (const inherited of [false, true]) {
+    const schema = {
+      name: 'capture',
+      attrs: [{name: 'label', val: 'ok'}],
+      column: 8,
+    };
+    const invocation = Object.create(inherited ? schema : null);
+    if (!inherited)
+      for (const [key, value] of Object.entries(schema))
+        Object.defineProperty(invocation, key, {value});
+    invocation.type = 'IncludeFilter';
+    Object.defineProperty(invocation, 'annotation', {
+      enumerable: true,
+      get() {
+        assert.fail('read include-filter metadata');
+      },
+    });
+    const raw = {
+      type: 'RawInclude',
+      filename: 'entry.pg',
+      line: 3,
+      column: 1,
+      filters: [invocation],
+      file: {
+        type: 'FileReference',
+        path: 'data',
+        fullPath: 'data',
+        str: 'body',
+      },
+    };
+    const output = applyFilters(raw, {
+      capture: {
+        type: 'html',
+        filter(input, attrs, context) {
+          assert.equal(attrs.label, 'ok');
+          assert.equal(attrs.filename, 'data');
+          assert.deepEqual(context.invocation, {
+            filename: 'entry.pg',
+            line: 3,
+            column: 8,
+            source: '',
+          });
+          return input;
+        },
+      },
+    });
+    assert.equal(output.val, 'body');
+  }
+});
+
 test('a failed pass restores loader lazy views and authentic source entries', () => {
   const load = require('pugneum-loader');
   const lex = require('pugneum-lexer');

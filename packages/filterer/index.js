@@ -1136,12 +1136,13 @@ function applyFilters(ast, filters, options, context) {
         } else if (node.type === 'RawInclude' && node.filters.length) {
           // Source order [a, b, c] applies right-to-left: c (innermost) wraps the
           // file content, then b, then a (outermost), matching nested `:` order.
-          const invocations = node.filters.map((invocation) =>
-            Object.assign(
-              {filename: node.filename, line: node.line, column: node.column},
-              invocation,
-            ),
-          );
+          const invocations = node.filters.map((invocation) => ({
+            name: invocation.name,
+            attrs: invocation.attrs,
+            filename: invocation.filename ?? node.filename,
+            line: invocation.line ?? node.line,
+            column: invocation.column ?? node.column,
+          }));
           const innermostIndex = invocations.length - 1;
           const descriptors = new Array(node.filters.length);
           for (let index = innermostIndex; index >= 0; index--) {

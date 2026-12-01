@@ -300,7 +300,7 @@ function acceptGeneratedOutput(
       location: invocation,
       detail: 'taking ownership of immutable syntax output',
       extensible: (record) => records.has(record),
-      materialize: (record) => fields.get(record),
+      materialize: (record) => cloneGraph.materializedFields(record, fields),
       property(record, key, descriptor) {
         if (
           records.get(record) === 'Filter' &&

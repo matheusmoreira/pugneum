@@ -2499,3 +2499,27 @@ test('failed validation retains accepted coordinates and discriminator values', 
     }
   }
 });
+
+test('phase-specific providers cannot exchange edges after schema validation', () => {
+  for (const stage of [link.assemble, link]) {
+    const root = parse(lex('include child.pg\np First\nh2 Second'));
+    const file = root.nodes[0].file;
+    file.ast = {type: 'Block', nodes: []};
+    const [first, second] = root.nodes.slice(1),
+      a = first.block,
+      b = second.block;
+    Object.defineProperty(file, 'fullPath', {
+      get() {
+        first.block = b;
+        second.block = a;
+        return 'child.pg';
+      },
+    });
+    assert.deepEqual(
+      stage(root)
+        .nodes.slice(1)
+        .map((tag) => tag.block.nodes[0].val),
+      ['First', 'Second'],
+    );
+  }
+});

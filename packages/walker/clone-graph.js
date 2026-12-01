@@ -270,18 +270,24 @@ module.exports.readField = function readField(record, key, fields) {
 module.exports.retainObservedData = function retainObservedData(fields) {
   const records = observedData.get(fields);
   if (!records) return;
-  for (const [record, data] of records) {
+  for (const record of records.keys()) materializedFields(record, fields);
+};
+
+module.exports.materializedFields = materializedFields;
+function materializedFields(record, fields) {
+  let captured = fields.get(record);
+  const data = observedData.get(fields)?.get(record);
+  if (data)
     for (const [key, value] of data) {
+      if (captured?.has(key)) continue;
       const current = Object.getOwnPropertyDescriptor(record, key);
       if (current && Object.hasOwn(current, 'value') && current.value === value)
         continue;
-      let captured = fields.get(record);
       if (!captured) fields.set(record, (captured = new Map()));
-      if (!captured.has(key)) captured.set(key, value);
+      captured.set(key, value);
     }
-  }
-  observedData.delete(fields);
-};
+  return captured;
+}
 
 function propertyDescriptor(value, key) {
   for (

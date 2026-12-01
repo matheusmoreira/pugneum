@@ -131,7 +131,8 @@ function walkAST(ast, before, after, options) {
     ast = cloneGraph(ast, {
       copies: context.sourceCopies,
       sourceRegistries,
-      materialize: (record) => cloneFields.get(record),
+      materialize: (record) =>
+        cloneGraph.materializedFields(record, cloneFields),
     });
     validateAST(ast, {
       allowAliases: context.aliasMode === 'per-edge',

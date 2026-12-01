@@ -156,7 +156,7 @@ function createASTCopier(
   const options = {
     sourceRegistries,
     extensible: (source) => types.has(source),
-    materialize: (source) => fields.get(source),
+    materialize: (source) => cloneGraph.materializedFields(source, fields),
     property(source, key, descriptor) {
       // Loading reconstructs these fields. In particular, never evaluate or
       // copy a stale lazy text view or enumerate an obsolete binary payload.

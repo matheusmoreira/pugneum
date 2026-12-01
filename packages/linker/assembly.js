@@ -518,7 +518,7 @@ function cloneAst(
     location,
     detail,
     extensible: (source) => nodeTypes.has(source),
-    materialize: (source) => fields.get(source),
+    materialize: (source) => cloneGraph.materializedFields(source, fields),
     property(source, key, descriptor) {
       const role = nodeTypes.get(source);
       if (

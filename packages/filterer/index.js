@@ -240,12 +240,11 @@ function syntaxProjection(ast, records, fields) {
   let requiresCopy = false;
   function select(record, key, edge) {
     const captured = fields.get(record);
-    const previous = captured?.get(key);
-    if (
-      captured?.has(key) &&
-      (previous === null || typeof previous !== 'object')
-    )
+    if (captured?.has(key)) {
+      const value = captured.get(key);
+      if (edge && Array.isArray(value)) arrays.add(value);
       return;
+    }
     const descriptor = Object.getOwnPropertyDescriptor(record, key);
     if (!descriptor && !(key in record)) return;
     const value =

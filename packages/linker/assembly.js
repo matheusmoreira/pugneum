@@ -113,7 +113,7 @@ function syntaxOwnership(roles, sources, fields) {
     if (!types.has(record) || !recordRoles.has(role)) types.set(record, role);
     const selected = mutableFields.get(role) || [];
     for (const key of selected) {
-      if (!edgeFields.has(key) && fields.get(record)?.has(key)) continue;
+      if (fields.get(record)?.has(key)) continue;
       const descriptor = Object.getOwnPropertyDescriptor(record, key);
       if (!descriptor && !(key in record)) continue;
       const value =

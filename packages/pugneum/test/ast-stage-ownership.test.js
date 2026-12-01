@@ -863,3 +863,28 @@ test('reference defaults preserve discarded document declarations and unfilled y
     assert.ok(!result.includes('Default'));
   }
 });
+
+test('ownership copies keep each tag attached to its accepted body', () => {
+  const render = require('pugneum-renderer');
+  for (const stage of [
+    link.assemble,
+    link.resolve,
+    (ast) =>
+      filter(parse(lex(':emit')), {
+        emit: {type: 'syntax', filter: () => ast.nodes},
+      }),
+  ]) {
+    const ast = parse(lex('p First\nh2 Second'));
+    const bodies = ast.nodes.map((node) => node.block);
+    const reads = [0, 0];
+    ast.nodes.forEach((tag, i) =>
+      Object.defineProperty(tag, 'block', {
+        get() {
+          return bodies[reads[i]++ === 0 ? i : 1 - i];
+        },
+      }),
+    );
+    assert.equal(render(stage(ast)), '<p>First</p><h2>Second</h2>');
+    assert.deepEqual(reads, [1, 1]);
+  }
+});

@@ -774,6 +774,118 @@ test('captured ordinary stacks reject source-owned replacements at either hook b
   }
 });
 
+test('prototype-visible native stacks keep receiver state and cloned frame aliases', () => {
+  const symbol = Symbol('trace');
+  for (const {record, capture} of [
+    {record: {}, capture: Error.captureStackTrace},
+    {record: new Error('local'), capture: Error.captureStackTrace},
+    runInNewContext('({record: {}, capture: Error.captureStackTrace})'),
+    runInNewContext(
+      '({record: new Error("foreign"), capture: Error.captureStackTrace})',
+    ),
+  ]) {
+    capture(record);
+    const descriptor = Object.getOwnPropertyDescriptor(record, 'stack');
+    const frames = {record};
+    record.stack = frames;
+    delete record.stack;
+    const far = Object.create(Object.getPrototypeOf(record));
+    Object.defineProperty(far, symbol, descriptor);
+    const near = Object.create(far);
+    Object.defineProperty(near, 'trace', descriptor);
+    Object.defineProperty(near, 'stack', descriptor);
+    Object.defineProperty(near, 'lazy', {
+      get() {
+        assert.fail('application getter was read');
+      },
+    });
+    Object.setPrototypeOf(record, near);
+    const source = {...text('source'), record, frames};
+    for (const shadow of [false, true]) {
+      if (shadow)
+        Object.defineProperty(record, 'trace', {
+          get() {
+            assert.fail('shadowing getter was read');
+          },
+        });
+      const copy = walk(source, null, {clone: true});
+      assert.equal(Object.getPrototypeOf(copy.record), near);
+      assert.deepEqual(Reflect.ownKeys(copy.record), Reflect.ownKeys(record));
+      assert.equal(copy.record[symbol], copy.frames);
+      if (!shadow) assert.equal(copy.record.trace, copy.frames);
+      assert.equal(copy.record.stack, copy.frames);
+      assert.equal(copy.frames.record, copy.record);
+      assert.notEqual(copy.frames, frames);
+      descriptor.set.call(copy.record, {independent: true});
+      assert.equal(record[symbol], frames);
+    }
+  }
+});
+
+test('effective native stack ownership is checked at both replacement boundaries', () => {
+  for (const phase of ['before', 'after'])
+    for (const mode of ['final', 'revisit'])
+      for (const late of [false, true]) {
+        const original = {...text('source'), frames: {source: true}};
+        const record = {};
+        Error.captureStackTrace(record);
+        const descriptor = Object.getOwnPropertyDescriptor(record, 'stack');
+        const key = Symbol('trace');
+        const prototype = Object.defineProperty({}, key, descriptor);
+        Object.setPrototypeOf(record, prototype);
+        record.stack = late ? 'fresh' : original.frames;
+        delete record.stack;
+        const replacement = {...text('replacement'), record};
+        const hook = (node, replace) => {
+          assert.notEqual(node, replacement, 'replacement callback ran');
+          replace[mode](replacement);
+          if (late) descriptor.set.call(record, original.frames);
+        };
+        assert.throws(
+          () =>
+            walk(
+              original,
+              phase === 'before' ? hook : null,
+              phase === 'after' ? hook : null,
+              {clone: true},
+            ),
+          (error) => error.code === 'INVALID_AST' && error.kind === 'ownership',
+        );
+      }
+});
+
+test('shadowed prototype stack accessors stay lazy and selected descriptors determine visibility', () => {
+  const plugin = runInNewContext(`
+    let formats = 0;
+    Error.prepareStackTrace = () => { formats++; throw new Error('hidden native stack formatted'); };
+    const record = {};
+    Error.captureStackTrace(record);
+    const descriptor = Object.getOwnPropertyDescriptor(record, 'stack');
+    const prototype = Object.defineProperty({}, 'trace', descriptor);
+    Object.setPrototypeOf(record, prototype);
+    delete record.stack;
+    Object.defineProperty(record, 'trace', {get() {throw new Error('custom getter read');}, configurable: true});
+    ({record, descriptor, formats: () => formats})
+  `);
+  const copy = walk({...text('source'), record: plugin.record}, null, {
+    clone: true,
+  });
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(copy.record, 'trace'),
+    Object.getOwnPropertyDescriptor(plugin.record, 'trace'),
+  );
+  assert.equal(plugin.formats(), 0);
+  const frames = {original: true};
+  plugin.descriptor.set.call(plugin.record, frames);
+  const selected = cloneGraph(
+    {record: plugin.record, frames},
+    {property: (value, key) => value !== plugin.record || key !== 'trace'},
+  );
+  assert.equal(selected.record.trace, selected.frames);
+  assert.notEqual(selected.frames, frames);
+  assert.equal(plugin.formats(), 0);
+});
+
 test('V8 CallSites in structured stacks reject the clone before hooks run', () => {
   const {error, record, frame} = runInNewContext(`
     Error.prepareStackTrace = (_, frames) => frames;

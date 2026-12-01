@@ -150,7 +150,7 @@ module.exports = function cloneGraph(root, options = {}) {
     // inherited fields. Other properties keep their original descriptors.
     const materialized = options.materialize?.(value);
     const keys = Reflect.ownKeys(value);
-    let stack;
+    const ownDescriptors = new Map();
     let stackDescriptor;
     if (materialized) {
       for (const key of materialized.keys())
@@ -180,12 +180,12 @@ module.exports = function cloneGraph(root, options = {}) {
       }
       if (options.property && !options.property(value, key, descriptor))
         continue;
-      if (!stack && descriptor.get) stack = nativeErrorStack(descriptor.get);
       if (
         Object.hasOwn(descriptor, 'value') &&
         !options.reference?.(value, key)
       )
         descriptor.value = allocate(descriptor.value);
+      ownDescriptors.set(key, descriptor);
       if (key === 'stack') {
         // Reserve its original key order. captureStackTrace temporarily
         // installs its own accessor here even when the source renamed it.
@@ -193,6 +193,7 @@ module.exports = function cloneGraph(root, options = {}) {
         Object.defineProperty(copy, key, {configurable: true});
       } else Object.defineProperty(copy, key, descriptor);
     }
+    const stack = nativeErrorStack.find(value, ownDescriptors);
     if (stack) {
       if (kind !== 'error') {
         Error.captureStackTrace(copy);

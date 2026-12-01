@@ -363,7 +363,7 @@ test('linked stages retain source accessor receivers for subsequent render diagn
   assert.equal(registry['foreign.pg'], 'br child');
 });
 
-test('walk and load preserve lazy source and origin providers across graph aliases', () => {
+test('AST ownership stages preserve lazy source and origin providers across graph aliases', () => {
   const walk = require('pugneum-walker'),
     render = require('pugneum-renderer'),
     originsKey = Symbol.for('pugneum.generatedSourceOrigins');
@@ -406,6 +406,9 @@ test('walk and load preserve lazy source and origin providers across graph alias
       }).ast,
     (root) => load(root, {lex, parse}),
     (root) => load(walk(root, null, {clone: true}), {lex, parse}),
+    link,
+    link.assemble,
+    link.resolve,
   ]) {
     const previous = reads;
     const copy = stage(ast);

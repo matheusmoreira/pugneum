@@ -378,30 +378,41 @@ function prepareLink(ast, options) {
     if (!original) return;
     if (!fields.has(record)) fields.set(record, new Map());
     fields.get(record).set(retainedSources, original);
-    if (registryCopies.has(original)) return;
     if (!registryCopies.size) {
-      normalized.sources = sourceRegistry.merge(
-        original,
-        normalized.sources === original ? undefined : normalized.sources,
-      );
+      const overlay = normalized.sources;
+      normalized.sources = sourceRegistry.merge();
       registryCopies.set(normalized.sources, normalized.sources);
-    } else {
-      // Entries from the including document and explicit overlays take precedence.
-      const fallback = sourceRegistry.merge(original);
-      for (const [target, source] of [
-        [normalized.sources, fallback],
-        [normalized.sources[generatedOrigins], fallback[generatedOrigins]],
-      ]) {
-        for (const key of Object.getOwnPropertyNames(source))
+      const origins = normalized.sources[generatedOrigins];
+      registryCopies.set(origins, origins);
+      mergeRegistry(original, false);
+      mergeRegistry(overlay, false);
+    } else mergeRegistry(original, true);
+  }
+
+  function mergeRegistry(registry, fallback) {
+    if (!registry || registryCopies.has(registry)) return;
+    const origins = registry[generatedOrigins];
+    const merged = normalized.sources;
+    for (const [target, source] of [
+      [merged, registry],
+      [merged[generatedOrigins], origins],
+    ]) {
+      if (!source) continue;
+      if (!fallback) sourceRegistry.copyEntries(target, source);
+      else {
+        // Including documents and explicit overlays take precedence.
+        const entries = sourceRegistry.copyEntries(Object.create(null), source);
+        for (const key of Object.getOwnPropertyNames(entries))
           if (!Object.hasOwn(target, key))
             Object.defineProperty(
               target,
               key,
-              Object.getOwnPropertyDescriptor(source, key),
+              Object.getOwnPropertyDescriptor(entries, key),
             );
       }
     }
-    registryCopies.set(original, normalized.sources);
+    registryCopies.set(registry, merged);
+    if (origins) registryCopies.set(origins, merged[generatedOrigins]);
   }
   addCarrier(ast);
   try {

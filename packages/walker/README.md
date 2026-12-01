@@ -236,6 +236,10 @@ Validator options are:
 - `compilationContext`: a shared Pugneum compilation context. Validation
   charges AST nodes and collection entries before constructing wide traversal
   worklists.
+- `locate`: an optional `locate(node)` function supplying the diagnostic
+  location for resource charges. Source-aware callers can return a location
+  with a lazy `source` getter; successful charges do not read that getter.
+  Without it, validation uses the node's filename, line and column.
 
 ### Input contract
 

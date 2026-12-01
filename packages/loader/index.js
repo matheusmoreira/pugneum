@@ -133,11 +133,12 @@ function captureWarnings(warnings, emitted) {
 
 const dependencyAttachments = new Set(['ast', 'raw', 'str', 'fullPath']);
 
-function createASTCopier(ast, compilation) {
+function createASTCopier(ast, compilation, sourceOptions) {
   const types = new Map();
   const fields = new WeakMap();
   walk.validate(ast, {
     compilationContext: compilation,
+    locate: (node) => locationFor(sourceOptions, node),
     maxDepth: walk.MAX_AST_DEPTH,
     [Symbol.for('pugneum.collectValidatedTypes')]: types,
     [Symbol.for('pugneum.collectCloneFields')]: fields,
@@ -210,7 +211,7 @@ function loadWithOwnership(ast, options, ownsAst) {
     // result, so dependency ASTs acquire separate ownership inside loadAST.
     // Validate inside this boundary to give malformed ASTs a located error.
     if (!ownsAst) {
-      const copy = createASTCopier(ast, options.compilationContext);
+      const copy = createASTCopier(ast, options.compilationContext, options);
       ast = copy();
     }
     return loadAST(ast, options, 0);
@@ -437,6 +438,7 @@ function loadAST(ast, options, depth) {
             const copy = createASTCopier(
               parsedEntry.ast,
               options.compilationContext,
+              opts,
             );
             fileAst = copy();
             if (Array.isArray(options.warnings) && parsedEntry.warnings) {
@@ -456,7 +458,11 @@ function loadAST(ast, options, depth) {
             }
             // The parser, the cache and the loaded attachment have separate
             // owners. Validate the hook result once for both mutable copies.
-            const copy = createASTCopier(fileAst, options.compilationContext);
+            const copy = createASTCopier(
+              fileAst,
+              options.compilationContext,
+              opts,
+            );
             if (cache) {
               if (!cacheEntry.parses) cacheEntry.parses = new Map();
               cacheEntry.parses.set(parseKey, {

@@ -1203,11 +1203,15 @@ function validateAST(ast, options) {
   const allowAliases = options.allowAliases !== false;
   const allowedTypes = options.allowedTypes;
   const compilationContext = options.compilationContext;
+  const locate = options.locate;
   const typeCollector = options[collectValidatedTypes];
   const objectCollector = options[collectValidatedObjects];
   const structureObserver = options[observeStructure];
   const forbiddenNodes = options.forbiddenNodes;
   const maxDepth = options.maxDepth === undefined ? Infinity : options.maxDepth;
+
+  if (locate !== undefined && typeof locate !== 'function')
+    throw new TypeError('validateAST locate must be a function');
 
   if (
     maxDepth !== Infinity &&
@@ -1299,11 +1303,7 @@ function validateAST(ast, options) {
       compilationContext.charge(
         'astNodes',
         1,
-        {
-          column: node.column,
-          filename: node.filename,
-          line: node.line,
-        },
+        locate ? locate(node) : validationLocation(node),
         'validating AST nodes',
       );
     }
@@ -1379,11 +1379,7 @@ function validateAST(ast, options) {
         compilationContext.charge(
           'astNodes',
           fanout,
-          {
-            column: node.column,
-            filename: node.filename,
-            line: node.line,
-          },
+          locate ? locate(node) : validationLocation(node),
           'validating AST collection entries',
         );
       }
@@ -1444,6 +1440,10 @@ function collectDeferredCloneFields(state) {
       }
     }
   }
+}
+
+function validationLocation(node) {
+  return {column: node.column, filename: node.filename, line: node.line};
 }
 
 function validationArrayWork(node, type, state) {

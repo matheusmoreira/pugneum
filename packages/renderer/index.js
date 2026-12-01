@@ -205,15 +205,8 @@ class Compiler {
     this.captureDepth = 0;
     try {
       walk.validate(node, {
-        compilationContext: {
-          charge: (resource, amount, location, detail) =>
-            this.compilation.charge(
-              resource,
-              amount,
-              this.locate(location),
-              detail,
-            ),
-        },
+        compilationContext: this.compilation,
+        locate: (node) => this.locate(node),
         maxDepth: walk.MAX_AST_DEPTH,
         [collectValidatedTypes]: this.validatedNodeTypes,
       });

@@ -424,6 +424,8 @@ function prepareLink(ast, options) {
   try {
     walk.validate(ast, {
       compilationContext: compilation,
+      locate: (node) =>
+        diagnostics.context(node, diagnosticSources(normalized)),
       maxDepth: walk.MAX_AST_DEPTH,
       [Symbol.for('pugneum.collectCloneFields')]: fields,
       [Symbol.for('pugneum.collectValidatedObjects')]: {

@@ -152,6 +152,7 @@ function validateGeneratedAst(
     walk.validate(root, {
       allowAliases: false,
       compilationContext: context.compilation,
+      locate: (node) => nodeLocation(node, options),
       forbiddenNodes: context.ownedNodes,
       maxDepth: remainingDepth,
       [Symbol.for('pugneum.collectCloneFields')]: fields,
@@ -1121,11 +1122,13 @@ function transformFilterTree(
   parents,
   mixins,
   compilation,
+  options,
   prevalidated,
 ) {
   const validation = {
     allowAliases: false,
     compilationContext: compilation,
+    locate: (node) => nodeLocation(node, options),
     maxDepth: walk.MAX_AST_DEPTH,
   };
   if (!prevalidated) walk.validate(ast, validation);
@@ -1202,6 +1205,7 @@ function applyFilters(ast, filters, options, context) {
     walk.validate(ast, {
       allowAliases: false,
       compilationContext: compilation,
+      locate: (node) => nodeLocation(node, options),
       maxDepth: walk.MAX_AST_DEPTH,
       [Symbol.for('pugneum.collectValidatedObjects')]: ownedNodes,
     });
@@ -1362,6 +1366,7 @@ function applyFilters(ast, filters, options, context) {
       parents,
       mixinContext,
       context.compilation,
+      options,
       rootCall,
     );
     if (rootCall) {

@@ -1224,3 +1224,40 @@ test('ownership retains lost list members and ignores phase-specific replacement
   });
   assert.equal(link(entry).nodes[1].block.nodes[0].val, 'First');
 });
+
+test('invalid dependency root types retain the rejected file and its coordinates', () => {
+  const filename = '/virtual/main.pg',
+    child = '/virtual/child.pg',
+    source = 'include child.pg',
+    contents = '\n\n\n x';
+  for (const hasFilename of [true, false]) {
+    const invalid = {
+      type: 'Text',
+      val: 'x',
+      line: 4,
+      column: 2,
+      ...(hasFilename && {filename: child}),
+    };
+    const root = parse(lex(source, {filename}), {filename});
+    const options = {
+      lex,
+      parse: () => invalid,
+      filename,
+      source,
+      sources: {[child]: contents},
+      resolve: () => child,
+      read: () => contents,
+    };
+    const expected = {
+      code: 'PUGNEUM:INVALID_AST',
+      filename: child,
+      line: 4,
+      column: 2,
+      source: contents,
+    };
+    assert.throws(() => load(root, options), expected);
+    root.nodes[0].file.fullPath = child;
+    root.nodes[0].file.ast = invalid;
+    assert.throws(() => link.assemble(root, options), expected);
+  }
+});

@@ -4,6 +4,7 @@ const activeParentSeeds = new WeakMap();
 const collectValidatedObjects = Symbol.for('pugneum.collectValidatedObjects');
 const observeStructure = Symbol('observeStructure');
 const validateDependencyASTs = Symbol('validateDependencyASTs');
+const locatedDependency = Symbol('located dependency root');
 const collectValidatedTypes = Symbol.for('pugneum.collectValidatedTypes');
 const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
 const collectSourceRegistries = Symbol.for('pugneum.collectSourceRegistries');
@@ -1440,7 +1441,7 @@ function validateAST(ast, options) {
       }
     }
   } catch (failure) {
-    if (failure instanceof ASTValidationError) {
+    if (failure instanceof ASTValidationError && !failure[locatedDependency]) {
       for (let frame = entry; frame; frame = frame.parent) {
         failure.inheritLocation(errorLocation(frame.node, validationState));
         if (frame.definition)
@@ -1726,7 +1727,32 @@ function validateNodeShape(node, type, path, state) {
           !isNode(dependency) ||
           readEdge(dependency, 'type', state) !== 'Block'
         ) {
-          throw invalidField(state, node, 'ast', path, 'a Block node');
+          const location = isNode(dependency)
+            ? errorLocation(dependency, state)
+            : {};
+          if (!location.filename) {
+            try {
+              const target = readEdge(node, 'fullPath', state);
+              if (typeof target === 'string' && target)
+                location.filename = target;
+            } catch {
+              // An unavailable location cannot replace the root shape error.
+            }
+          }
+          const located =
+            Boolean(location.filename) ||
+            Number.isSafeInteger(location.line) ||
+            Number.isSafeInteger(location.column);
+          const failure = invalidField(
+            state,
+            node,
+            'ast',
+            path,
+            'a Block node',
+            located ? location : undefined,
+          );
+          if (located) failure[locatedDependency] = true;
+          throw failure;
         }
         if (state.validateDependencyASTs) {
           children.push({
@@ -2121,7 +2147,7 @@ function expectOptionalStringOrNull(node, field, path, state) {
   }
 }
 
-function invalidField(state, node, field, path, expected) {
+function invalidField(state, node, field, path, expected, location) {
   const type = state ? readEdge(node, 'type', state) : node.type;
   const failure = validationError(
     state,
@@ -2129,6 +2155,7 @@ function invalidField(state, node, field, path, expected) {
     path + '.' + field,
     'expected ' + expected + ' on ' + type,
     node,
+    location,
   );
   // An object may also occur as an attribute or another schema record.
   // Preserve the node-field rule that failed, rather than infer it from the

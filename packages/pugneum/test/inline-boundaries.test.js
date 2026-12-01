@@ -110,3 +110,27 @@ test('a word apostrophe cannot hide an earlier missing argument separator', () =
     });
   }
 });
+
+test('mixin call name padding diagnoses the physical Unicode separator', () => {
+  for (const space of ['\u00a0', '\u202f']) {
+    for (const source of [
+      '+' + space + 'note',
+      '\ufeff+ \t' + space + 'note(x)',
+      'p 🪴 #(+ \t' + space + 'note(x))',
+      '\ufeffp.\r\n  🪴 #(+\r\n    ' + space + 'note(x))',
+    ]) {
+      const lines = source.split(/\r?\n/);
+      assert.throws(() => lex(source), {
+        code: 'PUGNEUM:NON_ASCII_WHITESPACE',
+        line: lines.length,
+        column: lines.at(-1).indexOf(space) + 1,
+        source,
+      });
+    }
+  }
+  assert.equal(lex('+ \tnote')[0].val, 'note');
+  assert.throws(() => lex('+!'), {
+    code: 'PUGNEUM:UNEXPECTED_TEXT',
+    column: 1,
+  });
+});

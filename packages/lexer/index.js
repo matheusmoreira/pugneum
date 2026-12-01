@@ -2854,8 +2854,15 @@ class Lexer {
 
   call() {
     let tok, captures, increment;
-    if ((captures = /^\+[ \t]*([a-zA-Z][-\w]*)/.exec(this.input))) {
+    if ((captures = /^\+[ \t]*([a-zA-Z][-\w]*)?/.exec(this.input))) {
       increment = captures[0].length;
+      if (!captures[1]) {
+        this.rejectNonAsciiStructuralWhitespace(
+          this.input[increment],
+          increment,
+        );
+        return;
+      }
       tok = this.tok('call', captures[1]);
       this.consume(increment);
       this.incrementColumn(increment);

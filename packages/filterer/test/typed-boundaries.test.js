@@ -371,6 +371,66 @@ test('a failed pass restores loader lazy views and authentic source entries', ()
   assert.equal(options.sources['/virtual/data.txt'], 'alpha');
 });
 
+test('a committed nested lazy read retains its source after outer rollback', () => {
+  const lex = require('pugneum-lexer'),
+    parse = require('pugneum-parser'),
+    load = require('pugneum-loader');
+  for (const innerSucceeds of [false, true]) {
+    const options = {
+      lex,
+      parse,
+      sources: {},
+      resolve: (name) => name,
+      read: () => 'DOC',
+    };
+    const loaded = load(
+      parse(lex('include:text document.txt\n:trigger')),
+      options,
+    );
+    const outer = link.assemble(loaded),
+      inner = link.assemble(loaded);
+    const fail = () => {
+      throw Error('stop');
+    };
+    assert.throws(
+      () =>
+        applyFilters(
+          outer,
+          {
+            trigger: {
+              type: 'text',
+              filter() {
+                const run = () =>
+                  applyFilters(
+                    inner,
+                    {
+                      trigger: {
+                        type: 'text',
+                        filter: innerSucceeds ? () => 'inside' : fail,
+                      },
+                    },
+                    options,
+                  );
+                if (innerSucceeds) run();
+                else assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR'});
+                assert.equal(options.sources['document.txt'], 'DOC');
+                fail();
+              },
+            },
+          },
+          options,
+        ),
+      {code: 'PUGNEUM:FILTER_ERROR'},
+    );
+    assert.equal(
+      options.sources['document.txt'],
+      innerSucceeds ? 'DOC' : undefined,
+    );
+    assert.equal(outer.nodes[0].type, 'RawInclude');
+    assert.equal(inner.nodes[0].type, innerSucceeds ? 'Text' : 'RawInclude');
+  }
+});
+
 test('retry restores bytes exposed to binary include filters in place', () => {
   const load = require('pugneum-loader');
   const source = 'include:bytes data.bin\n:again';

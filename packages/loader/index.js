@@ -666,6 +666,8 @@ function attachLazyText(file, filePath, sources, entry, loadRevision) {
       ? originalText(entry, filePath)
       : decodeSource(file.raw, filePath);
     const current = revisions.get(filePath) === revision;
+    const previousWriter = revision.writer;
+    const writer = {};
     if (undo) {
       const view = Object.getOwnPropertyDescriptor(file, 'str');
       const previous =
@@ -673,9 +675,14 @@ function attachLazyText(file, filePath, sources, entry, loadRevision) {
       undo.push(() => {
         if (view) Object.defineProperty(file, 'str', view);
         else Reflect.deleteProperty(file, 'str');
-        if (current && revisions.get(filePath) === revision) {
+        if (
+          current &&
+          revisions.get(filePath) === revision &&
+          revision.writer === writer
+        ) {
           if (previous) Object.defineProperty(sources, filePath, previous);
           else Reflect.deleteProperty(sources, filePath);
+          revision.writer = previousWriter;
         }
       });
     }
@@ -692,6 +699,7 @@ function attachLazyText(file, filePath, sources, entry, loadRevision) {
       }
       if (original !== undefined) writeOwn(sources, filePath, original);
       else Reflect.deleteProperty(sources, filePath);
+      revision.writer = writer;
     }
     Object.defineProperty(file, 'str', {
       configurable: true,

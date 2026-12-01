@@ -7,6 +7,7 @@ const pg = require('../');
 const compileEntry = require('./compile');
 const readInput = require('./read-input');
 const createRootedFilesystem = require('pugneum-filesystem');
+const {matchesEntry} = require('pugneum-filesystem/path-identity');
 const {
   readConfiguration,
   validateWarningPolicy,
@@ -343,11 +344,24 @@ function prepareParents(files) {
 function containsPath(directory, filename, includeRoot) {
   const relative = path.relative(directory, filename);
   if (relative === '') return includeRoot;
-  return (
+  if (
     !path.isAbsolute(relative) &&
     relative !== '..' &&
     !relative.startsWith('..' + path.sep)
-  );
+  )
+    return true;
+  // The volume may equate spellings that path.relative keeps distinct.
+  // Compare the directory with the applicable ancestors, including missing
+  // components that a first publication would create.
+  const ancestors = [];
+  let candidate = includeRoot ? filename : path.dirname(filename);
+  for (;;) {
+    ancestors.push(candidate);
+    const parent = path.dirname(candidate);
+    if (parent === candidate) break;
+    candidate = parent;
+  }
+  return matchesEntry(directory, ancestors);
 }
 
 function assertOutsideOutput(

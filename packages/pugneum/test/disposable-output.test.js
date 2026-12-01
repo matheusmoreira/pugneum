@@ -265,6 +265,47 @@ test('native-equivalent output spellings allow the root and reject source descen
   assert.equal(p.read('site/index.html'), '<p>Hello</p>');
 });
 
+test('a prospective output uses the volume spelling of a watched descendant', async (t) => {
+  if (path.sep !== '/') return t.skip('POSIX volume equivalence');
+  for (const [actual, alternate] of [
+    ['site', 'SITE'],
+    ['café', 'cafe\u0301'],
+  ]) {
+    await t.test(alternate, (t) => {
+      const p = project(t);
+      const options = {
+        outputDirectory: 'uncreated/' + actual,
+        watchTargets: ['uncreated/' + alternate + '/index.html'],
+      };
+      p.write('static/' + actual, 'volume check');
+      if (!fs.existsSync(path.join(p.cwd, 'static', alternate))) {
+        // Distinct on this native volume. Then simulate equivalence only
+        // inside the private spelling probe for the prospective output.
+        success(p.build(options, {check: true}));
+        const stat = fs.statSync;
+        t.mock.method(fs, 'statSync', (name, options) => {
+          if (
+            typeof name === 'string' &&
+            name.includes('.names.pugneum-stage-')
+          )
+            name = name.replace(path.sep + alternate, path.sep + actual);
+          return stat(name, options);
+        });
+      }
+      for (const check of [true, false]) {
+        const result = p.build(options, {check});
+        assert.equal(result.outputDirectory, undefined);
+        assert.equal(result.diagnostics[0].code, 'PUGNEUM:CLI_OUTPUT_ERROR');
+        assert.match(result.diagnostics[0].message, /watch input/);
+      }
+      assert.equal(fs.existsSync(path.join(p.cwd, 'uncreated')), false);
+      assert.ok(
+        !fs.readdirSync(p.cwd).some((name) => name.includes('.names.')),
+      );
+    });
+  }
+});
+
 test('loaded include dependencies inside disposable output prevent publication', (t) => {
   const p = project(t);
   p.write('site/old.pg', 'p Existing source');

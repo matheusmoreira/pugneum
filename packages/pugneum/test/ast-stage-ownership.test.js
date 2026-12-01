@@ -1113,3 +1113,58 @@ test('independently generated dependency names retain the matching source in eit
     }
   }
 });
+
+test('forwarded image-label slots use the namespace where each helper yields', () => {
+  const render = (declarations, call) =>
+    pg.render(declarations + '\nreferences\n  pic /pic\n:emit', {
+      warnings: [],
+      filters: {
+        emit: {
+          type: 'syntax',
+          filter: () => [
+            {
+              type: 'ReferenceImage',
+              name: 'pic',
+              attrs: [],
+              block: parse(lex(call)),
+            },
+          ],
+        },
+      },
+    });
+  const call = '+outer\n  block inside\n    | Supplied';
+  const visible =
+    'mixin wrap\n  svg\n    block\nmixin outer\n  block stable\n  +wrap\n    img(alt=Nested)\n      block inside\n        | Default';
+  const hidden =
+    'mixin wrap\n  foreignObject\n    block\nmixin outer\n  block stable\n  svg\n    +wrap\n      img(alt=Nested)\n        block inside\n          | Default';
+  assert.equal(render(visible, call), '<img src="/pic" alt="Supplied">');
+  assert.equal(render(visible, '+outer'), '<img src="/pic" alt="Default">');
+  assert.equal(render(hidden, '+outer'), '<img src="/pic" alt="Nested">');
+  assert.throws(() => render(hidden, call), {
+    code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK',
+  });
+  const chained = visible
+    .replace('mixin outer', 'mixin middle\n  +wrap\n    block\nmixin outer')
+    .replace('block stable\n  +wrap', 'block stable\n  +middle');
+  assert.equal(render(chained, call), '<img src="/pic" alt="Supplied">');
+  const callerEncoding =
+    'mixin relay\n  block\nmixin outer(enc)\n  block stable\n  math\n    annotation-xml(encoding="#{enc}")\n      +relay\n        img(alt=Nested)\n          block inside';
+  assert.equal(
+    render(callerEncoding, call.replace('+outer', '+outer(application/xml)')),
+    '<img src="/pic" alt="Supplied">',
+  );
+  assert.throws(
+    () => render(callerEncoding, call.replace('+outer', '+outer(text/html)')),
+    {code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'},
+  );
+  const parameterized =
+    'mixin outer(enc)\n  mixin relay(mode)\n    math\n      annotation-xml(encoding="#{mode}")\n        block payload\n  block stable\n  +relay("#{enc}")\n    block payload\n      img(alt=Nested)\n        block inside';
+  assert.equal(
+    render(parameterized, call.replace('+outer', '+outer(application/xml)')),
+    '<img src="/pic" alt="Supplied">',
+  );
+  assert.throws(
+    () => render(parameterized, call.replace('+outer', '+outer(text/html)')),
+    {code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'},
+  );
+});

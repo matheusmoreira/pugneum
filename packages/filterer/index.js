@@ -149,7 +149,7 @@ function validateGeneratedAst(
       }
     : ast;
   const records = new Map();
-  const locate = (node) => nodeLocation(node, options);
+  const locate = (node) => nodeLocation(node, options, invocation);
   let unsupported;
   try {
     const remainingDepth = walk.MAX_AST_DEPTH - invocationDepth;
@@ -606,12 +606,13 @@ function registerGeneratedSource(result, name, invocation, options, state) {
 // emits the frame when `source` is a non-empty string containing the line
 // (see packages/error/index.js). `options.sources` is the loader-populated
 // filename→source map; `options.source` is the entry-file source.
-function nodeLocation(node, options) {
+function nodeLocation(node, options, fallback) {
   const sources = options && options.sources;
-  const filename = node ? node.filename : '';
+  const filename = node?.filename || fallback?.filename;
+  const origin = filename === fallback?.filename ? fallback : undefined;
   return {
-    line: node ? node.line : 0,
-    column: node ? node.column : 0,
+    line: node ? node.line ?? origin?.line : 0,
+    column: node ? node.column ?? origin?.column : 0,
     filename: filename || '',
     get source() {
       const mapped = sourceRegistries.lookup(sources, filename);

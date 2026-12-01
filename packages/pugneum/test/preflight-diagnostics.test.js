@@ -144,3 +144,27 @@ test('owned loading and generated syntax retain sources at traversal preflights'
     assert.equal(reads, 1);
   }
 });
+
+test('locationless generated leaves inherit the filter invocation during each validation', () => {
+  const filename = 'entry.pg',
+    source = '\np\n  :emit';
+  for (const astNodes of [11, 13, 14, 16, 19]) {
+    const ast = parse(lex(source, {filename}), {filename});
+    assert.throws(
+      () =>
+        filter(
+          ast,
+          {emit: {type: 'syntax', filter: () => [{type: 'Text', val: 'leaf'}]}},
+          {filename, source, compilationLimits: {astNodes}},
+        ),
+      {
+        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+        resource: 'astNodes',
+        filename,
+        line: 3,
+        column: 3,
+        source,
+      },
+    );
+  }
+});

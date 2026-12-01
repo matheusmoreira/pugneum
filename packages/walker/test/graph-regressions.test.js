@@ -139,6 +139,52 @@ test('unvisited dependencies own effective edges without validating or visiting 
   assert.equal(leaf.val, 'original');
 });
 
+test('unvisited dependency nodes and records keep their effective scalar values', () => {
+  function decorated(values) {
+    const record = {};
+    const stored = new WeakMap([[record, values]]);
+    for (const key of Object.keys(values))
+      Object.defineProperty(record, key, {
+        get() {
+          return stored.get(this)?.[key];
+        },
+      });
+    return record;
+  }
+  const attr = decorated({name: 'title', val: 'value', filename: 'dep.pg'});
+  const param = decorated({name: 'x', default: 'fallback'});
+  const leaf = decorated({type: 'Text', val: 'visible', line: 2});
+  const syntax = block(
+    {type: 'Tag', name: 'p', attrs: [attr], block: block(leaf)},
+    Object.assign(decorated({type: 'Mixin', call: false, name: 'm'}), {
+      args: [param],
+      block: block(),
+    }),
+    {
+      type: 'References',
+      definitions: [decorated({name: 'a', url: '/a', defaultText: 'A'})],
+    },
+    {
+      type: 'Footnotes',
+      definitions: [Object.assign(decorated({name: 'n'}), {block: block()})],
+    },
+  );
+  Object.defineProperty(leaf, 'name', {
+    get() {
+      assert.fail('read non-Text field');
+    },
+  });
+  const ref = {type: 'FileReference', path: 'dep.pg', ast: syntax};
+  for (const includeDependencies of [false, true]) {
+    const result = walk(ref, null, {clone: true, includeDependencies}).ast;
+    walk.validate(result);
+    assert.equal(result.nodes[0].block.nodes[0].val, 'visible');
+    assert.equal(result.nodes[0].attrs[0].filename, 'dep.pg');
+    assert.equal(result.nodes[1].args[0].default, 'fallback');
+    assert.equal(result.nodes[2].definitions[0].defaultText, 'A');
+  }
+});
+
 test('controller attachment edits update every active role of a shared object', () => {
   for (const reversed of [false, true]) {
     const shared = {

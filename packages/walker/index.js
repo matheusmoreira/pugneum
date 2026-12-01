@@ -1413,21 +1413,54 @@ function validateAST(ast, options) {
   return ast;
 }
 
+const deferredScalars = {
+  Block: ['isFootnoteBody'],
+  NamedBlock: ['name', 'mode'],
+  Filter: ['name'],
+  Mixin: ['name', 'call', 'usesNamedBlocks', 'usesUnnamedBlock'],
+  Tag: ['name', 'isInline', 'selfClosing'],
+  InterpolatedTag: ['expr', 'isInline', 'selfClosing'],
+  BlockComment: ['val', 'buffer'],
+  Comment: ['val', 'buffer'],
+  IncludeFilter: ['name'],
+  ReferenceLink: ['name'],
+  ReferenceImage: ['name'],
+  FootnoteRef: ['name'],
+  Given: ['name'],
+  Text: ['val', 'isFootnoteSeparator'],
+  Variable: ['name'],
+  FileReference: ['path'],
+  Attribute: ['name', 'val'],
+  MixinParameter: ['name', 'default'],
+  FootnoteDefinition: ['name'],
+  ReferenceDefinition: ['name', 'url', 'defaultText'],
+};
+
 // Unvisited dependency syntax still belongs to the clone. Follow its effective
 // edges without requiring it to pass the selected walk's shape/depth checks.
 function collectDeferredCloneFields(state) {
   const pending = state.deferredRoots;
   const seen = new WeakSet();
+  function captureScalars(record, role) {
+    for (const key of ['filename', 'line', 'column'])
+      readEdge(record, key, state);
+    for (const key of deferredScalars[role] || []) readEdge(record, key, state);
+  }
   while (pending.length) {
     const node = pending.pop();
     if (!isNode(node) || seen.has(node)) continue;
     seen.add(node);
-    const type = node.type;
+    const type = readEdge(node, 'type', state);
     if (!knownNodeTypes.has(type)) continue;
-    let fields = structuralFields(node, true);
+    captureScalars(node, type);
+    let fields =
+      type === 'FileReference'
+        ? dependencyFields
+        : type === 'Mixin'
+        ? mixinDefinitionFields
+        : nodeStructureFields[type] || typeFields;
     if (type === 'Tag' || type === 'InterpolatedTag' || type === 'Mixin')
       fields = [...fields, 'attributeBlocks'];
-    if (type === 'Mixin' && node.call) fields = [...fields, 'args'];
     for (const field of fields) {
       if (field === 'type' || field === 'call') continue;
       const edge = readEdge(node, field, state);
@@ -1435,12 +1468,17 @@ function collectDeferredCloneFields(state) {
         for (let index = 0; index < edge.length; index++) {
           const item = readEdge(edge, String(index), state);
           if (field === 'nodes' || field === 'filters') pending.push(item);
-          else if (
-            field === 'definitions' &&
-            type === 'Footnotes' &&
-            isNode(item)
-          )
-            pending.push(readEdge(item, 'block', state));
+          else if (isNode(item)) {
+            if (field === 'attrs') captureScalars(item, 'Attribute');
+            if (field === 'args' && !readEdge(node, 'call', state))
+              captureScalars(item, 'MixinParameter');
+            if (field === 'definitions') {
+              if (type === 'Footnotes') {
+                captureScalars(item, 'FootnoteDefinition');
+                pending.push(readEdge(item, 'block', state));
+              } else captureScalars(item, 'ReferenceDefinition');
+            }
+          }
         }
       } else if (field === 'ast' || field === 'block' || field === 'file') {
         pending.push(edge);

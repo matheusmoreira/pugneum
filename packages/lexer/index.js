@@ -548,6 +548,7 @@ function bracketFrame(sigil, escaped, stop, parent) {
     // payload inherits the enclosing text grammar, not the nested sigil's.
     rich: nested ? parent.rich : escaped || sigil !== '!',
     referenceText: nested || !escaped,
+    attributes: !escaped && (sigil === '@' || sigil === '!'),
     trailingAttributes:
       !nested && !escaped && !stop && (sigil === '@' || sigil === '!'),
     stop,
@@ -690,7 +691,11 @@ function finishInlineFrame(str, state, frame, index) {
     if (hiddenParen !== undefined) parent.innerParen ??= hiddenParen;
   }
   if (frame.stop) return {end: index};
-  if (frame.trailingAttributes && str[index + 1] === '(') {
+  if (
+    (frame.trailingAttributes ||
+      (parent?.attributes && frame.escapedOpener !== undefined)) &&
+    str[index + 1] === '('
+  ) {
     state.stack.push(expressionFrame());
     return {next: index + 2};
   }
@@ -1012,7 +1017,15 @@ function scanInlineContexts(str, state, start) {
       continue;
     }
 
-    if (frame.rich && next === '(' && parenShorthandBySigil[ch] !== undefined) {
+    // An optional escaped pair may have borrowed this reference's own ']'.
+    // Following constructs and appended attributes then belong to its outside
+    // text, so their payloads cannot lend the reference another delimiter.
+    // This boundary check does not change the literal image's rendered text.
+    if (
+      (frame.rich || frame.directEscape !== undefined) &&
+      next === '(' &&
+      parenShorthandBySigil[ch] !== undefined
+    ) {
       state.stack.push(parenFrame(ch, false, frame.referenceText));
       i += 2;
       continue;

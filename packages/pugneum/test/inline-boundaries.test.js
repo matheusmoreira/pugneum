@@ -115,6 +115,41 @@ test('literal image alternatives accept standalone and paired escaped reference 
   );
 });
 
+test('an escaped image label cannot borrow its closer from sibling code or attributes', () => {
+  const prefix = 'references\n  r /image\n';
+  for (const sigil of ['@', '!', '^']) {
+    const item = '![r Type \\' + sigil + '[ here](width=10)';
+    const image =
+      '<img src="/image" alt="Type \\' + sigil + '[ here" width="10">';
+    const code = '`(])';
+    assert.equal(lex.scanInlineGroup(item + ' ' + code, 0), item.length);
+    assert.equal(
+      pg.render(prefix + 'p ' + item + ' ' + code),
+      '<p>' + image + ' <code>]</code></p>',
+    );
+    for (const newline of ['\n', '\r', '\r\n']) {
+      assert.equal(
+        pg.render(
+          prefix + 'p.' + newline + '  ' + item + newline + '  ' + code,
+        ),
+        '<p>' + image + '\n<code>]</code></p>',
+      );
+    }
+    assert.equal(
+      pg.render(prefix + ':table\n  | ' + item + ' | ' + code + ' |'),
+      '<table><tbody><tr><td>' +
+        image +
+        '</td><td><code>]</code></td></tr></tbody></table>',
+    );
+    const withTitle = '![r Type \\' + sigil + '[ here](title="]")';
+    assert.equal(lex.scanInlineGroup(withTitle, 0), withTitle.length);
+    assert.equal(
+      pg.render(prefix + 'p ' + withTitle),
+      '<p><img src="/image" alt="Type \\' + sigil + '[ here" title="]"></p>',
+    );
+  }
+});
+
 test('an escaped reference opener can stand alone in a rich inline element', () => {
   for (const sigil of ['@', '!', '^']) {
     for (const rest of [' here', 'name']) {

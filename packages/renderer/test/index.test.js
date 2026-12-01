@@ -1503,6 +1503,25 @@ describe('yield block', () => {
 });
 
 describe('named block', () => {
+  test('ignores footnote metadata on ordinary and void-body named blocks', () => {
+    for (const metadata of [
+      {value: true},
+      {
+        get() {
+          assert.fail('NamedBlock.isFootnoteBody is application metadata');
+        },
+      },
+    ]) {
+      const node = namedBlock('spacer', 'replace', [text(' ')]);
+      Object.defineProperty(node, 'isFootnoteBody', metadata);
+      assert.equal(
+        render(block([text('left'), node, text('right')])),
+        'left right',
+      );
+      assert.equal(render(block([tag('br', [], [node])])), '<br>');
+    }
+  });
+
   test('renders child nodes', () => {
     var node = {
       type: 'NamedBlock',

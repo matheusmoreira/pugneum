@@ -513,7 +513,10 @@ class Compiler {
   }
 
   visitBlock(block) {
-    if (block.isFootnoteBody) {
+    if (
+      this.validatedNodeTypes.get(block) === 'Block' &&
+      block.isFootnoteBody
+    ) {
       this.renderFootnoteBody(block);
       return;
     }

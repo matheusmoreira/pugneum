@@ -2,6 +2,7 @@ const makeError = require('pugneum-error');
 const sourceRegistry = require('pugneum-error/source-registry');
 const walk = require('pugneum-walker');
 const collectValidatedTypes = Symbol.for('pugneum.collectValidatedTypes');
+const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
 const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
@@ -209,9 +210,10 @@ class Compiler {
     try {
       walk.validate(node, {
         compilationContext: this.compilation,
-        locate: (node) => this.locate(node),
+        locate: (_, coordinates) => this.locate(coordinates),
         maxDepth: walk.MAX_AST_DEPTH,
         [collectValidatedTypes]: this.validatedNodeTypes,
+        [collectCloneFields]: new WeakMap(),
       });
     } catch (failure) {
       if (!failure || failure.code !== 'INVALID_AST') throw failure;

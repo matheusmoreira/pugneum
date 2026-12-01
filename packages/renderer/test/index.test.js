@@ -1615,6 +1615,66 @@ describe('error handling', () => {
     assert.equal(reads, 1);
   });
 
+  test('invalid nodes retain their first discriminator and diagnostic coordinates', () => {
+    for (const kind of ['tag', 'interpolated', 'block', 'attribute']) {
+      const node =
+        kind === 'block'
+          ? namedBlock('content', 'invalid', [])
+          : kind === 'interpolated'
+          ? {type: 'InterpolatedTag', expr: '9bad', attrs: [], block: block([])}
+          : tag(
+              kind === 'attribute' ? 'div' : '9bad',
+              kind === 'attribute' ? [{name: 'title', val: false}] : [],
+            );
+      const values = {
+        type: node.type,
+        filename: 'right.pg',
+        line: 2,
+        column: 3,
+      };
+      const reads = {};
+      for (const [field, value] of Object.entries(values))
+        Object.defineProperty(node, field, {
+          get() {
+            reads[field] = (reads[field] || 0) + 1;
+            assert.equal(reads[field], 1, field);
+            return value;
+          },
+        });
+      const source = '\n  invalid';
+      let sourceReads = 0;
+      assert.throws(
+        () =>
+          render(node, {
+            sources: {
+              get 'right.pg'() {
+                sourceReads++;
+                return source;
+              },
+            },
+          }),
+        (error) => {
+          assert.equal(
+            error.code,
+            'PUGNEUM:' +
+              (kind === 'block'
+                ? 'UNKNOWN_BLOCK_MODE'
+                : kind === 'attribute'
+                ? 'INVALID_AST'
+                : 'INVALID_TAG_NAME'),
+          );
+          assert.equal(error.filename, values.filename);
+          assert.equal(error.line, values.line);
+          assert.equal(error.column, values.column);
+          assert.equal(error.source, source);
+          return true;
+        },
+      );
+      assert.equal(sourceReads, 1);
+      assert.deepEqual(reads, {type: 1, filename: 1, line: 1, column: 1});
+    }
+  });
+
   test('README direct-render boundary matches the implemented node visitors', () => {
     var readme = fs.readFileSync(path.join(packageRoot, 'README.md'), 'utf8');
     var implementation = fs.readFileSync(

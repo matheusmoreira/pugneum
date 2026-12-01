@@ -51,7 +51,7 @@ function fingerprint(
     try {
       return sample('realpathSync', filename);
     } catch (error) {
-      if (error.code !== 'ENOENT') return;
+      if (!['ENOENT', 'ENOTDIR'].includes(error.code)) return;
     }
     return missingLocation(filename, seen);
   }
@@ -70,10 +70,20 @@ function fingerprint(
         );
       return;
     } catch (error) {
-      if (error.code !== 'ENOENT') return;
+      if (!['ENOENT', 'ENOTDIR'].includes(error.code)) return;
     }
     const resolvedParent = physicalLocation(parent, seen);
     return resolvedParent && path.join(resolvedParent, name);
+  }
+  function rememberFailure(filename, error) {
+    records.set(filename, {
+      error: error.code,
+      // A removed descendant also has a physical location when publication
+      // replaced one of its directory ancestors with a file.
+      expectedPath: ['ENOENT', 'ENOTDIR'].includes(error.code)
+        ? missingLocation(filename)
+        : undefined,
+    });
   }
   const visited = new Set();
   const physicalOutput =
@@ -98,11 +108,7 @@ function fingerprint(
       if (explicit && stat.isSymbolicLink())
         stat = sample('statSync', filename, {bigint: true});
     } catch (error) {
-      records.set(filename, {
-        error: error.code,
-        expectedPath:
-          error.code === 'ENOENT' ? missingLocation(filename) : undefined,
-      });
+      rememberFailure(filename, error);
       return;
     }
     try {
@@ -143,7 +149,7 @@ function fingerprint(
       // Renames and directory-to-file edits can race any inventory probe.
       // Keep the failed observation so the handoff or next poll retries it.
       if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
-      records.set(filename, error.code);
+      rememberFailure(filename, error);
     }
   }
   for (const target of [...targets].sort()) visit(target, true);

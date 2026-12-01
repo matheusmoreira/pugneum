@@ -178,6 +178,65 @@ test('moving output into and out of a watched tree publishes once per edit', asy
     });
 });
 
+test('replacing formerly watched directory descendants with a file does not duplicate publication', async (t) => {
+  for (const alias of [false, true])
+    for (const externalEdit of [false, true])
+      await t.test(`${alias}/${externalEdit}`, async (t) => {
+        const p = project(t);
+        p.write('src/site/folder/item.txt', 'old descendant');
+        p.write('replacement', 'new file');
+        p.write('outside/folder/item.txt', 'outside');
+        if (alias)
+          fs.symlinkSync(
+            path.join(p.cwd, 'src/site'),
+            path.join(p.cwd, 'observer'),
+            'junction',
+          );
+        const watched = alias ? 'observer' : 'src/site';
+        p.configure({
+          inputDirectory: 'src',
+          outputDirectory: 'out',
+          watchTargets: [
+            watched + '/folder/item.txt',
+            'outside/folder/item.txt',
+          ],
+        });
+        const watcher = await p.start();
+        assert.equal(watcher.result.ok, true);
+        await delay(180);
+        assert.equal(p.builds.length, 1);
+        const rename = fs.renameSync;
+        let changed = false;
+        t.mock.method(fs, 'renameSync', function (from, to) {
+          const value = Reflect.apply(rename, this, arguments);
+          if (
+            externalEdit &&
+            !changed &&
+            path.basename(to) === 'site' &&
+            path.basename(from).startsWith('.site.pugneum-stage-')
+          ) {
+            changed = true;
+            fs.rmSync(path.join(p.cwd, 'outside/folder'), {recursive: true});
+            p.write('outside/folder', 'independent replacement');
+          }
+          return value;
+        });
+        const moved = nextBuild(watcher);
+        p.configure({
+          inputDirectory: 'src',
+          outputDirectory: 'src/site',
+          assets: [{from: 'replacement', to: 'folder'}],
+          watchTargets: ['outside/folder/item.txt'],
+        });
+        assert.equal((await moved).ok, true);
+        assert.equal(changed, externalEdit);
+        if (externalEdit) assert.equal((await nextBuild(watcher)).ok, false);
+        assert.equal(p.read('src/site/folder'), 'new file');
+        await delay(220);
+        assert.equal(p.builds.length, externalEdit ? 3 : 2);
+      });
+});
+
 test('output parent creation on a failed build is bookkeeping for every existing alias', async (t) => {
   const p = project(t, 'p(');
   fs.symlinkSync(p.cwd, path.join(p.cwd, 'alias'), 'junction');

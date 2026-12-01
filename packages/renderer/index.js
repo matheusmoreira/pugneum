@@ -91,6 +91,18 @@ function asciiLowerCase(value) {
   });
 }
 
+function hasVoidContent(nodes) {
+  const lists = [nodes];
+  while (lists.length) {
+    for (const child of lists.pop()) {
+      if (child.type === 'Block') lists.push(child.nodes);
+      else if (child.type !== 'Text' || /[^ \t\r\n\f]/.test(child.val))
+        return true;
+    }
+  }
+  return false;
+}
+
 function attributeVariableAt(str, start) {
   if (str[start] !== '#' || str[start + 1] !== '{') return null;
 
@@ -551,12 +563,8 @@ class Compiler {
 
     if (isHtmlVoid) {
       // HTML void elements may carry whitespace-only source formatting but not
-      // substantive AST content. Each child is a node, not necessarily a Tag.
-      if (
-        nodes.some(function (child) {
-          return child.type !== 'Text' || /[^ \t\r\n\f]/.test(child.val);
-        })
-      ) {
+      // substantive AST content. Blocks only group their descendants.
+      if (hasVoidContent(nodes)) {
         this.error(
           'VOID_ELEMENT_WITH_CONTENT',
           name +

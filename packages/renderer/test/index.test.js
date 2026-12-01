@@ -347,6 +347,21 @@ describe('void elements', () => {
     );
   });
 
+  test('void formatting remains transparent through nested blocks', () => {
+    for (const children of [[], [text(' \t\r\n\f ')]])
+      assert.equal(
+        render(block([tag('br', [], [block([block(children)])])])),
+        '<br>',
+      );
+    for (const child of [text('\u00a0'), text('content'), tag('span')])
+      assert.throws(
+        () => render(block([tag('br', [], [block([block([child])])])])),
+        {
+          code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        },
+      );
+  });
+
   test('non-ASCII spaces remain substantive void content across namespaces', () => {
     for (const space of ['\u00a0', '\u2003', '\u202f']) {
       for (const name of ['br', 'BR']) {

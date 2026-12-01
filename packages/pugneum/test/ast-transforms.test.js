@@ -8,6 +8,32 @@ const load = require('pugneum-loader');
 const link = require('pugneum-linker');
 const render = require('pugneum-renderer');
 const walk = require('pugneum-walker');
+const pg = require('../');
+
+test('void formatting survives included and filter-generated block grouping', () => {
+  const group = (nodes) => ({type: 'Block', nodes});
+  for (const source of ['', '|  ', '| \t'])
+    assert.equal(
+      pg.render('br\n  include child.pg', {
+        filename: '/virtual/entry.pg',
+        resolve: () => '/virtual/child.pg',
+        read: () => Buffer.from(source),
+      }),
+      '<br>',
+    );
+  for (const [nodes, substantive] of [
+    [[], false],
+    [[{type: 'Text', val: ' \t\r\n\f '}], false],
+    [[{type: 'Text', val: '\u00a0'}], true],
+    [[{type: 'Tag', name: 'span', attrs: [], block: group([])}], true],
+  ]) {
+    const plugin = {type: 'syntax', filter: () => [group([group(nodes)])]};
+    const compile = () => pg.render('br\n  :group', {filters: {group: plugin}});
+    if (substantive)
+      assert.throws(compile, {code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT'});
+    else assert.equal(compile(), '<br>');
+  }
+});
 
 test('public AST value edits supersede retained interpolation source', () => {
   for (let count = 0; count <= 5; count++) {

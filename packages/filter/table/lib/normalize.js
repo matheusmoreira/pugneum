@@ -127,7 +127,7 @@ function normalizeLine(line) {
 
 module.exports = function normalize(text) {
   let first = true;
-  return text.split('\n').map((line) => {
+  return text.split(/\r\n?|\n/).map((line) => {
     const record =
       first && isCaption(line) ? unchanged(line) : normalizeLine(line);
     if (record.text.trim()) first = false;

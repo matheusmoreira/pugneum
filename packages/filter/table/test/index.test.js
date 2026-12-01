@@ -89,6 +89,22 @@ describe('table filter', () => {
     assert.match(result, /^table\(class="data"\)/);
   });
 
+  test('physical newline forms preserve direct table rows and error locations', () => {
+    const rows = ['| a | b |', '| --- | --- |', '| 1 | 2 |'];
+    const expected = tableFilter.filter(rows.join('\n'));
+    for (const newline of ['\n', '\r\n', '\r']) {
+      assert.equal(tableFilter.filter(rows.join(newline)), expected);
+      const source = [...rows, '  broken'].join(newline);
+      assert.throws(() => tableFilter.filter(source, {filename: 'rows.pg'}), {
+        code: 'PUGNEUM:INVALID_TABLE_LINE',
+        filename: 'rows.pg',
+        line: 4,
+        column: 3,
+        source,
+      });
+    }
+  });
+
   test('large sections append output with constant-arity operations', () => {
     var input = Array.from(
       {length: 256},

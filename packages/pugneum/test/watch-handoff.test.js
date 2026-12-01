@@ -335,6 +335,50 @@ test('correcting a failed watch below a file does not republish the replacing di
   assert.equal(p.read('future/index.html'), '<p>Page</p>');
 });
 
+test('authorizing a parent traversal by publishing its missing directory does not duplicate a recovery', async (t) => {
+  if (path.sep !== '/') return t.skip('native POSIX parent traversal');
+  for (const parent of [false, true])
+    for (const edited of [false, true])
+      await t.test(`${parent}/${edited}`, async (t) => {
+        const p = project(t);
+        p.write('future/outside', 'before');
+        const target = 'future/newroot/../outside';
+        const output = parent ? 'future/newroot/site' : 'future/newroot';
+        p.configure({
+          inputDirectory: 'src',
+          outputDirectory: 'old',
+          watchTargets: [target, 'future/outside'],
+        });
+        const watcher = await p.start();
+        assert.equal(watcher.result.ok, false);
+        let didEdit = false;
+        const rename = fs.renameSync;
+        t.mock.method(fs, 'renameSync', function (from, to) {
+          const value = Reflect.apply(rename, this, arguments);
+          if (
+            edited &&
+            !didEdit &&
+            path.basename(from).includes('.pugneum-stage-') &&
+            path.basename(to) === path.basename(output)
+          ) {
+            didEdit = true;
+            p.write('future/outside', 'authored edit');
+          }
+          return value;
+        });
+        const recovery = nextBuild(watcher);
+        p.configure({
+          inputDirectory: 'src',
+          outputDirectory: output,
+          watchTargets: ['future/outside'],
+        });
+        assert.equal((await recovery).published, true);
+        if (edited) assert.equal((await nextBuild(watcher)).published, true);
+        await delay(180);
+        assert.equal(p.builds.length, edited ? 3 : 2);
+      });
+});
+
 test('output parent creation on a failed build is bookkeeping for every existing alias', async (t) => {
   const p = project(t, 'p(');
   fs.symlinkSync(p.cwd, path.join(p.cwd, 'alias'), 'junction');

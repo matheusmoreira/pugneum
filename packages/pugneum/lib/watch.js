@@ -166,27 +166,53 @@ function fingerprint(
     if (target === physical) continue;
     // A noncanonical root may reach external files through a link that the
     // next publication removes. Capture that route before the build changes it.
-    const route = [];
+    const parts = [];
+    let missing;
     try {
       for (const component of pathComponents(target, (name) => {
         if (sample('lstatSync', name, {bigint: true}).isSymbolicLink())
           return sample('readlinkSync', name);
       }))
-        route.push(component);
+        parts.push(component);
     } catch (error) {
       // The yielded prefix includes the entry at which traversal stopped.
       if (!error.code) throw error;
+      if (error.code === 'ENOENT') missing = parts.at(-1);
     }
-    routes.set(target, route);
+    routes.set(target, {parts, missing});
   }
   // Only an alias handoff needs to retain the filesystem samples for replay.
   if (!routes.size) return {records};
   return {
     records,
-    forPublication(directory) {
+    routes,
+    openedByBuild(before, published, createdDirectories) {
+      const opened = new Set();
+      for (const [name, route] of before.routes || []) {
+        const blocked = route.missing;
+        if (!blocked || !routes.get(name)?.parts.includes(blocked)) continue;
+        // A new output or one of its new parents can make dir/../external
+        // usable for the first time. Confirm our exact parent identity.
+        const stat = observations.get('lstatSync\0' + blocked)?.value;
+        if (
+          stat?.isDirectory() &&
+          ((published && path.relative(published, blocked) === '') ||
+            stat.dev + ':' + stat.ino === createdDirectories.get(blocked))
+        )
+          opened.add(name);
+      }
+      return opened;
+    },
+    forPublication(directory, opened) {
       const remaining = ordered.filter(
         (name) =>
-          !routes.get(name)?.some((part) => within(directory, part, false)),
+          !opened?.has(name) &&
+          !(
+            directory &&
+            routes
+              .get(name)
+              ?.parts.some((part) => within(directory, part, false))
+          ),
       );
       if (remaining.length === ordered.length) return records;
       // Replay the surviving recursive roots from their original samples. A
@@ -209,10 +235,11 @@ function signature(
   targets,
   createdParents,
   publishedDirectory,
+  openedRoutes,
 ) {
   const records =
-    publishedDirectory && snapshot.forPublication
-      ? snapshot.forPublication(publishedDirectory)
+    (publishedDirectory || openedRoutes?.size) && snapshot.forPublication
+      ? snapshot.forPublication(publishedDirectory, openedRoutes)
       : snapshot.records;
   return JSON.stringify(
     [...records]
@@ -402,7 +429,13 @@ module.exports = function watch(configuration, options = {}) {
           observations,
           shallow,
           shallowTargets,
-          result.published,
+          result.published || createdDirectories.size > 0,
+        );
+        const published = result.published ? result.outputDirectory : undefined;
+        const opened = after.openedByBuild?.(
+          before,
+          published,
+          createdDirectories,
         );
         const createdParents = new Set();
         for (const [name, value] of after.records) {
@@ -426,15 +459,10 @@ module.exports = function watch(configuration, options = {}) {
             ignored,
             targets,
             createdParents,
-            result.published ? result.outputDirectory : undefined,
+            published,
+            opened,
           ) !==
-          signature(
-            before,
-            ignored,
-            targets,
-            createdParents,
-            result.published ? result.outputDirectory : undefined,
-          )
+          signature(before, ignored, targets, createdParents, published, opened)
         );
       },
     );

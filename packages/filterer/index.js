@@ -137,6 +137,7 @@ function validateGeneratedAst(
   context,
   invocationDepth,
   mixinContext,
+  fields,
 ) {
   const root = Array.isArray(ast) ? {type: 'Block', nodes: ast} : ast;
   const records = new Map();
@@ -153,6 +154,7 @@ function validateGeneratedAst(
       compilationContext: context.compilation,
       forbiddenNodes: context.ownedNodes,
       maxDepth: remainingDepth,
+      [Symbol.for('pugneum.collectCloneFields')]: fields,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         add(record, role) {
           if (record !== root) records.set(record, role);
@@ -212,12 +214,10 @@ const schemaRecordRoles = new Set([
   'ReferenceDefinition',
 ]);
 
-function syntaxProjection(ast, records) {
-  const fields = new Map();
+function syntaxProjection(ast, records, fields) {
   const arrays = new Set([ast]);
   let requiresCopy = false;
   function select(record, key, edge) {
-    if (fields.get(record)?.has(key)) return;
     const descriptor = Object.getOwnPropertyDescriptor(record, key);
     if (!descriptor && !(key in record)) return;
     const value =
@@ -256,9 +256,10 @@ function acceptGeneratedOutput(
   invocation,
   context,
   validateCopy,
+  schemaFields,
 ) {
   let copies;
-  const fields = validateCopy && syntaxProjection(ast, records);
+  const fields = validateCopy && syntaxProjection(ast, records, schemaFields);
   if (fields) {
     copies = new Map();
     ast = cloneGraph(ast, {
@@ -924,7 +925,8 @@ function applyFilterResult(
     }
     case 'syntax': {
       validateArrayOutput(result, name, type, node, options);
-      const validate = (output) =>
+      const fields = new Map();
+      const validate = (output, schemaFields) =>
         validateGeneratedAst(
           output,
           name,
@@ -934,8 +936,9 @@ function applyFilterResult(
           context,
           nodeDepth,
           mixinContext,
+          schemaFields,
         );
-      const generatedRecords = validate(result);
+      const generatedRecords = validate(result, fields);
       context.compilation.charge(
         'astNodes',
         generatedRecords.size + 1,
@@ -948,6 +951,7 @@ function applyFilterResult(
         node,
         context,
         validate,
+        fields,
       );
       rewriteFilter(node, type, accepted, context);
       break;

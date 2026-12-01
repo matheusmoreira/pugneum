@@ -90,6 +90,67 @@ test('successful AST stages leave foreign diagnostic sources lazy', () => {
   assert.ok(reads > 0);
 });
 
+test('assembly and immutable syntax outputs retain inherited attribute blocks and scalar receivers', () => {
+  const names = new WeakMap();
+  const entries = [{value: 'application'}];
+  const prototype = {
+    get name() {
+      return names.get(this);
+    },
+    get attributeBlocks() {
+      return entries;
+    },
+  };
+  const tag = Object.assign(Object.create(prototype), {
+    type: 'Tag',
+    attrs: [],
+    block: block(text('visible')),
+    annotation: entries,
+  });
+  names.set(tag, 'p');
+  Object.freeze(tag);
+  for (const output of [
+    () => link.assemble(block(tag)).nodes[0],
+    () =>
+      filter(parse(lex(':emit')), {emit: {type: 'syntax', filter: () => [tag]}})
+        .nodes[0].nodes[0],
+  ]) {
+    const copy = output();
+    assert.equal(copy.name, 'p');
+    assert.equal(copy.attributeBlocks, copy.annotation);
+    assert.notEqual(copy.attributeBlocks, entries);
+    assert.notEqual(copy.attributeBlocks[0], entries[0]);
+  }
+  const ast = parse(lex('include:bytes data.bin'));
+  const invocation = ast.nodes[0].filters[0];
+  const filterNames = new WeakMap([[invocation, 'bytes']]);
+  Object.defineProperty(invocation, 'name', {
+    get() {
+      return filterNames.get(this);
+    },
+  });
+  const file = ast.nodes[0].file;
+  file.raw = Buffer.from('input');
+  const paths = new WeakMap([[file, '/virtual/data.bin']]);
+  Object.defineProperty(file, 'fullPath', {
+    get() {
+      return paths.get(this);
+    },
+  });
+  const assembled = link.assemble(ast);
+  filter(assembled, {
+    bytes: {
+      type: 'text',
+      binary: true,
+      filter(input, attrs) {
+        assert.equal(attrs.filename, '/virtual/data.bin');
+        return input.toString();
+      },
+    },
+  });
+  assert.equal(assembled.nodes[0].val, 'input');
+});
+
 test('malformed dependency records retain their containing source frame', () => {
   const filename = '/virtual/entry.pg',
     child = '/virtual/child.pg';

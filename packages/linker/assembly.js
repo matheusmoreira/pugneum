@@ -26,7 +26,7 @@ const mutableFields = new Map(
     Filter: filterFields.Filter.input,
     RawInclude: filterFields.RawInclude.input,
     IncludeFilter: ['attrs'],
-    FileReference: ['ast', 'raw'],
+    FileReference: ['ast', 'raw', 'fullPath'],
     Include: ['block', 'file'],
     Extends: ['file'],
     Given: ['block'],
@@ -64,9 +64,8 @@ const recordRoles = new Set([
   'ReferenceDefinition',
 ]);
 
-function syntaxOwnership(roles, sources) {
+function syntaxOwnership(roles, sources, fields) {
   const types = new WeakMap();
-  const fields = new WeakMap();
   function remember(source, key, value) {
     if (!fields.has(source)) fields.set(source, new Map());
     fields.get(source).set(key, value);

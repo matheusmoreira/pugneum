@@ -1353,7 +1353,7 @@ function validateAST(ast, options) {
       if (maxDepth === Infinity || entry.depth <= completedDepth.get(node))
         continue;
     }
-    const type = node.type;
+    const type = readEdge(node, 'type', validationState);
     if (typeof type !== 'string' || !knownNodeTypes.has(type)) {
       throw invalidAST(
         'unknown-type',
@@ -1488,28 +1488,32 @@ function validationArrayWork(node, type, state) {
 
 function validateNodeShape(node, type, path, state) {
   const children = [];
-  validateLocation(node, path);
+  validateLocation(node, path, state);
   switch (type) {
     case 'Block':
-      expectOptionalBoolean(node, 'isFootnoteBody', path);
+      expectOptionalBoolean(node, 'isFootnoteBody', path, state);
       addNodeArray(node, 'nodes', path, children, state);
       break;
     case 'NamedBlock':
-      expectString(node, 'name', path);
-      if (!['replace', 'append', 'prepend'].includes(node.mode)) {
+      expectString(node, 'name', path, state);
+      if (
+        !['replace', 'append', 'prepend'].includes(
+          readEdge(node, 'mode', state),
+        )
+      ) {
         throw invalidField(node, 'mode', path, 'replace, append, or prepend');
       }
       addNodeArray(node, 'nodes', path, children, state);
       break;
     case 'Filter':
-      expectString(node, 'name', path);
+      expectString(node, 'name', path, state);
       validateAttributes(node, 'attrs', path, state);
       if (readEdge(node, 'block', state) != null)
         addTypedNode(node, 'block', 'Block', path, children, state);
       break;
     case 'Mixin':
-      expectString(node, 'name', path);
-      if (typeof node.call !== 'boolean') {
+      expectString(node, 'name', path, state);
+      if (typeof readEdge(node, 'call', state) !== 'boolean') {
         throw invalidField(node, 'call', path, 'a boolean');
       }
       validateMixinArguments(node, path, state);
@@ -1522,33 +1526,33 @@ function validateNodeShape(node, type, path, state) {
       }
       validateOptionalAttributes(node, 'attrs', path, state);
       expectOptionalArray(node, 'attributeBlocks', path, state);
-      expectOptionalBoolean(node, 'usesNamedBlocks', path);
-      expectOptionalBoolean(node, 'usesUnnamedBlock', path);
+      expectOptionalBoolean(node, 'usesNamedBlocks', path, state);
+      expectOptionalBoolean(node, 'usesUnnamedBlock', path, state);
       break;
     case 'Tag':
-      expectTagName(node, 'name', path);
+      expectTagName(node, 'name', path, state);
       validateAttributes(node, 'attrs', path, state);
       expectOptionalArray(node, 'attributeBlocks', path, state);
-      expectOptionalBoolean(node, 'isInline', path);
-      expectOptionalBoolean(node, 'selfClosing', path);
+      expectOptionalBoolean(node, 'isInline', path, state);
+      expectOptionalBoolean(node, 'selfClosing', path, state);
       addNode(node, 'block', path, children, state);
       break;
     case 'InterpolatedTag':
-      expectTagName(node, 'expr', path);
+      expectTagName(node, 'expr', path, state);
       validateAttributes(node, 'attrs', path, state);
       expectOptionalArray(node, 'attributeBlocks', path, state);
-      expectOptionalBoolean(node, 'isInline', path);
-      expectOptionalBoolean(node, 'selfClosing', path);
+      expectOptionalBoolean(node, 'isInline', path, state);
+      expectOptionalBoolean(node, 'selfClosing', path, state);
       addNode(node, 'block', path, children, state);
       break;
     case 'BlockComment':
-      expectOptionalStringOrNull(node, 'val', path);
-      expectOptionalBoolean(node, 'buffer', path);
+      expectOptionalStringOrNull(node, 'val', path, state);
+      expectOptionalBoolean(node, 'buffer', path, state);
       addNode(node, 'block', path, children, state);
       break;
     case 'Comment':
-      expectOptionalStringOrNull(node, 'val', path);
-      expectOptionalBoolean(node, 'buffer', path);
+      expectOptionalStringOrNull(node, 'val', path, state);
+      expectOptionalBoolean(node, 'buffer', path, state);
       break;
     case 'Include':
       addTypedNode(node, 'block', 'Block', path, children, state);
@@ -1562,17 +1566,17 @@ function validateNodeShape(node, type, path, state) {
       addTypedNode(node, 'file', 'FileReference', path, children, state);
       break;
     case 'IncludeFilter':
-      expectString(node, 'name', path);
+      expectString(node, 'name', path, state);
       validateAttributes(node, 'attrs', path, state);
       break;
     case 'ReferenceLink':
     case 'ReferenceImage':
-      expectString(node, 'name', path);
+      expectString(node, 'name', path, state);
       validateAttributes(node, 'attrs', path, state);
       addTypedNode(node, 'block', 'Block', path, children, state);
       break;
     case 'FootnoteRef':
-      expectString(node, 'name', path);
+      expectString(node, 'name', path, state);
       addOptionalNode(node, 'block', path, children, state);
       break;
     case 'Footnotes':
@@ -1582,18 +1586,18 @@ function validateNodeShape(node, type, path, state) {
       validateReferenceDefinitions(node, path, state);
       break;
     case 'Given':
-      expectString(node, 'name', path);
+      expectString(node, 'name', path, state);
       addTypedNode(node, 'block', 'Block', path, children, state);
       break;
     case 'Text':
-      expectString(node, 'val', path);
-      expectOptionalBoolean(node, 'isFootnoteSeparator', path);
+      expectString(node, 'val', path, state);
+      expectOptionalBoolean(node, 'isFootnoteSeparator', path, state);
       break;
     case 'Variable':
-      expectString(node, 'name', path);
+      expectString(node, 'name', path, state);
       break;
     case 'FileReference': {
-      expectString(node, 'path', path);
+      expectString(node, 'path', path, state);
       const dependency = readEdge(node, 'ast', state);
       if (dependency != null) {
         if (!isNode(dependency) || dependency.type !== 'Block') {
@@ -1680,11 +1684,12 @@ function validateAttributes(node, field, path, state) {
       node,
       'Attribute',
     );
-    validateLocation(attr, attrPath);
-    if (typeof attr.name !== 'string') {
+    validateLocation(attr, attrPath, state);
+    if (typeof readEdge(attr, 'name', state) !== 'string') {
       throw invalidAST('shape', attrPath + '.name', 'expected a string', attr);
     }
-    if (typeof attr.val !== 'string' && attr.val !== true) {
+    const val = readEdge(attr, 'val', state);
+    if (typeof val !== 'string' && val !== true) {
       throw invalidAST(
         'shape',
         attrPath + '.val',
@@ -1725,7 +1730,7 @@ function validateMixinArguments(node, path, state) {
       node,
       'MixinParameter',
     );
-    if (typeof argument.name !== 'string') {
+    if (typeof readEdge(argument, 'name', state) !== 'string') {
       throw invalidAST(
         'shape',
         argumentPath + '.name',
@@ -1733,10 +1738,8 @@ function validateMixinArguments(node, path, state) {
         argument,
       );
     }
-    if (
-      argument.default !== undefined &&
-      typeof argument.default !== 'string'
-    ) {
+    const fallback = readEdge(argument, 'default', state);
+    if (fallback !== undefined && typeof fallback !== 'string') {
       throw invalidAST(
         'shape',
         argumentPath + '.default',
@@ -1762,8 +1765,8 @@ function validateFootnoteDefinitions(node, path, children, state) {
     );
     if (state.structureObserver)
       state.structureObserver.definition(definition, definitionPath);
-    validateLocation(definition, definitionPath);
-    if (typeof definition.name !== 'string') {
+    validateLocation(definition, definitionPath, state);
+    if (typeof readEdge(definition, 'name', state) !== 'string') {
       throw invalidAST(
         'shape',
         definitionPath + '.name',
@@ -1801,8 +1804,8 @@ function validateReferenceDefinitions(node, path, state) {
       node,
       'ReferenceDefinition',
     );
-    validateLocation(definition, definitionPath);
-    if (typeof definition.name !== 'string') {
+    validateLocation(definition, definitionPath, state);
+    if (typeof readEdge(definition, 'name', state) !== 'string') {
       throw invalidAST(
         'shape',
         definitionPath + '.name',
@@ -1810,7 +1813,7 @@ function validateReferenceDefinitions(node, path, state) {
         definition,
       );
     }
-    if (typeof definition.url !== 'string') {
+    if (typeof readEdge(definition, 'url', state) !== 'string') {
       throw invalidAST(
         'shape',
         definitionPath + '.url',
@@ -1818,11 +1821,8 @@ function validateReferenceDefinitions(node, path, state) {
         definition,
       );
     }
-    if (
-      definition.defaultText !== undefined &&
-      definition.defaultText !== null &&
-      typeof definition.defaultText !== 'string'
-    ) {
+    const fallback = readEdge(definition, 'defaultText', state);
+    if (fallback != null && typeof fallback !== 'string') {
       throw invalidAST(
         'shape',
         definitionPath + '.defaultText',
@@ -1868,15 +1868,14 @@ function validateRecord(record, path, expected, state, locationNode, role) {
   state.recordObjects.add(record);
 }
 
-function validateLocation(record, path) {
-  if (record.filename !== undefined && typeof record.filename !== 'string') {
+function validateLocation(record, path, state) {
+  const filename = readEdge(record, 'filename', state);
+  if (filename !== undefined && typeof filename !== 'string') {
     throw invalidAST('shape', path + '.filename', 'expected a string', record);
   }
   for (const field of ['line', 'column']) {
-    if (
-      record[field] !== undefined &&
-      (!Number.isSafeInteger(record[field]) || record[field] < 0)
-    ) {
+    const value = readEdge(record, field, state);
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
       throw invalidAST(
         'shape',
         path + '.' + field,
@@ -1903,15 +1902,17 @@ function expectOptionalArray(node, field, path, state) {
       readEdge(values, String(index), state);
 }
 
-function expectString(node, field, path) {
-  if (typeof node[field] !== 'string') {
+function expectString(node, field, path, state) {
+  const value = readEdge(node, field, state);
+  if (typeof value !== 'string') {
     throw invalidField(node, field, path, 'a string');
   }
+  return value;
 }
 
-function expectTagName(node, field, path) {
-  expectString(node, field, path);
-  if (!tagNamePattern.test(node[field])) {
+function expectTagName(node, field, path, state) {
+  const value = expectString(node, field, path, state);
+  if (!tagNamePattern.test(value)) {
     throw invalidField(
       node,
       field,
@@ -1921,18 +1922,16 @@ function expectTagName(node, field, path) {
   }
 }
 
-function expectOptionalBoolean(node, field, path) {
-  if (node[field] !== undefined && typeof node[field] !== 'boolean') {
+function expectOptionalBoolean(node, field, path, state) {
+  const value = readEdge(node, field, state);
+  if (value !== undefined && typeof value !== 'boolean') {
     throw invalidField(node, field, path, 'a boolean');
   }
 }
 
-function expectOptionalStringOrNull(node, field, path) {
-  if (
-    node[field] !== undefined &&
-    node[field] !== null &&
-    typeof node[field] !== 'string'
-  ) {
+function expectOptionalStringOrNull(node, field, path, state) {
+  const value = readEdge(node, field, state);
+  if (value != null && typeof value !== 'string') {
     throw invalidField(node, field, path, 'a string or null');
   }
 }

@@ -417,10 +417,12 @@ function prepareLink(ast, options) {
   normalized.compilationContext = compilation;
   normalized.warnings = compilation.wrapWarnings(options.warnings);
   const roles = new Map();
+  const fields = new WeakMap();
   try {
     walk.validate(ast, {
       compilationContext: compilation,
       maxDepth: walk.MAX_AST_DEPTH,
+      [Symbol.for('pugneum.collectCloneFields')]: fields,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         add(record, role) {
           const previous = roles.get(record);
@@ -432,7 +434,7 @@ function prepareLink(ast, options) {
       },
     });
     normalized[Symbol.for('pugneum.linkerOwnership')] =
-      assemble.syntaxOwnership(roles, diagnosticSources(normalized));
+      assemble.syntaxOwnership(roles, diagnosticSources(normalized), fields);
   } catch (failure) {
     if (!failure || failure.code !== 'INVALID_AST') throw failure;
     error(

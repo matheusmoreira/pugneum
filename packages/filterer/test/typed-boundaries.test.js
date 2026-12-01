@@ -152,6 +152,59 @@ test('a failed pass restores loader lazy views and authentic source entries', ()
   assert.equal(options.sources['/virtual/data.txt'], 'alpha');
 });
 
+test('assembled sealed file references and decorated lazy reads preserve ownership', () => {
+  const lex = require('pugneum-lexer'),
+    parse = require('pugneum-parser'),
+    load = require('pugneum-loader');
+  for (const mode of ['seal', 'freeze', 'inherit']) {
+    const source = 'include:text data.txt\n:again';
+    const options = {
+      lex,
+      parse,
+      sources: {},
+      resolve: (name) => name,
+      read: () => 'alpha',
+    };
+    const loaded = load(parseSource(source), options);
+    const original = loaded.nodes[0].file;
+    let tree = loaded;
+    if (mode === 'inherit') tree.nodes[0].file = Object.create(original);
+    else {
+      Object[mode](original);
+      tree = link.assemble(loaded, options);
+    }
+    const file = tree.nodes[0].file;
+    const before = Object.getOwnPropertyDescriptor(file, 'str');
+    assert.throws(
+      () =>
+        applyFilters(
+          tree,
+          {
+            again: {
+              type: 'text',
+              filter() {
+                throw Error('retry');
+              },
+            },
+          },
+          options,
+        ),
+      {code: 'PUGNEUM:FILTER_ERROR'},
+    );
+    assert.deepEqual(Object.getOwnPropertyDescriptor(file, 'str'), before);
+    assert.equal(Object.hasOwn(options.sources, 'data.txt'), false);
+    file.raw[0] = 66;
+    const output = applyFilters(
+      tree,
+      {again: {type: 'text', filter: () => ''}},
+      options,
+    );
+    assert.equal(output.nodes[0].val, 'Blpha');
+    assert.equal(options.sources['data.txt'], 'alpha');
+    assert.ok(Object.getOwnPropertyDescriptor(original, 'str').get);
+  }
+});
+
 test('immutable syntax owns inherited and accessor-backed structural edges', () => {
   const options = {filename: 'entry.pg', source: ':emit', warnings: []};
   const text = Object.freeze({type: 'Text', val: 'kept'});

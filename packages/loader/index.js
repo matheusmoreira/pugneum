@@ -649,7 +649,8 @@ function attachLazyText(file, filePath, sources, entry, loadRevision) {
       const previous =
         current && Object.getOwnPropertyDescriptor(sources, filePath);
       undo.push(() => {
-        Object.defineProperty(file, 'str', view);
+        if (view) Object.defineProperty(file, 'str', view);
+        else Reflect.deleteProperty(file, 'str');
         if (current && revisions.get(filePath) === revision) {
           if (previous) Object.defineProperty(sources, filePath, previous);
           else Reflect.deleteProperty(sources, filePath);

@@ -362,10 +362,13 @@ function rollbackFilterPass(context) {
 }
 
 function readIncludeText(file, context) {
-  const getter = Object.getOwnPropertyDescriptor(file, 'str')?.get;
-  return getter?.[readLazySource]
-    ? getter[readLazySource](file, context.rollback.lazyReads)
-    : file.str;
+  for (let owner = file; owner !== null; owner = Object.getPrototypeOf(owner)) {
+    const descriptor = Object.getOwnPropertyDescriptor(owner, 'str');
+    if (!descriptor) continue;
+    const read = descriptor.get?.[readLazySource];
+    return read ? read(file, context.rollback.lazyReads) : file.str;
+  }
+  return undefined;
 }
 
 function registerGeneratedSource(result, name, invocation, options, state) {

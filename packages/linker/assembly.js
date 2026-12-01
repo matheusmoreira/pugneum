@@ -467,6 +467,17 @@ function cloneAst(
     detail,
     extensible: (source) => nodeTypes.has(source),
     materialize: (source) => fields.get(source),
+    property(source, key, descriptor) {
+      // Reading a loader text view memoizes it on this owned FileReference.
+      if (
+        key === 'str' &&
+        nodeTypes.get(source) === 'FileReference' &&
+        descriptor.get?.[Symbol.for('pugneum.readLazySource')]
+      ) {
+        descriptor.configurable = true;
+      }
+      return true;
+    },
     reference: (source, key) =>
       deferDependencies &&
       key === 'ast' &&

@@ -39,12 +39,12 @@ function canonicalDestination(writeDirectory, outputPath) {
   return process.platform === 'win32' ? destination.toLowerCase() : destination;
 }
 
-function validateOutputName(value, field) {
+function validateFilename(value, field) {
   validatePathString(value, field);
   if (path.parse(value).root !== '')
-    invalidOptions(field + ' must be a relative output filename');
+    invalidOptions(field + ' must be a relative filename');
   if (path.normalize(value) === '.')
-    invalidOptions(field + ' must name a file below the output directory');
+    invalidOptions(field + ' must name a file below its configured directory');
   if (path.sep === '\\' && value.includes(':'))
     invalidOptions(field + ' must not contain a Windows stream name');
   if ((path.sep === '\\' ? /[\\/]$/ : /\/$/).test(value))
@@ -120,12 +120,12 @@ function validateOptions(options) {
   const atom = configuredAtom === undefined ? 'atom.xml' : configuredAtom;
   const rss = configuredRss === undefined ? 'rss.xml' : configuredRss;
 
-  validatePathString(index, 'feeds.index');
+  validateFilename(index, 'feeds.index');
   if (typeof selector !== 'string' || !/^\w(?:[-:\w]*\w)?$/.test(selector)) {
     invalidOptions('feeds.selector must be one element tag name');
   }
-  validateOutputName(atom, 'feeds.atom');
-  validateOutputName(rss, 'feeds.rss');
+  validateFilename(atom, 'feeds.atom');
+  validateFilename(rss, 'feeds.rss');
 
   const writeDirectory =
     configuredWriteDirectory === undefined

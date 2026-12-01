@@ -1232,7 +1232,7 @@ describe('option validation', () => {
     );
   });
 
-  test('rejects Windows rooted, drive-relative and stream output names before reading inputs', () => {
+  test('rejects Windows rooted, drive-relative and stream input/output names before reading inputs', () => {
     const request = createRequire(require.resolve('../'));
     const context = vm.createContext({
       module: {exports: {}},
@@ -1243,7 +1243,7 @@ describe('option validation', () => {
       require: (name) => (name === 'path' ? path.win32 : request(name)),
     });
     vm.runInContext(fs.readFileSync(require.resolve('../'), 'utf8'), context);
-    for (const field of ['atom', 'rss'])
+    for (const field of ['index', 'atom', 'rss'])
       for (const filename of [
         'C:feed.xml',
         'C:',
@@ -1262,6 +1262,31 @@ describe('option validation', () => {
             {code: 'PUGNEUM:FEED_INVALID_OPTIONS'},
           );
   });
+
+  test('validates the rooted index filename even when feeds are disabled', () => {
+    for (const index of ['/index.html', '.', 'nested/..', 'index.html/'])
+      for (const enabled of [false, true])
+        assertInvalidOptions(
+          {outputDirectory: 'unreadable', feeds: {enabled, index}},
+          'feeds.index',
+        );
+  });
+
+  test(
+    'preserves native POSIX colons in the index filename',
+    {skip: path.sep !== '/'},
+    (t) => {
+      const fixture = boundaryFixture(t);
+      fs.renameSync(
+        path.join(fixture.input, 'index.html'),
+        path.join(fixture.input, 'index:local.html'),
+      );
+      fixture.generate({index: 'index:local.html'});
+      assertValidAtom(
+        fs.readFileSync(path.join(fixture.output, 'atom.xml'), 'utf8'),
+      );
+    },
+  );
 
   var unreadableRoot = path.join(
     os.tmpdir(),

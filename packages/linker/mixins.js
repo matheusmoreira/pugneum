@@ -4,7 +4,14 @@ const makeError = require('pugneum-error');
 const walk = require('pugneum-walker');
 const cloneGraph = require('pugneum-walker/clone-graph');
 const diagnostics = require('./diagnostics');
-const {documentLeaf} = require('./nodes');
+const {
+  block,
+  childNamespaceMode,
+  documentLeaf,
+  elementContext,
+  htmlContext,
+  isHtmlImage,
+} = require('./nodes');
 
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
@@ -79,6 +86,7 @@ class MixinExpander {
     this.expandedFootnotes = new WeakSet();
     this.commentDepth = 0;
     this.imageAlternative = null;
+    this.imageElement = null;
     this.finished = false;
   }
 
@@ -177,6 +185,8 @@ class MixinExpander {
         break;
       case 'Tag':
       case 'InterpolatedTag':
+        node.block = this.expandTagBody(node);
+        break;
       case 'Filter':
         node.block = this.expandBody(node.block);
         break;
@@ -184,11 +194,14 @@ class MixinExpander {
       case 'ReferenceImage':
         if (node.type === 'ReferenceImage') {
           const previous = this.imageAlternative;
+          const parent = this.imageElement;
           this.imageAlternative = previous || node;
+          this.imageElement = parent || htmlContext;
           try {
             this.expandBlock(node.block);
           } finally {
             this.imageAlternative = previous;
+            this.imageElement = parent;
           }
         } else {
           this.expandBlock(node.block);
@@ -262,6 +275,19 @@ class MixinExpander {
     }
 
     return [node];
+  }
+
+  expandTagBody(node) {
+    const parent = this.imageElement;
+    if (!parent) return this.expandBody(node.block);
+    const context = elementContext(node, parent);
+    if (isHtmlImage(node, context)) return block(node, []);
+    this.imageElement = context;
+    try {
+      return this.expandBody(node.block);
+    } finally {
+      this.imageElement = parent;
+    }
   }
 
   resolveAttributes(attrs) {
@@ -436,13 +462,20 @@ class MixinExpander {
       : this.commentDepth
       ? 'comment'
       : 'document';
-    if (!binding.slots.has(projection)) {
+    const slotKey = this.imageElement
+      ? 'image-' + childNamespaceMode(this.imageElement)
+      : projection;
+    if (!binding.slots.has(slotKey)) {
       binding.slots.set(
-        projection,
-        inspectMixinSlots(declared.block, projection),
+        slotKey,
+        inspectMixinSlots(
+          declared.block,
+          projection,
+          this.imageElement || htmlContext,
+        ),
       );
     }
-    const slots = binding.slots.get(projection);
+    const slots = binding.slots.get(slotKey);
     let namedBlocks = null;
     let unnamedBlock = null;
     if (slots.usesNamedBlocks) {
@@ -685,10 +718,10 @@ class MixinExpander {
   }
 }
 
-function inspectMixinSlots(block, projection) {
+function inspectMixinSlots(block, projection, inheritedElement) {
   const namedBlockNames = new Set();
   let usesUnnamedBlock = false;
-  function inspect(node, context) {
+  function inspect(node, context, parent) {
     switch (node.type) {
       case 'MixinBlock':
         usesUnnamedBlock = true;
@@ -696,7 +729,7 @@ function inspectMixinSlots(block, projection) {
       case 'NamedBlock':
       case 'Block':
         if (node.type === 'NamedBlock') namedBlockNames.add(node.name);
-        for (const child of node.nodes) inspect(child, context);
+        for (const child of node.nodes) inspect(child, context, parent);
         break;
       case 'Mixin':
         if (!node.call || !node.block) break;
@@ -704,33 +737,45 @@ function inspectMixinSlots(block, projection) {
           // A contribution names the inner callee's slot; its body can
           // forward slots that belong to the enclosing caller.
           if (contribution.type === 'NamedBlock') {
-            for (const child of contribution.nodes) inspect(child, context);
-          } else inspect(contribution, context);
+            for (const child of contribution.nodes)
+              inspect(child, context, parent);
+          } else inspect(contribution, context, parent);
         }
         break;
       case 'Footnotes':
         if (context === 'document')
           for (const definition of node.definitions)
-            inspect(definition.block, context);
+            inspect(definition.block, context, parent);
         break;
       case 'BlockComment':
-        if (node.buffer && context !== 'image') inspect(node.block, 'comment');
+        if (node.buffer && context !== 'image')
+          inspect(node.block, 'comment', htmlContext);
         break;
       case 'ReferenceImage':
-        inspect(node.block, context === 'comment' ? 'comment' : 'image');
+        inspect(
+          node.block,
+          context === 'comment' ? 'comment' : 'image',
+          context === 'image' ? parent : htmlContext,
+        );
         break;
-      case 'Given':
       case 'Tag':
-      case 'InterpolatedTag':
+      case 'InterpolatedTag': {
+        const element =
+          context === 'image' ? elementContext(node, parent) : parent;
+        if (context !== 'image' || !isHtmlImage(node, element))
+          inspect(node.block, context, element);
+        break;
+      }
+      case 'Given':
       case 'Filter':
       case 'ReferenceLink':
       case 'Include':
         if (node.type === 'Given') namedBlockNames.add(node.name);
-        if (node.block) inspect(node.block, context);
+        if (node.block) inspect(node.block, context, parent);
         break;
     }
   }
-  inspect(block, projection);
+  inspect(block, projection, inheritedElement);
   return {
     namedBlockNames,
     usesNamedBlocks: namedBlockNames.size > 0,

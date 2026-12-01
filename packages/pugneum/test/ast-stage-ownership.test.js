@@ -563,3 +563,67 @@ test('mixin declarations and calls in discarded image-label comments do not exec
     );
   }
 });
+
+test('image alternatives and mixin slots follow the nested image namespace', () => {
+  const tag = (name, child, attrs = []) => ({
+    type: 'Tag',
+    name,
+    attrs,
+    block: block(child),
+  });
+  const image = (child) => ({
+    type: 'ReferenceImage',
+    name: 'pic',
+    attrs: [],
+    block: block(child),
+  });
+  const root = 'references\n  pic /pic\n';
+  for (const mode of ['html', 'svg', 'foreignObject']) {
+    const nested = (body) => {
+      const img = tag('img', body, [{name: 'alt', val: 'Nested label'}]);
+      return mode === 'html'
+        ? img
+        : tag('svg', mode === 'svg' ? img : tag('foreignObject', img));
+    };
+    for (const supplied of [false, true]) {
+      const source =
+        root +
+        'mixin outer(x?)\n  :emit\n+outer' +
+        (supplied ? '(Visible)' : '');
+      const warnings = [];
+      const html = pg.render(source, {
+        warnings,
+        filters: {
+          emit: {
+            type: 'syntax',
+            filter: () => [image(nested({type: 'Variable', name: 'x?'}))],
+          },
+        },
+      });
+      assert.equal(
+        html,
+        mode === 'svg'
+          ? supplied
+            ? '<img src="/pic" alt="Visible">'
+            : '<img src="/pic">'
+          : '<img src="/pic" alt="Nested label">',
+      );
+      assert.equal(warnings.length, mode === 'svg' && !supplied ? 1 : 0);
+    }
+    const declaration = parse(lex('mixin label\n  block stable')).nodes[0];
+    declaration.block.nodes.push(
+      nested({type: 'NamedBlock', mode: 'replace', name: 'hidden', nodes: []}),
+    );
+    const call = parse(lex('+label\n  block hidden\n    | Visible')).nodes[0];
+    const compile = () =>
+      pg.render(root + ':emit', {
+        warnings: [],
+        filters: {
+          emit: {type: 'syntax', filter: () => [declaration, image(call)]},
+        },
+      });
+    if (mode === 'svg')
+      assert.equal(compile(), '<img src="/pic" alt="Visible">');
+    else assert.throws(compile, {code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'});
+  }
+});

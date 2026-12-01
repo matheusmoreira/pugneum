@@ -2,6 +2,86 @@ const attributeInterpolationResolved = Symbol.for(
   'pugneum.attributeInterpolationResolved',
 );
 
+function asciiLowerCase(value) {
+  return value.replace(/[A-Z]/g, function (character) {
+    return String.fromCharCode(character.charCodeAt(0) + 32);
+  });
+}
+
+function staticElementName(node) {
+  const name =
+    node.type === 'Tag'
+      ? node.name
+      : node.type === 'InterpolatedTag'
+      ? node.expr
+      : null;
+  return typeof name === 'string' ? asciiLowerCase(name) : null;
+}
+
+const htmlContext = {
+  namespace: 'html',
+  name: null,
+  live: true,
+  childrenLive: true,
+};
+const storedHtmlElements = new Set([
+  'template',
+  'script',
+  'style',
+  'textarea',
+  'title',
+]);
+
+function childNamespaceMode(parent) {
+  if (
+    parent.namespace === 'svg' &&
+    ['foreignobject', 'desc', 'title'].includes(parent.name)
+  )
+    return 'html';
+  if (parent.namespace === 'math') {
+    if (['mi', 'mo', 'mn', 'ms', 'mtext'].includes(parent.name))
+      return 'math-text';
+    if (parent.name === 'annotation-xml') {
+      const encoding = parent.attrs?.find(
+        (attr) => asciiLowerCase(attr.name) === 'encoding',
+      )?.val;
+      if (
+        typeof encoding === 'string' &&
+        ['text/html', 'application/xhtml+xml'].includes(
+          asciiLowerCase(encoding),
+        )
+      )
+        return 'html';
+      return 'math-annotation';
+    }
+  }
+  return parent.namespace;
+}
+
+function elementContext(node, parent) {
+  const name = staticElementName(node);
+  const live = parent.childrenLive;
+  if (name === null) return parent.live === live ? parent : {...parent, live};
+  let namespace = childNamespaceMode(parent);
+  if (namespace === 'math-text')
+    namespace = ['mglyph', 'malignmark'].includes(name) ? 'math' : 'html';
+  else if (namespace === 'math-annotation')
+    namespace = name === 'svg' ? 'html' : 'math';
+  if (namespace === 'html' && ['svg', 'math'].includes(name)) namespace = name;
+  return {
+    namespace,
+    name,
+    attrs: node.attrs,
+    live,
+    childrenLive:
+      live && !(namespace === 'html' && storedHtmlElements.has(name)),
+  };
+}
+
+function isHtmlImage(node, context) {
+  return context.namespace === 'html' && staticElementName(node) === 'img';
+}
+
 function at(origin, value) {
   value.line = origin.line;
   value.column = origin.column;
@@ -65,6 +145,12 @@ function tag(origin, properties) {
 }
 
 module.exports = {
+  asciiLowerCase,
+  childNamespaceMode,
+  elementContext,
+  htmlContext,
+  isHtmlImage,
+  staticElementName,
   at,
   attribute,
   block,

@@ -16,72 +16,13 @@ const diagnosticSources = diagnostics.sources;
 const error = diagnostics.error;
 const warn = diagnostics.warn;
 
-function asciiLowerCase(value) {
-  return value.replace(/[A-Z]/g, function (character) {
-    return String.fromCharCode(character.charCodeAt(0) + 32);
-  });
-}
-
-function staticElementName(node) {
-  const name =
-    node.type === 'Tag'
-      ? node.name
-      : node.type === 'InterpolatedTag'
-      ? node.expr
-      : null;
-  return typeof name === 'string' ? asciiLowerCase(name) : null;
-}
-
-const htmlContext = {
-  namespace: 'html',
-  name: null,
-  live: true,
-  childrenLive: true,
-};
-const storedHtmlElements = new Set([
-  'template',
-  'script',
-  'style',
-  'textarea',
-  'title',
-]);
-
-function elementContext(node, parent) {
-  const name = staticElementName(node);
-  const live = parent.childrenLive;
-  if (name === null) return parent.live === live ? parent : {...parent, live};
-  let namespace = parent.namespace;
-  if (
-    namespace === 'svg' &&
-    ['foreignobject', 'desc', 'title'].includes(parent.name)
-  )
-    namespace = 'html';
-  if (namespace === 'math') {
-    const textIntegration =
-      ['mi', 'mo', 'mn', 'ms', 'mtext'].includes(parent.name) &&
-      !['mglyph', 'malignmark'].includes(name);
-    const encoding = parent.attrs?.find(
-      (attr) => asciiLowerCase(attr.name) === 'encoding',
-    )?.val;
-    const annotationIntegration =
-      parent.name === 'annotation-xml' &&
-      (name === 'svg' ||
-        (typeof encoding === 'string' &&
-          ['text/html', 'application/xhtml+xml'].includes(
-            asciiLowerCase(encoding),
-          )));
-    if (textIntegration || annotationIntegration) namespace = 'html';
-  }
-  if (namespace === 'html' && ['svg', 'math'].includes(name)) namespace = name;
-  return {
-    namespace,
-    name,
-    attrs: node.attrs,
-    live,
-    childrenLive:
-      live && !(namespace === 'html' && storedHtmlElements.has(name)),
-  };
-}
+const {
+  asciiLowerCase,
+  elementContext,
+  htmlContext,
+  isHtmlImage,
+  staticElementName,
+} = nodes;
 
 // Reached definitions render below these generated elements, not directly
 // beneath the authored footnotes container. Follow the same namespace changes.
@@ -1123,7 +1064,7 @@ function extractText(nodes, html = false, inheritedContext = htmlContext) {
       text += ' ';
       continue;
     }
-    if (context.namespace === 'html' && staticElementName(node) === 'img') {
+    if (isHtmlImage(node, context)) {
       const alt = node.attrs.find(function (attr) {
         return asciiLowerCase(attr.name) === 'alt';
       });

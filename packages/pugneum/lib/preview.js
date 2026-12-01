@@ -7,6 +7,28 @@ const rootedFilesystem = require('pugneum-filesystem');
 const createSiteMapping = require('pugneum-filesystem/site-mapping');
 const {Parser} = require('htmlparser2');
 
+function isPageRequest(location, extensionless, accept = '') {
+  if (!location) return false;
+  const filename = location.path;
+  if (
+    !path.extname(filename) ||
+    filename.endsWith(path.sep) ||
+    /\.html?$/i.test(filename)
+  )
+    return true;
+  // Dotted slugs can name extensionless pages. Only document navigations need
+  // the waiting page; missing stylesheets and images keep their ordinary 404.
+  return (
+    extensionless &&
+    accept.split(',').some((entry) => {
+      const [type, ...parameters] = entry.split(';');
+      if (type.trim().toLowerCase() !== 'text/html') return false;
+      const quality = parameters.find((value) => /^\s*q\s*=/i.test(value));
+      return quality === undefined || Number(quality.split('=')[1]) > 0;
+    })
+  );
+}
+
 const CLIENT = `(() => {
   const script = document.currentScript;
   const revision = Number(script.dataset.revision);
@@ -170,8 +192,9 @@ module.exports = function preview(port = 3000, onError = () => {}) {
       );
       return;
     }
+    let location;
     try {
-      const location = mount.locate(url);
+      location = mount.locate(url);
       if (location === null) {
         response.writeHead(404);
         response.end();
@@ -240,7 +263,10 @@ module.exports = function preview(port = 3000, onError = () => {}) {
           throw Object.assign(new Error('File not found', {cause: missing}), {
             code: 'ENOENT',
           });
-      } else if (!state.ok) {
+      } else if (
+        !state.ok &&
+        isPageRequest(location, extensionless, request.headers.accept)
+      ) {
         filename = 'index.html';
         bytes = Buffer.from(
           '<!DOCTYPE html><html lang="en"><head><title>Pugneum preview</title></head><body><p>Waiting for a successful build.</p></body></html>',
@@ -266,7 +292,7 @@ module.exports = function preview(port = 3000, onError = () => {}) {
       if (
         !state.ok &&
         ['ENOENT', 'ENOTDIR'].includes(error.code) &&
-        (!path.extname(url.pathname) || /\.html?$/i.test(url.pathname))
+        isPageRequest(location, extensionless, request.headers.accept)
       ) {
         response.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'});
         response.end(

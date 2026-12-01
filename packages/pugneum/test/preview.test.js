@@ -5,9 +5,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const {once} = require('node:events');
 const {test} = require('node:test');
 const {parseDocument} = require('htmlparser2');
 const preview = require('../lib/preview');
+const pg = require('../');
 
 async function site(t, html) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-preview-'));
@@ -255,6 +257,67 @@ test('preview serves a mount from the output root and keeps it after a failed up
   publish('https://example.test/new/', true);
   assert.equal(p.server.url, p.url + '/new/');
   assert.equal((await fetch(p.url + '/blog/')).status, 404);
+});
+
+test('failed new pages retain recovery clients across encoded and dotted URL spellings', async (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-preview-recovery-'));
+  fs.mkdirSync(path.join(cwd, 'src'));
+  fs.writeFileSync(path.join(cwd, 'src/index.pg'), 'p Index');
+  const watcher = pg.watch(
+    {inputDirectory: 'src', outputDirectory: 'site', extensionless: true},
+    {cwd, serve: true, port: 0, pollInterval: 50, debounce: 0},
+  );
+  t.after(async () => {
+    await watcher.close();
+    fs.rmSync(cwd, {recursive: true, force: true});
+  });
+  await watcher.ready;
+  const edit = async (text) => {
+    const next = once(watcher, 'build', {signal: AbortSignal.timeout(3000)});
+    fs.writeFileSync(path.join(cwd, 'src/release.v2.pg'), text);
+    return (await next)[0];
+  };
+  assert.equal((await edit('p(')).ok, false);
+  const aliases = [
+    'release.v2',
+    'release%2Ev2',
+    'release.v2.html',
+    'release.v2.h%74ml',
+  ];
+  for (const name of [...aliases, 'section.v1/']) {
+    const url = new URL(name, watcher.url);
+    const response = await fetch(url, {headers: {Accept: 'text/html'}});
+    assert.equal(response.status, 200, name);
+    assert.match(await response.text(), /__pugneum\/client\.js/);
+    const head = await fetch(url, {
+      method: 'HEAD',
+      headers: {Accept: 'text/html'},
+    });
+    assert.equal(head.status, 200, name);
+    assert.equal(await head.text(), '');
+  }
+  for (const accept of [
+    'text/css',
+    'image/*',
+    '*/*',
+    'text/html;q=0, text/css',
+  ])
+    assert.equal(
+      (
+        await fetch(new URL('missing.css', watcher.url), {
+          headers: {Accept: accept},
+        })
+      ).status,
+      404,
+    );
+  assert.equal((await edit('p Ready')).ok, true);
+  for (const name of aliases) {
+    const response = await fetch(new URL(name, watcher.url));
+    assert.equal(response.status, 200, name);
+    const html = await response.text();
+    assert.match(html, /<p>Ready<\/p>/);
+    assert.match(html, /__pugneum\/client\.js/);
+  }
 });
 
 test('an initial failed build shows its error page at the configured mount', async (t) => {

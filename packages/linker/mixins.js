@@ -22,6 +22,14 @@ const mixinBindingScope = Symbol.for('pugneum.mixinBindingScope');
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const attributeVariableNameCharacter = /[-a-zA-Z_?]/;
 const MAX_MIXIN_DEPTH = 256;
+const discardedImageLabelTypes = new Set([
+  'Comment',
+  'BlockComment',
+  'FootnoteRef',
+  'Footnotes',
+  'References',
+  'Toc',
+]);
 const commentLocalTypes = new Set([
   'ReferenceLink',
   'ReferenceImage',
@@ -128,16 +136,7 @@ class MixinExpander {
   }
 
   expandNode(node) {
-    if (
-      this.imageAlternative &&
-      [
-        'BlockComment',
-        'FootnoteRef',
-        'Footnotes',
-        'References',
-        'Toc',
-      ].includes(node.type)
-    )
+    if (this.imageAlternative && discardedImageLabelTypes.has(node.type))
       return [];
     // Calls may introduce these nodes after the authored comment was isolated.
     // Lower them locally before they can register document definitions.
@@ -433,6 +432,8 @@ class MixinExpander {
       const unnamedNodes = [];
       if (mixin.block) {
         for (const node of callerBlockNodes(mixin.block)) {
+          if (this.imageAlternative && discardedImageLabelTypes.has(node.type))
+            continue;
           if (
             (node.type === 'Comment' || node.type === 'BlockComment') &&
             !node.buffer

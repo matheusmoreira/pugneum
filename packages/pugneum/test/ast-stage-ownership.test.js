@@ -192,6 +192,42 @@ test('discarded image-label comments cannot consume mixin slots', () => {
   }
 });
 
+test('named-only image-label calls ignore discarded caller siblings', () => {
+  const source = 'mixin label\n  block title\nreferences\n  pic /img\n:emit';
+  function compile(sibling) {
+    const body = parse(
+      lex('+label\n  ' + sibling + '\n  block title\n    | Visible'),
+    );
+    return pg.render(source, {
+      warnings: [],
+      filters: {
+        emit: {
+          type: 'syntax',
+          filter: () => [
+            {
+              type: 'ReferenceImage',
+              name: 'pic',
+              attrs: [],
+              block: body,
+            },
+          ],
+        },
+      },
+    });
+  }
+  for (const hidden of [
+    '// note',
+    '// note\n    +missing',
+    'toc',
+    '| ^[unused]',
+  ]) {
+    assert.equal(compile(hidden), '<img src="/img" alt="Visible">');
+  }
+  assert.throws(() => compile('p ordinary'), {
+    code: 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+  });
+});
+
 test('mixin declarations and calls in discarded image-label comments do not execute', () => {
   const source =
     'mixin helper\n  p LIVE\nreferences\n  icon /img\n:emit\n+helper';

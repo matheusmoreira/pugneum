@@ -21,6 +21,35 @@ function project(t) {
 }
 
 describe('site mounting across build, check, feeds and preview', () => {
+  test('Windows exclusions use slash separators and reject drive and stream names', () => {
+    const context = {
+      module: {exports: {}},
+      require: (name) => (name === 'node:path' ? path.win32 : require(name)),
+    };
+    vm.runInNewContext(
+      fs.readFileSync(require.resolve('../lib/config'), 'utf8'),
+      context,
+    );
+    const configure = (pattern) =>
+      context.module.exports.readConfiguration(
+        {
+          inputDirectory: 'src',
+          outputDirectory: 'site',
+          exclude: [pattern],
+        },
+        'C:\\project',
+      );
+    for (const pattern of [
+      'C:draft.pg',
+      'nested/content:part.pg',
+      'nested\\*.pg',
+    ])
+      assert.throws(() => configure(pattern), {
+        code: 'PUGNEUM:CLI_INPUT_ERROR',
+      });
+    assert.equal(configure('nested/**/*.pg').exclude[0], 'nested/**/*.pg');
+  });
+
   test('Windows asset mappings accept slash-separated destinations and reject drive and stream names', () => {
     const context = {
       module: {exports: {}},

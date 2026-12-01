@@ -94,10 +94,9 @@ function readConfiguration(configuration, cwd) {
         typeof pattern !== 'string' ||
         !pattern ||
         pattern.length > 1024 ||
-        pattern.includes('\\') ||
+        (path.sep === '\\' && /[\\:]/.test(pattern)) ||
         pattern.includes('\0') ||
         pattern.startsWith('/') ||
-        /^[A-Za-z]:/.test(pattern) ||
         pattern.split('/').some((part) => part === '..' || part === '.'),
     )
   ) {

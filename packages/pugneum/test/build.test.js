@@ -435,6 +435,27 @@ describe('entry selection and assets', () => {
     assert.deepStrictEqual(result.files, ['index.html']);
   });
 
+  test(
+    'exclusions support literal native POSIX backslashes and colons',
+    {skip: path.sep !== '/'},
+    (t) => {
+      const p = project(t);
+      const excluded = [
+        'draft\\name.pg',
+        'C:draft.pg',
+        'nested/content:part.pg',
+      ];
+      for (const name of excluded) p.write('src/' + name, 'p(');
+      p.write('src/nested/kept.pg', 'p Retained');
+      const result = p.build({exclude: excluded});
+      assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+      assert.deepEqual(result.files, [
+        'index.html',
+        path.join('nested', 'kept.html'),
+      ]);
+    },
+  );
+
   test('replaces prior output with the complete generated inventory', (t) => {
     const p = project(t);
     p.write('site/index.html', 'previous page without a manifest');

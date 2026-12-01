@@ -250,10 +250,7 @@ function syntaxProjection(ast, records, fields) {
     }
     const descriptor = Object.getOwnPropertyDescriptor(record, key);
     if (!descriptor && !(key in record)) return;
-    const value =
-      descriptor && Object.hasOwn(descriptor, 'value')
-        ? descriptor.value
-        : record[key];
+    const value = cloneGraph.readField(record, key, fields);
     if (edge && Array.isArray(value)) arrays.add(value);
     if (descriptor?.configurable && descriptor.writable) return;
     if (!fields.has(record)) fields.set(record, new Map());
@@ -276,7 +273,13 @@ function syntaxProjection(ast, records, fields) {
     }
   }
   for (const array of arrays)
-    for (let i = 0; i < array.length; i++) select(array, String(i), false);
+    for (
+      let i = 0, length = cloneGraph.readField(array, 'length', fields);
+      i < length;
+      i++
+    )
+      select(array, String(i), false);
+  cloneGraph.retainObservedData(fields);
   return requiresCopy || fields.size ? fields : undefined;
 }
 

@@ -156,11 +156,25 @@ module.exports = function cloneGraph(root, options = {}) {
     const keys = Reflect.ownKeys(value);
     const ownDescriptors = new Map();
     let stackDescriptor;
+    let lengthDescriptor;
     if (materialized) {
       for (const key of materialized.keys())
         if (!Object.hasOwn(value, key)) keys.push(key);
     }
+    const length = Array.isArray(value)
+      ? materialized?.get('length')
+      : undefined;
     for (const key of keys) {
+      if (length !== undefined && typeof key === 'string') {
+        const index = Number(key);
+        if (
+          index >= length &&
+          index < 0xffffffff &&
+          Number.isInteger(index) &&
+          String(index) === key
+        )
+          continue;
+      }
       // Indexed elements were copied in bulk through the backing store. Own
       // named and symbol metadata still uses the same graph and descriptors.
       if (
@@ -170,7 +184,19 @@ module.exports = function cloneGraph(root, options = {}) {
       )
         continue;
       let descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (Array.isArray(value) && key === 'length') {
+        lengthDescriptor = descriptor;
+        if (length !== undefined) lengthDescriptor.value = length;
+        continue;
+      }
       if (materialized?.has(key)) {
+        const prototype = Object.getPrototypeOf(value);
+        if (
+          materialized.get(key) === undefined &&
+          omittedFields.get(materialized)?.has(key) &&
+          (!prototype || !(key in prototype))
+        )
+          continue;
         descriptor = {
           value: materialized.get(key),
           writable: true,
@@ -205,6 +231,8 @@ module.exports = function cloneGraph(root, options = {}) {
         Object.defineProperty(copy, key, {configurable: true});
       } else Object.defineProperty(copy, key, descriptor);
     }
+    if (lengthDescriptor)
+      Object.defineProperty(copy, 'length', lengthDescriptor);
     const stack = nativeErrorStack.find(value, ownDescriptors);
     if (stack) {
       if (kind !== 'error') {
@@ -241,23 +269,27 @@ module.exports = function cloneGraph(root, options = {}) {
 };
 
 const observedData = new WeakMap();
+const absent = Symbol('absent schema field');
+const omittedFields = new WeakMap();
 
 // Ownership preflight and its consumers must agree on a provider's first value.
 module.exports.readField = function readField(record, key, fields) {
   if (!fields) return record[key];
   let captured = fields.get(record);
   if (captured?.has(key)) return captured.get(key);
-  const descriptor = Object.getOwnPropertyDescriptor(record, key);
   let records = observedData.get(fields);
   let data = records?.get(record);
-  if (data?.has(key)) return data.get(key);
-  if (descriptor && Object.hasOwn(descriptor, 'value')) {
+  if (data?.has(key)) {
+    const value = data.get(key);
+    return value === absent ? undefined : value;
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(record, key);
+  if (descriptor ? Object.hasOwn(descriptor, 'value') : !(key in record)) {
     if (!records) observedData.set(fields, (records = new Map()));
     if (!data) records.set(record, (data = new Map()));
-    data.set(key, descriptor.value);
-    return descriptor.value;
+    data.set(key, descriptor ? descriptor.value : absent);
+    return descriptor?.value;
   }
-  if (!descriptor && !(key in record)) return;
   if (!captured) fields.set(record, (captured = new Map()));
   const value = record[key];
   captured.set(key, value);
@@ -281,10 +313,21 @@ function materializedFields(record, fields) {
     for (const [key, value] of data) {
       if (captured?.has(key)) continue;
       const current = Object.getOwnPropertyDescriptor(record, key);
-      if (current && Object.hasOwn(current, 'value') && current.value === value)
+      if (
+        value === absent
+          ? !(key in record)
+          : current &&
+            Object.hasOwn(current, 'value') &&
+            Object.is(current.value, value)
+      )
         continue;
       if (!captured) fields.set(record, (captured = new Map()));
-      captured.set(key, value);
+      if (value === absent) {
+        if (!omittedFields.has(captured))
+          omittedFields.set(captured, new Set());
+        omittedFields.get(captured).add(key);
+        captured.set(key, undefined);
+      } else captured.set(key, value);
     }
   return captured;
 }

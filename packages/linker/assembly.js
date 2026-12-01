@@ -49,16 +49,6 @@ const mutableFields = new Map(
   }),
 );
 
-const edgeFields = new Set([
-  'nodes',
-  'block',
-  'attrs',
-  'args',
-  'definitions',
-  'file',
-  'ast',
-  'filters',
-]);
 const recordRoles = new Set([
   'Attribute',
   'MixinParameter',
@@ -66,49 +56,12 @@ const recordRoles = new Set([
   'ReferenceDefinition',
 ]);
 
-function syntaxOwnership(roles, sources, fields) {
+function syntaxOwnership(roles, fields) {
   const types = new WeakMap();
   const structuredFiles = new WeakSet();
   function remember(source, key, value) {
     if (!fields.has(source)) fields.set(source, new Map());
     fields.get(source).set(key, value);
-  }
-  function checkMember(value, owner, expected) {
-    if (!value || typeof value !== 'object') return;
-    const known = roles.get(value);
-    const matches = (role) =>
-      expected ? role === expected : !recordRoles.has(role);
-    if (
-      typeof known === 'string'
-        ? matches(known)
-        : known && [...known].some(matches)
-    )
-      return;
-    diagnostics.error(
-      'INVALID_AST',
-      'A structural field changed while taking ownership of the AST',
-      owner,
-      sources,
-    );
-  }
-  function checkEdge(value, owner, key, role) {
-    let expected;
-    if (key === 'attrs') expected = 'Attribute';
-    else if (key === 'args') expected = 'MixinParameter';
-    else if (key === 'definitions')
-      expected =
-        role === 'Footnotes' ? 'FootnoteDefinition' : 'ReferenceDefinition';
-    if (!Array.isArray(value)) return checkMember(value, owner, expected);
-    for (let i = 0; i < value.length; i++) {
-      const index = String(i);
-      const item = Object.getOwnPropertyDescriptor(value, index);
-      if (item && Object.hasOwn(item, 'value'))
-        checkMember(item.value, owner, expected);
-      else {
-        if (!fields.get(value)?.has(index)) remember(value, index, value[i]);
-        checkMember(fields.get(value).get(index), owner, expected);
-      }
-    }
   }
   function collect(record, role) {
     if (!types.has(record) || !recordRoles.has(role)) types.set(record, role);
@@ -119,11 +72,7 @@ function syntaxOwnership(roles, sources, fields) {
       if (fields.get(record)?.has(key)) continue;
       const descriptor = Object.getOwnPropertyDescriptor(record, key);
       if (!descriptor && !(key in record)) continue;
-      const value =
-        descriptor && Object.hasOwn(descriptor, 'value')
-          ? descriptor.value
-          : record[key];
-      if (edgeFields.has(key)) checkEdge(value, record, key, role);
+      const value = cloneGraph.readField(record, key, fields);
       if (!descriptor?.writable || !descriptor.configurable)
         remember(record, key, value);
     }

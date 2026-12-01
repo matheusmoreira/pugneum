@@ -1168,3 +1168,59 @@ test('forwarded image-label slots use the namespace where each helper yields', (
     {code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'},
   );
 });
+
+test('ownership preserves absent fields and the complete accepted node list', () => {
+  const walk = require('pugneum-walker');
+  const stages = [
+    (root) => walk(root, null, {clone: true}),
+    (root) => load(root, {lex, parse}),
+    link.assemble,
+    link.resolve,
+    (root) =>
+      filter(parse(lex(':emit')), {
+        emit: {type: 'syntax', filter: () => [root]},
+      }).nodes[0].nodes[0],
+  ];
+  for (const stage of stages) {
+    const first = text('first');
+    const children = [
+      first,
+      {
+        type: 'Text',
+        get val() {
+          first.isFootnoteSeparator = true;
+          children.push(text('late'));
+          return 'second';
+        },
+      },
+    ];
+    const output = stage({type: 'Block', nodes: children});
+    assert.deepEqual(
+      output.nodes.map((child) => child.val),
+      ['first', 'second'],
+    );
+    assert.equal(Object.hasOwn(output.nodes[0], 'isFootnoteSeparator'), false);
+  }
+});
+
+test('ownership retains lost list members and ignores phase-specific replacement edges', () => {
+  const list = [text('one'), text('two')];
+  const root = block(block(...list), {
+    type: 'Text',
+    get val() {
+      root.nodes[0].nodes.length = 0;
+      return 'last';
+    },
+  });
+  assert.deepEqual(link.assemble(root).nodes[0].nodes, list);
+  const entry = parse(lex('include child.pg\np First'));
+  const [include, paragraph] = entry.nodes;
+  include.file.ast = block();
+  Object.defineProperty(include.file, 'fullPath', {
+    get() {
+      paragraph.block = block(text('changed'));
+      return 'child.pg';
+    },
+  });
+  assert.equal(link(entry).nodes[1].block.nodes[0].val, 'First');
+});

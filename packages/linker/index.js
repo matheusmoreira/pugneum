@@ -489,11 +489,7 @@ function prepareLink(ast, options) {
         },
       },
     });
-    const ownership = assemble.syntaxOwnership(
-      roles,
-      diagnosticSources(normalized),
-      fields,
-    );
+    const ownership = assemble.syntaxOwnership(roles, fields);
     if (registryCopies.size) {
       ownership.registryCopies = registryCopies;
       if (carrierNames.size) ownership.carrierNames = carrierNames;

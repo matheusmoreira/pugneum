@@ -1335,7 +1335,11 @@ function validateAST(ast, options) {
     structureObserver,
   };
   const stack = [];
-  for (let index = roots.length - 1; index >= 0; index--) {
+  for (
+    let index = readEdge(roots, 'length', validationState) - 1;
+    index >= 0;
+    index--
+  ) {
     stack.push({
       depth: 0,
       node: readEdge(roots, String(index), validationState),
@@ -1571,7 +1575,11 @@ function collectEffectiveCloneFields(pending, state) {
       if (field === 'type' || field === 'call') continue;
       const edge = readEdge(node, field, state);
       if (Array.isArray(edge)) {
-        for (let index = 0; index < edge.length; index++) {
+        for (
+          let index = 0, length = readEdge(edge, 'length', state);
+          index < length;
+          index++
+        ) {
           const item = readEdge(edge, String(index), state);
           if (field === 'nodes' || field === 'filters') pending.push(item);
           else if (isNode(item)) {
@@ -1636,7 +1644,7 @@ function validationArrayWork(node, type, state) {
   let work = 0;
   for (const field of fields) {
     const value = readEdge(node, field, state);
-    if (Array.isArray(value)) work += value.length;
+    if (Array.isArray(value)) work += readEdge(value, 'length', state);
   }
   return work;
 }
@@ -1823,7 +1831,11 @@ function addOptionalNode(node, field, path, children, state) {
 
 function addNodeArray(node, field, path, children, state, expectedType) {
   const values = expectArray(node, field, path, state);
-  for (let index = 0; index < values.length; index++) {
+  for (
+    let index = 0, length = readEdge(values, 'length', state);
+    index < length;
+    index++
+  ) {
     const child = readEdge(values, String(index), state);
     if (
       !isNode(child) ||
@@ -1846,7 +1858,11 @@ function addNodeArray(node, field, path, children, state, expectedType) {
 
 function validateAttributes(node, field, path, state) {
   const attrs = expectArray(node, field, path, state);
-  for (let index = 0; index < attrs.length; index++) {
+  for (
+    let index = 0, length = readEdge(attrs, 'length', state);
+    index < length;
+    index++
+  ) {
     const attr = readEdge(attrs, String(index), state);
     const attrPath = path + '.' + field + '[' + index + ']';
     validateRecord(
@@ -1887,7 +1903,11 @@ function validateOptionalAttributes(node, field, path, state) {
 
 function validateMixinArguments(node, path, state) {
   const args = expectArray(node, 'args', path, state);
-  for (let index = 0; index < args.length; index++) {
+  for (
+    let index = 0, length = readEdge(args, 'length', state);
+    index < length;
+    index++
+  ) {
     const argument = readEdge(args, String(index), state);
     const argumentPath = path + '.args[' + index + ']';
     if (readEdge(node, 'call', state)) {
@@ -1935,7 +1955,11 @@ function validateMixinArguments(node, path, state) {
 
 function validateFootnoteDefinitions(node, path, children, state) {
   const definitions = expectArray(node, 'definitions', path, state);
-  for (let index = 0; index < definitions.length; index++) {
+  for (
+    let index = 0, length = readEdge(definitions, 'length', state);
+    index < length;
+    index++
+  ) {
     const definition = readEdge(definitions, String(index), state);
     const definitionPath = path + '.definitions[' + index + ']';
     validateRecord(
@@ -1979,7 +2003,11 @@ function validateFootnoteDefinitions(node, path, children, state) {
 
 function validateReferenceDefinitions(node, path, state) {
   const definitions = expectArray(node, 'definitions', path, state);
-  for (let index = 0; index < definitions.length; index++) {
+  for (
+    let index = 0, length = readEdge(definitions, 'length', state);
+    index < length;
+    index++
+  ) {
     const definition = readEdge(definitions, String(index), state);
     const definitionPath = path + '.definitions[' + index + ']';
     validateRecord(
@@ -2098,7 +2126,11 @@ function expectOptionalArray(node, field, path, state) {
   if (readEdge(node, field, state) === undefined) return;
   const values = expectArray(node, field, path, state);
   if (state.cloneFields)
-    for (let index = 0; index < values.length; index++)
+    for (
+      let index = 0, length = readEdge(values, 'length', state);
+      index < length;
+      index++
+    )
       readEdge(values, String(index), state);
 }
 

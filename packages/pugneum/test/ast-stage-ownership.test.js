@@ -820,3 +820,46 @@ test('invalid descendants use the nearest definition record and effective physic
     });
   }
 });
+
+test('reference defaults preserve discarded document declarations and unfilled yields', () => {
+  const source = 'references\n  r /r Default\nmixin content\n  ';
+  for (const [body, suffix, expectedWarnings] of [
+    ['references\n    local /local', '\np @[local]', []],
+    ['footnotes\n    unused Unused', '', ['PUGNEUM:UNUSED_FOOTNOTE']],
+    ['toc', '', ['PUGNEUM:EMPTY_TOC']],
+    ['include empty.pg', '', []],
+  ]) {
+    const warnings = [];
+    const result = pg.render(source + body + '\np @[r #(+content)]' + suffix, {
+      filename: '/virtual/entry.pg',
+      warnings,
+      resolve: () => '/virtual/empty.pg',
+      read: () => 'yield',
+    });
+    assert.equal(
+      result,
+      '<p><a href="/r">Default</a></p>' +
+        (suffix ? '<p><a href="/local">local</a></p>' : ''),
+    );
+    assert.deepEqual(
+      warnings.map((w) => w.code),
+      expectedWarnings,
+    );
+  }
+  const heading = pg.render(
+    source + 'footnotes\n    unused Unused\ntoc\nh2#topic @[r #(+content)]',
+    {warnings: []},
+  );
+  assert.match(heading, /href="#topic">Default<\/a>/);
+  for (const [body, document, rendered] of [
+    ['toc', '\nh2#topic Heading', '<nav'],
+    ['footnotes\n    note Reached', '\np ^[note]', '<section'],
+  ]) {
+    const result = pg.render(
+      source + body + '\np @[r #(+content)]' + document,
+      {warnings: []},
+    );
+    assert.ok(result.includes('<a href="/r">' + rendered));
+    assert.ok(!result.includes('Default'));
+  }
+});

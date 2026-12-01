@@ -70,11 +70,14 @@ function commentText(node, value) {
   return nodes.text(node, value);
 }
 
-function hasLabelContent(node) {
+function hasLabelContent(node, footnotes = true, toc = true) {
+  if (node.type === 'References' || node.type === 'YieldBlock') return false;
+  if (node.type === 'Footnotes') return footnotes;
+  if (node.type === 'Toc') return toc;
   if ((node.type === 'Comment' || node.type === 'BlockComment') && !node.buffer)
     return false;
   return node.type === 'Block' || node.type === 'NamedBlock'
-    ? node.nodes.some(hasLabelContent)
+    ? node.nodes.some((child) => hasLabelContent(child, footnotes, toc))
     : true;
 }
 
@@ -314,11 +317,18 @@ function resolveDocument(ast, options) {
   const reachableFootnotes = features.footnoteDefinitions
     ? findReachableFootnoteDefinitions(ast)
     : [];
-  if (features.references) {
-    ast = resolveReferences(ast, sources, warnings, reachableFootnotes);
-  }
+  const pendingLabels = [];
+  if (features.references)
+    ast = resolveReferences(
+      ast,
+      sources,
+      warnings,
+      reachableFootnotes,
+      pendingLabels,
+    );
   if (features.toc)
-    ast = resolveToc(ast, sources, warnings, reachableFootnotes);
+    ast = resolveToc(ast, sources, warnings, reachableFootnotes, pendingLabels);
+  else completeReferenceLabels(pendingLabels, reachableFootnotes, false);
   if (features.footnotes)
     ast = resolveFootnotes(ast, sources, warnings, reachableFootnotes);
 
@@ -582,7 +592,19 @@ function walkReferenceContent(ast, reachableFootnotes, before) {
   return ast;
 }
 
-function resolveReferences(ast, sources, warnings, reachableFootnotes) {
+function completeReferenceLabels(labels, reachedNotes, hasHeadings) {
+  for (const {block, fallback} of labels)
+    if (!hasLabelContent(block, reachedNotes.length > 0, hasHeadings))
+      block.nodes.push(fallback);
+}
+
+function resolveReferences(
+  ast,
+  sources,
+  warnings,
+  reachableFootnotes,
+  pendingLabels,
+) {
   const definitions = Object.create(null);
   const used = Object.create(null);
   walkReferenceContent(ast, reachableFootnotes, function (node) {
@@ -617,9 +639,12 @@ function resolveReferences(ast, sources, warnings, reachableFootnotes) {
       const url = resolvedReferenceUrl(def.node, node, sources);
 
       let block = node.block;
-      if (!block || !hasLabelContent(block)) {
-        const fallbackText = def.defaultText || node.name;
-        block = nodes.block(node, [nodes.text(node, fallbackText)]);
+      if (!block || !hasLabelContent(block, false, false)) {
+        const fallback = nodes.text(node, def.defaultText || node.name);
+        if (block && hasLabelContent(block))
+          // Endnotes and TOCs still need to produce their output or diagnostics.
+          pendingLabels.push({block, fallback});
+        else block = nodes.block(node, [fallback]);
       }
 
       const attrs = [];
@@ -979,7 +1004,7 @@ function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
   });
 }
 
-function resolveToc(ast, sources, warnings, reachableFootnotes) {
+function resolveToc(ast, sources, warnings, reachableFootnotes, pendingLabels) {
   const headings = [];
   const tocNodes = [];
 
@@ -995,18 +1020,26 @@ function resolveToc(ast, sources, warnings, reachableFootnotes) {
       // nonempty fragment without ASCII whitespace.
       if (!idAttr || !isUsableIdAttribute(idAttr)) return;
 
-      let text = '';
-      if (node.block && node.block.nodes) {
-        text = extractText(node.block.nodes, true, context);
-      }
-
       headings.push({
-        level: parseInt(headingName[1], 10),
+        level: Number(headingName[1]),
         id: idAttr.val,
-        text: text || escapeText(idAttr.val),
+        node,
+        context,
       });
     }
   });
+
+  completeReferenceLabels(
+    pendingLabels,
+    reachableFootnotes,
+    headings.length > 0,
+  );
+  for (const heading of headings) {
+    const body = heading.node.block?.nodes;
+    heading.text =
+      (body && extractText(body, true, heading.context)) ||
+      escapeText(heading.id);
+  }
 
   const replacements = new Map();
   for (const node of tocNodes) {

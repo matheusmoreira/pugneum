@@ -1182,6 +1182,15 @@ describe('article URL to filesystem mapping', () => {
   });
 
   [
+    ['a raw relative backslash', 'articles\\post.html'],
+    [
+      'a raw backslash after an absolute authority',
+      'https://example.com\\articles/post.html',
+    ],
+    [
+      'a raw backslash after a protocol-relative authority',
+      '//example.com\\articles/post.html',
+    ],
     ['an encoded forward slash', 'articles%2fpost.html'],
     ...(path.sep === '\\'
       ? [['an encoded backslash', 'articles%5cpost.html']]
@@ -1194,6 +1203,18 @@ describe('article URL to filesystem mapping', () => {
       assertFeedTraversal(() => fixture.generate());
       assertNoGeneratedFeeds(fixture);
     });
+  });
+
+  test('raw backslashes in query and fragment text do not name article files', (t) => {
+    const fixture = boundaryFixture(t);
+    fs.writeFileSync(
+      path.join(fixture.input, 'index.html'),
+      feedIndex('https://example.com/articles/post.html?q=a\\b#c\\d'),
+    );
+    fixture.generate();
+    assertValidAtom(
+      fs.readFileSync(path.join(fixture.output, 'atom.xml'), 'utf8'),
+    );
   });
 });
 

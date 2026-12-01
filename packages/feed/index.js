@@ -322,6 +322,9 @@ function resolveArticleLocation(href, baseUrl, site) {
 function rawArticlePath(href) {
   const componentEnd = href.search(/[?#]/);
   const locator = componentEnd === -1 ? href : href.slice(0, componentEnd);
+  // HTTP URL parsing treats a raw backslash after the authority as the
+  // beginning of a path. Check its authored spelling before slicing it away.
+  if (locator.includes('\\')) throwArticlePathTraversal(href);
 
   if (URL_SCHEME.test(locator)) {
     if (!ABSOLUTE_URL_PREFIX.test(locator)) {
@@ -344,10 +347,6 @@ function rawArticlePath(href) {
 }
 
 function validateArticlePathSegments(rawPath, href) {
-  if (rawPath.includes('\\')) {
-    throwArticlePathTraversal(href);
-  }
-
   const segments = rawPath.split('/');
   for (let i = 0; i < segments.length; i++) {
     let decoded;

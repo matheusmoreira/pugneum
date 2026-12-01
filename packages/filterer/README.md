@@ -170,8 +170,10 @@ work because loading and template assembly have already run. A `NamedBlock`
 remains valid only when it belongs to a generated mixin definition or call.
 Invalid shape is reported as `INVALID_FILTER_OUTPUT`; a construct owned by an
 earlier phase is reported as `UNSUPPORTED_FILTER_CONSTRUCT`. Missing
-node/attribute/definition locations in `syntax` output inherit the filter
-invocation's filename, line, and column.
+node, attribute, mixin parameter, and definition locations in `syntax` output
+inherit the filter invocation's filename, line, and column. Frozen records
+receive this information on an owned copy. Application metadata retains its
+property descriptors and aliases.
 
 ```js
 {
@@ -237,6 +239,10 @@ a string, including the binary filter; each outer filter consumes that
 preceding string result. A `binary` flag on an outer filter does not select the
 file bytes again. The flag is ignored for `:name` block filters, whose input is
 always the filter body text.
+
+If filtering fails, the pass restores a loader attachment's lazy text getter
+and the previous diagnostic source entry. A retry reads the attachment's
+current bytes.
 
 ```js
 var binaryFilter = {

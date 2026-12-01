@@ -2,12 +2,14 @@ const error = require('pugneum-error');
 const sourceRegistries = require('pugneum-error/source-registry');
 const escapeFilterText = require('./escape-text');
 const walk = require('pugneum-walker');
+const cloneGraph = require('pugneum-walker/clone-graph');
 
 module.exports = applyFilters;
 
 const packagePrefix = 'pugneum-filter-';
 const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const sourceRegistry = Symbol.for('pugneum.sourceRegistry');
+const readLazySource = Symbol.for('pugneum.readLazySource');
 applyFilters.sources = (ast) => ast && ast[sourceRegistry];
 const filterOutputType = Symbol('pugneum.filterOutputType');
 const attributeInterpolationSource = Symbol.for(
@@ -51,10 +53,6 @@ const documentResolutionTypes = new Set([
   'Toc',
 ]);
 
-// Inspect a validated generated tree once for post-assembly ownership and
-// collect the records that need invocation provenance. A NamedBlock remains legal
-// only under a Mixin (definition or call), while Given/MixinBlock/Variable
-// retain the parser's mixin-context restrictions.
 function normalizeMixinContext(value) {
   if (value === undefined) return [];
   if (
@@ -68,15 +66,15 @@ function normalizeMixinContext(value) {
   return value.slice();
 }
 
-function trackMixinContext(initial = []) {
-  const kinds = initial.slice();
+function trackMixinContext(kinds = [], inherited = {}) {
   let definitions = kinds.filter((kind) => kind === 'def').length;
   return {
+    kinds,
     get nearest() {
-      return kinds.at(-1);
+      return kinds.at(-1) || inherited.nearest;
     },
     get insideDefinition() {
-      return definitions > 0;
+      return definitions > 0 || inherited.insideDefinition === true;
     },
     enter(node) {
       if (node.type !== 'Mixin') return;
@@ -90,10 +88,8 @@ function trackMixinContext(initial = []) {
   };
 }
 
-function inspectGeneratedAst(ast, inheritedMixinContext, compilation) {
-  const root = generatedRoot(ast);
-  const mixins = trackMixinContext(inheritedMixinContext);
-  const records = [];
+function inspectGeneratedAst(root, inheritedMixinContext, compilation) {
+  const mixins = trackMixinContext([], inheritedMixinContext);
   let unsupported = null;
   walk(
     root,
@@ -114,22 +110,12 @@ function inspectGeneratedAst(ast, inheritedMixinContext, compilation) {
         return;
       }
 
-      if (node !== root) records.push(node);
-      for (const attr of node.attrs || []) records.push(attr);
-      for (const definition of node.definitions || []) {
-        records.push(definition);
-      }
-      if (node.type === 'Mixin' && !node.call) records.push(...node.args);
       mixins.enter(node);
     },
     (node) => mixins.leave(node),
     {compilationContext: compilation},
   );
-  return {records, unsupported};
-}
-
-function generatedRoot(ast) {
-  return Array.isArray(ast) ? {type: 'Block', nodes: ast} : ast;
+  return unsupported;
 }
 
 function validateGeneratedAst(
@@ -142,7 +128,9 @@ function validateGeneratedAst(
   invocationDepth,
   mixinContext,
 ) {
-  const root = generatedRoot(ast);
+  const root = Array.isArray(ast) ? {type: 'Block', nodes: ast} : ast;
+  const records = new Map();
+  let unsupported;
   try {
     const remainingDepth = walk.MAX_AST_DEPTH - invocationDepth;
     if (remainingDepth < 0) {
@@ -155,7 +143,13 @@ function validateGeneratedAst(
       compilationContext: context.compilation,
       forbiddenNodes: context.ownedNodes,
       maxDepth: remainingDepth,
+      [Symbol.for('pugneum.collectValidatedObjects')]: {
+        add(record, role) {
+          if (record !== root) records.set(record, role);
+        },
+      },
     });
+    unsupported = inspectGeneratedAst(root, mixinContext, context.compilation);
   } catch (validationError) {
     if (
       validationError &&
@@ -170,35 +164,134 @@ function validateGeneratedAst(
     );
   }
 
-  const inspection = inspectGeneratedAst(
-    root,
-    mixinContext,
-    context.compilation,
-  );
-  if (inspection.unsupported) {
+  if (unsupported) {
     throw error(
       'UNSUPPORTED_FILTER_CONSTRUCT',
-      `Filter '${name}' (type ${type}) cannot emit ${inspection.unsupported.type}: ` +
+      `Filter '${name}' (type ${type}) cannot emit ${unsupported.type}: ` +
         'file loading and template assembly run before filters',
       nodeLocation(invocation, options),
     );
   }
-  return inspection.records;
+  return records;
 }
 
-function stampGeneratedProvenance(records, invocation, ownedNodes) {
-  for (const record of records) {
-    stampLocation(record, invocation);
-    ownedNodes.add(record);
+const locationFields = ['filename', 'line', 'column'];
+const filterRewriteFields = [
+  ...locationFields,
+  'type',
+  'name',
+  'attrs',
+  'attributeBlocks',
+  'block',
+  'val',
+  'nodes',
+];
+
+// Accepted syntax edges can be inherited, or exposed through a getter. Their
+// values must belong to the same graph as aliases held in application data.
+const syntaxEdges = {
+  Block: ['nodes'],
+  NamedBlock: ['nodes'],
+  Tag: ['attrs', 'block'],
+  InterpolatedTag: ['attrs', 'block'],
+  Filter: ['attrs', 'block'],
+  Mixin: ['args', 'attrs', 'block'],
+  BlockComment: ['block'],
+  ReferenceLink: ['attrs', 'block'],
+  ReferenceImage: ['attrs', 'block'],
+  FootnoteRef: ['block'],
+  Footnotes: ['definitions'],
+  References: ['definitions'],
+  Given: ['block'],
+  FootnoteDefinition: ['block'],
+};
+const schemaRecordRoles = new Set([
+  'Attribute',
+  'MixinParameter',
+  'FootnoteDefinition',
+  'ReferenceDefinition',
+]);
+
+function syntaxProjection(ast, records) {
+  const fields = new Map();
+  const arrays = new Set([ast]);
+  let requiresCopy = false;
+  function select(record, key, edge) {
+    if (fields.get(record)?.has(key)) return;
+    const descriptor = Object.getOwnPropertyDescriptor(record, key);
+    if (!descriptor && !(key in record)) return;
+    const value =
+      descriptor && Object.hasOwn(descriptor, 'value')
+        ? descriptor.value
+        : record[key];
+    if (edge && Array.isArray(value)) arrays.add(value);
+    if (descriptor?.configurable && descriptor.writable) return;
+    if (!fields.has(record)) fields.set(record, new Map());
+    fields.get(record).set(key, value);
   }
+  for (const [record, role] of records) {
+    if (!Object.isExtensible(record)) requiresCopy = true;
+    if (!schemaRecordRoles.has(role)) select(record, 'type', false);
+    for (const key of syntaxEdges[role] || []) select(record, key, true);
+    for (const key of role === 'Filter' ? filterRewriteFields : locationFields)
+      select(record, key, false);
+  }
+  for (const array of arrays)
+    for (let i = 0; i < array.length; i++) select(array, String(i), false);
+  return requiresCopy || fields.size ? fields : undefined;
 }
 
-function stampLocation(record, invocation) {
-  if (record.filename == null || record.filename === '') {
-    record.filename = invocation.filename;
+function acceptGeneratedOutput(
+  ast,
+  records,
+  invocation,
+  context,
+  validateCopy,
+) {
+  let copies;
+  const fields = validateCopy && syntaxProjection(ast, records);
+  if (fields) {
+    copies = new Map();
+    ast = cloneGraph(ast, {
+      copies,
+      compilationContext: context.compilation,
+      location: invocation,
+      detail: 'taking ownership of immutable syntax output',
+      extensible: (record) => records.has(record),
+      materialize: (record) => fields.get(record),
+    });
+    // A structural getter can return different objects on separate reads.
+    // Check the exact retained graph against the roles accepted at preflight.
+    const actual = validateCopy(ast);
+    let changed = actual.size !== records.size;
+    for (const [record, role] of records)
+      if (actual.get(copies.get(record)) !== role) changed = true;
+    if (changed)
+      throw error(
+        'INVALID_FILTER_OUTPUT',
+        'Syntax filter structural fields changed while taking ownership of its output',
+        nodeLocation(invocation, context.sourceState.options),
+      );
   }
-  if (record.line == null) record.line = invocation.line;
-  if (record.column == null) record.column = invocation.column;
+  for (const original of records.keys()) {
+    const record = copies ? copies.get(original) : original;
+    context.ownedNodes.add(original);
+    if (copies) context.ownedNodes.add(record);
+    for (const field of locationFields) {
+      const value = record[field];
+      if (value == null || (field === 'filename' && value === '')) {
+        Object.defineProperty(record, field, {
+          configurable: true,
+          enumerable:
+            Object.getOwnPropertyDescriptor(record, field)?.enumerable ?? true,
+          writable: true,
+          value: invocation[field],
+        });
+      }
+    }
+    if (validateCopy) context.inputOrigins.set(record, null);
+  }
+  return ast;
 }
 
 function createSourceState(options) {
@@ -263,7 +356,16 @@ function rollbackFilterPass(context) {
     }
     Object.defineProperties(record.node, record.descriptors);
   }
+  for (let index = context.rollback.lazyReads.length - 1; index >= 0; index--)
+    context.rollback.lazyReads[index]();
   restoreSourceState(context.sourceState);
+}
+
+function readIncludeText(file, context) {
+  const getter = Object.getOwnPropertyDescriptor(file, 'str')?.get;
+  return getter?.[readLazySource]
+    ? getter[readLazySource](file, context.rollback.lazyReads)
+    : file.str;
 }
 
 function registerGeneratedSource(result, name, invocation, options, state) {
@@ -641,7 +743,7 @@ function applyFilterResult(
       );
       context.compilation.charge(
         'astNodes',
-        generatedRecords.length + 1,
+        generatedRecords.size + 1,
         nodeLocation(node, options),
         `accepting AST output from filter '${name}'`,
       );
@@ -650,10 +752,12 @@ function applyFilterResult(
         line: 1,
         column: 1,
       };
-      stampGeneratedProvenance(
+      acceptGeneratedOutput(
+        ast,
         generatedRecords,
         generatedLocation,
-        context.ownedNodes,
+        context,
+        false,
       );
       rememberNode(node, context);
       node.type = 'Block';
@@ -667,28 +771,34 @@ function applyFilterResult(
     }
     case 'syntax': {
       validateArrayOutput(result, name, type, node, options);
-      const generatedRecords = validateGeneratedAst(
-        result,
-        name,
-        type,
-        node,
-        options,
-        context,
-        nodeDepth,
-        mixinContext,
-      );
+      const validate = (output) =>
+        validateGeneratedAst(
+          output,
+          name,
+          type,
+          node,
+          options,
+          context,
+          nodeDepth,
+          mixinContext,
+        );
+      const generatedRecords = validate(result);
       context.compilation.charge(
         'astNodes',
-        generatedRecords.length + 1,
+        generatedRecords.size + 1,
         nodeLocation(node, options),
         `accepting AST output from filter '${name}'`,
       );
-      stampGeneratedProvenance(generatedRecords, node, context.ownedNodes);
-      for (const record of generatedRecords)
-        context.inputOrigins.set(record, null);
+      const accepted = acceptGeneratedOutput(
+        result,
+        generatedRecords,
+        node,
+        context,
+        validate,
+      );
       rememberNode(node, context);
       node.type = 'Block';
-      node.nodes = result;
+      node.nodes = accepted;
       stripFilterFields(node);
       delete node.val;
       break;
@@ -730,7 +840,7 @@ function parsePugneum(result, name, node, options, sourceState, mixinContext) {
   );
   const reopts = Object.assign({}, options, {
     filename,
-    mixinContext,
+    mixinContext: mixinContext.kinds,
     source: result,
   });
   const tokens = lex(result, reopts);
@@ -865,8 +975,7 @@ function transformFilterTree(
   function visit(node) {
     before(node);
     parents.push(node);
-    const mixin = node.type === 'Mixin';
-    if (mixin) mixins.push(node.call ? 'call' : 'def');
+    mixins.enter(node);
     try {
       switch (node.type) {
         case 'Block':
@@ -904,7 +1013,7 @@ function transformFilterTree(
       }
     } finally {
       parents.pop();
-      if (mixin) mixins.pop();
+      mixins.leave(node);
     }
     after(node);
   }
@@ -942,14 +1051,16 @@ function applyFilters(ast, filters, options, context) {
       filterStack: [],
       typedOutputs: new Set(),
       inputOrigins: new WeakMap(),
-      mixinContext: normalizeMixinContext(options.mixinContext),
+      mixinContext: trackMixinContext(
+        normalizeMixinContext(options.mixinContext),
+      ),
       ownedNodes,
       sourceState: createSourceState(options),
-      rollback: {nodes: [], seen: new WeakSet()},
+      rollback: {nodes: [], seen: new WeakSet(), lazyReads: []},
     };
   }
   const parents = [];
-  const activeMixins = context.mixinContext.slice();
+  const mixinContext = context.mixinContext;
   try {
     transformFilterTree(
       ast,
@@ -962,7 +1073,6 @@ function applyFilters(ast, filters, options, context) {
         );
         const nodeDepth = context.baseDepth + parents.length;
         if (node.type === 'Filter') {
-          const mixinContext = activeMixins.slice();
           handleNestedFilters(
             node,
             filters,
@@ -1042,7 +1152,7 @@ function applyFilters(ast, filters, options, context) {
             type: null,
             value: innermost.binary
               ? node.file.raw
-              : normalizeTextNewlines(node.file.str),
+              : normalizeTextNewlines(readIncludeText(node.file, context)),
           };
           context.compilation.assertWithin(
             'filterDepth',
@@ -1079,7 +1189,7 @@ function applyFilters(ast, filters, options, context) {
         leaveFilter(node, context);
       },
       parents,
-      activeMixins,
+      mixinContext,
       context.compilation,
       rootCall,
     );
@@ -1252,7 +1362,7 @@ function bodyNodeToTypedValue(
   // than letting the renderer fail on an unresolved implementation detail.
   let unresolved = null;
   let externalContext = null;
-  const enclosingDefinition = mixinContext.includes('def');
+  const enclosingDefinition = mixinContext.insideDefinition;
   const mixins = trackMixinContext();
   walk(
     node,
@@ -1279,7 +1389,12 @@ function bodyNodeToTypedValue(
           candidate.args.some(hasInterpolation)
         )
           externalContext = candidate;
-        for (const attr of candidate.attrs || []) {
+        const attrs = ['Tag', 'InterpolatedTag', 'Mixin'].includes(
+          candidate.type,
+        )
+          ? candidate.attrs
+          : null;
+        for (const attr of attrs || []) {
           const source =
             attr.val === attr[attributeInterpolationValue] &&
             typeof attr[attributeInterpolationSource] === 'string'

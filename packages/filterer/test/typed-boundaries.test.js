@@ -27,6 +27,208 @@ test('ownership follows schema roles without reading record type metadata', () =
   assert.equal(applyFilters(ast), ast);
 });
 
+test('syntax provenance follows real roles and owns immutable generated records', () => {
+  const options = {
+    filename: 'entry.pg',
+    source: 'p first\n:emit',
+    warnings: [],
+  };
+  const sourceAst = () => parseSource(options.source, options);
+  const meta = [{symbol: 'custom'}];
+  const text = {
+    type: 'Text',
+    val: 'ok',
+    attrs: {custom: true},
+    definitions: meta,
+  };
+  const input = sourceAst();
+  input.metadata = meta;
+  const output = applyFilters(
+    input,
+    {emit: {type: 'syntax', filter: () => [text]}},
+    options,
+  );
+  assert.deepEqual(meta, [{symbol: 'custom'}]);
+  assert.equal(output.nodes[1].nodes[0], text);
+  assert.equal(render(link.resolve(output, options)), '<p>first</p>ok');
+
+  const marker = Symbol('metadata');
+  const attr = Object.freeze({name: 'title', val: 'literal'});
+  const tag = {
+    type: 'Tag',
+    name: 'img',
+    attrs: [attr],
+    block: {type: 'Block', nodes: []},
+  };
+  const metadata = Object.freeze({attr, tag});
+  Object.defineProperty(tag, marker, {value: metadata});
+  Object.freeze(tag);
+  const immutable = applyFilters(
+    sourceAst(),
+    {emit: {type: 'syntax', filter: () => [tag]}},
+    options,
+  ).nodes[1].nodes[0];
+  assert.notEqual(immutable, tag);
+  assert.equal(immutable.filename, 'entry.pg');
+  assert.equal(immutable.line, 2);
+  assert.equal(immutable.attrs[0].column, 1);
+  assert.equal(immutable[marker].attr, immutable.attrs[0]);
+  assert.equal(immutable[marker].tag, immutable);
+  assert.ok(Object.isFrozen(immutable[marker]));
+  assert.equal(
+    Object.getOwnPropertyDescriptor(immutable, marker).configurable,
+    false,
+  );
+  assert.equal(Object.hasOwn(tag, 'filename'), false);
+  assert.equal(Object.hasOwn(attr, 'line'), false);
+  const missing = Object.preventExtensions({
+    type: 'ReferenceLink',
+    name: 'missing',
+    attrs: [],
+    block: {type: 'Block', nodes: []},
+  });
+  assert.throws(
+    () =>
+      link.resolve(
+        applyFilters(
+          sourceAst(),
+          {emit: {type: 'syntax', filter: () => [missing]}},
+          options,
+        ),
+        options,
+      ),
+    {
+      code: 'PUGNEUM:UNDEFINED_REFERENCE',
+      filename: 'entry.pg',
+      line: 2,
+      column: 1,
+    },
+  );
+});
+
+test('a failed pass restores loader lazy views and authentic source entries', () => {
+  const load = require('pugneum-loader');
+  const lex = require('pugneum-lexer');
+  const parse = require('pugneum-parser');
+  const source = 'include:text data.txt\n:again';
+  const options = {
+    source,
+    filename: '/virtual/entry.pg',
+    sources: {},
+    lex,
+    parse,
+    resolve: () => '/virtual/data.txt',
+    read: () => 'alpha',
+  };
+  const input = load(parseSource(source, options), options);
+  const file = input.nodes[0].file;
+  const before = Object.getOwnPropertyDescriptor(file, 'str');
+  assert.equal(typeof before.get, 'function');
+  assert.throws(
+    () =>
+      applyFilters(
+        input,
+        {
+          again: {
+            type: 'text',
+            filter() {
+              throw Error('retry');
+            },
+          },
+        },
+        options,
+      ),
+    {code: 'PUGNEUM:FILTER_ERROR'},
+  );
+  assert.deepEqual(Object.getOwnPropertyDescriptor(file, 'str'), before);
+  assert.ok(!Object.hasOwn(options.sources, '/virtual/data.txt'));
+  file.raw[0] = 66;
+  const retried = applyFilters(
+    input,
+    {again: {type: 'text', filter: () => ''}},
+    options,
+  );
+  assert.equal(retried.nodes[0].val, 'Blpha');
+  assert.equal(options.sources['/virtual/data.txt'], 'alpha');
+});
+
+test('immutable syntax owns inherited and accessor-backed structural edges', () => {
+  const options = {filename: 'entry.pg', source: ':emit', warnings: []};
+  const text = Object.freeze({type: 'Text', val: 'kept'});
+  const members = [];
+  Object.defineProperty(members, 0, {get: () => text, enumerable: true});
+  const block = Object.create(Object.freeze({nodes: members}));
+  block.type = 'Block';
+  const meta = {text, members};
+  Object.defineProperty(meta, 'definitions', {
+    get() {
+      assert.fail('application accessor was evaluated');
+    },
+  });
+  Object.defineProperty(block, 'application', {value: meta});
+  const result = applyFilters(
+    parseSource(options.source, options),
+    {
+      emit: {type: 'syntax', filter: () => [block]},
+    },
+    options,
+  ).nodes[0].nodes[0];
+  assert.equal(result.nodes[0].filename, 'entry.pg');
+  assert.notEqual(result.nodes[0], text);
+  assert.equal(result.application.text, result.nodes[0]);
+  assert.equal(result.application.members, result.nodes);
+  assert.equal(result.nodes[0].val, 'kept');
+  assert.equal(Object.hasOwn(text, 'filename'), false);
+  assert.ok(
+    Object.getOwnPropertyDescriptor(result.application, 'definitions').get,
+  );
+  const unstable = {
+    type: 'Block',
+    get nodes() {
+      return [{type: 'Text', val: 'unstable'}];
+    },
+  };
+  assert.throws(
+    () =>
+      applyFilters(
+        parseSource(options.source, options),
+        {
+          emit: {type: 'syntax', filter: () => [unstable]},
+        },
+        options,
+      ),
+    {code: 'PUGNEUM:INVALID_FILTER_OUTPUT'},
+  );
+});
+
+test('syntax preflight rejects a generated object shared by node and attribute roles', () => {
+  for (const reversed of [false, true]) {
+    const shared = Object.freeze({type: 'Text', name: 'title', val: 'plain'});
+    const tag = {
+      type: 'Tag',
+      name: 'p',
+      attrs: [shared],
+      block: {type: 'Block', nodes: []},
+    };
+    const output = reversed ? [tag, shared] : [shared, tag];
+    const root = {type: 'Block', nodes: output};
+    const walk = require('pugneum-walker');
+    walk.validate(root);
+    assert.throws(() => walk.validate(root, {allowAliases: false}), {
+      code: 'INVALID_AST',
+      kind: 'alias',
+    });
+    assert.throws(
+      () =>
+        applyFilters(parseSource(':emit'), {
+          emit: {type: 'syntax', filter: () => output},
+        }),
+      {code: 'PUGNEUM:INVALID_FILTER_OUTPUT', message: /shared by/},
+    );
+    assert.equal(Object.hasOwn(shared, 'line'), false);
+  }
+});
+
 test('identity chains preserve body origins while transformed inputs get their own source', () => {
   for (const innerType of ['html', 'text']) {
     for (const chain of ['', ':inner', ':inner:inner']) {

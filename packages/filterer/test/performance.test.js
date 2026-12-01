@@ -103,6 +103,53 @@ test('ordinary filter traversal work depends on node count, not ancestry', () =>
   );
 });
 
+test('sibling generated filters use the active mixin context without copying its ancestry', () => {
+  const {parseSource} = require('./helpers');
+  for (const depth of [8, 32, 96]) {
+    const count = 256;
+    let calls = 0;
+    let copied = 0;
+    let nodes = Array.from({length: count}, () => ({
+      type: 'Filter',
+      name: 'plain',
+      attrs: [],
+    }));
+    for (let i = 0; i < depth; i++) {
+      nodes = [
+        {
+          type: 'Mixin',
+          call: false,
+          name: 'layer' + i,
+          args: [],
+          block: {type: 'Block', nodes},
+        },
+      ];
+    }
+    const slice = Array.prototype.slice;
+    Array.prototype.slice = function (...args) {
+      if (this.length === depth && this.every((kind) => kind === 'def'))
+        copied += this.length;
+      return Reflect.apply(slice, this, args);
+    };
+    try {
+      applyFilters(parseSource(':generate'), {
+        generate: {type: 'syntax', filter: () => nodes},
+        plain: {
+          type: 'html',
+          filter: () => {
+            calls++;
+            return '';
+          },
+        },
+      });
+    } finally {
+      Array.prototype.slice = slice;
+    }
+    assert.equal(calls, count);
+    assert.equal(copied, 0);
+  }
+});
+
 test('plain filter input has one preflight and one postflight validation', () => {
   const root = {type: 'Block', nodes: [{type: 'Text', val: 'kept'}]};
   const compilationContext =

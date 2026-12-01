@@ -460,6 +460,7 @@ function assertIsolatedReplacement(replacement, sourceCopies, schemaFields) {
   const pending = [replacement];
   const seen = new WeakSet();
   const checkedPrototypes = new WeakSet();
+  const inheritedData = new WeakMap();
   while (pending.length) {
     const value = pending.pop();
     if (value === null || typeof value !== 'object' || seen.has(value))
@@ -479,6 +480,30 @@ function assertIsolatedReplacement(replacement, sourceCopies, schemaFields) {
       checkedPrototypes.add(receiver);
     }
     seen.add(value);
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype) {
+      let entries = inheritedData.get(prototype);
+      if (!entries) {
+        entries = new Map();
+        const keys = new Set();
+        for (
+          let owner = prototype;
+          owner;
+          owner = Object.getPrototypeOf(owner)
+        ) {
+          for (const key of Reflect.ownKeys(owner)) {
+            if (keys.has(key)) continue;
+            keys.add(key);
+            const data = Object.getOwnPropertyDescriptor(owner, key).value;
+            if (data !== null && typeof data === 'object')
+              entries.set(key, data);
+          }
+        }
+        inheritedData.set(prototype, entries);
+      }
+      for (const [key, data] of entries)
+        if (!Object.hasOwn(value, key)) pending.push(data);
+    }
     // Validation follows effective syntax edges, including inherited fields and
     // accessor-backed list entries. Those edges own objects just as data
     // descriptors do; unrelated application accessors remain lazy.

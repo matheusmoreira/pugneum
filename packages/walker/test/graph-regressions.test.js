@@ -1320,3 +1320,41 @@ test('alias paths validate descendant depth independently of edge order', () => 
     assert.equal(calls, 6);
   }
 });
+
+test('replacement ownership checks visible data metadata on decorator prototypes', () => {
+  for (const mode of ['final', 'revisit'])
+    for (const late of [false, true]) {
+      const source = Object.assign(text('input'), {
+        settings: {format: 'plain'},
+      });
+      const key = Symbol('settings');
+      const prototype = Object.create({
+        [key]: new Map([['settings', source.settings]]),
+      });
+      Object.defineProperty(prototype, 'lazy', {
+        get() {
+          assert.fail('read metadata accessor');
+        },
+      });
+      const replacement = text('output');
+      assert.throws(
+        () =>
+          walk(
+            source,
+            (node, replace) => {
+              assert.equal(node.val, 'input');
+              if (!late) Object.setPrototypeOf(replacement, prototype);
+              replace[mode](replacement);
+              if (late) Object.setPrototypeOf(replacement, prototype);
+            },
+            {clone: true},
+          ),
+        {code: 'INVALID_AST', kind: 'ownership'},
+      );
+      Object.defineProperty(replacement, key, {value: {}});
+      assert.equal(
+        walk(source, (_, r) => r.final(replacement), {clone: true}),
+        replacement,
+      );
+    }
+});

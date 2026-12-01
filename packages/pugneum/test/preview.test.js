@@ -339,6 +339,51 @@ test('an initial failed build shows its error page at the configured mount', asy
   assert.equal((await fetch(origin)).status, 404);
 });
 
+test('slashless dotted directory navigations retain recovery clients in both lookup modes', async (t) => {
+  for (const extensionless of [false, true]) {
+    const p = await site(t, '<p>Index</p>');
+    const update = (published) =>
+      p.server.update({
+        outputDirectory: p.root,
+        extensionless,
+        published,
+        ok: published,
+        diagnostics: published ? [] : [{displayMessage: 'Build failed'}],
+      });
+    update(true);
+    update(false);
+    for (const name of ['/guide.v2', '/guide%2Ev2', '/guide.v2/']) {
+      const response = await fetch(p.url + name, {
+        headers: {Accept: 'text/html'},
+      });
+      assert.equal(response.status, 200);
+      assert.match(await response.text(), /__pugneum\/client\.js/);
+      const head = await fetch(p.url + name, {
+        method: 'HEAD',
+        headers: {Accept: 'text/html'},
+      });
+      assert.equal(head.status, 200);
+      assert.equal(await head.text(), '');
+    }
+    for (const accept of ['text/css', 'image/*', 'text/html;q=0, text/css'])
+      assert.equal(
+        (await fetch(p.url + '/missing.css', {headers: {Accept: accept}}))
+          .status,
+        404,
+      );
+    fs.mkdirSync(path.join(p.root, 'guide.v2'));
+    fs.writeFileSync(path.join(p.root, 'guide.v2/index.html'), '<p>Ready</p>');
+    update(true);
+    const redirect = await fetch(p.url + '/guide.v2', {redirect: 'manual'});
+    assert.equal(redirect.status, 308);
+    assert.equal(redirect.headers.get('location'), '/guide.v2/');
+    assert.match(
+      await (await fetch(p.url + '/guide.v2/')).text(),
+      /<p>Ready<\/p>/,
+    );
+  }
+});
+
 test('preview withholds a rejected source root and recovers after the output is corrected', async (t) => {
   const cwd = fs.mkdtempSync(
     path.join(os.tmpdir(), 'pg-preview-rejected-root-'),

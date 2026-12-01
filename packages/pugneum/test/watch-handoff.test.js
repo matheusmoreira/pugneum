@@ -264,3 +264,21 @@ test('manifestless package selection observes directory identity without scannin
   await delay(180);
   assert.equal(p.builds.length, 3);
 });
+
+test('a shallow package candidate does not narrow a configured recursive ancestor watch', async (t) => {
+  const p = project(t, 'include @watch-probe/part.pg');
+  p.write('node_modules/watch-probe/part.pg', 'p Package');
+  p.write('node_modules/watch-probe/secondary.txt', 'first');
+  p.configure({
+    inputDirectory: 'src',
+    outputDirectory: 'site',
+    watchTargets: ['node_modules'],
+  });
+  const watcher = await p.start();
+  assert.equal(watcher.result.ok, true);
+  const changed = nextBuild(watcher);
+  p.write('node_modules/watch-probe/secondary.txt', 'second');
+  assert.equal((await changed).ok, true);
+  await delay(180);
+  assert.equal(p.builds.length, 2);
+});

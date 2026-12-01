@@ -119,7 +119,9 @@ function fingerprint(
         });
         if (
           shallow ||
-          (shallowTargets.has(filename) && !watchDirectories.includes(filename))
+          (explicit &&
+            shallowTargets.has(filename) &&
+            !watchDirectories.includes(filename))
         )
           return;
         if (visited.has(real)) return;

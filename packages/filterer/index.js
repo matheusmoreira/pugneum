@@ -69,7 +69,6 @@ function normalizeMixinContext(value) {
 function trackMixinContext(kinds = [], inherited = {}) {
   let definitions = kinds.filter((kind) => kind === 'def').length;
   return {
-    kinds,
     get nearest() {
       return kinds.at(-1) || inherited.nearest;
     },
@@ -846,9 +845,14 @@ function parsePugneum(result, name, node, options, sourceState, mixinContext) {
     options,
     sourceState,
   );
+  // The parser pushes its own frames. Its inherited state needs only the
+  // nearest kind for `given` and an enclosing definition for variables/slots.
+  const nearest = mixinContext.nearest;
+  const seed = nearest ? [nearest] : [];
+  if (nearest === 'call' && mixinContext.insideDefinition) seed.unshift('def');
   const reopts = Object.assign({}, options, {
     filename,
-    mixinContext: mixinContext.kinds,
+    mixinContext: seed,
     source: result,
   });
   const tokens = lex(result, reopts);

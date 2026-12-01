@@ -711,6 +711,30 @@ test('pugneum output inherits its surrounding mixin definition context', () => {
   }
 });
 
+test('generated parsing retains nearest mixin kind and any enclosing definition', () => {
+  for (const mixinContext of [
+    ['def', 'call'],
+    ['call', 'def'],
+  ]) {
+    const options = {mixinContext};
+    const generate = (source) =>
+      filter(
+        parseSource(':emit'),
+        {
+          emit: {type: 'pugneum', filter: () => source},
+        },
+        options,
+      );
+    assert.equal(generate('block').nodes[0].nodes[0].type, 'MixinBlock');
+    if (mixinContext.at(-1) === 'def')
+      assert.equal(generate('given title').nodes[0].nodes[0].type, 'Given');
+    else
+      assert.throws(() => generate('given title'), {
+        code: 'PUGNEUM:GIVEN_OUTSIDE_MIXIN',
+      });
+  }
+});
+
 test('syntax output inherits its surrounding mixin definition context', () => {
   const cases = [
     ['Variable', () => ({type: 'Variable', name: 'name'})],

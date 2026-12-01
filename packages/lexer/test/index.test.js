@@ -64,6 +64,42 @@ describe('generated-source interpolation helpers', () => {
     });
   });
 
+  test('inline literalization quotes only active calls and preserves raw offsets', () => {
+    const call = '#(+show(#{name}))';
+    const live = '#(+show("\\#{name}"))';
+    for (const inert of [
+      '`(' + call + ')',
+      '![img ' + call + ']',
+      '!(/img ' + call + ')',
+      '#(b(title="' + call + '") example)',
+      '\\' + call,
+    ]) {
+      const source = '🪴 ' + inert + ' ' + call + ' *(' + call + ')';
+      const expected =
+        '🪴 ' +
+        lex.escapeLiveInterpolations(inert) +
+        ' ' +
+        live +
+        ' *(' +
+        live +
+        ')';
+      assert.equal(lex.escapeInlineInterpolations(source), expected);
+      assert.equal(lex.escapeInlineInterpolations(expected), expected);
+    }
+    for (const newline of ['\n', '\r', '\r\n']) {
+      const source = '#(span:' + newline + '  +show(#{name}))';
+      assert.equal(
+        lex.escapeInlineInterpolations(source),
+        '#(span:' + newline + '  +show("\\#{name}"))',
+      );
+    }
+    const incomplete = '#(+show(#{name}';
+    assert.equal(
+      lex.escapeInlineInterpolations(incomplete),
+      lex.escapeLiveInterpolations(incomplete),
+    );
+  });
+
   test('neutralized interpolation stays literal inside a code span', () => {
     const escaped = lex.escapeLiveInterpolations('price #{n}');
     const tokens = lex('p `(' + escaped + ')`', {filename: 'generated.pg'});

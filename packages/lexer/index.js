@@ -152,6 +152,55 @@ function escapeLiveInterpolations(source) {
 lex.hasLiveInterpolation = hasLiveInterpolation;
 lex.escapeLiveInterpolations = escapeLiveInterpolations;
 
+// A top-level call receives an unquoted argument verbatim, whereas a nested
+// call decodes its interpolation escapes. Quoted literal arguments have the
+// same value in both positions. Ask the inline lexer which calls actually
+// execute so call-like text in code, image alternatives and attributes stays
+// in its original spelling.
+lex.escapeInlineInterpolations = function escapeInlineInterpolations(source) {
+  const escaped = escapeLiveInterpolations(source);
+  if (
+    !escaped.includes('#{') ||
+    !escaped.includes('#(') ||
+    !escaped.includes('+')
+  )
+    return escaped;
+
+  // Discover folded inline syntax while retaining one string index per
+  // authored UTF-16 unit. Copy all replacements from the original spelling.
+  const line = escaped.replace(/[\r\n]/g, ' ');
+  const lexer = new Lexer(line, {}, {originalInput: line});
+  try {
+    lexer.addText('text', line);
+  } catch (failure) {
+    if (!failure.code?.startsWith('PUGNEUM:')) throw failure;
+    // The normal generated-source lexer owns the diagnostic and its location.
+    return escaped;
+  }
+
+  const pieces = [];
+  let copied = 0;
+  for (const token of lexer.tokens) {
+    if (token.type !== 'call' || !token.args.some((arg) => arg.includes('#{')))
+      continue;
+    const unquoted = [];
+    const start = line.indexOf('(', token.loc.start.column - 1) + 1;
+    scanMixinArguments(line, start, mixinArgumentsFrame(), undefined, unquoted);
+    if (!unquoted.some(({value}) => value.includes('#{'))) continue;
+    // Parentheses may balance across two unquoted arguments. Quote the whole
+    // unquoted portion of the list to preserve these argument boundaries.
+    for (const {start, value} of unquoted) {
+      const literal = value.replace(/\\+(?:#\{)?|"/g, (match) => {
+        if (match.endsWith('#{')) return match;
+        return match === '"' ? '\\"' : match + match;
+      });
+      pieces.push(escaped.slice(copied, start), '"', literal, '"');
+      copied = start + value.length;
+    }
+  }
+  return pieces.length ? pieces.join('') + escaped.slice(copied) : escaped;
+};
+
 const whitespaceRe = /[ \t\r\n]/;
 const horizontalWhitespaceRe = /[ \t]/;
 
@@ -592,8 +641,9 @@ function quotedArgumentInterpolationSource(value, liveMarkers) {
 
 // Boundary discovery may receive a folded call in several pieces. Direct
 // lexing supplies the complete list and collects its decoded arguments here.
-function scanMixinArguments(str, start, frame, args) {
+function scanMixinArguments(str, start, frame, args, unquoted) {
   let argument = '';
+  let argumentStart = start;
   let quoted = false;
   let liveMarkers;
   for (let i = start; i < str.length; i++) {
@@ -624,6 +674,11 @@ function scanMixinArguments(str, start, frame, args) {
       (frame.atStart || frame.afterQuote) && nonAsciiWhitespaceRe.test(ch);
     if (unicodePadding) frame.invalidBoundary ??= i;
     if (closesList || whitespaceRe.test(ch) || unicodePadding) {
+      if (unquoted && !frame.atStart && !quoted)
+        unquoted.push({
+          start: argumentStart,
+          value: str.slice(argumentStart, i),
+        });
       if (args && !frame.atStart) {
         const index = args.length;
         args.push(argument);
@@ -656,6 +711,7 @@ function scanMixinArguments(str, start, frame, args) {
       frame.invalidBoundary ??= i;
       frame.afterQuote = false;
     }
+    if (unquoted && frame.atStart) argumentStart = i;
     if (frame.atStart && (ch === "'" || ch === '"')) {
       frame.quote = ch;
       quoted = true;

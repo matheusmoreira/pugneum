@@ -211,6 +211,10 @@ than maintaining parallel grammar fragments:
   `#{` opener. It is idempotent and is the supported way for source generators
   to preserve literal interpolation text through re-lexing, including inside
   inline code spans.
+- `lex.escapeInlineInterpolations(source)` prepares generated inline text that
+  may contain mixin calls. It escapes literal `#{` openers and quotes unquoted
+  call arguments where needed so top-level and nested calls receive the same
+  literal value. Other inline shorthands remain active.
 
 ## License
 

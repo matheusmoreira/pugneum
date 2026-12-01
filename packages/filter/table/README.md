@@ -125,7 +125,9 @@ pugneum inline content**:
   text — a table documenting shell prompts or pugneum syntax will not crash.
   Backslashes follow the lexer contract: an odd-length run before `#{` already
   escapes it, while an even-length run leaves it live and is neutralized by the
-  filter.
+  filter. Inline mixin arguments follow the same rule in cells and captions.
+  For example, `#(+label(#{name}))` passes the literal text `#{name}` to `label`,
+  including when the surrounding table appears inside another mixin.
 - **Verbatim heads do not interpolate.** Attribute groups on captions, sections,
   rows, separator columns, and tagged cells are passed back to the pugneum lexer
   rather than treated as cell text. A live `#{` in one of those groups (or in a

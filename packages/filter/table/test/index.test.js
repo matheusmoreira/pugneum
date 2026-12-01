@@ -1679,12 +1679,14 @@ describe('alignment + explicit style attr', () => {
 // DECISION #4: cell/caption text keeps inline shorthands ACTIVE, but a literal
 // `#{` is neutralized so tabular data cannot crash with VARIABLE_OUTSIDE_MIXIN.
 describe('literal #{ in cell/caption text', () => {
-  test('quoted inline calls keep literal markers through direct and forwarded binding', () => {
+  test('inline calls keep literal markers through direct and forwarded binding', () => {
     const definition = 'mixin show(value)\n  span #{value}\n';
-    for (const quote of ['"', "'"])
+    for (const quote of ['', '"', "'"])
       for (let count = 0; count <= 4; count++)
         for (const forward of [false, true]) {
-          const value = 'Type ' + '\\'.repeat(count) + '#{missing} here';
+          const prefix = quote ? 'Type ' : 'Type-';
+          const suffix = quote ? ' here' : '-here';
+          const value = prefix + '\\'.repeat(count) + '#{missing}' + suffix;
           const call = '#(+show(' + quote + value + quote + '))';
           for (const table of [
             '| ' + call + ' |',
@@ -1703,9 +1705,12 @@ describe('literal #{ in cell/caption text', () => {
             const html = render(applyTableSource(source));
             assert.ok(
               html.includes(
-                '<span>Type ' +
+                '<span>' +
+                  prefix +
                   '\\'.repeat(Math.floor(count / 2)) +
-                  '#{missing} here</span>',
+                  '#{missing}' +
+                  suffix +
+                  '</span>',
               ),
               source + '\n' + html,
             );

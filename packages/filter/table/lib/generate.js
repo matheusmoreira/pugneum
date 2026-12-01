@@ -18,7 +18,7 @@
 //     cell text and is NOT escaped — it is handed to the lexer's attribute
 //     grammar as-is. A live `#{...}` there is variable interpolation outside a
 //     mixin, which crashes the re-lex (PUGNEUM:CALL_STACK_UNDERFLOW). Cell TEXT
-//     neutralizes `#{` through lex.escapeLiveInterpolations, but neutralizing
+//     neutralizes `#{` through lex.escapeInlineInterpolations, but neutralizing
 //     inside an attribute value was rejected; instead we detect it up front and
 //     raise a clean, coded INTERPOLATION_IN_TABLE_HEAD error.
 
@@ -392,7 +392,7 @@ function renderCell(classified, sectionTag, align, location) {
   if (sectionTag === 'thead') head = addScopeColToThHead(head);
 
   const textPrefix = !isVerbatim && classified.text !== '' ? ' ' : '';
-  return head + textPrefix + lex.escapeLiveInterpolations(classified.text);
+  return head + textPrefix + lex.escapeInlineInterpolations(classified.text);
 }
 
 // Append indented Pugneum lines for a section (thead, tbody, or tfoot) directly
@@ -476,7 +476,7 @@ function generate(parsed, attrs, invocationLocation) {
       '  caption' +
         caption.attrStr +
         ' ' +
-        lex.escapeLiveInterpolations(caption.text),
+        lex.escapeInlineInterpolations(caption.text),
     );
   }
 

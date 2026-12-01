@@ -77,6 +77,43 @@ test('nested mixin arguments retain authored escape parity across the full pipel
     }
 });
 
+test('table calls preserve mixed arguments and leave code examples literal', () => {
+  const definition = 'mixin show(a b c d)\n  b #{a}|#{b}|#{c}|#{d}\n';
+  const call = String.raw`+show("quoted #{v}" C:\art\sample O'Reilly(#{v} end)"q)`;
+  const example = '`(#(+show(#{v})))';
+  const row = '| #(em: ' + call + ') | ' + example + ' |';
+  const expected =
+    '<table><tbody><tr><td><em><b>' +
+    String.raw`quoted #{v}|C:\art\sample|O'Reilly(#{v}|end)"q` +
+    '</b></em></td><td><code>#(+show(#{v}))</code></td></tr></tbody></table>';
+  assert.equal(pg.render(definition + ':table\n  ' + row), expected);
+  assert.equal(
+    pg.render(
+      definition + 'mixin outer(v)\n  :table\n    ' + row + '\n+outer(x)',
+    ),
+    expected,
+  );
+});
+
+test('hand-authored unquoted calls keep their top-level and nested binding rules', () => {
+  const definition = 'mixin show(v)\n  b #{v}\n';
+  for (let count = 0; count <= 4; count++) {
+    const value = '\\'.repeat(count) + '#{x}';
+    const call = '+show(' + value + ')';
+    assert.deepEqual(lex(call)[0].args, [value]);
+    for (const compile of [pg.render, (s) => render(parse(lex(s)))]) {
+      assert.equal(compile(definition + call), '<b>' + value + '</b>');
+      assert.equal(
+        compile(definition + 'mixin outer(x)\n  ' + call + '\n+outer(Value)'),
+        '<b>' +
+          '\\'.repeat(Math.floor(count / 2)) +
+          (count % 2 ? '#{x}' : 'Value') +
+          '</b>',
+      );
+    }
+  }
+});
+
 test('literal image alternatives accept standalone and paired escaped reference openers', () => {
   const prefix = 'references\n  logo /logo.svg\n';
   for (const sigil of ['@', '!', '^'])

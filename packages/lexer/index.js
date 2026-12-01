@@ -610,11 +610,23 @@ function scanMixinArguments(str, start, frame, args) {
 
 function finishInlineFrame(str, state, frame, index) {
   state.stack.pop();
-  const ambiguousOpener = frame.swallowedParen
-    ? frame.escapedOpener
-    : frame.ambiguousOpener;
-  if (ambiguousOpener !== undefined && state.stack.length)
-    state.stack.at(-1).ambiguousOpener = ambiguousOpener;
+  const parent = state.stack.at(-1);
+  if (parent) {
+    // An escaped child can claim its parent's ']', or hide its ')'. If that
+    // parent remains open, try its own closer before disturbing a sibling.
+    if (parent.kind === 'bracket' && frame.kind === 'bracket') {
+      if (frame.escapedOpener !== undefined)
+        parent.directEscape = frame.escapedOpener;
+      else parent.innerBracket ??= frame.directEscape ?? frame.innerBracket;
+    } else if (frame.swallowedParen) {
+      parent.directEscape = frame.escapedOpener;
+    }
+    let hiddenParen = frame.innerParen;
+    if (frame.swallowedParen) hiddenParen = frame.escapedOpener;
+    else if (frame.kind !== 'bracket')
+      hiddenParen = frame.directEscape ?? hiddenParen;
+    if (hiddenParen !== undefined) parent.innerParen ??= hiddenParen;
+  }
   if (frame.stop) return {end: index};
   if (frame.trailingAttributes && str[index + 1] === '(') {
     state.stack.push(expressionFrame());
@@ -629,18 +641,39 @@ function finishInlineFrame(str, state, frame, index) {
 // which escaped openers failed to close. The key includes the physical line
 // for pipeless scans, whose input arrives one segment at a time.
 function recoverEscapedBrackets(state) {
-  const openers = [];
+  let openers = [];
+  const borrowed = [];
   let disputed;
   for (const frame of state.stack) {
-    if (frame.escapedOpener !== undefined) openers.push(frame.escapedOpener);
-    if (frame.ambiguousOpener !== undefined) disputed = frame.ambiguousOpener;
+    if (frame.escapedOpener !== undefined) {
+      // Preserve this pair if its own child can give back a closing bracket.
+      // A pair hidden inside a complete sibling cannot supply that closer.
+      openers.push(frame.directEscape ?? frame.escapedOpener);
+      disputed = frame.directEscape;
+    } else {
+      const closer =
+        frame.directEscape ?? frame.innerBracket ?? frame.innerParen;
+      if (closer !== undefined) disputed = closer;
+    }
+    // Consecutive mandatory reference frames with the same payload grammar
+    // each lent their own ']' to an escape. Reclaim them together so a row of
+    // independent labels does not replay its entire tail for each closer.
+    if (
+      frame.kind === 'bracket' &&
+      frame.escapedOpener === undefined &&
+      frame.directEscape !== undefined
+    )
+      borrowed.push(frame.directEscape);
+    else borrowed.length = 0;
   }
-  if (!openers.length) {
-    // A later ']' may have consumed an outer reference's own closer. If the
-    // parent is still open, reconsider the pair that swallowed its ')'.
-    if (disputed === undefined) return false;
-    openers.push(disputed);
-  } else if (state.cache && !state.literalOpeners) {
+  let cacheable = true;
+  if (disputed !== undefined) {
+    cacheable = borrowed.at(-1) === disputed;
+    openers = cacheable ? borrowed : [disputed];
+  } else if (!openers.length) {
+    return false;
+  }
+  if (cacheable && state.cache && !state.literalOpeners) {
     // These escaped frames failed to close in the original source suffix.
     // Adjacent inline elements on the same line can reuse that result.
     state.cache.unpaired ??= new Set();
@@ -661,18 +694,24 @@ function scanCompleteInline(str, start, frame, cache) {
   return -1;
 }
 
-function escapedBracketOpener(str, state, index, referenceText) {
-  if (state.line !== undefined) return state.line + ':' + index;
-  // All successive direct scans consume suffixes of one input. An escape in
-  // parenthesized text needs both a later ']' and a ')' beyond that bracket.
+function escapedBracketOpener(str, state, index, parent) {
+  const context = parent.kind + ':' + parent.referenceText;
+  if (state.line !== undefined) return state.line + ':' + index + ':' + context;
+  // All successive direct scans consume suffixes of one input. A paired
+  // escape needs its own ']' before the parent's possible closing delimiter.
   const cache = state.cache ?? state;
-  if (cache.lastBracketOffset === undefined) {
-    const last = str.lastIndexOf(']', str.lastIndexOf(')') - 1);
-    cache.lastBracketOffset = last < 0 ? Infinity : str.length - last;
+  const inBracket = parent.kind === 'bracket';
+  const key = inBracket ? 'lastInnerBracketOffset' : 'lastBracketOffset';
+  if (cache[key] === undefined) {
+    const parentEnd = str.lastIndexOf(inBracket ? ']' : ')');
+    const last = parentEnd > 0 ? str.lastIndexOf(']', parentEnd - 1) : -1;
+    cache[key] = last < 0 ? Infinity : str.length - last;
   }
   const distance = str.length - index;
-  if (distance <= cache.lastBracketOffset) return;
-  const opener = referenceText ? -distance : distance;
+  if (distance <= cache[key]) return;
+  // The same suffix may first be visited as suppressed text inside another
+  // reference and later as independent rich text.
+  const opener = distance + ':' + context;
   if (!cache.unpaired?.has(opener)) return opener;
 }
 
@@ -721,13 +760,8 @@ function scanInlineContexts(str, state, start) {
       }
       if (delimiter === '[' && bracketShorthandBySigil[next] !== undefined) {
         const child = bracketFrame(next, true, false, frame);
-        if (frame.kind !== 'bracket') {
-          const opener = escapedBracketOpener(
-            str,
-            state,
-            i,
-            frame.referenceText,
-          );
+        if (frame.rich) {
+          const opener = escapedBracketOpener(str, state, i, frame);
           if (opener === undefined || state.literalOpeners?.has(opener)) {
             i += 3;
             continue;

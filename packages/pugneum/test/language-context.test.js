@@ -5,6 +5,75 @@ const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const pg = require('../');
 
+test('reference labels allow standalone escaped openers before their own closing bracket', () => {
+  const refs = 'references\n  guide /guide\n';
+  for (const sigil of ['@', '!', '^']) {
+    const item = '@[guide 🪴 Type \\' + sigil + '[ here | now]';
+    const html = '<a href="/guide">🪴 Type ' + sigil + '[ here | now</a>';
+    assert.equal(
+      lex.scanInlineGroup('pre ' + item + ' rest', 4),
+      4 + item.length,
+    );
+    assert.equal(pg.render(refs + 'p ' + item), '<p>' + html + '</p>');
+    assert.equal(
+      pg.render(refs + ':table\n  | ' + item + ' | next |'),
+      '<table><tbody><tr><td>' +
+        html +
+        '</td><td>next</td></tr></tbody></table>',
+    );
+
+    const source =
+      '\ufeff' +
+      (
+        refs +
+        'p.\n  ' +
+        item.replace(' here', '\n    here') +
+        '\n  Next'
+      ).replaceAll('\n', '\r\n');
+    assert.equal(pg.render(source), '<p>' + html + '\nNext</p>');
+    const tokens = lex(source);
+    assert.deepEqual(tokens.find((t) => t.type === 'end-ref-link').loc.start, {
+      line: 5,
+      column: 15,
+    });
+    assert.deepEqual(tokens.find((t) => t.val === 'Next').loc.start, {
+      line: 6,
+      column: 3,
+    });
+  }
+  assert.equal(lex.scanInlineGroup('@[guide Type \\![ here', 0), -1);
+  assert.throws(() => lex('p @[guide Type \\![ here'), {
+    code: 'PUGNEUM:NO_END_BRACKET',
+    line: 1,
+    column: 3,
+  });
+});
+
+test('adjacent reference labels keep paired, standalone and nested escapes in their own elements', () => {
+  const refs = 'references\n  r /r\n';
+  const cases = [
+    ...Array(32).fill(['@[r \\![ here]', '![ here']),
+    ['@[r \\![first] \\@[ here]', '![first] @[ here'],
+    ['@[r \\![ first \\@[ second]', '![ first @[ second'],
+    ['@[r @[nested \\![ here] end]', '@[nested ![ here] end'],
+    ['@[r \\@[label] and #(kbd \\![ here)]', '@[label] and <kbd>![ here</kbd>'],
+    ['@[r \\^[pair ) done] end]', '^[pair ) done] end'],
+  ];
+  for (const folded of [true, false]) {
+    const source =
+      (folded ? 'p.\n  ' : 'p ') +
+      cases.map(([item]) => item).join(folded ? '\n  ' : ' ');
+    const html = cases
+      .map(([, label]) => '<a href="/r">' + label + '</a>')
+      .join(folded ? '\n' : ' ');
+    assert.equal(pg.render(refs + source), '<p>' + html + '</p>');
+  }
+  assert.equal(
+    pg.render(refs + 'p ![r \\![paired] alt]'),
+    '<p><img src="/r" alt="\\![paired] alt"></p>',
+  );
+});
+
 test('empty include yields under void elements follow their rendered content', () => {
   const options = {
     filename: '/virtual/entry.pg',

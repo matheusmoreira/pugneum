@@ -464,16 +464,16 @@ function readIncludeText(file, context) {
   return undefined;
 }
 
-function rawGetter(file) {
+function rawDescriptor(file) {
   for (let owner = file; owner; owner = Object.getPrototypeOf(owner)) {
     const descriptor = Object.getOwnPropertyDescriptor(owner, 'raw');
-    if (descriptor) return descriptor.get;
+    if (descriptor) return descriptor;
   }
 }
 
 function readBinaryInput(file, rollback) {
   const indexed = rollback.reads.get(file);
-  if (indexed && indexed.get === rawGetter(file)) return indexed.value;
+  if (indexed && indexed.get === rawDescriptor(file)?.get) return indexed.value;
   return file.raw;
 }
 
@@ -488,7 +488,7 @@ function rememberBinaryInput(input, file, node, options, context) {
       try {
         if (owner === file) view = input;
         else {
-          const get = rawGetter(owner);
+          const get = rawDescriptor(owner)?.get;
           view = owner.raw;
           if (get) rollback.reads.set(owner, {get, value: view});
         }
@@ -571,11 +571,19 @@ function restoreBinaryInputs(buffers) {
     for (const record of records) {
       record.replacement.set(record.bytes);
       for (const file of record.files) {
+        if (rawDescriptor(file)?.set) {
+          try {
+            if (Reflect.set(file, 'raw', record.replacement)) continue;
+          } catch {
+            // A failing setter may still be replaceable. Retain the original
+            // filter failure even if recovery cannot reconnect this attachment.
+          }
+        }
         try {
           const own = Object.getOwnPropertyDescriptor(file, 'raw');
           if (own ? own.configurable : Object.isExtensible(file))
             writeFilterField(file, 'raw', record.replacement);
-          else Reflect.set(file, 'raw', record.replacement);
+          else if (own?.writable) Reflect.set(file, 'raw', record.replacement);
         } catch {
           // A caller may supply an immutable attachment. Its transferred
           // view cannot be revived; carry on restoring the rest of the pass.

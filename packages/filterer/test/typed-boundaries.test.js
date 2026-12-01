@@ -1936,3 +1936,43 @@ test('binary rollback reattaches writable accessor views before retry', () => {
     );
   }
 });
+
+test('binary rollback preserves configurable and inherited setter-backed reads', () => {
+  for (const inherited of [false, true]) {
+    const root = parseSource('include:bin data.bin');
+    const file = root.nodes[0].file;
+    const provider = inherited
+      ? Object.create(Object.getPrototypeOf(file))
+      : file;
+    let saved = Buffer.allocUnsafeSlow(1);
+    saved.write('A');
+    const set = function (value) {
+      assert.equal(this, file);
+      saved = value;
+    };
+    Object.defineProperty(provider, 'raw', {
+      configurable: true,
+      get() {
+        return saved;
+      },
+      set,
+    });
+    if (inherited) Object.setPrototypeOf(file, provider);
+    const run = (callback) =>
+      applyFilters(root, {bin: {type: 'text', binary: true, filter: callback}});
+    const cause = Error('transfer');
+    assert.throws(
+      () =>
+        run((input) => {
+          input.buffer.transfer();
+          throw cause;
+        }),
+      (e) => e.cause === cause,
+    );
+    assert.equal(Object.hasOwn(file, 'raw'), !inherited);
+    assert.equal(Object.getOwnPropertyDescriptor(provider, 'raw').set, set);
+    assert.equal(saved.toString(), 'A');
+    saved = Buffer.from('B');
+    assert.equal(run((input) => input.toString()).nodes[0].val, 'B');
+  }
+});

@@ -433,6 +433,69 @@ test('preview withholds a rejected source root and recovers after the output is 
   );
 });
 
+test('preview revokes an output root containing a discovered dependency even when compilation fails', async (t) => {
+  for (const valid of [true, false])
+    await t.test(String(valid), async (t) => {
+      const cwd = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'pg-preview-dependency-root-'),
+      );
+      fs.mkdirSync(path.join(cwd, 'src'));
+      fs.mkdirSync(path.join(cwd, 'site'));
+      fs.writeFileSync(
+        path.join(cwd, 'src/index.pg'),
+        'include ../site/fragment.pg',
+      );
+      const fragment = path.join(cwd, 'site/fragment.pg');
+      fs.writeFileSync(fragment, valid ? 'p Published' : 'p(');
+      const marker = path.join(cwd, 'site/index.html');
+      fs.writeFileSync(marker, '<p>Unpublished dependency tree</p>');
+      const configure = (outputDirectory) =>
+        fs.writeFileSync(
+          path.join(cwd, 'pugneum.json'),
+          JSON.stringify({
+            inputDirectory: 'src',
+            baseDirectory: '.',
+            outputDirectory,
+          }),
+        );
+      configure('site');
+      const watcher = pg.watch(undefined, {
+        cwd,
+        serve: true,
+        port: 0,
+        pollInterval: 50,
+        debounce: 0,
+      });
+      t.after(async () => {
+        await watcher.close();
+        fs.rmSync(cwd, {recursive: true, force: true});
+      });
+      await watcher.ready;
+      assert.equal(watcher.result.ok, false);
+      assert.equal(watcher.result.outputDirectory, undefined);
+      assert.ok(
+        watcher.result.diagnostics.some(
+          (diagnostic) => diagnostic.code === 'PUGNEUM:CLI_OUTPUT_ERROR',
+        ),
+      );
+      const page = await (await fetch(watcher.url)).text();
+      assert.match(page, /Waiting for a successful build/);
+      assert.doesNotMatch(page, /Unpublished dependency tree/);
+      const next = once(watcher, 'build', {signal: AbortSignal.timeout(3000)});
+      fs.writeFileSync(fragment, 'p Published');
+      configure('dist');
+      assert.equal((await next)[0].ok, true);
+      assert.match(
+        await (await fetch(watcher.url)).text(),
+        /<p>Published<\/p>/,
+      );
+      assert.equal(
+        fs.readFileSync(marker, 'utf8'),
+        '<p>Unpublished dependency tree</p>',
+      );
+    });
+});
+
 test('an open preview page follows successful mount changes with its relative path, query and fragment', async (t) => {
   for (const [before, requested, after] of [
     ['/', '/guide/page.html', '/blog/'],

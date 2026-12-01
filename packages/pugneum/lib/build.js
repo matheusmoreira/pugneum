@@ -437,6 +437,23 @@ function resolveOutputDirectory(directory) {
   }
 }
 
+function validateOutputDependencies(state) {
+  if (!state.outputDirectory) return;
+  try {
+    for (const filename of state.dependencies)
+      assertOutsideOutput(
+        state.outputDirectory,
+        filename,
+        'a loaded source dependency',
+      );
+  } catch (error) {
+    // Discovery can invalidate a previously eligible preview root, including
+    // when compilation fails before reaching the publication checks.
+    state.outputDirectory = undefined;
+    throw error;
+  }
+}
+
 function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   const config = readConfiguration(configuration, cwd);
   state.siteUrl = config.siteUrl;
@@ -699,12 +716,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     }
 
     state.files = collectStagedFiles(stagingDirectory);
-    for (const filename of state.dependencies)
-      assertOutsideOutput(
-        realOutputDir,
-        filename,
-        'a loaded source dependency',
-      );
+    validateOutputDependencies(state);
     const manifest = serializeOutputManifest(
       state.files,
       pgOptions.compilationContext,
@@ -810,6 +822,13 @@ module.exports = function build(configuration, options = {}, observer) {
   }
   for (const dependency of pgOptions.dependencyCache.keys())
     state.dependencies.add(dependency);
+  if (!state.published) {
+    try {
+      validateOutputDependencies(state);
+    } catch (error) {
+      state.failures.push(error);
+    }
+  }
   const compilerWarnings = warnings.filter(
     (entry) =>
       !state.checked ||

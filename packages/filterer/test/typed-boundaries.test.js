@@ -435,6 +435,149 @@ test('retry restores bytes exposed to binary include filters in place', () => {
   assert.equal(raw.toString(), 'BA');
 });
 
+test('transferred binary inputs retain the failure, other rewrites and retry bytes', () => {
+  const load = require('pugneum-loader');
+  const source =
+    ':generated\ninclude:text note.txt\ninclude:bytes data.bin\n:later';
+  for (const transfer of [
+    (buffer) => structuredClone(buffer, {transfer: [buffer]}),
+    (buffer) => buffer.transfer(),
+  ])
+    for (const failInFilter of [false, true]) {
+      const options = {
+        lex: require('pugneum-lexer'),
+        parse: require('pugneum-parser'),
+        filename: '/virtual/main.pg',
+        source,
+        sources: {},
+        resolve: (name) => '/virtual/' + name,
+        read: (name) =>
+          name === '/virtual/data.bin' ? Buffer.from('ABC') : 'before',
+      };
+      const ast = load(parseSource(source, options), options);
+      const [first, note, include, last] = ast.nodes;
+      const file = include.file,
+        original = file.raw;
+      const lazy = Object.getOwnPropertyDescriptor(note.file, 'str');
+      const sourceKeys = Reflect.ownKeys(options.sources);
+      const failure = Error('decode failed');
+      const generated = {type: 'pugneum', filter: () => 'p generated'};
+      const bytes = {
+        type: 'text',
+        binary: true,
+        filter(input) {
+          assert.equal(input, original);
+          input[0] = 68;
+          assert.equal(Buffer.from(transfer(input.buffer)).toString(), 'DBC');
+          if (failInFilter) throw failure;
+          return 'transferred';
+        },
+      };
+      assert.throws(
+        () =>
+          applyFilters(
+            ast,
+            {
+              generated,
+              bytes,
+              later: {
+                type: 'text',
+                filter() {
+                  throw failure;
+                },
+              },
+            },
+            options,
+          ),
+        (err) => {
+          assert.equal(err.code, 'PUGNEUM:FILTER_ERROR');
+          assert.equal(err.cause, failure);
+          assert.equal(err.line, failInFilter ? 3 : 4);
+          return true;
+        },
+      );
+      assert.deepEqual(
+        ast.nodes.map((node) => node.type),
+        ['Filter', 'RawInclude', 'RawInclude', 'Filter'],
+      );
+      assert.deepEqual(ast.nodes, [first, note, include, last]);
+      assert.equal(include.file, file);
+      assert.equal(original.length, 0);
+      assert.equal(file.raw.toString(), 'ABC');
+      assert.deepEqual(Object.getOwnPropertyDescriptor(note.file, 'str'), lazy);
+      assert.deepEqual(Reflect.ownKeys(options.sources), sourceKeys);
+      applyFilters(
+        ast,
+        {
+          generated,
+          bytes: {
+            ...bytes,
+            filter(input) {
+              assert.equal(input, file.raw);
+              return Buffer.from(transfer(input.buffer)).toString();
+            },
+          },
+          later: {type: 'text', filter: () => ''},
+        },
+        options,
+      );
+      assert.equal(include.val, 'ABC');
+    }
+});
+
+test('rollback recovers overlapping transferred byte ranges and skips fixed raw properties', () => {
+  for (const fixed of [false, true]) {
+    const ast = parseSource('include:first one.bin\ninclude:second two.bin');
+    const [one, two] = ast.nodes.map((node) => node.file);
+    const shared = Buffer.allocUnsafeSlow(5);
+    shared.write('ABCDE');
+    one.raw = shared.subarray(0, 3);
+    Object.defineProperty(two, 'raw', {
+      value: shared.subarray(2),
+      writable: !fixed,
+      configurable: !fixed,
+    });
+    const second = two.raw;
+    const fail = Error('transferred');
+    const binary = {type: 'text', binary: true};
+    assert.throws(
+      () =>
+        applyFilters(ast, {
+          first: {
+            ...binary,
+            filter(input) {
+              input[2] = 88;
+              return 'first';
+            },
+          },
+          second: {
+            ...binary,
+            filter(input) {
+              assert.equal(input.toString(), 'XDE');
+              input.buffer.transfer();
+              throw fail;
+            },
+          },
+        }),
+      (err) => err.code === 'PUGNEUM:FILTER_ERROR' && err.cause === fail,
+    );
+    assert.deepEqual(
+      ast.nodes.map((node) => node.type),
+      ['RawInclude', 'RawInclude'],
+    );
+    assert.equal(one.raw.toString(), 'ABC');
+    if (fixed) {
+      assert.equal(two.raw, second);
+      assert.equal(two.raw.length, 0);
+    } else {
+      assert.equal(two.raw.toString(), 'CDE');
+      assert.equal(one.raw.buffer, two.raw.buffer);
+      one.raw[2] = 90;
+      assert.equal(two.raw[0], 90);
+    }
+  }
+});
+
 test('assembled sealed file references and decorated lazy reads preserve ownership', () => {
   const lex = require('pugneum-lexer'),
     parse = require('pugneum-parser'),

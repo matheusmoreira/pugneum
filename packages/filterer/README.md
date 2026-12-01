@@ -244,7 +244,12 @@ always the filter body text.
 
 If filtering fails, the pass restores a loader attachment's lazy text getter
 and the previous diagnostic source entry. A retry reads the attachment's
-current bytes.
+current bytes. Binary input mutations are rolled back in place. If a binary
+callback transferred the backing store, the loader
+attachment receives a replacement `Buffer`. JavaScript permanently detaches
+previous views when a buffer is transferred. To keep a separately held view
+or an immutable caller-supplied attachment usable after a transfer, transfer
+a copy such as `Uint8Array.from(input).buffer`.
 
 ```js
 var binaryFilter = {

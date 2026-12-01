@@ -11,10 +11,16 @@ const packagePrefix = 'pugneum-filter-';
 const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const sourceRegistry = Symbol.for('pugneum.sourceRegistry');
 const readLazySource = Symbol.for('pugneum.readLazySource');
+const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
 const byteLength = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  typedArray,
   'byteLength',
 ).get;
+const byteOffset = Object.getOwnPropertyDescriptor(
+  typedArray,
+  'byteOffset',
+).get;
+const backingStore = Object.getOwnPropertyDescriptor(typedArray, 'buffer').get;
 applyFilters.sources = (ast) => ast && ast[sourceRegistry];
 const filterOutputType = Symbol('pugneum.filterOutputType');
 const attributeInterpolationSource = Symbol.for(
@@ -388,9 +394,7 @@ function rememberNode(node, context, remove = []) {
 }
 
 function rollbackFilterPass(context) {
-  // Restore overlapping views in reverse order of first exposure.
-  for (const [input, original] of [...context.rollback.buffers].reverse())
-    Uint8Array.prototype.set.call(input, original);
+  restoreBinaryInputs(context.rollback.buffers);
   for (let index = context.rollback.nodes.length - 1; index >= 0; index--) {
     const record = context.rollback.nodes[index];
     for (const key of Reflect.ownKeys(record.node)) {
@@ -420,9 +424,14 @@ function readIncludeText(file, context) {
   return undefined;
 }
 
-function rememberBinaryInput(input, node, options, context) {
+function rememberBinaryInput(input, file, node, options, context) {
   const rollback = context.rollback;
-  if (!Buffer.isBuffer(input) || rollback.buffers.has(input)) return;
+  if (!Buffer.isBuffer(input)) return;
+  const existing = rollback.buffers.get(input);
+  if (existing) {
+    existing.files.push(file);
+    return;
+  }
   // The loader already charged the source. Bound the live undo copies without
   // charging another input read, including for direct calls on a supplied AST.
   rollback.bytes = context.compilation.assertWithin(
@@ -431,7 +440,64 @@ function rememberBinaryInput(input, node, options, context) {
     nodeLocation(node, options),
     'saving binary filter inputs for rollback',
   );
-  rollback.buffers.set(input, new Uint8Array(input));
+  rollback.buffers.set(input, {
+    bytes: new Uint8Array(input),
+    offset: byteOffset.call(input),
+    files: [file],
+  });
+}
+
+function restoreBinaryInputs(buffers) {
+  const detached = new Map();
+  // Earlier snapshots contain the original bytes where two views overlap.
+  for (const [input, record] of [...buffers].reverse()) {
+    try {
+      Uint8Array.prototype.set.call(input, record.bytes);
+    } catch {
+      // Transferring a backing store permanently detaches its old views.
+      const backing = backingStore.call(input);
+      if (!detached.has(backing)) detached.set(backing, []);
+      detached.get(backing).push(record);
+    }
+  }
+  for (const records of detached.values()) {
+    // Only allocate the exposed ranges. Two tiny slices can be far apart in
+    // an arbitrarily large caller-supplied backing store.
+    const sorted = records.toSorted((a, b) => a.offset - b.offset);
+    for (let first = 0; first < sorted.length; ) {
+      const start = sorted[first].offset;
+      let end = start + sorted[first].bytes.length;
+      let next = first + 1;
+      while (next < sorted.length && sorted[next].offset <= end) {
+        end = Math.max(end, sorted[next].offset + sorted[next].bytes.length);
+        next++;
+      }
+      const backing =
+        next === first + 1
+          ? sorted[first].bytes.buffer
+          : new ArrayBuffer(end - start);
+      for (let i = first; i < next; i++) {
+        const record = sorted[i];
+        record.replacement = Buffer.from(
+          backing,
+          record.offset - start,
+          record.bytes.length,
+        );
+      }
+      first = next;
+    }
+    for (const record of records) {
+      record.replacement.set(record.bytes);
+      for (const file of record.files) {
+        try {
+          writeFilterField(file, 'raw', record.replacement);
+        } catch {
+          // A caller may supply an immutable attachment. Its transferred
+          // view cannot be revived; carry on restoring the rest of the pass.
+        }
+      }
+    }
+  }
 }
 
 function registerGeneratedSource(result, name, invocation, options, state) {
@@ -1250,12 +1316,13 @@ function applyFilters(ast, filters, options, context) {
           }
           // The innermost filter reads the file; its `binary` flag chooses raw
           // bytes vs decoded text. Each later filter consumes the previous result.
+          const file = node.file;
           const innermost = descriptors[innermostIndex];
           let typed = {
             type: null,
             value: innermost.binary
-              ? node.file.raw
-              : normalizeTextNewlines(readIncludeText(node.file, context)),
+              ? file.raw
+              : normalizeTextNewlines(readIncludeText(file, context)),
           };
           context.compilation.assertWithin(
             'filterDepth',
@@ -1267,10 +1334,10 @@ function applyFilters(ast, filters, options, context) {
             const f = invocations[index];
             const resolved = descriptors[index];
             const filterAttrs = getAttributes(f, options);
-            filterAttrs.filename = node.file.fullPath;
+            filterAttrs.filename = file.fullPath;
             validateIncludeFilterType(resolved, f.name, f, options);
             if (index === innermostIndex && resolved.binary)
-              rememberBinaryInput(typed.value, f, options, context);
+              rememberBinaryInput(typed.value, file, f, options, context);
             typed = runIncludeFilter(
               resolved,
               f.name,

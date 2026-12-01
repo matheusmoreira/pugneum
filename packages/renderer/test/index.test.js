@@ -362,6 +362,26 @@ describe('void elements', () => {
       );
   });
 
+  test('void elements discard opaque source comments through transparent blocks', () => {
+    for (const child of [
+      comment(' Private note', false),
+      comment(' Private example', false, [variable('missing')]),
+    ]) {
+      assert.equal(
+        render(block([tag('meta', [], [block([child])])])),
+        '<meta>',
+      );
+    }
+    for (const child of [
+      comment(' Public note', true),
+      comment(' Public example', true, []),
+    ]) {
+      assert.throws(() => render(block([tag('meta', [], [block([child])])])), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+      });
+    }
+  });
+
   test('non-ASCII spaces remain substantive void content across namespaces', () => {
     for (const space of ['\u00a0', '\u2003', '\u202f']) {
       for (const name of ['br', 'BR']) {

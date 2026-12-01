@@ -95,6 +95,11 @@ function hasVoidContent(nodes) {
   const lists = [nodes];
   while (lists.length) {
     for (const child of lists.pop()) {
+      if (
+        (child.type === 'Comment' || child.type === 'BlockComment') &&
+        !child.buffer
+      )
+        continue;
       if (child.type === 'Block') lists.push(child.nodes);
       else if (child.type !== 'Text' || /[^ \t\r\n\f]/.test(child.val))
         return true;

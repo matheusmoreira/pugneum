@@ -405,9 +405,9 @@ function canonicalPath(filename) {
     return fs.realpathSync.native(filename);
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    // Missing descendants can be created, but an unresolved traversal through
-    // '.' or '..' must not silently select an unrelated existing directory.
-    if (['.', '..'].includes(path.basename(filename))) throw error;
+    // Missing descendants can be created, including harmless '.' components.
+    // An unresolved '..' must not select an unrelated existing directory.
+    if (path.basename(filename) === '..') throw error;
     return path.join(
       canonicalPath(path.dirname(filename)),
       path.basename(filename),

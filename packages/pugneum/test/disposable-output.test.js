@@ -516,6 +516,30 @@ test('an absent component before a parent traversal cannot select an unrelated o
   assert.equal(p.read('site/keep'), 'unrelated');
 });
 
+test('a new output accepts current-directory components without check mode creating them', (t) => {
+  const p = project(t);
+  for (const outputDirectory of [
+    'new/.',
+    'parent/./site',
+    './another/./level/.',
+  ]) {
+    const destination = path.resolve(p.cwd, outputDirectory);
+    const checked = p.build({outputDirectory}, {check: true});
+    success(checked);
+    assert.equal(checked.outputDirectory, destination);
+    assert.equal(checked.published, false);
+    assert.equal(fs.existsSync(destination), false);
+    const built = p.build({outputDirectory});
+    success(built);
+    assert.equal(built.outputDirectory, destination);
+    assert.equal(built.published, true);
+    assert.equal(
+      fs.readFileSync(path.join(destination, 'index.html'), 'utf8'),
+      '<p>Hello</p>',
+    );
+  }
+});
+
 test('a configured symlinked output root keeps the link and replaces its target tree', (t) => {
   const p = project(t);
   p.write('site/old', 'old');

@@ -403,6 +403,48 @@ describe('void elements', () => {
     }
   });
 
+  test('void checks evaluate effective slots, guards and variables in caller scope', () => {
+    const icon = mixinDef(
+      'icon',
+      [{name: 'caption'}],
+      [
+        tag(
+          'br',
+          [],
+          [
+            namedBlock('help', 'replace', [variable('caption')]),
+            given('extra', [mixinBlock()]),
+          ],
+        ),
+      ],
+    );
+    const run = (args, body) =>
+      render(block([icon, mixinCall('icon', args, body)]));
+    assert.equal(run([], []), '<br>');
+    assert.equal(run(['default'], [namedBlock('help', 'replace')]), '<br>');
+    assert.equal(
+      run([' '], [namedBlock('help', 'append', [comment('note', false)])]),
+      '<br>',
+    );
+    assert.equal(run([], [namedBlock('extra', 'replace'), text(' ')]), '<br>');
+    for (const [args, body] of [
+      [['default'], [namedBlock('help', 'append')]],
+      [[], [namedBlock('help', 'prepend', [tag('span')])]],
+      [[], [namedBlock('extra', 'replace'), text('\u00a0')]],
+      [
+        [],
+        [
+          namedBlock('help', 'replace', [
+            comment('note', true, [variable('missing')]),
+          ]),
+        ],
+      ],
+    ])
+      assert.throws(() => run(args, body), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+      });
+  });
+
   test('void element with content throws VOID_ELEMENT_WITH_CONTENT', () => {
     assert.throws(
       () => render(block([tag('br', [], [text('content')])])),

@@ -91,27 +91,6 @@ function asciiLowerCase(value) {
   });
 }
 
-function hasVoidContent(nodes, namedBlocks) {
-  const lists = [nodes];
-  while (lists.length) {
-    for (const child of lists.pop()) {
-      if (
-        (child.type === 'Comment' || child.type === 'BlockComment') &&
-        !child.buffer
-      )
-        continue;
-      if (
-        child.type === 'Block' ||
-        (child.type === 'NamedBlock' && !namedBlocks?.[child.name])
-      )
-        lists.push(child.nodes);
-      else if (child.type !== 'Text' || /[^ \t\r\n\f]/.test(child.val))
-        return true;
-    }
-  }
-  return false;
-}
-
 function attributeVariableAt(str, start) {
   if (str[start] !== '#' || str[start + 1] !== '{') return null;
 
@@ -338,7 +317,23 @@ class Compiler {
     );
   }
 
+  rejectVoidContent() {
+    const {name, tag} = this.voidParent;
+    this.error(
+      'VOID_ELEMENT_WITH_CONTENT',
+      name +
+        ' is a self closing element: <' +
+        name +
+        '> but contains nested content',
+      tag,
+    );
+  }
+
   buffer(str) {
+    if (this.voidParent) {
+      if (/[^ \t\r\n\f]/.test(str)) this.rejectVoidContent();
+      return;
+    }
     if (this.captureDepth === 0 && str.length) {
       const location = this.currentNode ? this.locate(this.currentNode) : {};
       let bytes = Buffer.byteLength(str, 'utf8');
@@ -601,17 +596,16 @@ class Compiler {
     this.visitAttributes(tag.attrs);
 
     if (isHtmlVoid) {
-      // HTML void elements may carry whitespace-only source formatting but not
-      // substantive AST content. Blocks only group their descendants.
-      if (hasVoidContent(nodes, this.callStack.at(-1)?.namedBlocks)) {
-        this.error(
-          'VOID_ELEMENT_WITH_CONTENT',
-          name +
-            ' is a self closing element: <' +
-            name +
-            '> but contains nested content',
-          tag,
-        );
+      // Resolve slots, yields and variables in their normal scopes. While the
+      // body is active, buffer discards formatting and rejects the first
+      // substantive chunk without capturing or charging nonexistent output.
+      if (nodes.length > 0) {
+        this.voidParent = {name, tag};
+        try {
+          this.visit(tag.block, tag);
+        } finally {
+          this.voidParent = null;
+        }
       }
 
       this.buffer('>');
@@ -683,6 +677,8 @@ class Compiler {
     // descendants, which could otherwise throw or mutate compiler state even
     // though emitComment would discard the rendered bytes.
     if (!comment.buffer) return;
+    // The comment envelope itself is substantive, regardless of its body.
+    if (this.voidParent) this.rejectVoidContent();
     this.emitComment(
       comment,
       this.captureOutput(() => this.visit(comment.block)),

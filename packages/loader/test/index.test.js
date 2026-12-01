@@ -774,11 +774,13 @@ describe('library includes', () => {
     const near = path.join(directory, 'node_modules', name);
     const far = path.join(root, 'node_modules', name);
     const seen = new Set();
+    const shallow = new Set();
     const options = {
       lex,
       parse,
       filename,
-      [Symbol.for('pugneum.observeDependencyPath')]: (file) => seen.add(file),
+      [Symbol.for('pugneum.observeDependencyPath')]: (file, mode) =>
+        (mode?.shallow ? shallow : seen).add(file),
     };
     const run = (source) => load(parseSource(source, filename), options);
     assert.throws(() => run('include @' + name + '/one.pg'), {
@@ -788,13 +790,17 @@ describe('library includes', () => {
       assert.ok(seen.has(path.join(candidate, 'package.json')));
       assert.ok(seen.has(path.join(candidate, 'one.pg')));
       assert.ok(!seen.has(candidate));
+      assert.ok(shallow.has(candidate));
     }
     fs.mkdirSync(far, {recursive: true});
     for (const file of ['one.pg', 'two.pg'])
       fs.writeFileSync(path.join(far, file), 'p far');
     seen.clear();
+    shallow.clear();
     const source = 'include @' + name + '/one.pg\ninclude @' + name + '/two.pg';
     assert.equal(run(source).nodes[1].file.str, 'p far');
+    assert.ok(shallow.has(near));
+    assert.ok(shallow.has(far));
     assert.ok(seen.has(path.join(near, 'one.pg')));
     assert.ok(seen.has(path.join(near, 'two.pg')));
     fs.mkdirSync(near, {recursive: true});
@@ -867,8 +873,9 @@ describe('library includes', () => {
       );
       const seen = [];
       const options = {
-        [Symbol.for('pugneum.observeDependencyPath')]: (file) =>
-          seen.push(file),
+        [Symbol.for('pugneum.observeDependencyPath')]: (file, mode) => {
+          if (!mode?.shallow) seen.push(file);
+        },
       };
       const manifest = path.join(installation, 'package.json');
       assert.equal(

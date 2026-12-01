@@ -1010,8 +1010,9 @@ function findInstalledPackage(pkg, subpath, roots, options) {
   }
   const missing = [];
   for (const [candidate, lookupRoot] of search) {
-    // Watch each prior candidate without scanning node_modules. An exact
-    // legacy resource may appear even if its package has no manifest.
+    // A directory alone selects an installation, even if the requested file
+    // and manifest are absent. Observe its identity without enumerating it.
+    observe?.(candidate, {shallow: true});
     observe?.(path.join(candidate, 'package.json'));
     try {
       const real = fs.realpathSync.native(candidate);

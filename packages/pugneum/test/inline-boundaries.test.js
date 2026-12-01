@@ -3,7 +3,44 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const lex = require('pugneum-lexer');
+const parse = require('pugneum-parser');
+const render = require('pugneum-renderer');
 const pg = require('../');
+
+test('quoted decoding cannot turn authored literal text into a nested argument binding', () => {
+  const definition = 'mixin show(value)\n  span #{value}\nmixin outer(x)\n';
+  for (const quote of ['"', "'"]) {
+    for (const value of [
+      String.raw`\#{\x}`,
+      String.raw`\#\{x}`,
+      String.raw`#\{x}`,
+      String.raw`#{\x}`,
+      String.raw`#{x\}`,
+      String.raw`\#{x\}`,
+    ]) {
+      const call = '+show(' + quote + value + ' #{x}' + quote + ')';
+      assert.deepEqual(lex(call)[0].args, ['#{x} #{x}']);
+      const source = definition + '  ' + call + '\n+outer(VALUE)';
+      assert.equal(pg.render(source), '<span>#{x} VALUE</span>');
+      assert.equal(render(parse(lex(source))), '<span>#{x} VALUE</span>');
+      const table =
+        definition + '  :table\n    | #(' + call + ') |\n+outer(VALUE)';
+      assert.equal(
+        pg.render(table),
+        '<table><tbody><tr><td><span>#{x} #{x}</span></td></tr></tbody></table>',
+      );
+    }
+    for (let count = 0; count <= 8; count++) {
+      const value = '\\'.repeat(count) + String.raw`#{\x}`;
+      const call = '+show(' + quote + value + quote + ')';
+      const expected =
+        '<span>' + '\\'.repeat(Math.floor(count / 2)) + '#{x}</span>';
+      const source = definition + '  ' + call + '\n+outer(VALUE)';
+      assert.equal(pg.render(source), expected);
+      assert.equal(render(parse(lex(source))), expected);
+    }
+  }
+});
 
 test('nested mixin arguments retain authored escape parity across the full pipeline', () => {
   for (const quote of ['"', "'"])

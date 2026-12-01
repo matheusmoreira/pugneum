@@ -562,11 +562,39 @@ function mixinArgumentsFrame() {
   return {kind: 'mixin-arguments', depth: 1, quote: null, atStart: true};
 }
 
+// Quoting cooks every escaped character. Only markers that were live in the
+// authored spelling may bind in a caller; decoding an opener, name or closer
+// must not manufacture a variable. Encode that distinction for the shared
+// interpolation reader while keeping the public argument fully cooked.
+function quotedArgumentInterpolationSource(value, liveMarkers) {
+  if (!value.includes('#{')) return value;
+  const pieces = [];
+  for (let index = 0; index < value.length; ) {
+    let marker = index;
+    while (value[marker] === '\\') marker++;
+    const variable = validVariableAt(value, marker);
+    if (variable) {
+      pieces.push(
+        '\\'.repeat(2 * (marker - index) + (liveMarkers?.has(marker) ? 0 : 1)),
+        value.slice(marker, marker + variable.length),
+      );
+      index = marker + variable.length;
+    } else if (marker !== index) {
+      pieces.push(value.slice(index, marker));
+      index = marker;
+    } else {
+      pieces.push(value[index++]);
+    }
+  }
+  return pieces.join('');
+}
+
 // Boundary discovery may receive a folded call in several pieces. Direct
 // lexing supplies the complete list and collects its decoded arguments here.
 function scanMixinArguments(str, start, frame, args) {
   let argument = '';
-  let interpolationSource = '';
+  let quoted = false;
+  let liveMarkers;
   for (let i = start; i < str.length; i++) {
     const ch = str[i];
     if (frame.quote) {
@@ -574,21 +602,14 @@ function scanMixinArguments(str, start, frame, args) {
         frame.quote = null;
         frame.afterQuote = true;
       } else {
-        if (args && ch === '\\') {
-          const run = backslashRun(str, i);
-          if (run.variable) {
-            // Public arguments are cooked strings. Preserve the original
-            // interpolation escape parity for later forwarding in a caller.
-            argument += '\\'.repeat(Math.floor(run.length / 2));
-            interpolationSource += '\\'.repeat(run.length);
-            i += run.length - 1;
-            continue;
-          }
-        }
-        if (ch === '\\' && i + 1 < str.length) i++;
+        const escaped = ch === '\\' && i + 1 < str.length;
+        if (escaped) i++;
         if (args) {
+          if (!escaped && validVariableAt(str, i)) {
+            liveMarkers ??= new Set();
+            liveMarkers.add(argument.length);
+          }
           argument += str[i];
-          interpolationSource += str[i];
         }
       }
       continue;
@@ -605,6 +626,9 @@ function scanMixinArguments(str, start, frame, args) {
       if (args && !frame.atStart) {
         const index = args.length;
         args.push(argument);
+        const interpolationSource = quoted
+          ? quotedArgumentInterpolationSource(argument, liveMarkers)
+          : argument;
         if (interpolationSource !== argument) {
           if (!args[mixinArgumentInterpolation])
             Object.defineProperty(args, mixinArgumentInterpolation, {
@@ -620,7 +644,8 @@ function scanMixinArguments(str, start, frame, args) {
       }
       if (closesList) return i;
       argument = '';
-      interpolationSource = '';
+      quoted = false;
+      liveMarkers = undefined;
       frame.atStart = true;
       frame.afterQuote = false;
       continue;
@@ -632,12 +657,12 @@ function scanMixinArguments(str, start, frame, args) {
     }
     if (frame.atStart && (ch === "'" || ch === '"')) {
       frame.quote = ch;
+      quoted = true;
     } else {
       if (ch === '(') frame.depth++;
       else if (ch === ')') frame.depth--;
       if (args) {
         argument += ch;
-        interpolationSource += ch;
       }
     }
     frame.atStart = false;

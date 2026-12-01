@@ -424,7 +424,7 @@ test('publication follows nested symlinks before parent components', (t) => {
 
 test('dangling output aliases select the same prospective target in check and publication', (t) => {
   if (process.platform === 'win32') return t.skip('POSIX dangling symlinks');
-  for (const suffix of ['', '/nested/site', '/./nested/.']) {
+  for (const suffix of ['', '/', '///', '/nested/site', '/./nested/.']) {
     const p = project(t);
     fs.mkdirSync(path.join(p.cwd, 'real/deep'), {recursive: true});
     p.write('site/unrelated', 'keep this tree');

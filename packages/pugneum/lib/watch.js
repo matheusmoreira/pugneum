@@ -62,10 +62,13 @@ function fingerprint(
     if (!name || name === '..') return;
     const parent = path.dirname(filename);
     if (name === '.') return physicalLocation(parent, seen);
+    // A trailing directory separator follows a symlink even for lstat. Probe
+    // the final entry itself without normalizing the route through its parent.
+    const entry = absolutePath(parent, name);
     try {
-      if (sample('lstatSync', filename, {bigint: true}).isSymbolicLink())
+      if (sample('lstatSync', entry, {bigint: true}).isSymbolicLink())
         return physicalLocation(
-          absolutePath(parent, sample('readlinkSync', filename)),
+          absolutePath(parent, sample('readlinkSync', entry)),
           seen,
         );
       return;

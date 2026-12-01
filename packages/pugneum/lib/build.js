@@ -410,25 +410,24 @@ function canonicalPath(filename, links = new Set()) {
     const name = path.basename(filename);
     if (name === '..') throw error;
     const parent = path.dirname(filename);
+    if (name === '.') return canonicalPath(parent, links);
+    const entry = absolutePath(parent, name);
     let stat;
     try {
-      stat = fs.lstatSync(filename);
+      stat = fs.lstatSync(entry);
     } catch (failure) {
       if (failure.code !== 'ENOENT') throw failure;
     }
     if (stat?.isSymbolicLink()) {
-      if (links.has(filename) || links.size >= 40) {
+      if (links.has(entry) || links.size >= 40) {
         const failure = new Error(`Too many symlinks: ${filename}`);
         failure.code = 'ELOOP';
         throw failure;
       }
-      links.add(filename);
+      links.add(entry);
       // An existing link selects its target even before that target exists.
       // Keep its literal route so nested links precede any '..' component.
-      return canonicalPath(
-        absolutePath(parent, fs.readlinkSync(filename)),
-        links,
-      );
+      return canonicalPath(absolutePath(parent, fs.readlinkSync(entry)), links);
     }
     return path.join(canonicalPath(parent, links), name);
   }

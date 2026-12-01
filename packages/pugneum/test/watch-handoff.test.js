@@ -83,7 +83,13 @@ test('pre-existing dangling aliases to build-created parents do not trigger a fo
       p.configure({
         inputDirectory: 'src',
         outputDirectory: 'generated/child/site',
-        watchTargets: ['mirror', 'mirror/.', 'second/child'],
+        watchTargets: [
+          'mirror',
+          'mirror/.',
+          'mirror/',
+          'second///',
+          'second/child',
+        ],
       });
       const watcher = await p.start();
       assert.equal(watcher.result.ok, valid);

@@ -945,3 +945,39 @@ test('owned roots, typed bodies and locations share their first accepted reading
     11,
   );
 });
+
+test('frozen syntax fragments retain receiver-backed source frames', () => {
+  const content = ':seed\nbr child';
+  for (const freeze of [false, true]) {
+    const foreign = {filename: 'foreign.pg'};
+    const sources = {
+      get ['foreign.pg']() {
+        return frames.get(this);
+      },
+    };
+    const frames = new WeakMap([[sources, content]]);
+    const fragment = filter(
+      parse(lex(content, foreign), foreign),
+      {
+        seed: {type: 'pugneum', filter: () => 'p Seed'},
+      },
+      {...foreign, sources},
+    );
+    if (freeze) Object.freeze(fragment);
+    assert.throws(
+      () =>
+        pg.render(':emit', {
+          filename: 'main.pg',
+          filters: {
+            emit: {type: 'syntax', filter: () => [fragment]},
+          },
+        }),
+      {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        filename: foreign.filename,
+        line: 2,
+        source: content,
+      },
+    );
+  }
+});

@@ -141,6 +141,7 @@ function validateGeneratedAst(
   invocationDepth,
   mixinContext,
   fields,
+  registries,
 ) {
   const root = Array.isArray(ast)
     ? {
@@ -169,6 +170,7 @@ function validateGeneratedAst(
       forbiddenNodes: context.ownedNodes,
       maxDepth: remainingDepth,
       [Symbol.for('pugneum.collectCloneFields')]: fields,
+      [Symbol.for('pugneum.collectSourceRegistries')]: registries,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         add(record, role) {
           if (record !== root) records.set(record, role);
@@ -285,6 +287,7 @@ function acceptGeneratedOutput(
   context,
   validateCopy,
   schemaFields,
+  registries,
 ) {
   let copies;
   const fields = validateCopy && syntaxProjection(ast, records, schemaFields);
@@ -292,6 +295,7 @@ function acceptGeneratedOutput(
     copies = new Map();
     ast = cloneGraph(ast, {
       copies,
+      sourceRegistries: registries,
       compilationContext: context.compilation,
       location: invocation,
       detail: 'taking ownership of immutable syntax output',
@@ -997,6 +1001,7 @@ function applyFilterResult(
     case 'syntax': {
       validateArrayOutput(result, name, type, node, options);
       const fields = new Map();
+      const registries = new WeakSet();
       const validate = (output, schemaFields) =>
         validateGeneratedAst(
           output,
@@ -1008,6 +1013,7 @@ function applyFilterResult(
           nodeDepth,
           mixinContext,
           schemaFields,
+          schemaFields && registries,
         );
       const generatedRecords = validate(result, fields);
       context.compilation.charge(
@@ -1023,6 +1029,7 @@ function applyFilterResult(
         context,
         validate,
         fields,
+        registries,
       );
       rewriteFilter(node, type, accepted, context);
       break;

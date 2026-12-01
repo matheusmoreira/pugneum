@@ -240,6 +240,31 @@ test('disposable output cannot contain source roots, assets or configuration', (
   }
 });
 
+test('native-equivalent output spellings allow the root and reject source descendants', (t) => {
+  const p = project(t);
+  p.write('site/previous', 'previous');
+  const alias = path.join(p.cwd, 'SITE');
+  if (!fs.existsSync(alias)) {
+    // Supply the native Win32 equality result on a case-sensitive test volume.
+    fs.symlinkSync(p.site, alias, 'junction');
+    const relative = path.relative;
+    t.mock.method(path, 'relative', (from, to) =>
+      from === p.site && to === alias
+        ? path.win32.relative(from, to)
+        : relative(from, to),
+    );
+  }
+  for (const check of [true, false])
+    success(p.build({outputDirectory: 'SITE'}, {check}));
+  const blocked = p.build({
+    outputDirectory: 'SITE',
+    watchTargets: ['SITE/index.html'],
+  });
+  assert.equal(blocked.published, false);
+  assert.equal(blocked.diagnostics[0].code, 'PUGNEUM:CLI_OUTPUT_ERROR');
+  assert.equal(p.read('site/index.html'), '<p>Hello</p>');
+});
+
 test('loaded include dependencies inside disposable output prevent publication', (t) => {
   const p = project(t);
   p.write('site/old.pg', 'p Existing source');

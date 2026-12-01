@@ -340,13 +340,13 @@ function prepareParents(files) {
   };
 }
 
-function containsPath(directory, filename) {
+function containsPath(directory, filename, includeRoot) {
   const relative = path.relative(directory, filename);
+  if (relative === '') return includeRoot;
   return (
-    relative === '' ||
-    (!path.isAbsolute(relative) &&
-      relative !== '..' &&
-      !relative.startsWith('..' + path.sep))
+    !path.isAbsolute(relative) &&
+    relative !== '..' &&
+    !relative.startsWith('..' + path.sep)
   );
 }
 
@@ -358,8 +358,7 @@ function assertOutsideOutput(
   lookupProbe = false,
 ) {
   function check(candidate, intermediate = false) {
-    if (candidate === outputDirectory && (allowRoot || intermediate)) return;
-    if (containsPath(outputDirectory, candidate))
+    if (containsPath(outputDirectory, candidate, !allowRoot && !intermediate))
       throw outputError(
         `The disposable output directory must not contain ${kind}: ${filename}`,
       );

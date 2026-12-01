@@ -1482,15 +1482,20 @@ describe('option validation', () => {
           'feeds.selector',
         );
     const fixture = boundaryFixture(t);
-    fs.writeFileSync(
-      path.join(fixture.input, 'articles/post.html'),
-      '<MY-ARTICLE>Selected custom element</MY-ARTICLE>',
-    );
-    fixture.generate({selector: 'My-Article'});
-    assert.match(
-      fs.readFileSync(path.join(fixture.output, 'atom.xml'), 'utf8'),
-      /Selected custom element/,
-    );
+    for (const selector of ['My-Article', 'My-Article-', 'x:article:', 'x_']) {
+      const tag = selector.toUpperCase();
+      fs.writeFileSync(
+        path.join(fixture.input, 'articles/post.html'),
+        '<' + tag + '>Selected custom element</' + tag + '>',
+      );
+      fixture.generate({selector});
+      for (const name of ['atom.xml', 'rss.xml'])
+        assert.match(
+          fs.readFileSync(path.join(fixture.output, name), 'utf8'),
+          /Selected custom element/,
+          selector,
+        );
+    }
   });
 
   test('rejects invalid extensionless options even when feeds are disabled', () => {

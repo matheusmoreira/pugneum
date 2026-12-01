@@ -29,6 +29,35 @@ function project(t) {
 }
 
 describe('directory build API', () => {
+  test('feed extraction accepts a custom element ending with a hyphen', (t) => {
+    const p = project(t);
+    p.write(
+      'src/index.pg',
+      'article(data-published-at="2026-01-02")\n  a(href="post.html") Post',
+    );
+    p.write(
+      'src/post.pg',
+      ':verbatim\n  <x-article->Selected content</x-article->',
+    );
+    for (const check of [true, false]) {
+      const result = p.build(
+        {
+          feeds: {
+            url: 'https://example.test/',
+            title: 'Example',
+            author: 'Author',
+            description: 'Description',
+            selector: 'x-article-',
+          },
+        },
+        {check},
+      );
+      assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    }
+    for (const name of ['atom.xml', 'rss.xml'])
+      assert.match(p.read('site/' + name), /Selected content/);
+  });
+
   test('directory errors retain the failing path and pathless messages', (t) => {
     const p = project(t);
     p.write('site', 'existing file');

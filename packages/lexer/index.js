@@ -555,6 +555,53 @@ function expressionFrame() {
   return {kind: 'expression', depth: 1, quote: null, stop: false};
 }
 
+function mixinArgumentsFrame() {
+  return {kind: 'mixin-arguments', depth: 1, quote: null, atStart: true};
+}
+
+// Boundary discovery may receive a folded call in several pieces. Direct
+// lexing supplies the complete list and collects its decoded arguments here.
+function scanMixinArguments(str, start, frame, args) {
+  let argument = '';
+  for (let i = start; i < str.length; i++) {
+    const ch = str[i];
+    if (frame.quote) {
+      if (ch === frame.quote) {
+        frame.quote = null;
+        frame.afterQuote = true;
+      } else {
+        if (ch === '\\' && i + 1 < str.length) i++;
+        if (args) argument += str[i];
+      }
+      continue;
+    }
+
+    const closesList = ch === ')' && frame.depth === 1;
+    if (closesList || whitespaceRe.test(ch)) {
+      if (args && !frame.atStart) args.push(argument);
+      if (closesList) return i;
+      argument = '';
+      frame.atStart = true;
+      frame.afterQuote = false;
+      continue;
+    }
+
+    if (frame.afterQuote) {
+      frame.adjacent ??= i;
+      frame.afterQuote = false;
+    }
+    if (frame.atStart && (ch === "'" || ch === '"')) {
+      frame.quote = ch;
+    } else {
+      if (ch === '(') frame.depth++;
+      else if (ch === ')') frame.depth--;
+      if (args) argument += ch;
+    }
+    frame.atStart = false;
+  }
+  return -1;
+}
+
 function finishInlineFrame(str, state, frame, index) {
   state.stack.pop();
   if (frame.stop) return {end: index};
@@ -674,6 +721,14 @@ function scanInlineContexts(str, state, start) {
       continue;
     }
 
+    if (frame.kind === 'mixin-arguments') {
+      const end = scanMixinArguments(str, i, frame);
+      if (end === -1) return -1;
+      state.stack.pop();
+      i = end + 1;
+      continue;
+    }
+
     if (frame.kind === 'expression') {
       if (frame.quote !== null) {
         if (ch === '\\' && next !== undefined) {
@@ -730,8 +785,9 @@ function scanInlineContexts(str, state, start) {
           continue;
         }
         if (ch === '(') {
+          const call = frame.head === 'call-name' || frame.head === 'call-args';
           frame.head = 'tag';
-          state.stack.push(expressionFrame());
+          state.stack.push(call ? mixinArgumentsFrame() : expressionFrame());
           i++;
           continue;
         }
@@ -2708,58 +2764,30 @@ class Lexer {
       // backslash escapes the next quoted character.
       const argumentList = /^[ \t]*\(/.exec(this.input);
       if (argumentList) {
-        const leading = argumentList[0];
-        let range;
-        try {
-          range = parseExpressionUntil(this.input, ')', leading.length);
-        } catch (ex) {
-          if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
-            this.advanceLocation(this.input.slice(0, ex.index));
-            this.error(
-              'NO_END_BRACKET',
-              'End of source reached with no closing ) for mixin call arguments.',
-            );
-          }
-          throw ex;
+        const frame = mixinArgumentsFrame();
+        const end = scanMixinArguments(
+          this.input,
+          argumentList[0].length,
+          frame,
+          tok.args,
+        );
+        if (frame.adjacent !== undefined) {
+          this.advanceLocation(this.input.slice(0, frame.adjacent));
+          this.rejectNonAsciiStructuralWhitespace(this.input[frame.adjacent]);
+          this.error(
+            'INVALID_MIXIN_ARGUMENT',
+            'Expected whitespace after a quoted mixin argument.',
+          );
         }
-        const argsStr = range.src;
-        const increment = range.end + 1;
-        const consumed = this.input.slice(0, increment);
-        this.consume(increment);
-
-        // Parse arguments respecting quoted strings and escape sequences
-        let j = 0;
-        while (j < argsStr.length) {
-          while (j < argsStr.length && whitespaceRe.test(argsStr[j])) j++;
-          if (j >= argsStr.length) break;
-          if (argsStr[j] === "'" || argsStr[j] === '"') {
-            const quote = argsStr[j++];
-            let arg = '';
-            while (j < argsStr.length && argsStr[j] !== quote) {
-              if (argsStr[j] === '\\' && j + 1 < argsStr.length) {
-                j++; // skip backslash, include next char
-              }
-              arg += argsStr[j++];
-            }
-            if (j < argsStr.length) j++; // skip closing quote
-            if (j < argsStr.length && !whitespaceRe.test(argsStr[j])) {
-              this.advanceLocation(consumed.slice(0, leading.length + j));
-              this.rejectNonAsciiStructuralWhitespace(argsStr[j]);
-              this.error(
-                'INVALID_MIXIN_ARGUMENT',
-                'Expected whitespace after a quoted mixin argument.',
-              );
-            }
-            tok.args.push(arg);
-          } else {
-            let arg = '';
-            while (j < argsStr.length && !whitespaceRe.test(argsStr[j])) {
-              arg += argsStr[j++];
-            }
-            tok.args.push(arg);
-          }
+        if (end === -1) {
+          this.advanceLocation(this.input);
+          this.error(
+            'NO_END_BRACKET',
+            'End of source reached with no closing ) for mixin call arguments.',
+          );
         }
-        this.advanceLocation(consumed);
+        this.advanceLocation(this.input.slice(0, end + 1));
+        this.consume(end + 1);
       }
       this.tokens.push(this.tokEnd(tok));
       return true;

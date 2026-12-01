@@ -565,7 +565,10 @@ function restoreBinaryInputs(buffers) {
       record.replacement.set(record.bytes);
       for (const file of record.files) {
         try {
-          writeFilterField(file, 'raw', record.replacement);
+          const own = Object.getOwnPropertyDescriptor(file, 'raw');
+          if (own ? own.configurable : Object.isExtensible(file))
+            writeFilterField(file, 'raw', record.replacement);
+          else Reflect.set(file, 'raw', record.replacement);
         } catch {
           // A caller may supply an immutable attachment. Its transferred
           // view cannot be revived; carry on restoring the rest of the pass.

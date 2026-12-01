@@ -1888,3 +1888,51 @@ test('binary rollback indexing reads later byte providers only once', () => {
     }
   }
 });
+
+test('binary rollback reattaches writable accessor views before retry', () => {
+  for (const inherited of [false, true]) {
+    const ast = parseSource('include:bytes one.bin\ninclude:bytes two.bin');
+    const [one, two] = ast.nodes.map((node) => node.file);
+    const store = Buffer.allocUnsafeSlow(6);
+    store.write('ABCDEF');
+    one.raw = store.subarray(0, 3);
+    let saved = store.subarray(3),
+      writes = 0;
+    const provider = inherited
+      ? Object.create(Object.getPrototypeOf(two))
+      : two;
+    Object.defineProperty(provider, 'raw', {
+      get() {
+        return saved;
+      },
+      set(value) {
+        assert.equal(this, two);
+        writes++;
+        saved = value;
+      },
+    });
+    if (inherited) {
+      Object.setPrototypeOf(two, provider);
+      Object.preventExtensions(two);
+    }
+    const run = (callback) =>
+      applyFilters(ast, {
+        bytes: {type: 'text', binary: true, filter: callback},
+      });
+    const failure = Error('transfer');
+    assert.throws(
+      () =>
+        run((input) => {
+          input.buffer.transfer();
+          throw failure;
+        }),
+      (e) => e.cause === failure,
+    );
+    assert.equal(writes, 1);
+    assert.equal(saved.toString(), 'DEF');
+    assert.deepEqual(
+      run((input) => input.toString()).nodes.map((node) => node.val),
+      ['ABC', 'DEF'],
+    );
+  }
+});

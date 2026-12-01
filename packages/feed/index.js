@@ -73,7 +73,12 @@ function sameFileEntry(input, destination, stat) {
   return !source || !output || source === output;
 }
 
-function assertDistinctInputs(writeDirectory, feeds, inputs) {
+function assertDistinctInputs(
+  writeDirectory,
+  feeds,
+  inputs,
+  earlierCandidates,
+) {
   for (const role of ['atom', 'rss']) {
     const destination = path.resolve(writeDirectory, feeds[role]);
     function collision() {
@@ -81,8 +86,12 @@ function assertDistinctInputs(writeDirectory, feeds, inputs) {
         `feeds.${role} must not replace a feed input: ${feeds[role]}`,
       );
     }
-    if (inputs.has(canonicalDestination(writeDirectory, feeds[role])))
-      collision();
+    const key = canonicalDestination(writeDirectory, feeds[role]);
+    if (inputs.has(key)) collision();
+    if (earlierCandidates.has(key))
+      invalidOptions(
+        `feeds.${role} must not shadow a feed article URL: ${feeds[role]}`,
+      );
     const stat = fs.lstatSync(destination, {
       bigint: true,
       throwIfNoEntry: false,
@@ -440,6 +449,7 @@ module.exports = function generateFeeds(options) {
   const entries = [];
   const articleCache = new Map();
   const articlePaths = new Map();
+  const earlierCandidates = new Set();
   function readArticle(articlePath, contentUrl) {
     // A fragment identifies an entry but cannot change the article's parsed
     // content or the base of its relative URLs. Keep pathname/query identity.
@@ -482,6 +492,10 @@ module.exports = function generateFeeds(options) {
           ].includes(error.code)
         )
           throw error;
+        // Publishing this name would change which document the entry URL serves.
+        earlierCandidates.add(
+          canonicalDestination(inputFiles.root, resolved.path),
+        );
         missing = error;
       }
     }
@@ -564,7 +578,12 @@ module.exports = function generateFeeds(options) {
     const outputFiles = openWriteDirectory(writeDir);
     // The cache contains the index and actual article candidates that supplied
     // content. A nested or symlinked write root may name the same entries.
-    assertDistinctInputs(outputFiles.root, feedsConfig, inputs);
+    assertDistinctInputs(
+      outputFiles.root,
+      feedsConfig,
+      inputs,
+      earlierCandidates,
+    );
 
     // Create each contained parent chain without following symlinks. The batch
     // writer then preflights both final names, stages and syncs both documents,

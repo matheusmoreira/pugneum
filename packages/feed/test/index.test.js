@@ -1282,6 +1282,40 @@ describe('option validation', () => {
     }
   });
 
+  test('outputs cannot shadow a selected extensionless article with an earlier candidate', (t) => {
+    const fixture = boundaryFixture(t);
+    fs.writeFileSync(
+      path.join(fixture.input, 'index.html'),
+      feedIndex('articles/post'),
+    );
+    const article = path.join(fixture.input, 'articles/post.html');
+    const original = fs.readFileSync(article);
+    for (const role of ['atom', 'rss'])
+      for (const name of ['post', 'post/index.html']) {
+        const config = {
+          extensionless: true,
+          feeds: {[role]: name},
+          outputDirectory: fixture.input,
+        };
+        assertInvalidOptions(
+          {...config, writeDirectory: path.dirname(article)},
+          'feeds.' + role,
+        );
+        assert.deepEqual(fs.readFileSync(article), original);
+        assert.equal(
+          fs.existsSync(path.join(path.dirname(article), 'post')),
+          false,
+        );
+        generateFeeds({...config, writeDirectory: fixture.output});
+        fs.rmSync(path.join(fixture.output, 'post'), {recursive: true});
+      }
+    for (let attempt = 0; attempt < 2; attempt++)
+      generateFeeds({outputDirectory: fixture.input, extensionless: true});
+    assertValidAtom(
+      fs.readFileSync(path.join(fixture.input, 'atom.xml'), 'utf8'),
+    );
+  });
+
   test('protects an input named through a case-folding filesystem lookup', (t) => {
     const fixture = boundaryFixture(t);
     const articles = path.join(fixture.input, 'articles');

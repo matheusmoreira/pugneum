@@ -286,7 +286,8 @@ When the input and write directories overlap, neither feed may replace the
 index or an article file used to generate it. Once the actual roots and article
 files are known, a collision raises `PUGNEUM:FEED_INVALID_OPTIONS` before
 publication. This includes directory indexes and HTML files selected by
-extensionless lookup. A separate write directory can use the same relative
+extensionless lookup. An output also cannot take precedence over a selected
+article by creating an exact file or directory index at its public URL. A separate write directory can use the same relative
 filename. Resolved metadata failures use `PUGNEUM:FEED_MISSING_TITLE`,
 `PUGNEUM:FEED_MISSING_ENTRY_TITLE`, `PUGNEUM:FEED_MISSING_AUTHOR`, or the
 existing RSS `PUGNEUM:FEED_MISSING_DESCRIPTION` diagnostic before output setup.

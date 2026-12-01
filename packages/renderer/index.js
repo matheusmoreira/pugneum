@@ -215,13 +215,11 @@ class Compiler {
       });
     } catch (failure) {
       if (!failure || failure.code !== 'INVALID_AST') throw failure;
-      const invalidNode = failure.node || node || {};
-      const invalidType = this.validatedNodeTypes.get(invalidNode);
       const location = this.locate(failure);
       if (
         failure.kind === 'shape' &&
-        (invalidType === 'Tag' || invalidType === 'InterpolatedTag') &&
-        /\.(?:name|expr)$/.test(failure.path)
+        ((failure.nodeType === 'Tag' && failure.field === 'name') ||
+          (failure.nodeType === 'InterpolatedTag' && failure.field === 'expr'))
       ) {
         throw makeError(
           'INVALID_TAG_NAME',
@@ -231,8 +229,8 @@ class Compiler {
       }
       if (
         failure.kind === 'shape' &&
-        invalidType === 'NamedBlock' &&
-        /\.mode$/.test(failure.path)
+        failure.nodeType === 'NamedBlock' &&
+        failure.field === 'mode'
       ) {
         throw makeError('UNKNOWN_BLOCK_MODE', failure.message, location);
       }

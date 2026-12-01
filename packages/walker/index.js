@@ -2139,13 +2139,19 @@ function expectOptionalStringOrNull(node, field, path, state) {
 
 function invalidField(state, node, field, path, expected) {
   const type = state ? readEdge(node, 'type', state) : node.type;
-  return validationError(
+  const failure = validationError(
     state,
     'shape',
     path + '.' + field,
     'expected ' + expected + ' on ' + type,
     node,
   );
+  // An object may also occur as an attribute or another schema record.
+  // Preserve the node-field rule that failed, rather than infer it from the
+  // object's discriminator or another occurrence's previously accepted role.
+  failure.nodeType = type;
+  failure.field = field;
+  return failure;
 }
 
 function errorLocation(node, state) {

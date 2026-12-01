@@ -1565,6 +1565,40 @@ describe('error handling', () => {
     }
   });
 
+  test('validation diagnostics follow the failing occurrence of a shared object', () => {
+    for (const parameter of [false, true])
+      for (const reverse of [false, true]) {
+        const child = {
+          type: 'InterpolatedTag',
+          expr: 'em',
+          attrs: [],
+          block: block([]),
+          val: 'x',
+        };
+        const owner = parameter
+          ? {
+              type: 'Mixin',
+              name: 'show',
+              call: false,
+              args: [child],
+              block: block([]),
+            }
+          : tag('b', [child]);
+        Object.assign(owner, {filename: 'owner.pg', line: 7, column: 2});
+        assert.throws(
+          () => render(block(reverse ? [owner, child] : [child, owner])),
+          (error) => {
+            assert.equal(error.code, 'PUGNEUM:INVALID_AST');
+            assert.equal(error.filename, 'owner.pg');
+            assert.equal(error.line, 7);
+            assert.equal(error.column, 2);
+            assert.match(error.message, /\.(?:attrs|args)\[0\]\.name/);
+            return true;
+          },
+        );
+      }
+  });
+
   test('a rejected block mode is not read again while translating its diagnostic', () => {
     const node = namedBlock('content', 'replace', []);
     let reads = 0;

@@ -1044,7 +1044,8 @@ function findInstalledPackage(pkg, subpath, roots, options) {
   if (cache?.has(key)) {
     const {installed, missing} = cache.get(key);
     if (observe)
-      for (const candidate of missing) observe(path.join(candidate, subpath));
+      for (const candidate of missing)
+        observe(path.join(candidate, subpath), {lookupProbe: true});
     return installed;
   }
   const packageSegments = pkg.split('/');
@@ -1070,21 +1071,25 @@ function findInstalledPackage(pkg, subpath, roots, options) {
   for (const [candidate, lookupRoot] of search) {
     // A directory alone selects an installation, even if the requested file
     // and manifest are absent. Observe its identity without enumerating it.
-    observe?.(candidate, {shallow: true});
-    observe?.(path.join(candidate, 'package.json'));
+    observe?.(candidate, {shallow: true, lookupProbe: true});
+    let installed;
     try {
       const real = fs.realpathSync.native(candidate);
-      if (fs.statSync(real).isDirectory()) {
-        const installed = {root: real, directory: candidate, lookupRoot};
-        if (cache) cache.set(key, {installed, missing});
-        return installed;
-      }
+      if (fs.statSync(real).isDirectory())
+        installed = {root: real, directory: candidate, lookupRoot};
     } catch (_error) {
       // Keep searching the caller-rooted module path.
     }
+    if (installed) {
+      observe?.(candidate, {shallow: true});
+      observe?.(path.join(candidate, 'package.json'));
+      if (cache) cache.set(key, {installed, missing});
+      return installed;
+    }
     if (observe) {
       missing.push(candidate);
-      observe(path.join(candidate, subpath));
+      observe(path.join(candidate, 'package.json'), {lookupProbe: true});
+      observe(path.join(candidate, subpath), {lookupProbe: true});
     }
   }
   if (cache) cache.set(key, {installed: undefined, missing});

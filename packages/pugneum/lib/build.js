@@ -363,13 +363,14 @@ function assertOutsideOutput(
         `The disposable output directory must not contain ${kind}: ${filename}`,
       );
   }
-  let blocked;
+  let canonical, blocked;
   try {
-    check(canonicalPath(filename));
+    canonical = canonicalPath(filename);
   } catch (error) {
-    if (!lookupProbe || error.code !== 'ENOTDIR') throw error;
+    if (!lookupProbe || !error.code) throw error;
     blocked = error;
   }
+  if (canonical) check(canonical);
   function linkTarget(candidate) {
     const stat = fs.lstatSync(candidate);
     if (stat.isSymbolicLink()) return fs.readlinkSync(candidate);
@@ -381,7 +382,8 @@ function assertOutsideOutput(
     for (const component of pathComponents(filename, linkTarget))
       check(component, true);
   } catch (error) {
-    if (error.code === 'ENOENT' || error === blocked) return;
+    if (error.code === 'ENOENT' || (blocked && error.code === blocked.code))
+      return;
     if (error.code === 'ELOOP') throw outputError(error.message, error);
     throw error;
   }
@@ -823,9 +825,11 @@ module.exports = function build(configuration, options = {}, observer) {
   };
   pgOptions[Symbol.for('pugneum.observeDependencyPath')] = (
     filename,
-    {shallow = false} = {},
+    {shallow = false, lookupProbe = false} = {},
   ) => {
-    if (!state.dependencies.has(filename)) state.lookupProbes.add(filename);
+    if (!lookupProbe) state.lookupProbes.delete(filename);
+    else if (!state.dependencies.has(filename))
+      state.lookupProbes.add(filename);
     state.dependencies.add(filename);
     if (observer)
       observer.dependency(

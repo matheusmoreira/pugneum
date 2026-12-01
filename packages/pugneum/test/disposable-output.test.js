@@ -388,6 +388,37 @@ test('non-directory package probes retain their traversed prefix without blockin
   );
 });
 
+test('unusable skipped package routes only depend on the prefix the lookup reached', (t) => {
+  if (path.sep !== '/') return t.skip('POSIX symlink and permission errors');
+  const p = project(t);
+  p.write('src/index.pg', 'include @pg-probe-test/page.pg');
+  p.write('node_modules/pg-probe-test/page.pg', 'p Parent package');
+  const near = path.join(p.cwd, 'src/node_modules/pg-probe-test');
+  fs.mkdirSync(path.dirname(near));
+  const restricted = path.join(p.cwd, 'restricted');
+  fs.mkdirSync(restricted);
+  fs.chmodSync(restricted, 0);
+  try {
+    for (const target of ['pg-probe-test', path.join(restricted, 'package')]) {
+      fs.symlinkSync(target, near);
+      for (const check of [true, false]) success(p.build({}, {check}));
+      assert.equal(p.read('site/index.html'), '<p>Parent package</p>');
+      fs.unlinkSync(near);
+    }
+  } finally {
+    fs.chmodSync(restricted, 0o700);
+  }
+  fs.symlinkSync('loop', path.join(p.site, 'loop'));
+  fs.symlinkSync(path.join(p.site, 'loop'), near);
+  for (const check of [true, false]) {
+    const result = p.build({}, {check});
+    assert.equal(result.published, false);
+    assert.equal(result.outputDirectory, undefined);
+    assert.equal(result.diagnostics[0].code, 'PUGNEUM:CLI_OUTPUT_ERROR');
+    assert.ok(fs.lstatSync(path.join(p.site, 'loop')).isSymbolicLink());
+  }
+});
+
 test('required symlink target components are checked before parent traversal', (t) => {
   if (process.platform === 'win32')
     return t.skip('POSIX relative symlink traversal');

@@ -1430,9 +1430,8 @@ function validateAST(ast, options) {
         const child = children[index];
         stack.push({
           depth: entry.depth + 1,
-          node: child.node,
+          ...child,
           parent: entry,
-          path: child.path,
         });
       }
     }
@@ -1440,16 +1439,17 @@ function validateAST(ast, options) {
     if (failure instanceof ASTValidationError) {
       for (let frame = entry; frame; frame = frame.parent) {
         failure.inheritLocation(frame.node);
-        const file = frame.parent?.node;
-        if (file?.type === 'FileReference') {
+        if (frame.definition) failure.inheritLocation(frame.definition);
+        if (frame.dependencyFile) {
           // The including occurrence has its own coordinates in another file.
           if (!failure.filename) {
-            const path = Object.getOwnPropertyDescriptor(
-              file,
-              'fullPath',
-            )?.value;
-            if (typeof path === 'string')
-              failure.inheritLocation({filename: path});
+            try {
+              const path = frame.dependencyFile.fullPath;
+              if (typeof path === 'string')
+                failure.inheritLocation({filename: path});
+            } catch {
+              // A location provider cannot supersede the original schema error.
+            }
           }
           break;
         }
@@ -1699,7 +1699,11 @@ function validateNodeShape(node, type, path, state) {
           throw invalidField(node, 'ast', path, 'a Block node');
         }
         if (state.validateDependencyASTs) {
-          children.push({node: dependency, path: path + '.ast'});
+          children.push({
+            node: dependency,
+            path: path + '.ast',
+            dependencyFile: node,
+          });
         } else state.deferredRoots?.push(dependency);
       }
       break;
@@ -1894,6 +1898,7 @@ function validateFootnoteDefinitions(node, path, children, state) {
     children.push({
       node: body,
       path: definitionPath + '.block',
+      definition,
     });
   }
 }

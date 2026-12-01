@@ -781,3 +781,42 @@ test('parameterized MathML annotation encoding selects image-label slots for eac
     },
   );
 });
+
+test('invalid descendants use the nearest definition record and effective physical file', () => {
+  const filename = 'entry.pg',
+    child = 'child.pg',
+    source = 'include child.pg';
+  const sources = {[child]: '\n\n\n\n\n\n\n  broken'};
+  for (const mode of ['own', 'inherited', 'getter', 'throwing']) {
+    const ast = parse(lex(source, {filename}), {filename});
+    const file = ast.nodes[0].file;
+    const note = {
+      name: 'n',
+      line: 8,
+      column: 3,
+      block: block({type: 'Text', val: 17}),
+    };
+    file.ast = block({
+      type: 'Footnotes',
+      line: 2,
+      column: 1,
+      definitions: [note],
+    });
+    if (mode === 'own') file.fullPath = child;
+    if (mode === 'inherited') Object.setPrototypeOf(file, {fullPath: child});
+    if (mode === 'getter')
+      Object.defineProperty(file, 'fullPath', {get: () => child});
+    if (mode === 'throwing')
+      Object.defineProperty(file, 'fullPath', {
+        get() {
+          throw Error('no path');
+        },
+      });
+    assert.throws(() => link.assemble(ast, {filename, source, sources}), {
+      code: 'PUGNEUM:INVALID_AST',
+      line: 8,
+      column: 3,
+      filename: mode === 'throwing' ? filename : child,
+    });
+  }
+});

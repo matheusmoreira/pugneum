@@ -1270,6 +1270,10 @@ function validateAST(ast, options) {
     allowAliases,
     objectCollector,
     cloneFields: options[collectCloneFields],
+    deferredRoots:
+      options[collectCloneFields] && options[validateDependencyASTs] === false
+        ? []
+        : undefined,
     completed,
     forbiddenNodes,
     validateDependencyASTs: options[validateDependencyASTs] !== false,
@@ -1408,7 +1412,45 @@ function validateAST(ast, options) {
     }
   }
 
+  if (validationState.deferredRoots?.length)
+    collectDeferredCloneFields(validationState);
   return ast;
+}
+
+// Unvisited dependency syntax still belongs to the clone. Follow its effective
+// edges without requiring it to pass the selected walk's shape/depth checks.
+function collectDeferredCloneFields(state) {
+  const pending = state.deferredRoots;
+  const seen = new WeakSet();
+  while (pending.length) {
+    const node = pending.pop();
+    if (!isNode(node) || seen.has(node)) continue;
+    seen.add(node);
+    const type = node.type;
+    if (!knownNodeTypes.has(type)) continue;
+    let fields = structuralFields(node, true);
+    if (type === 'Tag' || type === 'InterpolatedTag' || type === 'Mixin')
+      fields = [...fields, 'attributeBlocks'];
+    if (type === 'Mixin' && node.call) fields = [...fields, 'args'];
+    for (const field of fields) {
+      if (field === 'type' || field === 'call') continue;
+      const edge = readEdge(node, field, state);
+      if (Array.isArray(edge)) {
+        for (let index = 0; index < edge.length; index++) {
+          const item = readEdge(edge, String(index), state);
+          if (field === 'nodes' || field === 'filters') pending.push(item);
+          else if (
+            field === 'definitions' &&
+            type === 'Footnotes' &&
+            isNode(item)
+          )
+            pending.push(readEdge(item, 'block', state));
+        }
+      } else if (field === 'ast' || field === 'block' || field === 'file') {
+        pending.push(edge);
+      }
+    }
+  }
 }
 
 function validationArrayWork(node, type, state) {
@@ -1566,7 +1608,7 @@ function validateNodeShape(node, type, path, state) {
         }
         if (state.validateDependencyASTs) {
           children.push({node: dependency, path: path + '.ast'});
-        }
+        } else state.deferredRoots?.push(dependency);
       }
       break;
     }

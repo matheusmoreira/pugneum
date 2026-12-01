@@ -105,6 +105,40 @@ test('transactional walks own inherited children, record bodies and accessor-bac
   assert.ok(Object.getOwnPropertyDescriptor(members, '0').get);
 });
 
+test('unvisited dependencies own effective edges without validating or visiting them', () => {
+  const leaf = text('original');
+  const members = [null];
+  Object.defineProperty(members, '1', {get: () => leaf});
+  const body = Object.assign(Object.create({nodes: members}), {type: 'Block'});
+  const definition = Object.create({block: body});
+  definition.name = 'note';
+  const dependency = block({type: 'Footnotes', definitions: [definition]});
+  const root = {
+    type: 'FileReference',
+    path: 'dep.pg',
+    ast: dependency,
+    annotation: {leaf, members},
+  };
+  Object.defineProperty(body, 'annotation', {
+    get: () => assert.fail('read metadata'),
+  });
+  const visited = [];
+  const result = walk(
+    root,
+    (node) => {
+      visited.push(node.type);
+      node.ast.nodes[0].definitions[0].block.nodes[1].val = 'changed';
+    },
+    {clone: true, maxDepth: 0},
+  );
+  assert.deepEqual(visited, ['FileReference']);
+  const owned = result.ast.nodes[0].definitions[0].block.nodes;
+  assert.equal(owned, result.annotation.members);
+  assert.equal(owned[1], result.annotation.leaf);
+  assert.equal(owned[1].val, 'changed');
+  assert.equal(leaf.val, 'original');
+});
+
 test('controller attachment edits update every active role of a shared object', () => {
   for (const reversed of [false, true]) {
     const shared = {

@@ -5,6 +5,66 @@ const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const pg = require('../');
 
+test('an escaped reference opener can stand alone in a rich inline element', () => {
+  for (const sigil of ['@', '!', '^']) {
+    for (const rest of [' here', 'name']) {
+      const item = '#(kbd Type \\' + sigil + '[' + rest + ')';
+      const expected = '<kbd>Type ' + sigil + '[' + rest + '</kbd>';
+      assert.equal(lex.scanInlineGroup(item, 0), item.length);
+      assert.equal(pg.render('p ' + item), '<p>' + expected + '</p>');
+      const folded = '\ufeffp.\r\n  ' + item + '\r\n  Next line';
+      assert.equal(pg.render(folded), '<p>' + expected + '\nNext line</p>');
+      const next = lex(folded).find((token) => token.val === 'Next line');
+      assert.deepEqual(next.loc.start, {line: 3, column: 3});
+      assert.equal(
+        pg.render(':table\n  | ' + item + ' | next |'),
+        '<table><tbody><tr><td>' +
+          expected +
+          '</td><td>next</td></tr></tbody></table>',
+      );
+    }
+  }
+});
+
+test('paired escaped brackets retain literal parentheses across physical lines', () => {
+  for (const [item, expected] of [
+    ['#(kbd \\![example ) inside] end)', '<kbd>![example ) inside] end</kbd>'],
+    ['@[x #(kbd Type \\![ here)]', '<a href="/x"><kbd>Type ![ here</kbd></a>'],
+    [
+      '#(b \\![outer ) paired] #(i \\@[ unpaired) done)',
+      '<b>![outer ) paired] <i>@[ unpaired</i> done</b>',
+    ],
+  ]) {
+    const source = 'references\n  x /x\np.\n  ';
+    const folded = item
+      .replace(' ) ', ' )\n    ')
+      .replace(' here', '\n    here');
+    assert.equal(lex.scanInlineGroup(item, 0), item.length);
+    assert.equal(
+      pg.render(source + folded + '\n  Next', {warnings: []}),
+      '<p>' + expected + '\nNext</p>',
+    );
+  }
+});
+
+test('standalone escapes leave adjacent paired examples in their own elements', () => {
+  const single = '#(kbd \\![ here)';
+  const pair = '#(kbd \\@[pair ) done] final)';
+  const elements = [...Array(32).fill(single), pair];
+  const markup = elements.map((item) =>
+    item === single ? '<kbd>![ here</kbd>' : '<kbd>@[pair ) done] final</kbd>',
+  );
+  assert.equal(lex.scanInlineGroup(elements.join(' '), 0), single.length);
+  assert.equal(
+    pg.render('p ' + elements.join(' ')),
+    '<p>' + markup.join(' ') + '</p>',
+  );
+  assert.equal(
+    pg.render('p.\n  ' + elements.join('\n  ')),
+    '<p>' + markup.join('\n') + '</p>',
+  );
+});
+
 test('only a quote at the start of a mixin argument groups its text', () => {
   const definition = 'mixin label(name title)\n  span #{name} / #{title}\n';
   const args = `O'Reilly "Guide (A)"`;

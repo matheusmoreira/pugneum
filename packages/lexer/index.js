@@ -495,7 +495,7 @@ function scanInlineGroup(str, start) {
     attributes = sigil === '@' || sigil === '!';
   } else return -1;
   frame.stop = true;
-  const end = scanInlineContexts(str, {stack: [frame]}, start + 2);
+  const end = scanCompleteInline(str, start + 2, frame);
   if (end === -1) return -1;
   return attributes && str[end + 1] === '('
     ? scanExpressionGroup(str, end + 1)
@@ -508,10 +508,10 @@ lex.scanInlineGroup = scanInlineGroup;
  * Find a shorthand boundary using the same contexts as multiline scanning.
  * Prose quotes remain literal; nested constructs own their delimiters.
  */
-function parseTextUntil(str, start, sigil, referenceText) {
+function parseTextUntil(str, start, sigil, referenceText, cache) {
   const frame = parenFrame(sigil, false, referenceText);
   frame.stop = true;
-  const end = scanInlineContexts(str, {stack: [frame]}, start);
+  const end = scanCompleteInline(str, start, frame, cache);
   if (end === -1) throwUnclosed(')', str.length);
   return {end, src: str.substring(start, end)};
 }
@@ -604,12 +604,70 @@ function scanMixinArguments(str, start, frame, args) {
 
 function finishInlineFrame(str, state, frame, index) {
   state.stack.pop();
+  const ambiguousOpener = frame.swallowedParen
+    ? frame.escapedOpener
+    : frame.ambiguousOpener;
+  if (ambiguousOpener !== undefined && state.stack.length)
+    state.stack.at(-1).ambiguousOpener = ambiguousOpener;
   if (frame.stop) return {end: index};
   if (frame.trailingAttributes && str[index + 1] === '(') {
     state.stack.push(expressionFrame());
     return {next: index + 2};
   }
   return {next: index + 1};
+}
+
+// An escaped reference sigil is literal text. A paired bracket can protect a
+// literal ')' inside it, but an unpaired opener cannot keep its parent open.
+// Prefer complete pairs; retry only the unfinished construct after discovering
+// which escaped openers failed to close. The key includes the physical line
+// for pipeless scans, whose input arrives one segment at a time.
+function recoverEscapedBrackets(state) {
+  const openers = [];
+  let disputed;
+  for (const frame of state.stack) {
+    if (frame.escapedOpener !== undefined) openers.push(frame.escapedOpener);
+    if (frame.ambiguousOpener !== undefined) disputed = frame.ambiguousOpener;
+  }
+  if (!openers.length) {
+    // A later ']' may have consumed an outer reference's own closer. If the
+    // parent is still open, reconsider the pair that swallowed its ')'.
+    if (disputed === undefined) return false;
+    openers.push(disputed);
+  } else if (state.cache && !state.literalOpeners) {
+    // These escaped frames failed to close in the original source suffix.
+    // Adjacent inline elements on the same line can reuse that result.
+    state.cache.unpaired ??= new Set();
+    for (const opener of openers) state.cache.unpaired.add(opener);
+  }
+  state.literalOpeners ??= new Set();
+  for (const opener of openers) state.literalOpeners.add(opener);
+  return true;
+}
+
+function scanCompleteInline(str, start, frame, cache) {
+  const state = {cache};
+  do {
+    state.stack = [{...frame}];
+    const end = scanInlineContexts(str, state, start);
+    if (end !== -1) return end;
+  } while (recoverEscapedBrackets(state));
+  return -1;
+}
+
+function escapedBracketOpener(str, state, index, referenceText) {
+  if (state.line !== undefined) return state.line + ':' + index;
+  // All successive direct scans consume suffixes of one input. An escape in
+  // parenthesized text needs both a later ']' and a ')' beyond that bracket.
+  const cache = state.cache ?? state;
+  if (cache.lastBracketOffset === undefined) {
+    const last = str.lastIndexOf(']', str.lastIndexOf(')') - 1);
+    cache.lastBracketOffset = last < 0 ? Infinity : str.length - last;
+  }
+  const distance = str.length - index;
+  if (distance <= cache.lastBracketOffset) return;
+  const opener = referenceText ? -distance : distance;
+  if (!cache.unpaired?.has(opener)) return opener;
 }
 
 function scanInlineContexts(str, state, start) {
@@ -656,7 +714,21 @@ function scanInlineContexts(str, state, start) {
         continue;
       }
       if (delimiter === '[' && bracketShorthandBySigil[next] !== undefined) {
-        state.stack.push(bracketFrame(next, true, false, frame));
+        const child = bracketFrame(next, true, false, frame);
+        if (frame.kind !== 'bracket') {
+          const opener = escapedBracketOpener(
+            str,
+            state,
+            i,
+            frame.referenceText,
+          );
+          if (opener === undefined || state.literalOpeners?.has(opener)) {
+            i += 3;
+            continue;
+          }
+          child.escapedOpener = opener;
+        }
+        state.stack.push(child);
         i += 3;
         continue;
       }
@@ -854,6 +926,8 @@ function scanInlineContexts(str, state, start) {
       continue;
     }
 
+    if (ch === ')' && frame.escapedOpener !== undefined)
+      frame.swallowedParen = true;
     if (ch === ']') {
       const finished = finishInlineFrame(str, state, frame, i);
       if (finished.end !== undefined) return finished.end;
@@ -876,16 +950,20 @@ function scanInlineContexts(str, state, start) {
  * @param {number} start - The index to start scanning from
  * @returns {{end: number, src: string} | null}
  */
-function parseBracketContent(str, start, sigil = '@') {
-  const state = {stack: [bracketFrame(sigil, false, true)]};
-  const end = scanInlineContexts(str, state, start);
+function parseBracketContent(str, start, sigil, cache) {
+  const end = scanCompleteInline(
+    str,
+    start,
+    bracketFrame(sigil, false, true),
+    cache,
+  );
   return end === -1 ? null : {end, src: str.substring(start, end)};
 }
 
-function findInterpolationEnd(str, referenceText) {
+function findInterpolationEnd(str, referenceText, cache) {
   const frame = parenFrame('#', false, referenceText);
   frame.stop = true;
-  return scanInlineContexts(str, {stack: [frame]}, 0);
+  return scanCompleteInline(str, 0, frame, cache);
 }
 
 /**
@@ -1096,6 +1174,7 @@ function mergeMultiLineInterpolations(
   const state = {stack: []};
 
   for (let j = 0; j < tokens.length; j++) {
+    state.line = j;
     if (pendingText !== null) {
       pendingText += ' ' + tokens[j].replace(/^[ \t]+/, '');
       // The normalized representation inserts one separator between physical
@@ -1115,6 +1194,14 @@ function mergeMultiLineInterpolations(
         lines: pendingLines,
         segments: pendingSegments,
       });
+      pendingText = null;
+      pendingLines = 0;
+      pendingSegments = [];
+      state.stack.length = 0;
+    } else if (j === tokens.length - 1 && recoverEscapedBrackets(state)) {
+      // Replay only the unfinished suffix. The newly literal opener can let
+      // a preceding physical line end in its own right.
+      j = pendingIndentIdx - 1;
       pendingText = null;
       pendingLines = 0;
       pendingSegments = [];
@@ -1675,6 +1762,7 @@ class Lexer {
   addText(type, value, prefix, escaped) {
     prefix = prefix || '';
     escaped = escaped || 0;
+    this.inlineBoundaryCache = {};
     // Candidate handlers consume their own syntax, but the surrounding text's
     // ordinary parenthesis depth must survive each dispatch.
     let parenDepth = 0;
@@ -2057,7 +2145,11 @@ class Lexer {
     this.incrementColumn(2);
     this.tokens.push(this.tokEnd(tok));
     const remainder = value.slice(pos + 2);
-    const end = findInterpolationEnd(remainder, this.referenceText);
+    const end = findInterpolationEnd(
+      remainder,
+      this.referenceText,
+      this.inlineBoundaryCache,
+    );
     // Keep the trailing caller text out of the child. Passing the whole suffix
     // makes a dense run of sibling #() tags normalize and scan shrinking tails,
     // turning linear source into quadratic work. An unclosed interpolation is
@@ -2082,7 +2174,13 @@ class Lexer {
   parseShorthandContent(rest, sigil, errorPrefix, errorCode, label) {
     let range;
     try {
-      range = parseTextUntil(rest, 1, sigil, this.referenceText);
+      range = parseTextUntil(
+        rest,
+        1,
+        sigil,
+        this.referenceText,
+        this.inlineBoundaryCache,
+      );
     } catch (ex) {
       if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
         if (readLeadingField(rest.slice(1)).unclosed)
@@ -2293,7 +2391,13 @@ class Lexer {
     const rest = value.substring(pos + 1);
     let range;
     try {
-      range = parseTextUntil(rest, 1, sigil, this.referenceText);
+      range = parseTextUntil(
+        rest,
+        1,
+        sigil,
+        this.referenceText,
+        this.inlineBoundaryCache,
+      );
     } catch (ex) {
       if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
         this.error(
@@ -2358,7 +2462,7 @@ class Lexer {
     let tok;
 
     const inner = value.substring(pos + 2); // after @[
-    const result = parseBracketContent(inner, 0);
+    const result = parseBracketContent(inner, 0, '@', this.inlineBoundaryCache);
     if (!result) {
       this.error(
         'NO_END_BRACKET',
@@ -2410,7 +2514,7 @@ class Lexer {
     let tok;
 
     const inner = value.substring(pos + 2); // after ![
-    const result = parseBracketContent(inner, 0, '!');
+    const result = parseBracketContent(inner, 0, '!', this.inlineBoundaryCache);
     if (!result) {
       this.error(
         'NO_END_BRACKET',
@@ -2468,7 +2572,7 @@ class Lexer {
     let tok;
 
     const inner = value.substring(pos + 2); // after ^[
-    const result = parseBracketContent(inner, 0);
+    const result = parseBracketContent(inner, 0, '^', this.inlineBoundaryCache);
     if (!result) {
       this.error(
         'NO_END_BRACKET',

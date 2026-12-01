@@ -546,6 +546,43 @@ test('ordinary records retain their captured stacks and own the assigned stack g
   }
 });
 
+test('renamed native stack accessors retain their shared private state and isolation', () => {
+  const symbol = Symbol('trace');
+  for (const record of [{}, new Error('local')]) {
+    Error.captureStackTrace(record);
+    const descriptor = Object.getOwnPropertyDescriptor(record, 'stack');
+    const frame = {record};
+    record.stack = frame;
+    delete record.stack;
+    for (const key of ['trace', symbol])
+      Object.defineProperty(record, key, descriptor);
+    for (const keepStack of [false, true]) {
+      if (keepStack) Object.defineProperty(record, 'stack', {value: 'custom'});
+      const original = {...text('source'), record, frame};
+      const copy = walk(original, null, {clone: true});
+      assert.deepEqual(Reflect.ownKeys(copy.record), Reflect.ownKeys(record));
+      assert.equal(copy.record.trace, copy.frame);
+      assert.equal(copy.record[symbol], copy.frame);
+      assert.equal(copy.frame.record, copy.record);
+      assert.notEqual(copy.frame, frame);
+      const fresh = {};
+      Error.captureStackTrace(fresh);
+      fresh.stack = frame;
+      delete fresh.stack;
+      Object.defineProperty(fresh, symbol, descriptor);
+      assert.throws(
+        () =>
+          walk(
+            original,
+            (node, replace) => replace.final({...text('copy'), fresh}),
+            {clone: true},
+          ),
+        (err) => err.code === 'INVALID_AST' && err.kind === 'ownership',
+      );
+    }
+  }
+});
+
 test('captured ordinary stacks reject source-owned replacements at either hook boundary', () => {
   for (const phase of ['before', 'after']) {
     for (const mode of ['final', 'revisit']) {

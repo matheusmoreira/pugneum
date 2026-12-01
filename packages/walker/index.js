@@ -475,6 +475,7 @@ function assertIsolatedReplacement(replacement, sourceCopies) {
         Object.getOwnPropertyDescriptor(prototype, 'buffer').get.call(value),
       );
     }
+    let inspectedStack = false;
     for (const key of Reflect.ownKeys(value)) {
       if (
         types.isTypedArray(value) &&
@@ -484,10 +485,13 @@ function assertIsolatedReplacement(replacement, sourceCopies) {
         continue;
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (Object.hasOwn(descriptor, 'value')) pending.push(descriptor.value);
-      else if (key === 'stack') {
+      else if (!inspectedStack && descriptor.get) {
         // V8 can attach an object-valued stack to an Error or an ordinary record.
         const stack = nativeErrorStack(descriptor.get);
-        if (stack) pending.push(stack.get.call(value));
+        if (stack) {
+          inspectedStack = true;
+          pending.push(stack.get.call(value));
+        }
       }
     }
   }

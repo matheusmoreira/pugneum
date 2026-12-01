@@ -150,6 +150,8 @@ module.exports = function cloneGraph(root, options = {}) {
     // inherited fields. Other properties keep their original descriptors.
     const materialized = options.materialize?.(value);
     const keys = Reflect.ownKeys(value);
+    let stack;
+    let stackDescriptor;
     if (materialized) {
       for (const key of materialized.keys())
         if (!Object.hasOwn(value, key)) keys.push(key);
@@ -178,22 +180,27 @@ module.exports = function cloneGraph(root, options = {}) {
       }
       if (options.property && !options.property(value, key, descriptor))
         continue;
-      if (key === 'stack') {
-        const stack = nativeErrorStack(descriptor.get);
-        if (stack) {
-          // Errors already have V8's stack slot. Captured ordinary records
-          // need that slot before the original descriptor can read or write it.
-          if (kind !== 'error') Error.captureStackTrace(copy);
-          stack.set.call(copy, allocate(stack.get.call(value)));
-        }
-      }
+      if (!stack && descriptor.get) stack = nativeErrorStack(descriptor.get);
       if (
         Object.hasOwn(descriptor, 'value') &&
         !options.reference?.(value, key)
       )
         descriptor.value = allocate(descriptor.value);
-      Object.defineProperty(copy, key, descriptor);
+      if (key === 'stack') {
+        // Reserve its original key order. captureStackTrace temporarily
+        // installs its own accessor here even when the source renamed it.
+        stackDescriptor = descriptor;
+        Object.defineProperty(copy, key, {configurable: true});
+      } else Object.defineProperty(copy, key, descriptor);
     }
+    if (stack) {
+      if (kind !== 'error') {
+        Error.captureStackTrace(copy);
+        if (!stackDescriptor) delete copy.stack;
+      }
+      stack.set.call(copy, allocate(stack.get.call(value)));
+    }
+    if (stackDescriptor) Object.defineProperty(copy, 'stack', stackDescriptor);
     if (!Object.isExtensible(value) && !options.extensible?.(value))
       Object.preventExtensions(copy);
   }

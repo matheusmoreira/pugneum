@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const {globalPaths} = require('node:module');
+const {isUint8Array} = require('node:util').types;
 const walk = require('pugneum-walker');
 const cloneGraph = require('pugneum-walker/clone-graph');
 const makeError = require('pugneum-error');
@@ -456,11 +457,7 @@ function validateResolvedPath(filePath) {
 }
 
 function validateReadResult(raw) {
-  if (
-    typeof raw === 'string' ||
-    Buffer.isBuffer(raw) ||
-    raw instanceof Uint8Array
-  )
+  if (typeof raw === 'string' || Buffer.isBuffer(raw) || isUint8Array(raw))
     return raw;
   throw new TypeError('read must return a Buffer, Uint8Array, or string');
 }

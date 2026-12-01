@@ -1842,8 +1842,16 @@ describe('binary contract and idempotency', () => {
   for (const [kind, input] of [
     ['string', 'snowman: ☃'],
     ['Uint8Array', new Uint8Array(Buffer.from('snowman: ☃'))],
+    [
+      'foreign sliced Uint8Array',
+      require('node:vm').runInNewContext(
+        'new Uint8Array(bytes).subarray(1, -1)',
+        {bytes: [0xff, ...Buffer.from('snowman: ☃'), 0xff]},
+      ),
+    ],
   ]) {
     test(`normalizes a ${kind} read result to exact bytes and text`, () => {
+      assert.equal(load.decodeSource(input), 'snowman: ☃');
       const filename = path.join(__dirname, 'entry.pg');
       const loaded = load(parseSource('include value.txt', filename), {
         lex,
@@ -1855,6 +1863,8 @@ describe('binary contract and idempotency', () => {
       assert.ok(Buffer.isBuffer(file.raw));
       assert.equal(file.raw.toString('utf8'), 'snowman: ☃');
       assert.equal(file.str, 'snowman: ☃');
+      if (typeof input !== 'string')
+        assert.notEqual(file.raw.buffer, input.buffer);
     });
   }
 

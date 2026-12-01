@@ -60,6 +60,40 @@ test('frozen fresh and loaded dependency references permit new owned attachments
   assert.equal(Object.hasOwn(ast.nodes[0].file, 'raw'), false);
 });
 
+test('inherited parser children remain independent across entry, cache and attachments', () => {
+  const decorate = (parsed) => {
+    const result = Object.create({nodes: parsed.nodes});
+    result.type = 'Block';
+    result.annotation = parsed.nodes;
+    return result;
+  };
+  const entry = decorate(parse(lex('include child.pg')));
+  const child = decorate(parse(lex('include part.txt')));
+  const options = {
+    lex,
+    parse: () => child,
+    dependencyCache: new Map(),
+    allowUncontainedPathsForTrustedInput: true,
+    resolve: (name) => name,
+    read: (name) => (name === 'part.txt' ? 'OK' : 'ignored'),
+  };
+  const first = load(entry, options),
+    second = load(entry, options);
+  for (const result of [first, second]) {
+    assert.equal(result.nodes, result.annotation);
+    const attached = result.nodes[0].file.ast;
+    assert.equal(attached.nodes, attached.annotation);
+    assert.notEqual(attached.nodes, child.nodes);
+    assert.equal(attached.nodes[0].file.str, 'OK');
+  }
+  assert.notEqual(
+    first.nodes[0].file.ast.nodes,
+    second.nodes[0].file.ast.nodes,
+  );
+  assert.equal(Object.hasOwn(entry.nodes[0].file, 'ast'), false);
+  assert.equal(Object.hasOwn(child.nodes[0].file, 'str'), false);
+});
+
 test('cold and warm loads isolate their attachments from the dependency parser', () => {
   for (const dependencyCache of [undefined, new Map()]) {
     let parsed;

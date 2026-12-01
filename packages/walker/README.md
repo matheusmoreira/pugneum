@@ -175,7 +175,9 @@ not schema preflight.
   captured and assigned stack values across Node.js VM realms. An object-valued
   stack is cloned with its other references. To clone structured stack traces,
   have `Error.prepareStackTrace` return plain frame records or strings.
-  Accessors are copied without invocation. Functions and accessor code retain
+  Inherited and accessor-backed syntax attachments and list entries are
+  materialized from schema preflight so their contents belong to the clone.
+  Application accessors are copied without invocation. Functions and accessor code retain
   their identities. Opaque native values such as weak collections, promises,
   URLs, weak references, V8 CallSite frames, and resizable/growable buffers
   are unsupported and throw `UNSUPPORTED_CLONE_VALUE` before hooks run.

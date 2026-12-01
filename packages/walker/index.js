@@ -7,6 +7,7 @@ const collectValidatedObjects = Symbol.for('pugneum.collectValidatedObjects');
 const observeStructure = Symbol('observeStructure');
 const validateDependencyASTs = Symbol('validateDependencyASTs');
 const collectValidatedTypes = Symbol.for('pugneum.collectValidatedTypes');
+const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
 // The parser permits 256 nested expressions. Each nested element contributes
 // a semantic node plus its Block container, so its deepest valid tree has 512
 // structural edges. Generated-source boundaries use the same ceiling.
@@ -106,7 +107,9 @@ function walkAST(ast, before, after, options) {
   context.ownedObjects =
     context.aliasMode === 'reject' ? new WeakSet() : undefined;
   context.structures = {nodes: new WeakMap(), definitions: new WeakMap()};
+  const cloneFields = context.clone ? new WeakMap() : undefined;
   validateAST(ast, {
+    [collectCloneFields]: cloneFields,
     allowAliases: context.aliasMode === 'per-edge',
     [collectValidatedObjects]: context.clone ? undefined : context.ownedObjects,
     compilationContext: context.compilationContext,
@@ -118,7 +121,10 @@ function walkAST(ast, before, after, options) {
   });
   if (context.clone) {
     context.sourceCopies = new Map();
-    ast = cloneGraph(ast, {copies: context.sourceCopies});
+    ast = cloneGraph(ast, {
+      copies: context.sourceCopies,
+      materialize: (record) => cloneFields.get(record),
+    });
     validateAST(ast, {
       allowAliases: context.aliasMode === 'per-edge',
       compilationContext: context.compilationContext,
@@ -1244,6 +1250,7 @@ function validateAST(ast, options) {
     active,
     allowAliases,
     objectCollector,
+    cloneFields: options[collectCloneFields],
     completed,
     forbiddenNodes,
     validateDependencyASTs: options[validateDependencyASTs] !== false,
@@ -1351,7 +1358,7 @@ function validateAST(ast, options) {
     }
 
     if (compilationContext) {
-      const fanout = validationArrayWork(node, type);
+      const fanout = validationArrayWork(node, type, validationState);
       if (fanout > 0) {
         compilationContext.charge(
           'astNodes',
@@ -1385,7 +1392,7 @@ function validateAST(ast, options) {
   return ast;
 }
 
-function validationArrayWork(node, type) {
+function validationArrayWork(node, type, state) {
   const fields = [];
   switch (type) {
     case 'Block':
@@ -1419,7 +1426,8 @@ function validationArrayWork(node, type) {
 
   let work = 0;
   for (const field of fields) {
-    if (Array.isArray(node[field])) work += node[field].length;
+    const value = readEdge(node, field, state);
+    if (Array.isArray(value)) work += value.length;
   }
   return work;
 }
@@ -1430,20 +1438,20 @@ function validateNodeShape(node, type, path, state) {
   switch (type) {
     case 'Block':
       expectOptionalBoolean(node, 'isFootnoteBody', path);
-      addNodeArray(node, 'nodes', path, children);
+      addNodeArray(node, 'nodes', path, children, state);
       break;
     case 'NamedBlock':
       expectString(node, 'name', path);
       if (!['replace', 'append', 'prepend'].includes(node.mode)) {
         throw invalidField(node, 'mode', path, 'replace, append, or prepend');
       }
-      addNodeArray(node, 'nodes', path, children);
+      addNodeArray(node, 'nodes', path, children, state);
       break;
     case 'Filter':
       expectString(node, 'name', path);
       validateAttributes(node, 'attrs', path, state);
-      if (node.block != null)
-        addTypedNode(node, 'block', 'Block', path, children);
+      if (readEdge(node, 'block', state) != null)
+        addTypedNode(node, 'block', 'Block', path, children, state);
       break;
     case 'Mixin':
       expectString(node, 'name', path);
@@ -1451,53 +1459,53 @@ function validateNodeShape(node, type, path, state) {
         throw invalidField(node, 'call', path, 'a boolean');
       }
       validateMixinArguments(node, path, state);
-      if (node.block == null) {
+      if (readEdge(node, 'block', state) == null) {
         if (!node.call) {
           throw invalidField(node, 'block', path, 'a node object');
         }
       } else {
-        addNode(node, 'block', path, children);
+        addNode(node, 'block', path, children, state);
       }
       validateOptionalAttributes(node, 'attrs', path, state);
-      expectOptionalArray(node, 'attributeBlocks', path);
+      expectOptionalArray(node, 'attributeBlocks', path, state);
       expectOptionalBoolean(node, 'usesNamedBlocks', path);
       expectOptionalBoolean(node, 'usesUnnamedBlock', path);
       break;
     case 'Tag':
       expectTagName(node, 'name', path);
       validateAttributes(node, 'attrs', path, state);
-      expectOptionalArray(node, 'attributeBlocks', path);
+      expectOptionalArray(node, 'attributeBlocks', path, state);
       expectOptionalBoolean(node, 'isInline', path);
       expectOptionalBoolean(node, 'selfClosing', path);
-      addNode(node, 'block', path, children);
+      addNode(node, 'block', path, children, state);
       break;
     case 'InterpolatedTag':
       expectTagName(node, 'expr', path);
       validateAttributes(node, 'attrs', path, state);
-      expectOptionalArray(node, 'attributeBlocks', path);
+      expectOptionalArray(node, 'attributeBlocks', path, state);
       expectOptionalBoolean(node, 'isInline', path);
       expectOptionalBoolean(node, 'selfClosing', path);
-      addNode(node, 'block', path, children);
+      addNode(node, 'block', path, children, state);
       break;
     case 'BlockComment':
       expectOptionalStringOrNull(node, 'val', path);
       expectOptionalBoolean(node, 'buffer', path);
-      addNode(node, 'block', path, children);
+      addNode(node, 'block', path, children, state);
       break;
     case 'Comment':
       expectOptionalStringOrNull(node, 'val', path);
       expectOptionalBoolean(node, 'buffer', path);
       break;
     case 'Include':
-      addTypedNode(node, 'block', 'Block', path, children);
-      addTypedNode(node, 'file', 'FileReference', path, children);
+      addTypedNode(node, 'block', 'Block', path, children, state);
+      addTypedNode(node, 'file', 'FileReference', path, children, state);
       break;
     case 'Extends':
-      addTypedNode(node, 'file', 'FileReference', path, children);
+      addTypedNode(node, 'file', 'FileReference', path, children, state);
       break;
     case 'RawInclude':
-      addTypedNodeArray(node, 'filters', 'IncludeFilter', path, children);
-      addTypedNode(node, 'file', 'FileReference', path, children);
+      addNodeArray(node, 'filters', path, children, state, 'IncludeFilter');
+      addTypedNode(node, 'file', 'FileReference', path, children, state);
       break;
     case 'IncludeFilter':
       expectString(node, 'name', path);
@@ -1507,11 +1515,11 @@ function validateNodeShape(node, type, path, state) {
     case 'ReferenceImage':
       expectString(node, 'name', path);
       validateAttributes(node, 'attrs', path, state);
-      addTypedNode(node, 'block', 'Block', path, children);
+      addTypedNode(node, 'block', 'Block', path, children, state);
       break;
     case 'FootnoteRef':
       expectString(node, 'name', path);
-      addOptionalNode(node, 'block', path, children);
+      addOptionalNode(node, 'block', path, children, state);
       break;
     case 'Footnotes':
       validateFootnoteDefinitions(node, path, children, state);
@@ -1521,7 +1529,7 @@ function validateNodeShape(node, type, path, state) {
       break;
     case 'Given':
       expectString(node, 'name', path);
-      addTypedNode(node, 'block', 'Block', path, children);
+      addTypedNode(node, 'block', 'Block', path, children, state);
       break;
     case 'Text':
       expectString(node, 'val', path);
@@ -1530,17 +1538,19 @@ function validateNodeShape(node, type, path, state) {
     case 'Variable':
       expectString(node, 'name', path);
       break;
-    case 'FileReference':
+    case 'FileReference': {
       expectString(node, 'path', path);
-      if (node.ast != null) {
-        if (!isNode(node.ast) || node.ast.type !== 'Block') {
+      const dependency = readEdge(node, 'ast', state);
+      if (dependency != null) {
+        if (!isNode(dependency) || dependency.type !== 'Block') {
           throw invalidField(node, 'ast', path, 'a Block node');
         }
         if (state.validateDependencyASTs) {
-          children.push({node: node.ast, path: path + '.ast'});
+          children.push({node: dependency, path: path + '.ast'});
         }
       }
       break;
+    }
     case 'MixinBlock':
     case 'Toc':
     case 'YieldBlock':
@@ -1549,66 +1559,64 @@ function validateNodeShape(node, type, path, state) {
   return children;
 }
 
-function addNode(node, field, path, children) {
-  if (!isNode(node[field])) {
-    throw invalidField(node, field, path, 'a node object');
+// Preflight records the actual inherited or accessor-backed edges it follows.
+// A transaction can then copy those objects with their metadata aliases while
+// ordinary data descriptors and unrelated application getters stay intact.
+function readEdge(record, key, state) {
+  if (!state.cloneFields) return record[key];
+  const existing = state.cloneFields.get(record);
+  if (existing?.has(key)) return existing.get(key);
+  const descriptor = Object.getOwnPropertyDescriptor(record, key);
+  if (descriptor && Object.hasOwn(descriptor, 'value')) return descriptor.value;
+  if (!descriptor && !(key in record)) return;
+  const fields = existing || new Map();
+  if (!existing) state.cloneFields.set(record, fields);
+  const value = record[key];
+  fields.set(key, value);
+  return value;
+}
+
+function addNode(node, field, path, children, state, expectedType) {
+  const child = readEdge(node, field, state);
+  if (!isNode(child)) throw invalidField(node, field, path, 'a node object');
+  if (expectedType && child.type !== expectedType) {
+    throw invalidField(node, field, path, 'a ' + expectedType + ' node');
   }
-  children.push({node: node[field], path: path + '.' + field});
+  children.push({node: child, path: path + '.' + field});
 }
 
-function addTypedNode(node, field, type, path, children) {
-  addNode(node, field, path, children);
-  if (node[field].type !== type) {
-    throw invalidField(node, field, path, 'a ' + type + ' node');
-  }
+function addTypedNode(node, field, type, path, children, state) {
+  addNode(node, field, path, children, state, type);
 }
 
-function addOptionalNode(node, field, path, children) {
-  if (node[field] != null) addNode(node, field, path, children);
+function addOptionalNode(node, field, path, children, state) {
+  if (readEdge(node, field, state) != null)
+    addNode(node, field, path, children, state);
 }
 
-function addNodeArray(node, field, path, children) {
-  const values = expectArray(node, field, path);
+function addNodeArray(node, field, path, children, state, expectedType) {
+  const values = expectArray(node, field, path, state);
   for (let index = 0; index < values.length; index++) {
-    if (!isNode(values[index])) {
+    const child = readEdge(values, String(index), state);
+    if (!isNode(child) || (expectedType && child.type !== expectedType)) {
       throw invalidAST(
         'shape',
         path + '.' + field + '[' + index + ']',
-        'expected a node object',
-        values[index],
+        expectedType
+          ? 'expected a ' + expectedType + ' node'
+          : 'expected a node object',
+        child,
         node,
       );
     }
-    children.push({
-      node: values[index],
-      path: path + '.' + field + '[' + index + ']',
-    });
-  }
-}
-
-function addTypedNodeArray(node, field, type, path, children) {
-  const values = expectArray(node, field, path);
-  for (let index = 0; index < values.length; index++) {
-    if (!isNode(values[index]) || values[index].type !== type) {
-      throw invalidAST(
-        'shape',
-        path + '.' + field + '[' + index + ']',
-        'expected a ' + type + ' node',
-        values[index],
-        node,
-      );
-    }
-    children.push({
-      node: values[index],
-      path: path + '.' + field + '[' + index + ']',
-    });
+    children.push({node: child, path: path + '.' + field + '[' + index + ']'});
   }
 }
 
 function validateAttributes(node, field, path, state) {
-  const attrs = expectArray(node, field, path);
+  const attrs = expectArray(node, field, path, state);
   for (let index = 0; index < attrs.length; index++) {
-    const attr = attrs[index];
+    const attr = readEdge(attrs, String(index), state);
     const attrPath = path + '.' + field + '[' + index + ']';
     validateRecord(
       attr,
@@ -1634,13 +1642,14 @@ function validateAttributes(node, field, path, state) {
 }
 
 function validateOptionalAttributes(node, field, path, state) {
-  if (node[field] !== undefined) validateAttributes(node, field, path, state);
+  if (readEdge(node, field, state) !== undefined)
+    validateAttributes(node, field, path, state);
 }
 
 function validateMixinArguments(node, path, state) {
-  const args = expectArray(node, 'args', path);
+  const args = expectArray(node, 'args', path, state);
   for (let index = 0; index < args.length; index++) {
-    const argument = args[index];
+    const argument = readEdge(args, String(index), state);
     const argumentPath = path + '.args[' + index + ']';
     if (node.call) {
       if (typeof argument !== 'string') {
@@ -1685,9 +1694,9 @@ function validateMixinArguments(node, path, state) {
 }
 
 function validateFootnoteDefinitions(node, path, children, state) {
-  const definitions = expectArray(node, 'definitions', path);
+  const definitions = expectArray(node, 'definitions', path, state);
   for (let index = 0; index < definitions.length; index++) {
-    const definition = definitions[index];
+    const definition = readEdge(definitions, String(index), state);
     const definitionPath = path + '.definitions[' + index + ']';
     validateRecord(
       definition,
@@ -1708,26 +1717,27 @@ function validateFootnoteDefinitions(node, path, children, state) {
         definition,
       );
     }
-    if (!isNode(definition.block) || definition.block.type !== 'Block') {
+    const body = readEdge(definition, 'block', state);
+    if (!isNode(body) || body.type !== 'Block') {
       throw invalidAST(
         'shape',
         definitionPath + '.block',
         'expected a Block node',
-        definition.block,
+        body,
         definition,
       );
     }
     children.push({
-      node: definition.block,
+      node: body,
       path: definitionPath + '.block',
     });
   }
 }
 
 function validateReferenceDefinitions(node, path, state) {
-  const definitions = expectArray(node, 'definitions', path);
+  const definitions = expectArray(node, 'definitions', path, state);
   for (let index = 0; index < definitions.length; index++) {
-    const definition = definitions[index];
+    const definition = readEdge(definitions, String(index), state);
     const definitionPath = path + '.definitions[' + index + ']';
     validateRecord(
       definition,
@@ -1823,15 +1833,20 @@ function validateLocation(record, path) {
   }
 }
 
-function expectArray(node, field, path) {
-  if (!Array.isArray(node[field])) {
+function expectArray(node, field, path, state) {
+  const value = readEdge(node, field, state);
+  if (!Array.isArray(value)) {
     throw invalidField(node, field, path, 'an array');
   }
-  return node[field];
+  return value;
 }
 
-function expectOptionalArray(node, field, path) {
-  if (node[field] !== undefined) expectArray(node, field, path);
+function expectOptionalArray(node, field, path, state) {
+  if (readEdge(node, field, state) === undefined) return;
+  const values = expectArray(node, field, path, state);
+  if (state.cloneFields)
+    for (let index = 0; index < values.length; index++)
+      readEdge(values, String(index), state);
 }
 
 function expectString(node, field, path) {

@@ -47,7 +47,8 @@ cloned, so callers must use the return value).
 Reloading an already-loaded AST rebuilds each dependency's `ast`, `raw`, `str`
 and `fullPath` attachments from the resolver/reader (or dependency cache).
 It does not evaluate the input's lazy text views, copy obsolete payloads, or
-change the input's source registry. Other metadata and private interpolation
+change the input's source registry. Inherited and accessor-backed syntax
+attachments are copied with their validated children. Other metadata and private interpolation
 provenance are copied with their property descriptors.
 
 `options` may contain the following properties:

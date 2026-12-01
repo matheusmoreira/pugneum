@@ -132,13 +132,16 @@ const dependencyAttachments = new Set(['ast', 'raw', 'str', 'fullPath']);
 
 function createASTCopier(ast, compilation) {
   const types = new Map();
+  const fields = new WeakMap();
   walk.validate(ast, {
     compilationContext: compilation,
     maxDepth: walk.MAX_AST_DEPTH,
     [Symbol.for('pugneum.collectValidatedTypes')]: types,
+    [Symbol.for('pugneum.collectCloneFields')]: fields,
   });
   const options = {
     extensible: (source) => types.has(source),
+    materialize: (source) => fields.get(source),
     property(source, key, descriptor) {
       // Loading reconstructs these fields. In particular, never evaluate or
       // copy a stale lazy text view or enumerate an obsolete binary payload.

@@ -67,6 +67,44 @@ test('phase-owned fields use snapshot values while other clone descriptors remai
   );
 });
 
+test('transactional walks own inherited children, record bodies and accessor-backed list entries', () => {
+  const child = text('original');
+  const members = [];
+  Object.defineProperty(members, 0, {get: () => child});
+  const body = Object.assign(Object.create({nodes: members}), {type: 'Block'});
+  const definition = {
+    name: 'note',
+    get block() {
+      return body;
+    },
+  };
+  const root = block({type: 'Footnotes', definitions: [definition]});
+  root.annotations = {members, child, body};
+  const mutate = (node) => {
+    if (node.type === 'Text') node.val = 'changed';
+  };
+  const result = walk(root, mutate, {clone: true});
+  const owned = result.nodes[0].definitions[0].block;
+  assert.equal(owned, result.annotations.body);
+  assert.equal(owned.nodes, result.annotations.members);
+  assert.equal(owned.nodes[0], result.annotations.child);
+  assert.equal(owned.nodes[0].val, 'changed');
+  assert.throws(
+    () =>
+      walk(
+        root,
+        (node) => {
+          mutate(node);
+          if (node.type === 'Text') throw new Error('interrupt');
+        },
+        {clone: true},
+      ),
+    /interrupt/,
+  );
+  assert.equal(child.val, 'original');
+  assert.ok(Object.getOwnPropertyDescriptor(members, '0').get);
+});
+
 test('controller attachment edits update every active role of a shared object', () => {
   for (const reversed of [false, true]) {
     const shared = {

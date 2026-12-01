@@ -159,8 +159,10 @@ The inline grammar has one descriptor inventory shared by candidate
 recognition, multiline completeness scanning, and dispatch. Immediate `@()`
 links and `!()` images require a nonempty URL/source; deferred `@[]`, `![]`, and
 `^[]` forms require a nonempty identifier. When `@()` has no explicit label,
-its decoded URL is emitted as literal text rather than recursively scanned as
-inline markup. Footnote definitions and uses share the identifier grammar
+its decoded URL is emitted as literal HTML text rather than recursively scanned
+as inline markup. The generated text token escapes HTML metacharacters while
+its location retains the authored URL span. Footnote definitions and uses share
+the identifier grammar
 `[A-Za-z0-9_-]+`.
 
 Structural whitespace is ASCII space, tab, or a physical line break.

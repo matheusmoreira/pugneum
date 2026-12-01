@@ -1242,13 +1242,15 @@ function readLeadingField(str) {
  * Decode resource escapes while retaining the original slash count before a
  * valid attribute interpolation. The public value still handles \( \) \\ \' \"
  * exactly as before; interpolationSource is private cross-stage provenance.
+ * literalValue is the decoded display text, with no deferred interpolation.
  *
  * @param {string} str - The string to decode
- * @returns {{value: string, interpolationSource: string}}
+ * @returns {{value: string, interpolationSource: string, literalValue: string}}
  */
 function decodeResource(str) {
   let value = '';
   let interpolationSource = '';
+  let literalValue = '';
 
   for (let i = 0; i < str.length; ) {
     const run = backslashRun(str, i);
@@ -1256,6 +1258,7 @@ function decodeResource(str) {
       if (run.variable) {
         value += '\\'.repeat(Math.ceil(run.length / 2));
         interpolationSource += '\\'.repeat(run.length);
+        literalValue += '\\'.repeat(Math.floor(run.length / 2));
         i += run.length;
         continue;
       }
@@ -1264,6 +1267,7 @@ function decodeResource(str) {
         const decoded = '\\'.repeat(pairLength / 2);
         value += decoded;
         interpolationSource += decoded;
+        literalValue += decoded;
         i += pairLength;
         continue;
       }
@@ -1276,16 +1280,18 @@ function decodeResource(str) {
     ) {
       value += str[i + 1];
       interpolationSource += str[i + 1];
+      literalValue += str[i + 1];
       i += 2;
       continue;
     }
 
     value += str[i];
     interpolationSource += str[i];
+    literalValue += str[i];
     i++;
   }
 
-  return {value, interpolationSource};
+  return {value, interpolationSource, literalValue};
 }
 
 // Code-span content is literal text and is NOT re-interpolated downstream, so an
@@ -2270,7 +2276,11 @@ class Lexer {
   }
 
   addLiteralSourceText(value, rawSource) {
-    const tok = this.tok('text', value);
+    const literal = value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    const tok = this.tok('text', literal);
     this.advanceLocation(rawSource);
     this.tokens.push(this.tokEnd(tok));
   }
@@ -2388,6 +2398,7 @@ class Lexer {
     const decodedUrl = decodeResource(field.raw);
     return {
       url: decodedUrl.value,
+      literalUrl: decodedUrl.literalValue,
       urlInterpolationSource: decodedUrl.interpolationSource,
       rawUrl: field.raw,
       text,
@@ -2430,7 +2441,7 @@ class Lexer {
     } else {
       // A URL that doubles as its own label is data, not inline source. Only
       // an explicitly authored label opts into recursive shorthand parsing.
-      this.addLiteralSourceText(parsed.url, parsed.rawUrl);
+      this.addLiteralSourceText(parsed.literalUrl, parsed.rawUrl);
     }
     this.advanceLocation(parsed.content.slice(textStart + linkText.length));
 

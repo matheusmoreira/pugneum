@@ -1765,6 +1765,49 @@ describe('link shorthand', () => {
     );
   });
 
+  it('displays fallback URLs as literal HTML text with decoded resource escapes', () => {
+    function anchor(source) {
+      const dom = htmlparser2.parseDocument(pg.render(source));
+      return htmlparser2.DomUtils.findOne(
+        (node) => node.name === 'a',
+        dom.children,
+      );
+    }
+    for (const url of [
+      '/?a=1&copy;=2',
+      '/a/<i>x</i>',
+      '/&#x3c;img&#x3e;',
+      '/docs/_(draft)',
+      '/p#{x1}',
+      String.raw`/p\#{x1}`,
+    ])
+      for (const quote of ['', '"', "'"]) {
+        const result = anchor('p @(' + quote + url + quote + ')');
+        assert.equal(result.attribs.href, url);
+        assert.equal(htmlparser2.DomUtils.textContent(result), url);
+        assert.ok(result.children.every((node) => node.type === 'text'));
+      }
+    for (let count = 0; count <= 5; count++) {
+      const url = '/p' + '\\'.repeat(count) + '#{x}';
+      const literal = '/p' + '\\'.repeat(Math.floor(count / 2)) + '#{x}';
+      const result = anchor(
+        'mixin label(x)\n  p @(' + url + ')\n+label(Value)',
+      );
+      assert.equal(htmlparser2.DomUtils.textContent(result), literal);
+      assert.equal(
+        result.attribs.href,
+        count % 2 ? literal : literal.replace('#{x}', 'Value'),
+      );
+      const table = anchor(':table\n  | @(' + url + ') |');
+      assert.equal(table.attribs.href, literal);
+      assert.equal(htmlparser2.DomUtils.textContent(table), literal);
+    }
+    assert.equal(
+      pg.render('p @(/plain <b>Explicit</b>)'),
+      '<p><a href="/plain"><b>Explicit</b></a></p>',
+    );
+  });
+
   it('should work inline in text', () => {
     assert.strictEqual(
       pg.render('p Visit @(https://example.com our site) today.'),

@@ -589,7 +589,7 @@ describe('immediate resource targets and link labels', () => {
           .join('');
 
         assert.deepStrictEqual(tags, ['p', 'a']);
-        assert.strictEqual(visible, url);
+        assert.strictEqual(visible, url.replace('&', '&amp;'));
         assertPhysicalTokenLocations(source, tokens, source);
       });
     });

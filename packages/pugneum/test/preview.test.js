@@ -339,6 +339,55 @@ test('an initial failed build shows its error page at the configured mount', asy
   assert.equal((await fetch(origin)).status, 404);
 });
 
+test('preview withholds a rejected source root and recovers after the output is corrected', async (t) => {
+  const cwd = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'pg-preview-rejected-root-'),
+  );
+  fs.mkdirSync(path.join(cwd, 'src'));
+  fs.writeFileSync(path.join(cwd, 'src/index.pg'), 'p Published');
+  fs.writeFileSync(
+    path.join(cwd, 'src/index.html'),
+    '<p>Unpublished source</p>',
+  );
+  const configure = (outputDirectory) =>
+    fs.writeFileSync(
+      path.join(cwd, 'pugneum.json'),
+      JSON.stringify({inputDirectory: 'src', outputDirectory}),
+    );
+  configure('src');
+  const watcher = pg.watch(undefined, {
+    cwd,
+    serve: true,
+    port: 0,
+    pollInterval: 50,
+    debounce: 0,
+  });
+  t.after(async () => {
+    await watcher.close();
+    fs.rmSync(cwd, {recursive: true, force: true});
+  });
+  await watcher.ready;
+  assert.equal(watcher.result.ok, false);
+  assert.equal(watcher.result.outputDirectory, undefined);
+  assert.equal(watcher.result.diagnostics[0].code, 'PUGNEUM:CLI_OUTPUT_ERROR');
+  const page = await (await fetch(watcher.url)).text();
+  assert.match(page, /Waiting for a successful build/);
+  assert.doesNotMatch(page, /Unpublished source/);
+  const harness = await client(page, watcher.url);
+  harness.deliver(
+    await (await fetch(new URL('/__pugneum/status', watcher.url))).json(),
+  );
+  assert.match(harness.panels[0].textContent, /disposable output directory/);
+  const next = once(watcher, 'build', {signal: AbortSignal.timeout(3000)});
+  configure('site');
+  assert.equal((await next)[0].ok, true);
+  assert.match(await (await fetch(watcher.url)).text(), /<p>Published<\/p>/);
+  assert.equal(
+    fs.readFileSync(path.join(cwd, 'src/index.html'), 'utf8'),
+    '<p>Unpublished source</p>',
+  );
+});
+
 test('an open preview page follows successful mount changes with its relative path, query and fragment', async (t) => {
   for (const [before, requested, after] of [
     ['/', '/guide/page.html', '/blog/'],

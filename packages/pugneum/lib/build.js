@@ -488,7 +488,6 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   const inputFiles = createRootedFilesystem(resolvedInputDir);
   const resolvedOutputDir = outputDirectory;
   const realOutputDir = resolveOutputDirectory(resolvedOutputDir);
-  state.outputDirectory = realOutputDir;
   assertOutsideOutput(
     realOutputDir,
     resolvedOutputDir,
@@ -512,6 +511,9 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     );
   for (const target of config.watchTargets)
     assertOutsideOutput(realOutputDir, target, 'a watch input');
+  // An initial compilation failure may preview a previous publication here,
+  // but only after this directory is known to be an eligible output root.
+  state.outputDirectory = realOutputDir;
   state.watchDirectories.push(resolvedInputDir, canonicalPath(baseDirectory));
   if (state.observer)
     state.observer.inputs(

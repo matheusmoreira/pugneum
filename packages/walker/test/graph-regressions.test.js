@@ -154,6 +154,134 @@ test('clone replacement isolation is checked again after the requesting hook', (
   }
 });
 
+test('clone replacements reject source objects behind effective syntax edges', () => {
+  const cases = {
+    inheritedList: (source) =>
+      Object.assign(Object.create({nodes: source.nodes}), {type: 'Block'}),
+    accessorList: (source) => ({
+      type: 'Block',
+      get nodes() {
+        return source.nodes;
+      },
+    }),
+    accessorMember: (source) => {
+      const nodes = [];
+      Object.defineProperty(nodes, 0, {get: () => source});
+      return {type: 'Block', nodes};
+    },
+    accessorSplice: (source) => {
+      const nodes = [];
+      Object.defineProperty(nodes, 0, {get: () => source});
+      return nodes;
+    },
+    inheritedChild: (source) =>
+      Object.assign(Object.create({block: source}), {
+        type: 'Tag',
+        name: 'p',
+        attrs: [],
+      }),
+    accessorChild: (source) => ({
+      type: 'Tag',
+      name: 'p',
+      attrs: [],
+      get block() {
+        return source;
+      },
+    }),
+    emptyList: (_, metadata) =>
+      Object.assign(Object.create({nodes: metadata.empty}), {type: 'Block'}),
+    attributeList: (_, metadata) =>
+      Object.assign(Object.create({attrs: metadata.attrs}), {
+        type: 'Tag',
+        name: 'p',
+        block: block(),
+      }),
+    attributeRecord: (_, metadata) => {
+      const attrs = [];
+      Object.defineProperty(attrs, 0, {get: () => metadata.attrs[0]});
+      return {type: 'Tag', name: 'p', attrs, block: block()};
+    },
+    definitionBody: (source) => ({
+      type: 'Footnotes',
+      definitions: [
+        Object.assign(Object.create({block: source}), {name: 'note'}),
+      ],
+    }),
+  };
+  for (const phase of ['before', 'after']) {
+    for (const mode of ['final', 'revisit']) {
+      for (const aliasMode of ['reject', 'per-edge']) {
+        for (const [name, create] of Object.entries(cases)) {
+          const source = block(text('original'));
+          const original = block(source);
+          original.metadata = {
+            empty: [],
+            attrs: [{name: 'title', val: 'original'}],
+          };
+          const replacement = create(source, original.metadata);
+          const hook = (node, replace) => {
+            assert.notEqual(
+              node,
+              source,
+              'source node reached a replacement hook',
+            );
+            if (node.type === 'Block' && node.nodes[0]?.val === 'original')
+              replace[mode](replacement);
+          };
+          assert.throws(
+            () =>
+              walk(
+                original,
+                phase === 'before' ? hook : null,
+                phase === 'after' ? hook : null,
+                {clone: true, aliasMode},
+              ),
+            (error) =>
+              error.code === 'INVALID_AST' && error.kind === 'ownership',
+            [phase, mode, aliasMode, name].join(' '),
+          );
+          assert.equal(source.nodes[0].val, 'original');
+          assert.equal(original.metadata.attrs[0].val, 'original');
+        }
+      }
+    }
+  }
+});
+
+test('replacement isolation rechecks metadata behind inherited edges and root splices', () => {
+  for (const mode of ['final', 'revisit']) {
+    for (const splice of [false, true]) {
+      const original = block(text('original'));
+      original.metadata = {unchanged: true};
+      const fresh = text('fresh');
+      const nodes = [];
+      Object.defineProperty(nodes, 0, {get: () => fresh});
+      const replacement = splice
+        ? nodes
+        : Object.assign(Object.create({nodes}), {type: 'Block'});
+      Object.defineProperty(fresh, 'lazy', {
+        get() {
+          assert.fail('unrelated getter was read');
+        },
+      });
+      assert.throws(
+        () =>
+          walk(
+            original,
+            (node, replace) => {
+              assert.notEqual(node, fresh, 'replacement callback ran');
+              if (node.val !== 'original') return;
+              replace[mode](replacement);
+              fresh.metadata = original.metadata;
+            },
+            {clone: true},
+          ),
+        (error) => error.code === 'INVALID_AST' && error.kind === 'ownership',
+      );
+    }
+  }
+});
+
 test('binary replacement isolation skips bytes but checks named and symbol metadata', () => {
   for (const size of [128, 2048, 8192]) {
     const image = Buffer.alloc(size, 42);

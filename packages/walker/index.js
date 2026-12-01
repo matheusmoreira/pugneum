@@ -446,7 +446,7 @@ function invokeHook(
   }
 }
 
-function assertIsolatedReplacement(replacement, sourceCopies) {
+function assertIsolatedReplacement(replacement, sourceCopies, schemaFields) {
   const pending = [replacement];
   const seen = new WeakSet();
   while (pending.length) {
@@ -462,6 +462,11 @@ function assertIsolatedReplacement(replacement, sourceCopies) {
       );
     }
     seen.add(value);
+    // Validation follows effective syntax edges, including inherited fields and
+    // accessor-backed list entries. Those edges own objects just as data
+    // descriptors do; unrelated application accessors remain lazy.
+    const fields = schemaFields?.get(value);
+    if (fields) for (const item of fields.values()) pending.push(item);
     if (types.isMap(value)) {
       for (const [key, item] of Map.prototype.entries.call(value))
         pending.push(key, item);
@@ -506,7 +511,11 @@ function applyReplacementRequest(
   attachment,
 ) {
   if (request && context.sourceCopies)
-    assertIsolatedReplacement(request.value, context.sourceCopies);
+    assertIsolatedReplacement(
+      request.value,
+      context.sourceCopies,
+      request.ownership?.schemaFields,
+    );
   if (!request || request.kind === 'self') {
     return {applied: false};
   }
@@ -560,14 +569,16 @@ function validateReplacement(
   const outgoing = collectASTObjects(ast, context, currentDepth);
   let incoming;
   const structures = {nodes: new Map(), definitions: new Map()};
+  const schemaFields = context.sourceCopies ? new WeakMap() : undefined;
   let forbiddenNodes = forbiddenReplacementNodes;
-  if (context.ownedObjects) {
-    incoming = createObjectCollection();
+  if (context.ownedObjects) incoming = createObjectCollection();
+  if (context.ownedObjects || context.sourceCopies) {
     forbiddenNodes = {
       has(value) {
         return (
           forbiddenReplacementNodes.has(value) ||
-          (context.ownedObjects.has(value) && !outgoing.has(value))
+          context.sourceCopies?.has(value) ||
+          (context.ownedObjects?.has(value) && !outgoing.has(value))
         );
       },
     };
@@ -578,15 +589,19 @@ function validateReplacement(
     forbiddenNodes,
     maxDepth: context.maxDepth - currentDepth,
     [collectValidatedObjects]: incoming,
+    [collectCloneFields]: schemaFields,
     [validateDependencyASTs]: context.includeDependencies,
     [observeStructure]: structuralObserver(context, structures),
   });
+  if (context.sourceCopies)
+    assertIsolatedReplacement(replacement, context.sourceCopies, schemaFields);
   const ownership = {
     original: ast,
     replacement,
     incoming,
     outgoing,
     structures,
+    schemaFields,
     roots: isArray ? replacement.slice() : null,
   };
   if (attachment.expectedType === null) return ownership;
@@ -1265,7 +1280,7 @@ function validateAST(ast, options) {
   for (let index = roots.length - 1; index >= 0; index--) {
     stack.push({
       depth: 0,
-      node: roots[index],
+      node: readEdge(roots, String(index), validationState),
       path: Array.isArray(ast) ? '$[' + index + ']' : '$',
     });
   }

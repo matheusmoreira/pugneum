@@ -7,6 +7,25 @@ const parse = require('pugneum-parser');
 const render = require('pugneum-renderer');
 const pg = require('../');
 
+test('invalid mixin parameter characters retain their physical UTF-16 column', () => {
+  for (const [parameter, invalid] of [
+    ['$bad', '$'],
+    ['ok9', '9'],
+  ])
+    for (const newline of ['\n', '\r\n', '\r']) {
+      const line = '  mixin demo(first="🌿" ' + parameter + ')';
+      const source = '\ufeffp Start' + newline + line + newline + '    p X';
+      for (const compile of [lex, pg.render])
+        assert.throws(() => compile(source, {filename: 'params.pg'}), {
+          code: 'PUGNEUM:INVALID_MIXIN_PARAM',
+          filename: 'params.pg',
+          line: 2,
+          column: line.indexOf(invalid) + 1,
+          source,
+        });
+    }
+});
+
 test('unquoted mixin defaults keep literal apostrophes independently of later parameters', () => {
   for (const suffix of ['', ' other=Library', " other=O'Reilly"]) {
     const source =

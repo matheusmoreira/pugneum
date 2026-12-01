@@ -3136,6 +3136,7 @@ class Lexer {
       }
 
       if (!name) {
+        this.incrementColumn(paramsStart + i);
         this.error(
           'INVALID_MIXIN_PARAM',
           'Invalid character in mixin parameter name: ' +

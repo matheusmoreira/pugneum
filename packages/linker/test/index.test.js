@@ -145,6 +145,35 @@ test('document census formats only warnings retained from the final tree', (t) =
   }
 });
 
+test('standalone diagnostic lookup uses own source strings and preserves empty mappings', () => {
+  const source = 'p @[missing]';
+  for (const filename of ['constructor', 'entry.pg', undefined]) {
+    for (const resolve of [link, link.resolve]) {
+      for (const [sources, expected] of [
+        [{}, source],
+        [Object.create({[filename]: 'inherited source'}), source],
+        [{[filename]: 42}, source],
+        [{[filename]: ''}, filename ? '' : source],
+        [
+          Object.defineProperty({}, filename, {value: 'registered source'}),
+          filename ? 'registered source' : source,
+        ],
+      ]) {
+        const options = {filename, source, sources, warnings: []};
+        const ast = parse(lex(source, options), options);
+        assert.throws(
+          () => resolve(ast, options),
+          (error) => {
+            assert.equal(error.code, 'PUGNEUM:UNDEFINED_REFERENCE');
+            assert.equal(error.source, expected);
+            return true;
+          },
+        );
+      }
+    }
+  }
+});
+
 test('mixin diagnostics use only source text belonging to their filename', () => {
   for (const [body, code] of [
     ['  +missing', 'PUGNEUM:UNDEFINED_MIXIN'],

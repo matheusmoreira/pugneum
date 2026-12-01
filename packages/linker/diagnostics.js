@@ -15,9 +15,13 @@ function sources(options) {
 function context(node, sourceSet) {
   const filename = node && node.filename;
   const byFilename = sourceSet && sourceSet.byFilename;
-  let source = (byFilename && byFilename[filename]) || '';
+  let source;
+  if (filename && byFilename && Object.hasOwn(byFilename, filename)) {
+    const registered = byFilename[filename];
+    if (typeof registered === 'string') source = registered;
+  }
   if (
-    !source &&
+    source === undefined &&
     sourceSet &&
     (!filename || filename === sourceSet.entryFilename) &&
     typeof sourceSet.entrySource === 'string'
@@ -28,7 +32,7 @@ function context(node, sourceSet) {
     line: node && node.line,
     column: node && node.column,
     filename,
-    source,
+    source: source === undefined ? '' : source,
   };
 }
 

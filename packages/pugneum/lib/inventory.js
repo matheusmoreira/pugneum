@@ -74,7 +74,7 @@ function assetInventory(mappings, cwd, outputDirectory) {
     const destination = mapping.to.split('/').join(path.sep);
     if (stat.isFile()) {
       add(
-        fs.realpathSync(path.dirname(source)),
+        fs.realpathSync.native(path.dirname(source)),
         path.basename(source),
         destination === '.' ? path.basename(source) : destination,
       );
@@ -82,7 +82,7 @@ function assetInventory(mappings, cwd, outputDirectory) {
     }
     if (!fs.statSync(source).isDirectory())
       throw inputError(`Asset source must be a file or directory: ${source}`);
-    const root = fs.realpathSync(source);
+    const root = fs.realpathSync.native(source);
     if (root === outputDirectory)
       throw inputError('An asset source cannot be the output directory');
     const active = new Set();

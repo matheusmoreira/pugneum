@@ -30,7 +30,9 @@ function fingerprint(
     let entry = observations.get(key);
     if (!entry) {
       try {
-        entry = {value: fs[method](filename, ...args)};
+        const operation =
+          method === 'realpathSync' ? fs.realpathSync.native : fs[method];
+        entry = {value: operation(filename, ...args)};
       } catch (error) {
         entry = {error};
       }

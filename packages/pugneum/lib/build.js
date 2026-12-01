@@ -145,7 +145,7 @@ function rethrowInputBoundary(error, relative) {
 function prepareOutputDirectory(directory) {
   try {
     fs.mkdirSync(directory, {recursive: true});
-    return fs.realpathSync(directory);
+    return fs.realpathSync.native(directory);
   } catch (error) {
     if (error && ['EEXIST', 'ELOOP', 'ENOTDIR'].includes(error.code)) {
       const directoryError = new Error(`Expected directory: '${directory}'`, {
@@ -370,7 +370,9 @@ function assertOutsideOutput(
 
 function canonicalPath(filename) {
   try {
-    return fs.realpathSync(filename);
+    // Match actual IO: a symlink before '..' in another link's target must be
+    // followed before taking the parent, including for output replacement.
+    return fs.realpathSync.native(filename);
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
     return path.join(
@@ -441,7 +443,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   // tree so default-deny is always on even when the config omits it.
   pgOptions.basedir = baseDirectory || inputDirectory;
 
-  const resolvedInputDir = fs.realpathSync(inputDirectory);
+  const resolvedInputDir = fs.realpathSync.native(inputDirectory);
   const inputFiles = createRootedFilesystem(resolvedInputDir);
   const resolvedOutputDir = path.resolve(outputDirectory);
   const realOutputDir = resolveOutputDirectory(resolvedOutputDir);

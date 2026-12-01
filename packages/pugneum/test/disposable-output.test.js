@@ -391,6 +391,37 @@ test('private staging and backup leftovers are excluded from page and asset inve
   ]);
 });
 
+test('publication follows nested symlinks before parent components', (t) => {
+  if (process.platform === 'win32') return t.skip('POSIX symlink targets');
+  for (const suffix of ['', '/nested/site']) {
+    const p = project(t);
+    fs.mkdirSync(path.join(p.cwd, 'real/deep'), {recursive: true});
+    p.write('real/site/old', 'previous target');
+    p.write('site/unrelated', 'keep this tree');
+    fs.symlinkSync('real/deep', path.join(p.cwd, 'pivot'), 'dir');
+    fs.symlinkSync('pivot/../site', path.join(p.cwd, 'public'), 'dir');
+    const config = {outputDirectory: 'public' + suffix};
+    const check = p.build(config, {check: true});
+    success(check);
+    assert.equal(check.published, false);
+    assert.equal(p.read('public/old'), 'previous target');
+    assert.equal(p.read('site/unrelated'), 'keep this tree');
+    const result = p.build(config);
+    success(result);
+    assert.equal(
+      result.outputDirectory,
+      path.join(p.cwd, 'real/site' + suffix),
+    );
+    assert.equal(p.read('public' + suffix + '/index.html'), '<p>Hello</p>');
+    assert.equal(p.read('site/unrelated'), 'keep this tree');
+    assert.ok(fs.lstatSync(path.join(p.cwd, 'public')).isSymbolicLink());
+    assert.equal(
+      fs.existsSync(path.join(p.cwd, 'real/site/old')),
+      suffix !== '',
+    );
+  }
+});
+
 test('a configured symlinked output root keeps the link and replaces its target tree', (t) => {
   const p = project(t);
   p.write('site/old', 'old');

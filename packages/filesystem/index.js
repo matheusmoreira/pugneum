@@ -94,7 +94,7 @@ function descriptorPath(fd) {
     try {
       return {
         path: candidates[i],
-        realpath: fs.realpathSync(candidates[i]),
+        realpath: fs.realpathSync.native(candidates[i]),
       };
     } catch (error) {
       if (
@@ -156,7 +156,7 @@ module.exports = function createRootedFilesystem(root) {
   }
 
   const lexicalRoot = path.resolve(root);
-  const realRoot = fs.realpathSync(lexicalRoot);
+  const realRoot = fs.realpathSync.native(lexicalRoot);
   const rootStat = fs.statSync(realRoot);
   if (!rootStat.isDirectory()) {
     throw rootedError(
@@ -169,7 +169,7 @@ module.exports = function createRootedFilesystem(root) {
   function verifyRootByName(requestedPath) {
     let currentRealpath, currentStat;
     try {
-      currentRealpath = fs.realpathSync(realRoot);
+      currentRealpath = fs.realpathSync.native(realRoot);
       currentStat = fs.statSync(currentRealpath);
     } catch (error) {
       throw pathEscaped(requestedPath, error);
@@ -278,7 +278,7 @@ module.exports = function createRootedFilesystem(root) {
   function expectedFile(resolved, rootHandle) {
     const inspectedStat = inspectExisting(resolved, 'file', rootHandle);
     const expectedPath = path.join(rootHandle.basePath, resolved.relative);
-    const expectedRealpath = fs.realpathSync(expectedPath);
+    const expectedRealpath = fs.realpathSync.native(expectedPath);
     if (!isWithinRoot(expectedRealpath, rootHandle.realpath)) {
       throw pathEscaped(resolved.requestedPath);
     }
@@ -316,7 +316,7 @@ module.exports = function createRootedFilesystem(root) {
     // relative traversal in Node's public fs API.
     let currentRealpath, currentStat;
     try {
-      currentRealpath = fs.realpathSync(
+      currentRealpath = fs.realpathSync.native(
         path.join(rootHandle.basePath, resolved.relative),
       );
       currentStat = fs.statSync(currentRealpath);
@@ -427,7 +427,7 @@ module.exports = function createRootedFilesystem(root) {
     } else {
       inspectedStat = inspectExisting(parentResolved, 'directory', rootHandle);
     }
-    const expectedRealpath = fs.realpathSync(parentPath);
+    const expectedRealpath = fs.realpathSync.native(parentPath);
     if (!isWithinRoot(expectedRealpath, rootHandle.realpath)) {
       throw pathEscaped(resolved.requestedPath);
     }
@@ -445,7 +445,7 @@ module.exports = function createRootedFilesystem(root) {
   function verifyParentByName(resolved, parent, rootHandle) {
     let currentRealpath, currentStat;
     try {
-      currentRealpath = fs.realpathSync(parent.parentPath);
+      currentRealpath = fs.realpathSync.native(parent.parentPath);
       currentStat = fs.statSync(currentRealpath);
     } catch (error) {
       throw pathEscaped(resolved.requestedPath, error);
@@ -593,7 +593,9 @@ module.exports = function createRootedFilesystem(root) {
             verifyParentByName(childResolved, parent, rootHandle);
           }
 
-          const childRealpath = fs.realpathSync(childResolved.physicalPath);
+          const childRealpath = fs.realpathSync.native(
+            childResolved.physicalPath,
+          );
           const childRealStat = fs.statSync(childRealpath);
           if (
             !isWithinRoot(childRealpath, rootHandle.realpath) ||

@@ -395,6 +395,11 @@ test('missing undotted assets keep their media-specific 404 through preview fail
   for (const url of [waiting, p.url])
     for (const method of ['GET', 'HEAD'])
       for (const [accept, status] of [
+        ['text/html; charset=utf-8;q=0, text/html', 404],
+        ['text/html; charset=iso-8859-1;q=0, */*', 200],
+        ['text/*; charset="UTF-8";q=0, */*', 404],
+        ['text/html; profile="a,b;c";q=0, text/html', 200],
+        ['text/html;q=0, text/html; CHARSET="UTF-8"', 200],
         ['image/png', 404],
         ['text/css', 404],
         ['text/html;q=0, image/png, */*', 404],

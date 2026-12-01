@@ -2,6 +2,7 @@
 
 const http = require('node:http');
 const path = require('node:path');
+const {MIMEType} = require('node:util');
 const fs = require('node:fs');
 const rootedFilesystem = require('pugneum-filesystem');
 const createSiteMapping = require('pugneum-filesystem/site-mapping');
@@ -20,26 +21,44 @@ function isPageRequest(location, headers) {
     /\.html?$/i.test(filename);
   const accept = headers.accept || '';
   if (!accept.trim()) return pagePath;
-  const preferences = new Map();
-  for (const entry of accept.split(',')) {
-    const [type, ...parameters] = entry.split(';');
-    const media = type.trim().toLowerCase();
-    const weight = parameters.find((value) => /^\s*q\s*=/i.test(value));
-    const quality = weight === undefined ? 1 : Number(weight.split('=')[1]);
-    if (Number.isFinite(quality))
-      preferences.set(media, Math.max(preferences.get(media) || 0, quality));
+  const types = ['*/*', 'text/*', 'text/html'];
+  let specificity = -1;
+  let htmlQuality = 0;
+  let otherQuality = -1;
+  // A quoted media parameter may itself contain a comma or semicolon.
+  for (const item of accept.match(/(?:[^",]|"(?:\\.|[^"\\])*")+/g) || []) {
+    let range;
+    try {
+      range = new MIMEType(item);
+    } catch (_) {
+      continue;
+    }
+    const quality = Number(range.params.get('q') ?? 1);
+    if (!Number.isFinite(quality) || quality < 0 || quality > 1) continue;
+    const type = types.indexOf(range.essence);
+    if (type === -1) {
+      otherQuality = Math.max(otherQuality, quality);
+      continue;
+    }
+    range.params.delete('q');
+    let score = type * 2;
+    for (const [name, value] of range.params) {
+      if (name !== 'charset' || value.toLowerCase() !== 'utf-8') {
+        score = -1;
+        break;
+      }
+      score++;
+    }
+    if (score < 0 || score < specificity) continue;
+    htmlQuality =
+      score === specificity ? Math.max(htmlQuality, quality) : quality;
+    specificity = score;
   }
-  if (preferences.has('text/html')) return preferences.get('text/html') > 0;
-  const wildcard = preferences.get('text/*') ?? preferences.get('*/*') ?? 0;
-  if (!pagePath || wildcard <= 0) return false;
-  // Browser subresource requests commonly add a low-priority wildcard to a
-  // specific type. Without Fetch Metadata, keep those missing assets a 404.
+  if (htmlQuality <= 0) return false;
+  // An explicit HTML range applies to dotted navigations. With a wildcard,
+  // use the path and avoid serving recovery for a more-preferred subresource.
   return (
-    navigation ||
-    ![...preferences].some(
-      ([media, quality]) =>
-        media !== 'text/*' && media !== '*/*' && quality >= wildcard,
-    )
+    specificity >= 4 || (pagePath && (navigation || otherQuality < htmlQuality))
   );
 }
 

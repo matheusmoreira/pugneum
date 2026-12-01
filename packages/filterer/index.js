@@ -453,6 +453,19 @@ function readIncludeText(file, context) {
   return undefined;
 }
 
+function rawGetter(file) {
+  for (let owner = file; owner; owner = Object.getPrototypeOf(owner)) {
+    const descriptor = Object.getOwnPropertyDescriptor(owner, 'raw');
+    if (descriptor) return descriptor.get;
+  }
+}
+
+function readBinaryInput(file, rollback) {
+  const indexed = rollback.reads.get(file);
+  if (indexed && indexed.get === rawGetter(file)) return indexed.value;
+  return file.raw;
+}
+
 function rememberBinaryInput(input, file, node, options, context) {
   const rollback = context.rollback;
   if (!Buffer.isBuffer(input)) return;
@@ -462,7 +475,12 @@ function rememberBinaryInput(input, file, node, options, context) {
     for (const owner of rollback.files) {
       let view;
       try {
-        view = owner === file ? input : owner.raw;
+        if (owner === file) view = input;
+        else {
+          const get = rawGetter(owner);
+          view = owner.raw;
+          if (get) rollback.reads.set(owner, {get, value: view});
+        }
       } catch {
         // A lazy attachment may have no readable bytes. Its own consumer
         // reports a read failure if it actually requests that input.
@@ -1285,6 +1303,7 @@ function applyFilters(ast, filters, options, context) {
         lazyReads: [],
         locations: [],
         buffers: new Map(),
+        reads: new WeakMap(),
         files,
         stores: new Map(),
         bytes: 0,
@@ -1389,7 +1408,7 @@ function applyFilters(ast, filters, options, context) {
           let typed = {
             type: null,
             value: innermost.binary
-              ? file.raw
+              ? readBinaryInput(file, context.rollback)
               : normalizeTextNewlines(readIncludeText(file, context)),
           };
           context.compilation.assertWithin(

@@ -1839,3 +1839,53 @@ test('large mixed and homogeneous bodies keep exact typed segment order with lin
     }
   }
 });
+
+test('binary rollback indexing reads later byte providers only once', () => {
+  for (const shared of [false, true]) {
+    const make = () => {
+      const ast = parseSource('include:bin one.bin\ninclude:bin two.bin');
+      const [first, second] = ast.nodes.map((n) => n.file);
+      const both = Buffer.allocUnsafeSlow(2);
+      both.write('AB');
+      first.raw = both.subarray(0, 1);
+      let reads = 0;
+      const next = shared ? both.subarray(1) : Buffer.from('B');
+      Object.defineProperty(second, 'raw', {
+        configurable: true,
+        get() {
+          assert.equal(++reads, 1);
+          return next;
+        },
+      });
+      return {ast, first, second, reads: () => reads};
+    };
+    const before = make();
+    applyFilters(before.ast, {
+      bin: {type: 'text', binary: true, filter: (b) => b.toString()},
+    });
+    assert.equal(before.reads(), 1);
+    assert.deepEqual(
+      before.ast.nodes.map((n) => n.val),
+      ['A', 'B'],
+    );
+    if (shared) {
+      const interrupted = make();
+      assert.throws(
+        () =>
+          applyFilters(interrupted.ast, {
+            bin: {
+              type: 'text',
+              binary: true,
+              filter(b) {
+                b.buffer.transfer();
+                throw Error('interrupted');
+              },
+            },
+          }),
+        {code: 'PUGNEUM:FILTER_ERROR'},
+      );
+      assert.equal(interrupted.reads(), 1);
+      assert.equal(interrupted.second.raw.toString(), 'B');
+    }
+  }
+});

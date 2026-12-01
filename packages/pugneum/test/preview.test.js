@@ -527,6 +527,40 @@ test('preview revokes an output root containing a discovered dependency even whe
     });
 });
 
+test('a second failure withdraws a provisional directory newly disqualified by an include', async (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-preview-provisional-'));
+  fs.mkdirSync(path.join(cwd, 'src'));
+  fs.mkdirSync(path.join(cwd, 'site'));
+  const source = path.join(cwd, 'src/index.pg');
+  fs.writeFileSync(source, 'p(');
+  fs.writeFileSync(
+    path.join(cwd, 'site/index.html'),
+    '<p>Provisional marker</p>',
+  );
+  fs.writeFileSync(path.join(cwd, 'site/fragment.pg'), 'p Fragment');
+  const watcher = pg.watch(
+    {inputDirectory: 'src', baseDirectory: '.', outputDirectory: 'site'},
+    {cwd, serve: true, port: 0, pollInterval: 50, debounce: 0},
+  );
+  t.after(async () => {
+    await watcher.close();
+    fs.rmSync(cwd, {recursive: true, force: true});
+  });
+  await watcher.ready;
+  assert.equal(watcher.result.published, false);
+  assert.match(await (await fetch(watcher.url)).text(), /Provisional marker/);
+  const failed = once(watcher, 'build', {signal: AbortSignal.timeout(3000)});
+  fs.writeFileSync(source, 'include ../site/fragment.pg');
+  assert.equal((await failed)[0].outputDirectory, undefined);
+  const page = await (await fetch(watcher.url)).text();
+  assert.match(page, /Waiting for a successful build/);
+  assert.doesNotMatch(page, /Provisional marker/);
+  const fixed = once(watcher, 'build', {signal: AbortSignal.timeout(3000)});
+  fs.writeFileSync(source, 'p Published');
+  assert.equal((await fixed)[0].published, true);
+  assert.match(await (await fetch(watcher.url)).text(), /<p>Published<\/p>/);
+});
+
 test('an open preview page follows successful mount changes with its relative path, query and fragment', async (t) => {
   for (const [before, requested, after] of [
     ['/', '/guide/page.html', '/blog/'],

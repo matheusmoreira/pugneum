@@ -120,6 +120,7 @@ const TYPES = {
 module.exports = function preview(port = 3000, onError = () => {}) {
   const clients = new Set();
   let files;
+  let hasPublication = false;
   let mount = createSiteMapping('http://127.0.0.1/');
   let extensionless = false;
   let advertisedOrigin;
@@ -340,20 +341,21 @@ module.exports = function preview(port = 3000, onError = () => {}) {
       );
     },
     update(result) {
-      // Failed rebuilds keep both the last published tree and its mount. Before
-      // any tree is available, use the configured mount for the error page.
-      if (result.published || !files) {
+      // Until a build publishes, a previous directory is only provisional. A
+      // later failure can discover a dependency that disqualifies that root.
+      if (result.published || !hasPublication) {
         const pathname = result.siteUrl
           ? createSiteMapping(result.siteUrl).pathname
           : '/';
         mount = createSiteMapping('http://127.0.0.1' + pathname);
         extensionless = result.extensionless === true;
+        files =
+          result.outputDirectory &&
+          (result.published || fs.existsSync(result.outputDirectory))
+            ? rootedFilesystem(result.outputDirectory)
+            : undefined;
+        hasPublication = result.published === true;
       }
-      if (
-        result.outputDirectory &&
-        (result.published || (!files && fs.existsSync(result.outputDirectory)))
-      )
-        files = rootedFilesystem(result.outputDirectory);
       state = {
         revision: state.revision + (result.published ? 1 : 0),
         ok: result.ok,

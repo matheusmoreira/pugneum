@@ -97,14 +97,14 @@ function wrapLoadFailure(failure, options, node) {
 
 function registerSource(sources, filename, source) {
   lazySourceRevisions.get(sources)?.delete(filename);
-  writeSource(sources, filename, source);
+  writeOwn(sources, filename, source);
 }
 
-function writeSource(sources, filename, source) {
-  Object.defineProperty(sources, filename, {
+function writeOwn(record, key, value) {
+  Object.defineProperty(record, key, {
     configurable: true,
     enumerable: true,
-    value: source,
+    value,
     writable: true,
   });
 }
@@ -148,12 +148,10 @@ function createASTCopier(ast, compilation) {
     property(source, key, descriptor) {
       // Loading reconstructs these fields. In particular, never evaluate or
       // copy a stale lazy text view or enumerate an obsolete binary payload.
-      if (
-        types.has(source) &&
-        key === 'filename' &&
-        Object.hasOwn(descriptor, 'value')
-      )
-        descriptor.writable = true;
+      if (types.has(source) && key === 'filename') {
+        descriptor.configurable = true;
+        if (Object.hasOwn(descriptor, 'value')) descriptor.writable = true;
+      }
       return (
         types.get(source) !== 'FileReference' || !dependencyAttachments.has(key)
       );
@@ -242,7 +240,8 @@ function loadAST(ast, options, depth) {
         locationFor(options, node),
         'loading AST nodes',
       );
-      if (!node.filename && options.filename) node.filename = options.filename;
+      if (!node.filename && options.filename)
+        writeOwn(node, 'filename', options.filename);
       if (
         node.type !== 'Include' &&
         node.type !== 'RawInclude' &&
@@ -274,7 +273,8 @@ function loadAST(ast, options, depth) {
       }
 
       const fromFilename = file.filename || node.filename || options.filename;
-      if (!file.filename && fromFilename) file.filename = fromFilename;
+      if (!file.filename && fromFilename)
+        writeOwn(file, 'filename', fromFilename);
       let filePath;
       let canonical;
       try {
@@ -388,7 +388,16 @@ function loadAST(ast, options, depth) {
           if (cache) cache.set(canonical, cacheEntry);
         }
         const lazy = node.type === 'RawInclude' && node.filters.length > 0;
-        file.fullPath = filePath;
+        writeOwn(file, 'fullPath', filePath);
+        if (!structured && 'ast' in file) {
+          // A decorated reference can inherit an earlier structured attachment.
+          // Preserve the prototype while hiding the stale tree from consumers.
+          Object.defineProperty(file, 'ast', {
+            configurable: true,
+            value: undefined,
+            writable: true,
+          });
+        }
         if (lazy) {
           attachLazyText(
             file,
@@ -398,14 +407,17 @@ function loadAST(ast, options, depth) {
             options[loadState].revision,
           );
         } else {
-          file.str = originalText(cacheEntry, filePath);
+          writeOwn(file, 'str', originalText(cacheEntry, filePath));
           registerSource(options.sources, filePath, file.str);
         }
         // A cached or lazily decoded source retains its original private bytes.
-        file.raw =
+        writeOwn(
+          file,
+          'raw',
           cache || lazy
             ? copyReadBytes(cacheEntry.raw, byteLength)
-            : cacheEntry.raw;
+            : cacheEntry.raw,
+        );
 
         if (structured) {
           const str = file.str;
@@ -454,7 +466,7 @@ function loadAST(ast, options, depth) {
             }
             fileAst = copy();
           }
-          file.ast = loadAST(fileAst, opts, depth + 1);
+          writeOwn(file, 'ast', loadAST(fileAst, opts, depth + 1));
         }
       } finally {
         if (structured) visiting.delete(canonical);
@@ -668,7 +680,7 @@ function attachLazyText(file, filePath, sources, entry, loadRevision) {
         )
           throw failure;
       }
-      if (original !== undefined) writeSource(sources, filePath, original);
+      if (original !== undefined) writeOwn(sources, filePath, original);
       else Reflect.deleteProperty(sources, filePath);
     }
     Object.defineProperty(file, 'str', {

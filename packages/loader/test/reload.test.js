@@ -60,6 +60,56 @@ test('frozen fresh and loaded dependency references permit new owned attachments
   assert.equal(Object.hasOwn(ast.nodes[0].file, 'raw'), false);
 });
 
+test('loading decorated references owns reconstructed fields on cold and warm reads', () => {
+  const obsolete = {type: 'Block', nodes: []};
+  const inherited = Object.freeze({
+    ast: obsolete,
+    raw: Buffer.from('old'),
+    get fullPath() {
+      throw new Error('stale path');
+    },
+    get str() {
+      throw new Error('stale text');
+    },
+  });
+  function decorate(source) {
+    const ast = parse(lex(source));
+    for (const node of ast.nodes) Object.setPrototypeOf(node.file, inherited);
+    return ast;
+  }
+  const input = decorate('include child.pg');
+  const child = decorate('include data.txt\ninclude:text data.txt');
+  Object.defineProperty(input.nodes[0], 'filename', {get: () => undefined});
+  let parses = 0;
+  const options = {
+    lex,
+    allowUncontainedPathsForTrustedInput: true,
+    filename: 'entry.pg',
+    parse() {
+      parses++;
+      return child;
+    },
+    dependencyCache: new Map(),
+    read: () => 'fresh',
+    resolve: (name) => name,
+  };
+  for (let pass = 0; pass < 2; pass++) {
+    const file = load(input, options).nodes[0].file;
+    assert.equal(file.filename, 'entry.pg');
+    assert.notEqual(file.ast, obsolete);
+    assert.equal(file.fullPath, 'child.pg');
+    for (const node of file.ast.nodes) {
+      assert.equal(node.file.ast, undefined);
+      assert.equal(node.file.fullPath, 'data.txt');
+      assert.equal(node.file.str, 'fresh');
+      assert.equal(node.file.raw.toString(), 'fresh');
+    }
+  }
+  assert.equal(parses, 1);
+  assert.equal(input.nodes[0].file.ast, obsolete);
+  assert.equal(child.nodes[0].file.raw, inherited.raw);
+});
+
 test('inherited parser children remain independent across entry, cache and attachments', () => {
   const decorate = (parsed) => {
     const result = Object.create({nodes: parsed.nodes});

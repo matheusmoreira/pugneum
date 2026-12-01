@@ -2942,6 +2942,61 @@ describe('aggregate compilation limits', () => {
     );
   });
 
+  test('UTF-8 output budgets follow joined chunks, capture and entry boundaries', () => {
+    const [high, low] = '🪴'.split('');
+    const paired = block([
+      text(high),
+      text(''),
+      comment('discarded', false),
+      footnoteBody([text(low)]),
+    ]);
+    const unpaired = {...text(high), line: 7, column: 3};
+    const separated = block([unpaired, comment('note', true), text(low)]);
+    for (const [ast, expected] of [
+      [paired, '🪴'],
+      [separated, high + '<!--note-->' + low],
+      [
+        block([text('a' + high), text(low + high), text('b')]),
+        'a🪴' + high + 'b',
+      ],
+    ]) {
+      const bytes = Buffer.byteLength(expected);
+      const context = require('pugneum-error').createCompilationContext({
+        outputBytes: bytes,
+      });
+      assert.equal(render(ast, {compilationContext: context}), expected);
+      assert.equal(context.snapshot().used.outputBytes, bytes);
+      assert.throws(
+        () => render(ast, {compilationLimits: {outputBytes: bytes - 1}}),
+        {
+          resource: 'outputBytes',
+          attempted: bytes,
+        },
+      );
+    }
+    assert.throws(
+      () =>
+        render(block([unpaired, text('')]), {
+          compilationLimits: {outputBytes: 2},
+        }),
+      {
+        resource: 'outputBytes',
+        attempted: 3,
+        line: 7,
+        column: 3,
+      },
+    );
+    const shared = require('pugneum-error').createCompilationContext({
+      outputBytes: 6,
+    });
+    for (const val of [high, low])
+      assert.equal(
+        render(block([text(val)]), {compilationContext: shared}),
+        val,
+      );
+    assert.equal(shared.snapshot().used.outputBytes, 6);
+  });
+
   test('retained generated sources preserve original option lookup and getter receivers', () => {
     for (const inherited of [false, true]) {
       const context = require('pugneum-error').createCompilationContext({

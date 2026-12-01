@@ -298,7 +298,10 @@ class Compiler {
 
   compile() {
     this.buf = [];
+    this.pendingSurrogateLocation = null;
     this.visit(this.node);
+    if (this.pendingSurrogateLocation)
+      this.chargeOutput(3, this.pendingSurrogateLocation);
     this.warnUnusedMixins();
     return this.buf.join('');
   }
@@ -322,14 +325,33 @@ class Compiler {
     }
   }
 
+  chargeOutput(bytes, location) {
+    this.compilation.charge(
+      'outputBytes',
+      bytes,
+      location,
+      'rendering HTML output',
+    );
+  }
+
   buffer(str) {
-    if (this.captureDepth === 0)
-      this.compilation.charge(
-        'outputBytes',
-        Buffer.byteLength(str, 'utf8'),
-        this.currentNode ? this.locate(this.currentNode) : {},
-        'rendering HTML output',
-      );
+    if (this.captureDepth === 0 && str.length) {
+      const location = this.currentNode ? this.locate(this.currentNode) : {};
+      let bytes = Buffer.byteLength(str, 'utf8');
+      if (this.pendingSurrogateLocation) {
+        // The leading low surrogate was counted as a three-byte replacement
+        // in this chunk. Together with the pending high surrogate it uses four.
+        if (/^[\uDC00-\uDFFF]/.test(str)) bytes++;
+        else this.chargeOutput(3, this.pendingSurrogateLocation);
+      }
+      if (/[\uD800-\uDBFF]$/.test(str)) {
+        bytes -= 3;
+        this.pendingSurrogateLocation = location;
+      } else {
+        this.pendingSurrogateLocation = null;
+      }
+      this.chargeOutput(bytes, location);
+    }
     this.buf.push(str);
   }
 

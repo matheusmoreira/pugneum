@@ -514,16 +514,16 @@ function applyReplacementRequest(
       );
     }
     if (Array.isArray(request.value)) {
-      return {
-        applied: true,
-        value: walkAndMergeNodes(
-          {value: request.value, items: request.ownership.roots},
-          before,
-          after,
-          context,
-          attachment.expectedType,
-        ),
-      };
+      const value = walkAndMergeNodes(
+        {value: request.value, items: request.ownership.roots},
+        before,
+        after,
+        context,
+        attachment.expectedType,
+      );
+      // This temporary splice has no parent attachment to check on unwind.
+      assertList(request.value, request.ownership.roots, '$', ast);
+      return {applied: true, value};
     }
     return {
       applied: true,

@@ -184,6 +184,33 @@ test('an earlier swap of future siblings fails before a replacement hook can run
   }
 });
 
+test('a revisited splice checks previously visited positions on completion and stop', () => {
+  for (const aliasMode of ['reject', 'per-edge']) {
+    for (const stop of [false, true]) {
+      for (const after of [false, true]) {
+        const inserted = ['a', 'b', 'c', 'd'].map(text);
+        const hook = (node, replace, control) => {
+          if (node.val === 'splice') replace.revisit(inserted);
+          if (node.val === 'c') {
+            [inserted[0], inserted[1]] = [inserted[1], inserted[0]];
+            if (stop) control.stop();
+          }
+        };
+        assert.throws(
+          () =>
+            walk(
+              block(text('splice')),
+              after ? null : hook,
+              after ? hook : null,
+              {aliasMode},
+            ),
+          structuralError,
+        );
+      }
+    }
+  }
+});
+
 test('a controller can reorder and retain children from the outgoing subtree', () => {
   const ast = block(text('A'), text('B'), text('C'));
   const [a, b, c] = ast.nodes;

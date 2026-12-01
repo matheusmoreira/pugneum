@@ -313,8 +313,14 @@ function resolveArticleLocation(href, baseUrl, site) {
 }
 
 function rawArticlePath(href) {
-  const componentEnd = href.search(/[?#]/);
-  const locator = componentEnd === -1 ? href : href.slice(0, componentEnd);
+  // Match URL preprocessing before deciding whether an explicit scheme is
+  // absolute. Preserve the authored path long enough to reject raw backslashes.
+  const spelling = href
+    .replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '')
+    .replace(/[\t\n\r]/g, '');
+  const componentEnd = spelling.search(/[?#]/);
+  const locator =
+    componentEnd === -1 ? spelling : spelling.slice(0, componentEnd);
   // HTTP URL parsing treats a raw backslash after the authority as the
   // beginning of a path. Check its authored spelling before slicing it away.
   if (locator.includes('\\')) throwArticlePathTraversal(href);

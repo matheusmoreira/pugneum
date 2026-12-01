@@ -1163,6 +1163,12 @@ describe('article URL to filesystem mapping', () => {
 
   [
     ['an external origin', 'https://other.example/articles/post.html'],
+    ['an explicit scheme without an authority', 'https:articles/post.html'],
+    ['a padded scheme without an authority', ' https:articles/post.html '],
+    [
+      'a line break in a scheme without an authority',
+      'htt\nps:articles/post.html',
+    ],
     ['an unsupported scheme', 'mailto:author@example.com'],
     ['malformed percent encoding', 'articles/post%ZZ.html'],
   ].forEach(([label, href]) => {

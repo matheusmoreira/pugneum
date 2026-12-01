@@ -127,10 +127,16 @@ function fingerprint(
         for (const entry of sample('readdirSync', real).sort())
           visit(path.join(real, entry), false);
       } else
-        records.set(
-          filename,
-          [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':'),
-        );
+        records.set(filename, {
+          file: explicit ? sample('realpathSync', filename) : filename,
+          identity: [
+            stat.dev,
+            stat.ino,
+            stat.size,
+            stat.mtimeNs,
+            stat.ctimeNs,
+          ].join(':'),
+        });
     } catch (error) {
       // Renames and directory-to-file edits can race any inventory probe.
       // Keep the failed observation so the handoff or next poll retries it.
@@ -142,10 +148,26 @@ function fingerprint(
   return records;
 }
 
-function signature(records, generated, targets, createdParents) {
+function signature(
+  records,
+  generated,
+  targets,
+  createdParents,
+  publishedDirectory,
+) {
   return JSON.stringify(
     [...records]
-      .filter(([name]) => {
+      .filter(([name, value]) => {
+        // Replacing a disposable output owns its whole tree, including its
+        // root and removed hand-added files. Old observation contexts may have
+        // watched that tree through an alias before the configuration changed.
+        const physical = value?.directory || value?.file || value?.expectedPath;
+        if (
+          publishedDirectory &&
+          physical &&
+          within(publishedDirectory, physical)
+        )
+          return false;
         if (createdParents?.has(name)) return false;
         if (targets.has(name)) return true;
         return !generated.has(name);
@@ -338,8 +360,20 @@ module.exports = function watch(configuration, options = {}) {
             createdParents.add(name);
         }
         return (
-          signature(after, ignored, targets, createdParents) !==
-          signature(before, ignored, targets, createdParents)
+          signature(
+            after,
+            ignored,
+            targets,
+            createdParents,
+            result.published ? result.outputDirectory : undefined,
+          ) !==
+          signature(
+            before,
+            ignored,
+            targets,
+            createdParents,
+            result.published ? result.outputDirectory : undefined,
+          )
         );
       },
     );

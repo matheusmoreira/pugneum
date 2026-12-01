@@ -146,6 +146,38 @@ test('moving output keeps edits to former generated files visible during handoff
     });
 });
 
+test('moving output into and out of a watched tree publishes once per edit', async (t) => {
+  for (const alias of [false, true])
+    await t.test(String(alias), async (t) => {
+      const p = project(t);
+      p.write('src/site/obsolete.css', 'disposable');
+      if (alias)
+        fs.symlinkSync(
+          path.join(p.cwd, 'src/site'),
+          path.join(p.cwd, 'observer'),
+          'junction',
+        );
+      const watched = alias ? 'observer' : 'src/site';
+      p.configure({
+        inputDirectory: 'src',
+        outputDirectory: 'out',
+        watchTargets: [watched, watched + '/obsolete.css'],
+      });
+      const watcher = await p.start();
+      assert.equal(watcher.result.ok, true);
+      await delay(180);
+      assert.equal(p.builds.length, 1);
+      for (const [index, outputDirectory] of ['src/site', 'out'].entries()) {
+        const changed = nextBuild(watcher);
+        p.configure({inputDirectory: 'src', outputDirectory});
+        assert.equal((await changed).ok, true);
+        assert.equal(p.read(outputDirectory + '/index.html'), '<p>Page</p>');
+        await delay(220);
+        assert.equal(p.builds.length, index + 2);
+      }
+    });
+});
+
 test('output parent creation on a failed build is bookkeeping for every existing alias', async (t) => {
   const p = project(t, 'p(');
   fs.symlinkSync(p.cwd, path.join(p.cwd, 'alias'), 'junction');

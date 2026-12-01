@@ -143,8 +143,13 @@ class MixinExpander {
       return [];
     // Calls may introduce these nodes after the authored comment was isolated.
     // Lower them locally before they can register document definitions.
-    if (this.commentDepth && commentLocalTypes.has(node.type))
-      return this.expandNode(this.isolateCommentBlock(node));
+    if (this.commentDepth && commentLocalTypes.has(node.type)) {
+      // Choose local reference labels after calls and slots have produced
+      // their visible output. Declarations and endnotes remain opaque.
+      if (node.type === 'ReferenceLink' || node.type === 'ReferenceImage')
+        this.expandBlock(node.block);
+      return [this.isolateCommentBlock(node)];
+    }
     this.compilation.charge(
       'astNodes',
       1,
@@ -196,7 +201,6 @@ class MixinExpander {
         // Comment-local references, footnotes, and TOCs are not part of the
         // document tree. Make them opaque before this traversal can register
         // definitions or calls from the hidden subtree.
-        node.block = this.isolateCommentBlock(node.block);
         // An unbuffered comment is discarded without visiting its body. A
         // buffered comment uses the ordinary compiler state while producing
         // its local string, so preserve that behavior before semantic isolation.
@@ -207,7 +211,7 @@ class MixinExpander {
           } finally {
             this.commentDepth--;
           }
-        }
+        } else node.block = this.isolateCommentBlock(node.block);
         break;
       case 'NamedBlock':
         return this.expandNamedBlock(node);

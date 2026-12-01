@@ -447,6 +447,26 @@ test('a missing binding omits an image alternative through transparent blocks', 
   }
 });
 
+test('reference label fallback follows substitutions and skips source-only comments', () => {
+  for (const body of [
+    'block',
+    '//- source note\n  block',
+    '//- source note\n    p hidden',
+  ]) {
+    const base = 'mixin silent\n  ' + body + '\nreferences\n  r /r Default\n';
+    assert.equal(
+      pg.render(base + 'p @[r #(+silent)]', {warnings: []}),
+      '<p><a href="/r">Default</a></p>',
+    );
+    assert.equal(
+      pg.render(base + '// note\n  p @[r #(+silent)]', {warnings: []}),
+      pg.render(base + '// note\n  p @[r]', {warnings: []}),
+    );
+  }
+  const visible = 'mixin label\n  | Kept\n// note\n  p @[r #(+label)]';
+  assert.match(pg.render(visible, {warnings: []}), /p Kept/);
+});
+
 test('discarded image-label comments cannot consume mixin slots', () => {
   for (const named of [false, true]) {
     const slot = named

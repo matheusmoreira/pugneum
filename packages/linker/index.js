@@ -130,6 +130,8 @@ function commentText(node, value) {
 }
 
 function hasLabelContent(node) {
+  if ((node.type === 'Comment' || node.type === 'BlockComment') && !node.buffer)
+    return false;
   return node.type === 'Block' || node.type === 'NamedBlock'
     ? node.nodes.some(hasLabelContent)
     : true;

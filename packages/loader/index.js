@@ -478,7 +478,11 @@ function loadAST(ast, options, depth) {
         if (structured) visiting.delete(canonical);
       }
     },
-    {compilationContext: options.compilationContext, parents},
+    {
+      compilationContext: options.compilationContext,
+      locate: (node) => locationFor(options, node),
+      parents,
+    },
   );
 }
 

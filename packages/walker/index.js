@@ -108,11 +108,13 @@ function walkAST(ast, before, after, options) {
     context.aliasMode === 'reject' ? new WeakSet() : undefined;
   context.structures = {nodes: new WeakMap(), definitions: new WeakMap()};
   const cloneFields = context.clone ? new WeakMap() : undefined;
+  const locate = options.locate;
   validateAST(ast, {
     [collectCloneFields]: cloneFields,
     allowAliases: context.aliasMode === 'per-edge',
     [collectValidatedObjects]: context.clone ? undefined : context.ownedObjects,
     compilationContext: context.compilationContext,
+    locate,
     maxDepth: context.maxDepth,
     [validateDependencyASTs]: context.includeDependencies,
     [observeStructure]: context.clone
@@ -128,6 +130,7 @@ function walkAST(ast, before, after, options) {
     validateAST(ast, {
       allowAliases: context.aliasMode === 'per-edge',
       compilationContext: context.compilationContext,
+      locate,
       maxDepth: context.maxDepth,
       [collectValidatedObjects]: context.ownedObjects,
       [validateDependencyASTs]: context.includeDependencies,
@@ -173,6 +176,7 @@ function walkAST(ast, before, after, options) {
     allowAliases: context.aliasMode === 'per-edge',
     allowRootArray: Array.isArray(result),
     compilationContext: context.compilationContext,
+    locate,
     maxDepth: context.maxDepth,
     [validateDependencyASTs]: context.includeDependencies,
     [observeStructure]: structuralObserver(context),

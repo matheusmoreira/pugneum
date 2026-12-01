@@ -98,7 +98,7 @@ function trackMixinContext(kinds = [], inherited = {}) {
   };
 }
 
-function inspectGeneratedAst(root, inheritedMixinContext, compilation) {
+function inspectGeneratedAst(root, inheritedMixinContext, compilation, locate) {
   const mixins = trackMixinContext([], inheritedMixinContext);
   let unsupported = null;
   walk(
@@ -123,7 +123,7 @@ function inspectGeneratedAst(root, inheritedMixinContext, compilation) {
       mixins.enter(node);
     },
     (node) => mixins.leave(node),
-    {compilationContext: compilation},
+    {compilationContext: compilation, locate},
   );
   return unsupported;
 }
@@ -139,8 +139,17 @@ function validateGeneratedAst(
   mixinContext,
   fields,
 ) {
-  const root = Array.isArray(ast) ? {type: 'Block', nodes: ast} : ast;
+  const root = Array.isArray(ast)
+    ? {
+        type: 'Block',
+        nodes: ast,
+        filename: invocation.filename,
+        line: invocation.line,
+        column: invocation.column,
+      }
+    : ast;
   const records = new Map();
+  const locate = (node) => nodeLocation(node, options);
   let unsupported;
   try {
     const remainingDepth = walk.MAX_AST_DEPTH - invocationDepth;
@@ -152,7 +161,7 @@ function validateGeneratedAst(
     walk.validate(root, {
       allowAliases: false,
       compilationContext: context.compilation,
-      locate: (node) => nodeLocation(node, options),
+      locate,
       forbiddenNodes: context.ownedNodes,
       maxDepth: remainingDepth,
       [Symbol.for('pugneum.collectCloneFields')]: fields,
@@ -162,7 +171,12 @@ function validateGeneratedAst(
         },
       },
     });
-    unsupported = inspectGeneratedAst(root, mixinContext, context.compilation);
+    unsupported = inspectGeneratedAst(
+      root,
+      mixinContext,
+      context.compilation,
+      locate,
+    );
   } catch (validationError) {
     if (
       validationError &&
@@ -1593,7 +1607,10 @@ function bodyNodeToTypedValue(
       else mixins.enter(candidate);
     },
     (candidate) => mixins.leave(candidate),
-    {compilationContext: context.compilation},
+    {
+      compilationContext: context.compilation,
+      locate: (node) => nodeLocation(node, options),
+    },
   );
   if (externalContext) {
     throw error(

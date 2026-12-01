@@ -82,3 +82,65 @@ test('successful AST preflights leave source accessors unread', () => {
     stage(ast, {filename, sources});
   }
 });
+
+test('owned loading and generated syntax retain sources at traversal preflights', () => {
+  const filename = 'entry.pg',
+    source = '\np source';
+  for (const astNodes of [2, 12]) {
+    assert.throws(
+      () =>
+        require('../').render(source, {
+          filename,
+          compilationLimits: {astNodes},
+        }),
+      {
+        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+        resource: 'astNodes',
+        filename,
+        source,
+      },
+    );
+  }
+  const child = 'child.pg',
+    childSource = 'child source';
+  for (const astNodes of [11, 14]) {
+    const invocation = ':emit';
+    const ast = parse(lex(invocation, {filename}), {filename});
+    let reads = 0;
+    const sources = Object.defineProperty({}, child, {
+      get() {
+        reads++;
+        return childSource;
+      },
+    });
+    assert.throws(
+      () =>
+        filter(
+          ast,
+          {
+            emit: {
+              type: 'syntax',
+              filter: () => [
+                {type: 'Text', val: 'ok', filename: child, line: 7, column: 2},
+              ],
+            },
+          },
+          {
+            filename,
+            source: invocation,
+            sources,
+            compilationLimits: {astNodes},
+          },
+        ),
+      {
+        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+        resource: 'astNodes',
+        filename: child,
+        line: 7,
+        column: 2,
+        source: childSource,
+      },
+    );
+    assert.equal(reads, 1);
+  }
+});

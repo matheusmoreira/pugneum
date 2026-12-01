@@ -184,6 +184,7 @@ not schema preflight.
   Custom record prototypes are preserved; copying cannot recreate a custom
   class's private fields.
 - `includeDependencies` (boolean): walk the syntax trees of dependencies (includes and extends); default `false`
+- `locate` (function): supply a diagnostic location for validation resource charges before and after traversal, as in `walk.validate` below.
 - `maxDepth` (integer): maximum total structural edge depth across syntax and
   traversed dependencies; defaults to `walk.MAX_AST_DEPTH` (`512`) and may be
   lowered but not raised.

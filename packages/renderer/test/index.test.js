@@ -1696,6 +1696,22 @@ function attr(name, val, line) {
 }
 
 describe('optional arguments', () => {
+  test('undefined defaults omit attributes and empty strings preserve them', () => {
+    for (const [parameter, expected] of [
+      [{name: 'value'}, '<p></p>'],
+      [{name: 'value', default: undefined}, '<p></p>'],
+      [{name: 'value', default: ''}, '<p title=""></p>'],
+      [{name: 'value', default: 'ok'}, '<p title="ok">ok</p>'],
+    ]) {
+      const decl = mixinDef(
+        'label',
+        [parameter],
+        [tag('p', [attr('title', '#{value}')], [variable('value')])],
+      );
+      assert.equal(render(block([decl, mixinCall('label', [])])), expected);
+    }
+  });
+
   test('omitted trailing args produce no text output', () => {
     var decl = mixinDef(
       'greet',

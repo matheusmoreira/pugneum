@@ -883,10 +883,8 @@ class Compiler {
         const param = declared.args[i];
         if (i < args.length) {
           environment[param.name] = args[i];
-        } else if ('default' in param) {
-          environment[param.name] = param.default;
         } else {
-          environment[param.name] = null;
+          environment[param.name] = param.default ?? null;
         }
       }
 

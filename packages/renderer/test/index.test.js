@@ -452,6 +452,53 @@ describe('void elements', () => {
     );
   });
 
+  test('void unnamed slots visit caller content once with its own binding', () => {
+    const br = tag(
+      'br',
+      [],
+      [mixinBlock(), given('hidden', [text('hidden')])],
+      {
+        line: 7,
+        column: 3,
+      },
+    );
+    const card = mixinDef('card', [{name: 'caption'}], [br]);
+    const blank = mixinDef('blank', [], [text(' ')]);
+    const outer = mixinDef(
+      'outer',
+      [{name: 'caption'}],
+      [
+        mixinCall(
+          'card',
+          ['callee'],
+          [mixinCall('blank'), variable('caption')],
+        ),
+      ],
+    );
+    const context = require('pugneum-error').createCompilationContext({
+      outputBytes: 8,
+      mixinInvocations: 4,
+    });
+    const page = block([
+      blank,
+      card,
+      outer,
+      mixinCall('card'),
+      mixinCall('outer', [' ']),
+    ]);
+    assert.equal(render(page, {compilationContext: context}), '<br><br>');
+    assert.equal(context.snapshot().used.outputBytes, 8);
+    assert.equal(context.snapshot().used.mixinInvocations, 4);
+    assert.throws(
+      () => render(block([blank, card, outer, mixinCall('outer', ['caller'])])),
+      {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        line: 7,
+        column: 3,
+      },
+    );
+  });
+
   test('mixed-case HTML void names preserve spelling and void semantics', () => {
     assert.strictEqual(render(block([tag('BR')])), '<BR>');
     assert.strictEqual(render(block([tag('iMg')])), '<iMg>');

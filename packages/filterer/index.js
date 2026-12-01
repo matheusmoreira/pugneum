@@ -30,6 +30,9 @@ const attributeInterpolationValue = Symbol.for(
   'pugneum.attributeInterpolationValue',
 );
 const filterAttributeSources = Symbol.for('pugneum.filterAttributeSources');
+const mixinArgumentInterpolation = Symbol.for(
+  'pugneum.mixinArgumentInterpolation',
+);
 
 const validFilterTypes = new Set(['text', 'html', 'pugneum', 'syntax']);
 
@@ -1629,7 +1632,15 @@ function bodyNodeToTypedValue(
           candidate.type === 'Mixin' &&
           candidate.call &&
           enclosingDefinition &&
-          candidate.args.some(hasInterpolation)
+          candidate.args.some((value, index) => {
+            const retained =
+              candidate.args[mixinArgumentInterpolation]?.[index];
+            return hasInterpolation(
+              retained?.value === value && typeof retained.source === 'string'
+                ? retained.source
+                : value,
+            );
+          })
         )
           externalContext = candidate;
         const attrs = ['Tag', 'InterpolatedTag', 'Mixin'].includes(

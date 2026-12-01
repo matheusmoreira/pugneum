@@ -992,6 +992,35 @@ test('early mixin serialization preserves escaped argument evaluation context', 
   }
 });
 
+test('early serialization checks the authored parity of quoted mixin arguments', () => {
+  const source = 'mixin outer(v)\n  :identity:gen\n+outer(Value)';
+  for (const type of ['pugneum', 'syntax']) {
+    for (const count of [1, 2, 3, 4]) {
+      const generated =
+        'mixin local(v)\n  p #{v}\n+local("' + '\\'.repeat(count) + '#{v}")';
+      const run = () =>
+        render(
+          link.resolve(
+            applyFilters(parseSource(source), {
+              identity: {type: 'html', filter: (value) => value},
+              gen: {
+                type,
+                filter: () =>
+                  type === 'syntax' ? parseSource(generated).nodes : generated,
+              },
+            }),
+          ),
+        );
+      if (count % 2)
+        assert.equal(
+          run(),
+          '<p>' + '\\'.repeat(Math.floor(count / 2)) + '#{v}</p>',
+        );
+      else assert.throws(run, {code: 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT'});
+    }
+  }
+});
+
 test('syntax parameter ownership fails at its producer before later callbacks', () => {
   for (const existing of [false, true]) {
     const shared = {name: 'value'};

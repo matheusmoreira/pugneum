@@ -398,7 +398,7 @@ function assertOutsideOutput(
   }
 }
 
-function canonicalPath(filename) {
+function canonicalPath(filename, links = new Set()) {
   try {
     // Match actual IO: a symlink before '..' in another link's target must be
     // followed before taking the parent, including for output replacement.
@@ -407,11 +407,30 @@ function canonicalPath(filename) {
     if (error.code !== 'ENOENT') throw error;
     // Missing descendants can be created, including harmless '.' components.
     // An unresolved '..' must not select an unrelated existing directory.
-    if (path.basename(filename) === '..') throw error;
-    return path.join(
-      canonicalPath(path.dirname(filename)),
-      path.basename(filename),
-    );
+    const name = path.basename(filename);
+    if (name === '..') throw error;
+    const parent = path.dirname(filename);
+    let stat;
+    try {
+      stat = fs.lstatSync(filename);
+    } catch (failure) {
+      if (failure.code !== 'ENOENT') throw failure;
+    }
+    if (stat?.isSymbolicLink()) {
+      if (links.has(filename) || links.size >= 40) {
+        const failure = new Error(`Too many symlinks: ${filename}`);
+        failure.code = 'ELOOP';
+        throw failure;
+      }
+      links.add(filename);
+      // An existing link selects its target even before that target exists.
+      // Keep its literal route so nested links precede any '..' component.
+      return canonicalPath(
+        absolutePath(parent, fs.readlinkSync(filename)),
+        links,
+      );
+    }
+    return path.join(canonicalPath(parent, links), name);
   }
 }
 

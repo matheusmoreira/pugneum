@@ -422,6 +422,72 @@ test('publication follows nested symlinks before parent components', (t) => {
   }
 });
 
+test('dangling output aliases select the same prospective target in check and publication', (t) => {
+  if (process.platform === 'win32') return t.skip('POSIX dangling symlinks');
+  for (const suffix of ['', '/nested/site', '/./nested/.']) {
+    const p = project(t);
+    fs.mkdirSync(path.join(p.cwd, 'real/deep'), {recursive: true});
+    p.write('site/unrelated', 'keep this tree');
+    fs.symlinkSync('real/deep', path.join(p.cwd, 'pivot'), 'dir');
+    fs.symlinkSync('pivot/../target', path.join(p.cwd, 'public'), 'dir');
+    fs.symlinkSync('public', path.join(p.cwd, 'second'), 'dir');
+    const config = {outputDirectory: 'second' + suffix};
+    const expected = path.resolve(p.cwd, 'real/target' + suffix);
+    const checked = p.build(config, {check: true});
+    success(checked);
+    assert.equal(checked.outputDirectory, expected);
+    assert.equal(fs.existsSync(path.join(p.cwd, 'real/target')), false);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const built = p.build(config);
+      success(built);
+      assert.equal(built.outputDirectory, expected);
+      assert.equal(p.read('second' + suffix + '/index.html'), '<p>Hello</p>');
+      assert.equal(p.read('site/unrelated'), 'keep this tree');
+      for (const alias of ['public', 'second'])
+        assert.equal(
+          fs.lstatSync(path.join(p.cwd, alias)).isSymbolicLink(),
+          true,
+        );
+    }
+  }
+});
+
+test('a dangling watch alias to prospective output is rejected before its first publication', (t) => {
+  if (process.platform === 'win32') return t.skip('POSIX dangling symlinks');
+  for (const watched of ['public', 'public/.', 'second', 'second/child']) {
+    const p = project(t);
+    fs.symlinkSync('target', path.join(p.cwd, 'public'), 'dir');
+    fs.symlinkSync('public', path.join(p.cwd, 'second'), 'dir');
+    for (const check of [true, false]) {
+      const result = p.build(
+        {outputDirectory: 'target', watchTargets: [watched]},
+        {check},
+      );
+      assert.equal(result.ok, false);
+      assert.equal(result.outputDirectory, undefined);
+      assert.equal(result.diagnostics[0].code, 'PUGNEUM:CLI_OUTPUT_ERROR');
+      assert.equal(fs.existsSync(path.join(p.cwd, 'target')), false);
+    }
+  }
+});
+
+test('dangling links do not bypass unresolved parent traversal', (t) => {
+  if (process.platform === 'win32') return t.skip('POSIX dangling symlinks');
+  const p = project(t);
+  p.write('site/keep', 'unrelated');
+  fs.symlinkSync('missing/../site', path.join(p.cwd, 'public'), 'dir');
+  for (const check of [true, false]) {
+    const result = p.build({outputDirectory: 'public'}, {check});
+    assert.equal(result.ok, false);
+    assert.equal(p.read('site/keep'), 'unrelated');
+    assert.equal(fs.existsSync(path.join(p.cwd, 'missing')), false);
+    assert.equal(
+      fs.lstatSync(path.join(p.cwd, 'public')).isSymbolicLink(),
+      true,
+    );
+  }
+});
+
 test('literal configured paths follow symlinks before parent traversal', (t) => {
   if (process.platform === 'win32') return t.skip('POSIX path traversal');
   for (const suffix of ['', '/nested/site']) {

@@ -44,6 +44,59 @@ function nextBuild(watcher) {
   );
 }
 
+test('physical watch roots outside a nested output do not disable its exclusion', async (t) => {
+  if (process.platform === 'win32')
+    return t.skip('literal POSIX path traversal');
+  for (const exists of [false, true])
+    await t.test(String(exists), async (t) => {
+      const p = project(t);
+      fs.mkdirSync(path.join(p.cwd, 'real/deep'), {recursive: true});
+      if (exists)
+        fs.mkdirSync(path.join(p.cwd, 'real/site/aux'), {recursive: true});
+      fs.symlinkSync('../real/deep', path.join(p.cwd, 'src/pivot'));
+      p.configure({
+        inputDirectory: 'src',
+        outputDirectory: 'src/site',
+        watchTargets: ['src/pivot/../site/aux'],
+      });
+      const watcher = await p.start();
+      assert.equal(watcher.result.ok, true);
+      await delay(220);
+      assert.equal(p.builds.length, 1);
+      const changed = nextBuild(watcher);
+      p.write('src/index.pg', 'p Edited');
+      assert.equal((await changed).ok, true);
+      assert.equal(p.read('src/site/index.html'), '<p>Edited</p>');
+      await delay(180);
+      assert.equal(p.builds.length, 2);
+    });
+});
+
+test('pre-existing dangling aliases to build-created parents do not trigger a follow-up', async (t) => {
+  if (process.platform === 'win32')
+    return t.skip('POSIX dangling symlink layout');
+  for (const valid of [false, true])
+    await t.test(String(valid), async (t) => {
+      const p = project(t, valid ? 'p Ready' : 'p(');
+      fs.symlinkSync('generated', path.join(p.cwd, 'mirror'));
+      fs.symlinkSync('mirror', path.join(p.cwd, 'second'));
+      p.configure({
+        inputDirectory: 'src',
+        outputDirectory: 'generated/child/site',
+        watchTargets: ['mirror', 'mirror/.', 'second/child'],
+      });
+      const watcher = await p.start();
+      assert.equal(watcher.result.ok, valid);
+      await delay(220);
+      assert.equal(p.builds.length, 1);
+      const changed = nextBuild(watcher);
+      p.write('generated/authored.txt', 'changed');
+      assert.equal((await changed).ok, valid);
+      await delay(180);
+      assert.equal(p.builds.length, 2);
+    });
+});
+
 test('moving output keeps edits to former generated files visible during handoff', async (t) => {
   for (const sharedAssetRoot of [false, true])
     await t.test(String(sharedAssetRoot), async (t) => {

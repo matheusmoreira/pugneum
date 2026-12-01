@@ -44,33 +44,48 @@ function fingerprint(
     return entry.value;
   }
   const records = new Map();
-  // Resolve only existing ancestors of a missing path. This distinguishes a
-  // future build-created child beneath an existing alias from a new user alias
-  // that happens to point at an output parent after the build.
-  function missingLocation(filename) {
-    const suffix = [];
-    let parent = filename;
-    for (;;) {
-      const name = path.basename(parent);
-      if (!name || name === '.' || name === '..') return;
-      suffix.unshift(name);
-      parent = path.dirname(parent);
-      try {
-        return path.join(sample('realpathSync', parent), ...suffix);
-      } catch (error) {
-        if (error.code !== 'ENOENT') return;
-      }
+  // Preserve native component order and follow aliases that already exist,
+  // even when their targets do not. A genuinely absent alias keeps its own
+  // expected name, so creating it independently remains an input change.
+  function physicalLocation(filename, seen = new Set()) {
+    try {
+      return sample('realpathSync', filename);
+    } catch (error) {
+      if (error.code !== 'ENOENT') return;
     }
+    return missingLocation(filename, seen);
+  }
+  function missingLocation(filename, seen = new Set()) {
+    if (seen.has(filename)) return;
+    seen.add(filename);
+    const name = path.basename(filename);
+    if (!name || name === '..') return;
+    const parent = path.dirname(filename);
+    if (name === '.') return physicalLocation(parent, seen);
+    try {
+      if (sample('lstatSync', filename, {bigint: true}).isSymbolicLink())
+        return physicalLocation(
+          absolutePath(parent, sample('readlinkSync', filename)),
+          seen,
+        );
+      return;
+    } catch (error) {
+      if (error.code !== 'ENOENT') return;
+    }
+    const resolvedParent = physicalLocation(parent, seen);
+    return resolvedParent && path.join(resolvedParent, name);
   }
   const visited = new Set();
+  const physicalOutput =
+    !shallow && outputDirectory && physicalLocation(outputDirectory);
   const overlap =
-    outputDirectory &&
-    watchDirectories.some((directory) => within(outputDirectory, directory));
+    physicalOutput &&
+    watchDirectories.some((directory) => {
+      const resolved = physicalLocation(directory);
+      return resolved && within(physicalOutput, resolved);
+    });
   const excluded = (filename, explicit) =>
-    !explicit &&
-    outputDirectory &&
-    !overlap &&
-    within(outputDirectory, filename);
+    !explicit && physicalOutput && !overlap && within(physicalOutput, filename);
   function visit(filename, explicit) {
     if (excluded(filename, explicit)) return;
     const name = path.basename(filename);

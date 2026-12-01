@@ -68,6 +68,7 @@ const recordRoles = new Set([
 
 function syntaxOwnership(roles, sources, fields) {
   const types = new WeakMap();
+  const structuredFiles = new WeakSet();
   function remember(source, key, value) {
     if (!fields.has(source)) fields.set(source, new Map());
     fields.get(source).set(key, value);
@@ -111,6 +112,8 @@ function syntaxOwnership(roles, sources, fields) {
   }
   function collect(record, role) {
     if (!types.has(record) || !recordRoles.has(role)) types.set(record, role);
+    if (role === 'Include' || role === 'Extends')
+      structuredFiles.add(cloneGraph.readField(record, 'file', fields));
     const selected = mutableFields.get(role) || [];
     for (const key of selected) {
       if (fields.get(record)?.has(key)) continue;
@@ -134,7 +137,7 @@ function syntaxOwnership(roles, sources, fields) {
     if (typeof role === 'string') collect(record, role);
     else for (const item of role) collect(record, item);
   }
-  return {types, fields};
+  return {types, fields, structuredFiles, dependencies: new WeakMap()};
 }
 
 function assemble(ast, options) {
@@ -154,12 +157,12 @@ function assemble(ast, options) {
   return result;
 }
 
-function validateRoot(ast, sources) {
+function validateRoot(ast, sources, fields) {
   if (
     ast === null ||
     typeof ast !== 'object' ||
     Array.isArray(ast) ||
-    ast.type !== 'Block'
+    cloneGraph.readField(ast, 'type', fields) !== 'Block'
   ) {
     diagnostics.error(
       'INVALID_AST',
@@ -168,7 +171,7 @@ function validateRoot(ast, sources) {
       sources,
     );
   }
-  if (!Array.isArray(ast.nodes)) {
+  if (!Array.isArray(cloneGraph.readField(ast, 'nodes', fields))) {
     diagnostics.error(
       'INVALID_AST',
       'The top level block should always contain a nodes array',
@@ -198,12 +201,16 @@ function createState(options) {
 
 function linkInner(ast, options, state, depth) {
   const sources = diagnostics.sources(options);
-  validateRoot(ast, sources);
+  validateRoot(ast, sources, state.ownership.fields);
   // Each physical AST is copied at its ownership boundary. FileReference.ast
   // values stay deferred until their own linkInner call, so the same child AST
   // can safely be used at multiple include/extends sites without preserving an
   // alias between rendered occurrences.
-  ast = cloneOwnedAst(ast, state, diagnostics.context(ast, sources));
+  ast = cloneOwnedAst(
+    ast,
+    state,
+    diagnostics.context(ast, sources, state.ownership.fields),
+  );
   let extendsNode = null;
   if (ast.nodes.length) {
     const hasExtends = ast.nodes[0].type === 'Extends';
@@ -237,7 +244,12 @@ function linkInner(ast, options, state, depth) {
       }
     });
 
-    const parent = linkInner(extendsNode.file.ast, options, state, depth + 1);
+    const parent = linkInner(
+      state.ownership.dependencies.get(extendsNode.file),
+      options,
+      state,
+      depth + 1,
+    );
     extend(parent, expectedBlocks, sources, state);
     parent.nodes = declarations.concat(parent.nodes);
     invalidateSlotSummary(parent, state);
@@ -432,7 +444,12 @@ function applyIncludes(ast, options, state, depth) {
         );
         // linkInner, not the public entry: the included subtree is linted as
         // part of the final assembled tree, not once per include depth.
-        let childAST = linkInner(node.file.ast, options, state, depth + 1);
+        let childAST = linkInner(
+          state.ownership.dependencies.get(node.file),
+          options,
+          state,
+          depth + 1,
+        );
         if (state.extendedTrees.has(childAST)) {
           childAST = removeBlocks(childAST, state);
         }
@@ -499,6 +516,14 @@ function cloneAst(
     materialize: (source) => fields.get(source),
     property(source, key, descriptor) {
       const role = nodeTypes.get(source);
+      // The surrounding physical tree cannot inspect an unmaterialized child's
+      // providers. Its Include/Extends retrieves the child when the edge is followed.
+      if (
+        deferDependencies &&
+        key === 'ast' &&
+        ownership.structuredFiles.has(source)
+      )
+        descriptor.value = undefined;
       if (
         ownership.registryCopies &&
         key === retainedSources &&
@@ -523,6 +548,11 @@ function cloneAst(
       nodeTypes.get(source) === 'FileReference',
     copied(source, copy) {
       if (nodeTypes.has(source)) nodeTypes.set(copy, nodeTypes.get(source));
+      if (deferDependencies && ownership.structuredFiles.has(source))
+        ownership.dependencies.set(
+          copy,
+          cloneGraph.readField(source, 'ast', fields),
+        );
       if (
         nodeTypes.get(source) === 'FileReference' &&
         !Object.hasOwn(source, 'str')

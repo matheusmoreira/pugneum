@@ -152,7 +152,8 @@ function validateGeneratedAst(
       }
     : ast;
   const records = new Map();
-  const locate = (node) => nodeLocation(node, options, invocation);
+  const locate = (_, coordinates) =>
+    nodeLocation(coordinates, options, invocation);
   let unsupported;
   try {
     const remainingDepth = walk.MAX_AST_DEPTH - invocationDepth;

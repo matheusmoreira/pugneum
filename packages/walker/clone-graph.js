@@ -218,6 +218,20 @@ module.exports = function cloneGraph(root, options = {}) {
   return result;
 };
 
+// Ownership preflight and its consumers must agree on a provider's first value.
+module.exports.readField = function readField(record, key, fields) {
+  if (!fields) return record[key];
+  let captured = fields.get(record);
+  if (captured?.has(key)) return captured.get(key);
+  const descriptor = Object.getOwnPropertyDescriptor(record, key);
+  if (descriptor && Object.hasOwn(descriptor, 'value')) return descriptor.value;
+  if (!descriptor && !(key in record)) return;
+  if (!captured) fields.set(record, (captured = new Map()));
+  const value = record[key];
+  captured.set(key, value);
+  return value;
+};
+
 function propertyDescriptor(value, key) {
   for (
     let prototype = value;

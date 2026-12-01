@@ -888,3 +888,60 @@ test('ownership copies keep each tag attached to its accepted body', () => {
     assert.deepEqual(reads, [1, 1]);
   }
 });
+
+test('owned roots, typed bodies and locations share their first accepted reading', () => {
+  const walk = require('pugneum-walker');
+  const stages = [
+    (ast) =>
+      walk(ast, null, {
+        clone: true,
+        compilationContext: pg.createCompilationContext(),
+      }),
+    (ast) => walk(ast, null, {clone: true, includeDependencies: true}),
+    (ast) => load(ast, {lex, parse, resolve: (n) => n, read: () => ''}),
+    link.assemble,
+    link.resolve,
+  ];
+  function supplied(record, key, value) {
+    let read = false;
+    Object.defineProperty(record, key, {
+      get() {
+        assert.equal(read, false, key);
+        read = true;
+        return value;
+      },
+    });
+  }
+  for (const stage of stages) {
+    for (const placement of ['root', 'dependency', 'definition']) {
+      const child = block();
+      supplied(child, 'type', 'Block');
+      supplied(child, 'nodes', []);
+      const root =
+        placement === 'root'
+          ? child
+          : placement === 'dependency'
+          ? block({
+              type: 'Include',
+              file: {type: 'FileReference', path: 'child.pg', ast: child},
+              block: block(),
+            })
+          : block({
+              type: 'Footnotes',
+              definitions: [{name: 'n', block: child}],
+            });
+      stage(root, {warnings: []});
+    }
+    const leaf = text('Value');
+    supplied(leaf, 'line', 11);
+    assert.equal(stage(block(leaf), {warnings: []}).nodes[0].line, 11);
+  }
+  const leaf = text('Value');
+  supplied(leaf, 'line', 11);
+  assert.equal(
+    filter(parse(lex(':output')), {
+      output: {type: 'syntax', filter: () => [leaf]},
+    }).nodes[0].nodes[0].line,
+    11,
+  );
+});

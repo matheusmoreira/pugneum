@@ -133,14 +133,18 @@ function captureWarnings(warnings, emitted) {
 
 const dependencyAttachments = new Set(['ast', 'raw', 'str', 'fullPath']);
 
-function createASTCopier(ast, compilation, sourceOptions) {
+function createASTCopier(
+  ast,
+  compilation,
+  sourceOptions,
+  fields = new WeakMap(),
+) {
   const types = new Map();
-  const fields = new WeakMap();
   const sourceRegistries = new WeakSet();
   try {
     walk.validate(ast, {
       compilationContext: compilation,
-      locate: (node) => locationFor(sourceOptions, node),
+      locate: (_, coordinates) => locationFor(sourceOptions, coordinates),
       maxDepth: walk.MAX_AST_DEPTH,
       [Symbol.for('pugneum.collectValidatedTypes')]: types,
       [Symbol.for('pugneum.collectCloneFields')]: fields,
@@ -203,7 +207,9 @@ function loadWithOwnership(ast, options, ownsAst) {
   if (options.filename !== undefined && options.source !== undefined) {
     registerSource(options.sources, options.filename, options.source);
   }
-  const entryFilename = options.filename || ast.filename;
+  const entryFields = ownsAst ? undefined : new WeakMap();
+  const entryFilename =
+    options.filename || cloneGraph.readField(ast, 'filename', entryFields);
   options = getOptions(options, entryFilename);
   const state = options[loadState];
   if (entryFilename) {
@@ -218,7 +224,12 @@ function loadWithOwnership(ast, options, ownsAst) {
     // result, so dependency ASTs acquire separate ownership inside loadAST.
     // Validate inside this boundary to give malformed ASTs a located error.
     if (!ownsAst) {
-      const copy = createASTCopier(ast, options.compilationContext, options);
+      const copy = createASTCopier(
+        ast,
+        options.compilationContext,
+        options,
+        entryFields,
+      );
       ast = copy();
     }
     return loadAST(ast, options, 0);

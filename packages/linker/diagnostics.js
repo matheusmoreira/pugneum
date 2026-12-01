@@ -1,5 +1,6 @@
 const makeError = require('pugneum-error');
 const sourceRegistry = require('pugneum-error/source-registry');
+const {readField} = require('pugneum-walker/clone-graph');
 
 function sources(options) {
   return {
@@ -13,12 +14,12 @@ function sources(options) {
 // attach to a diagnostic. The source line is looked up per-filename so an error
 // in an included/generated file shows that source. A filename-less entry still
 // uses the scalar source supplied by the programmatic facade.
-function context(node, sourceSet) {
-  const filename = node && node.filename;
+function context(node, sourceSet, fields) {
+  const filename = node && readField(node, 'filename', fields);
   const byFilename = sourceSet && sourceSet.byFilename;
   return {
-    line: node && node.line,
-    column: node && node.column,
+    line: node && readField(node, 'line', fields),
+    column: node && readField(node, 'column', fields),
     filename,
     get source() {
       const mapped = sourceRegistry.lookup(byFilename, filename);

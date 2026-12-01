@@ -349,7 +349,11 @@ link.resolve = function (ast, options) {
       ast,
       false,
       options.compilationContext,
-      diagnostics.context(ast, diagnosticSources(options)),
+      diagnostics.context(
+        ast,
+        diagnosticSources(options),
+        options[Symbol.for('pugneum.linkerOwnership')].fields,
+      ),
       'taking ownership for document resolution',
       options[Symbol.for('pugneum.linkerOwnership')],
     ),
@@ -359,7 +363,8 @@ link.resolve = function (ast, options) {
 
 function prepareLink(ast, options) {
   options = validateOptions(options);
-  assemble.validateRoot(ast, diagnosticSources(options));
+  const fields = new WeakMap();
+  assemble.validateRoot(ast, diagnosticSources(options), fields);
   if (options.warnings === undefined) options.warnings = [];
   const normalized = Object.assign({}, options);
   const compilation = makeError.getCompilationContext(normalized);
@@ -367,7 +372,6 @@ function prepareLink(ast, options) {
   normalized.compilationContext = compilation;
   normalized.warnings = compilation.wrapWarnings(options.warnings);
   const roles = new Map();
-  const fields = new WeakMap();
   const registryCopies = new Map();
   function addCarrier(record) {
     const original = record[retainedSources];
@@ -403,8 +407,8 @@ function prepareLink(ast, options) {
   try {
     walk.validate(ast, {
       compilationContext: compilation,
-      locate: (node) =>
-        diagnostics.context(node, diagnosticSources(normalized)),
+      locate: (_, coordinates) =>
+        diagnostics.context(coordinates, diagnosticSources(normalized)),
       maxDepth: walk.MAX_AST_DEPTH,
       [Symbol.for('pugneum.collectCloneFields')]: fields,
       [Symbol.for('pugneum.collectValidatedObjects')]: {

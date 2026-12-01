@@ -124,15 +124,15 @@ test('linking owns inherited frozen fields and accessor-backed structural member
     assert.equal(attr.val, '#{value}');
     assert.ok(Object.getOwnPropertyDescriptor(result.application, 'block').get);
   }
-  const unstable = {
+  let reads = 0;
+  const provided = {
     type: 'Block',
     get nodes() {
-      return [{type: 'Text', val: 'unstable'}];
+      return [{type: 'Text', val: String(++reads)}];
     },
   };
-  assert.throws(() => link.resolve(unstable, {}), {
-    code: 'PUGNEUM:INVALID_AST',
-  });
+  assert.equal(link.resolve(provided, {}).nodes[0].val, '1');
+  assert.equal(reads, 1);
 });
 
 test('frozen shared nodes retain every validated role through lowering', () => {

@@ -754,23 +754,22 @@ test('immutable syntax owns inherited and accessor-backed structural edges', () 
   assert.ok(
     Object.getOwnPropertyDescriptor(result.application, 'definitions').get,
   );
-  const unstable = {
+  let reads = 0;
+  const provided = {
     type: 'Block',
     get nodes() {
-      return [{type: 'Text', val: 'unstable'}];
+      return [{type: 'Text', val: String(++reads)}];
     },
   };
-  assert.throws(
-    () =>
-      applyFilters(
-        parseSource(options.source, options),
-        {
-          emit: {type: 'syntax', filter: () => [unstable]},
-        },
-        options,
-      ),
-    {code: 'PUGNEUM:INVALID_FILTER_OUTPUT'},
+  const generated = applyFilters(
+    parseSource(options.source, options),
+    {
+      emit: {type: 'syntax', filter: () => [provided]},
+    },
+    options,
   );
+  assert.equal(render(generated), '1');
+  assert.equal(reads, 1);
 });
 
 test('syntax preflight rejects a generated object shared by node and attribute roles', () => {

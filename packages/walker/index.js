@@ -99,7 +99,8 @@ function walkAST(ast, before, after, options) {
   assertHook('before', before);
   assertHook('after', after);
   options = normalizeOptions(options);
-  assertRootNode(ast);
+  const cloneFields = options.clone ? new WeakMap() : undefined;
+  assertRootNode(ast, cloneFields);
   const context = createWalkContext(options);
   context.ancestors = new Map();
   for (const parent of context.parentSeed || context.parents) {
@@ -110,7 +111,6 @@ function walkAST(ast, before, after, options) {
   context.ownedObjects =
     context.aliasMode === 'reject' ? new WeakSet() : undefined;
   context.structures = {nodes: new WeakMap(), definitions: new WeakMap()};
-  const cloneFields = context.clone ? new WeakMap() : undefined;
   const sourceRegistries = context.clone ? new WeakSet() : undefined;
   const locate = options.locate;
   validateAST(ast, {
@@ -1227,8 +1227,11 @@ function rootAttachment(ast, context) {
   return {arrayAllowed: false, expectedType: null};
 }
 
-function assertRootNode(ast) {
-  if (!isNode(ast) || typeof ast.type !== 'string') {
+function assertRootNode(ast, fields) {
+  if (
+    !isNode(ast) ||
+    typeof cloneGraph.readField(ast, 'type', fields) !== 'string'
+  ) {
     throw new TypeError('ast must be a single node object with a string type');
   }
 }
@@ -1354,11 +1357,17 @@ function validateAST(ast, options) {
       if (!isNode(node)) {
         throw invalidAST('shape', entry.path, 'expected a node object', node);
       }
+      let location;
       if (compilationContext) {
+        const coordinates =
+          validationState.cloneFields || !locate
+            ? validationLocation(node, validationState)
+            : node;
+        location = locate ? locate(node, coordinates) : coordinates;
         compilationContext.charge(
           'astNodes',
           1,
-          locate ? locate(node) : validationLocation(node),
+          location,
           'validating AST nodes',
         );
       }
@@ -1434,7 +1443,7 @@ function validateAST(ast, options) {
           compilationContext.charge(
             'astNodes',
             fanout,
-            locate ? locate(node) : validationLocation(node),
+            location,
             'validating AST collection entries',
           );
         }
@@ -1561,8 +1570,12 @@ function collectEffectiveCloneFields(pending, state) {
   }
 }
 
-function validationLocation(node) {
-  return {column: node.column, filename: node.filename, line: node.line};
+function validationLocation(node, state) {
+  return {
+    column: readEdge(node, 'column', state),
+    filename: readEdge(node, 'filename', state),
+    line: readEdge(node, 'line', state),
+  };
 }
 
 function validationArrayWork(node, type, state) {
@@ -1720,7 +1733,10 @@ function validateNodeShape(node, type, path, state) {
       expectString(node, 'path', path, state);
       const dependency = readEdge(node, 'ast', state);
       if (dependency != null) {
-        if (!isNode(dependency) || dependency.type !== 'Block') {
+        if (
+          !isNode(dependency) ||
+          readEdge(dependency, 'type', state) !== 'Block'
+        ) {
           throw invalidField(node, 'ast', path, 'a Block node');
         }
         if (state.validateDependencyASTs) {
@@ -1754,17 +1770,7 @@ function captureSourceRegistry(node, state) {
 // A transaction can then copy those objects with their metadata aliases while
 // ordinary data descriptors and unrelated application getters stay intact.
 function readEdge(record, key, state) {
-  if (!state.cloneFields) return record[key];
-  const existing = state.cloneFields.get(record);
-  if (existing?.has(key)) return existing.get(key);
-  const descriptor = Object.getOwnPropertyDescriptor(record, key);
-  if (descriptor && Object.hasOwn(descriptor, 'value')) return descriptor.value;
-  if (!descriptor && !(key in record)) return;
-  const fields = existing || new Map();
-  if (!existing) state.cloneFields.set(record, fields);
-  const value = record[key];
-  fields.set(key, value);
-  return value;
+  return cloneGraph.readField(record, key, state.cloneFields);
 }
 
 function addNode(node, field, path, children, state, expectedType) {
@@ -1911,7 +1917,7 @@ function validateFootnoteDefinitions(node, path, children, state) {
       );
     }
     const body = readEdge(definition, 'block', state);
-    if (!isNode(body) || body.type !== 'Block') {
+    if (!isNode(body) || readEdge(body, 'type', state) !== 'Block') {
       throw invalidAST(
         'shape',
         definitionPath + '.block',

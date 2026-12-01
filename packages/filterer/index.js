@@ -171,12 +171,15 @@ function validateGeneratedAst(
         },
       },
     });
-    unsupported = inspectGeneratedAst(
-      root,
-      mixinContext,
-      context.compilation,
-      locate,
-    );
+    // Accessor-backed syntax is inspected on its owned projection below.
+    // Revalidating caller records would read accepted scalar providers twice.
+    if (!fields?.size)
+      unsupported = inspectGeneratedAst(
+        root,
+        mixinContext,
+        context.compilation,
+        locate,
+      );
   } catch (validationError) {
     if (
       validationError &&
@@ -233,6 +236,13 @@ function syntaxProjection(ast, records, fields) {
   const arrays = new Set([ast]);
   let requiresCopy = false;
   function select(record, key, edge) {
+    const captured = fields.get(record);
+    const previous = captured?.get(key);
+    if (
+      captured?.has(key) &&
+      (previous === null || typeof previous !== 'object')
+    )
+      return;
     const descriptor = Object.getOwnPropertyDescriptor(record, key);
     if (!descriptor && !(key in record)) return;
     const value =

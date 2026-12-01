@@ -1603,7 +1603,7 @@ function validateNodeShape(node, type, path, state) {
       }
       validateMixinArguments(node, path, state);
       if (readEdge(node, 'block', state) == null) {
-        if (!node.call) {
+        if (!readEdge(node, 'call', state)) {
           throw invalidField(node, 'block', path, 'a node object');
         }
       } else {
@@ -1722,7 +1722,7 @@ function readEdge(record, key, state) {
 function addNode(node, field, path, children, state, expectedType) {
   const child = readEdge(node, field, state);
   if (!isNode(child)) throw invalidField(node, field, path, 'a node object');
-  if (expectedType && child.type !== expectedType) {
+  if (expectedType && readEdge(child, 'type', state) !== expectedType) {
     throw invalidField(node, field, path, 'a ' + expectedType + ' node');
   }
   children.push({node: child, path: path + '.' + field});
@@ -1741,7 +1741,10 @@ function addNodeArray(node, field, path, children, state, expectedType) {
   const values = expectArray(node, field, path, state);
   for (let index = 0; index < values.length; index++) {
     const child = readEdge(values, String(index), state);
-    if (!isNode(child) || (expectedType && child.type !== expectedType)) {
+    if (
+      !isNode(child) ||
+      (expectedType && readEdge(child, 'type', state) !== expectedType)
+    ) {
       throw invalidAST(
         'shape',
         path + '.' + field + '[' + index + ']',
@@ -1795,7 +1798,7 @@ function validateMixinArguments(node, path, state) {
   for (let index = 0; index < args.length; index++) {
     const argument = readEdge(args, String(index), state);
     const argumentPath = path + '.args[' + index + ']';
-    if (node.call) {
+    if (readEdge(node, 'call', state)) {
       if (typeof argument !== 'string') {
         throw invalidAST(
           'shape',

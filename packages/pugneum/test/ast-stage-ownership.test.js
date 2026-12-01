@@ -165,6 +165,38 @@ test('successful AST stages leave foreign diagnostic sources lazy', () => {
   assert.ok(reads > 0);
 });
 
+test('ownership stages retain the scalar value accepted from read-once providers', () => {
+  const walk = require('pugneum-walker');
+  for (const stage of [
+    (ast) => walk(ast, null, {clone: true}),
+    (ast) => load(ast, {lex, parse}),
+    link.assemble,
+    link.resolve,
+    (ast) =>
+      filter(parse(lex(':emit')), {
+        emit: {type: 'syntax', filter: () => ast.nodes},
+      }).nodes[0],
+  ]) {
+    const ast = parse(lex('p Text'));
+    const reads = new Set();
+    const once = (key, value) => ({
+      get() {
+        assert.ok(!reads.has(key), 'second read of ' + key);
+        reads.add(key);
+        return value;
+      },
+    });
+    const attribute = {name: 'title'};
+    Object.defineProperty(attribute, 'val', once('val', 'one'));
+    ast.nodes[0].attrs = [attribute];
+    Object.defineProperty(ast.nodes[0], 'name', once('name', 'p'));
+    const tag = stage(ast).nodes[0];
+    assert.equal(tag.name, 'p');
+    assert.equal(tag.attrs[0].val, 'one');
+    assert.equal(reads.size, 2);
+  }
+});
+
 test('assembly and immutable syntax outputs retain inherited attribute blocks and scalar receivers', () => {
   const names = new WeakMap();
   const entries = [{value: 'application'}];

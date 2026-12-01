@@ -1053,6 +1053,12 @@ test('image alternatives resolve only attributes used by text projection', () =>
     ['img(alt=Available title="#{ignored}")', 'Available'],
     ['svg\n  img(alt="#{ignored}") Inside', 'Inside'],
     ['annotation-xml(encoding="#{ignored}") Inside', 'Inside'],
+    ['math\n  annotation-xml(encoding="#{ignored}") Label', 'Label'],
+    ['math\n  annotation-xml(encoding="#{ignored}")', ''],
+    [
+      'mixin relay\n  block\nmath\n  annotation-xml(encoding="#{ignored}")\n    +relay\n      | Through slot',
+      'Through slot',
+    ],
     [
       'math\n  annotation-xml(encoding="text/html" title="#{ignored}")\n    img(alt=Available)',
       'Available',
@@ -1167,6 +1173,48 @@ test('forwarded image-label slots use the namespace where each helper yields', (
     () => render(parameterized, call.replace('+outer', '+outer(text/html)')),
     {code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'},
   );
+});
+
+test('image slot discovery uses declarations from selected branches in source order', () => {
+  const image = (call) => ({
+    type: 'syntax',
+    filter: () => [
+      {type: 'ReferenceImage', name: 'pic', attrs: [], block: parse(lex(call))},
+    ],
+  });
+  const declared = 'mixin relay\n  svg\n    block\nmixin outer\n';
+  const slots =
+    '  block stable\n  +relay\n    img(alt=Nested)\n      block inside\n        | Default';
+  for (const guard of ['given change', 'block hook']) {
+    const source =
+      declared +
+      '  ' +
+      guard +
+      '\n    mixin relay\n      block\n' +
+      slots +
+      '\nreferences\n  pic /pic\n:emit';
+    const call =
+      '+outer' +
+      (guard === 'block hook' ? '\n  block hook' : '') +
+      '\n  block inside\n    | Supplied';
+    assert.equal(
+      pg.render(source, {warnings: [], filters: {emit: image(call)}}),
+      '<img src="/pic" alt="Supplied">',
+    );
+  }
+  const outer =
+    'mixin outer\n  given work\n    +relay\n      img(alt=Nested)\n        block inside\n  block stable\nreferences\n  pic /pic\n';
+  const late = 'mixin relay\n  svg\n    block\n:second';
+  for (const first of ['', ':first\n']) {
+    const html = pg.render(outer + first + late, {
+      warnings: [],
+      filters: {
+        first: image('+outer'),
+        second: image('+outer\n  block work\n  block inside\n    | Supplied'),
+      },
+    });
+    assert.ok(html.endsWith('<img src="/pic" alt="Supplied">'), html);
+  }
 });
 
 test('ownership preserves absent fields and the complete accepted node list', () => {

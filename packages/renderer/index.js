@@ -1,6 +1,12 @@
 const makeError = require('pugneum-error');
 const sourceRegistry = require('pugneum-error/source-registry');
 const walk = require('pugneum-walker');
+const {
+  inspectMixinSlots,
+  createMixinScope,
+  resolveMixinBinding,
+  callerBlockNodes,
+} = require('pugneum-walker/mixin-slots');
 const collectValidatedTypes = Symbol.for('pugneum.collectValidatedTypes');
 const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
 const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
@@ -114,31 +120,6 @@ function sourceOrigin(sources, filename) {
     Object.hasOwn(origins, filename)
     ? origins[filename]
     : filename;
-}
-
-function createMixinScope(parent) {
-  return {bindings: Object.create(null), parent};
-}
-
-// Keep classification aligned with linker lowering: only Block is transparent.
-function* callerBlockNodes(block) {
-  if (block.type !== 'Block') {
-    yield block;
-    return;
-  }
-  for (const node of block.nodes) {
-    if (node.type === 'Block') yield* callerBlockNodes(node);
-    else yield node;
-  }
-}
-
-function resolveMixinBinding(scope, name) {
-  while (scope) {
-    if (Object.prototype.hasOwnProperty.call(scope.bindings, name)) {
-      return scope.bindings[name];
-    }
-    scope = scope.parent;
-  }
 }
 
 function mixinIdentity(identities, mixin) {
@@ -811,7 +792,32 @@ class Compiler {
       }
       const declared = binding.declaration;
       this.usedMixinDeclarations.add(binding.identity);
-      const slots = binding.slots;
+      let slots = binding.slots;
+      if (!slots) {
+        slots = inspectMixinSlots(
+          binding,
+          mixin,
+          'document',
+          undefined,
+          undefined,
+          {
+            maxDepth: MAX_MIXIN_DEPTH,
+            charge: (node) =>
+              this.compilation.charge(
+                'astNodes',
+                1,
+                this.locate(node),
+                'inspecting forwarded mixin slots',
+              ),
+          },
+        );
+        if (slots.cacheable)
+          binding.slots = {
+            usesNamedBlocks: slots.usesNamedBlocks,
+            usesUnnamedBlock: slots.usesUnnamedBlock,
+            namedBlockNames: slots.namedBlockNames,
+          };
+      }
 
       // Class/id/attribute shorthand on a call (e.g. +box.highlight, +box#main)
       // is parsed onto mixin.attrs but has no defined target element, so it
@@ -966,7 +972,7 @@ class Compiler {
         declaration: mixin,
         identity,
         scope: this.mixinScope,
-        slots: this.inspectMixinSlots(mixin.block),
+        slots: null,
       };
     }
   }
@@ -1018,47 +1024,5 @@ class Compiler {
         );
       }
     }
-  }
-
-  inspectMixinSlots(block) {
-    const namedBlockNames = new Set();
-    let usesUnnamedBlock = false;
-    function inspect(node) {
-      switch (node.type) {
-        case 'MixinBlock':
-          usesUnnamedBlock = true;
-          break;
-        case 'NamedBlock':
-        case 'Block':
-          if (node.type === 'NamedBlock') namedBlockNames.add(node.name);
-          for (const child of node.nodes) inspect(child);
-          break;
-        case 'Given':
-        case 'Tag':
-        case 'InterpolatedTag':
-          if (node.type === 'Given') namedBlockNames.add(node.name);
-          inspect(node.block);
-          break;
-        case 'BlockComment':
-          if (node.buffer) inspect(node.block);
-          break;
-        case 'Mixin':
-          if (!node.call || !node.block) break;
-          // A contribution names the inner callee's slot. Its body may
-          // forward named or unnamed slots belonging to the outer caller.
-          for (const contribution of callerBlockNodes(node.block)) {
-            if (contribution.type === 'NamedBlock') {
-              for (const child of contribution.nodes) inspect(child);
-            } else inspect(contribution);
-          }
-          break;
-      }
-    }
-    inspect(block);
-    return {
-      namedBlockNames,
-      usesNamedBlocks: namedBlockNames.size > 0,
-      usesUnnamedBlock,
-    };
   }
 }

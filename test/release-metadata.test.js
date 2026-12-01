@@ -114,6 +114,7 @@ const expectedReleaseManifests = Object.freeze({
       'clone-graph.js',
       'filter-fields.js',
       'index.js',
+      'mixin-slots.js',
       'native-error-stack.js',
     ],
     devDependencies: {

@@ -653,6 +653,24 @@ test('named slots forward through caller-owned nested contributions', () => {
   }
 });
 
+test('an unnamed helper yields a directly forwarded named slot to its caller', () => {
+  for (const extra of ['', '  block stable\n']) {
+    const declaration =
+      'mixin relay\n  block\nmixin outer\n' +
+      extra +
+      '  +relay\n    block inside\n      | Default\n';
+    assertBoth(declaration + '+outer', 'Default');
+    assertBoth(
+      declaration + '+outer\n  block inside\n    | Supplied',
+      'Supplied',
+    );
+    assertBoth(
+      declaration + '+outer\n  append inside\n    | After',
+      'DefaultAfter',
+    );
+  }
+});
+
 test('the shipped figure forwards a wrapper caption in its caller scope', () => {
   const figure = fs.readFileSync(
     path.join(__dirname, '../../mixins/figure.pg'),

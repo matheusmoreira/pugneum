@@ -5,9 +5,15 @@ const walk = require('pugneum-walker');
 const cloneGraph = require('pugneum-walker/clone-graph');
 const diagnostics = require('./diagnostics');
 const {
+  inspectMixinSlots,
+  callerBlockNodes,
+  createMixinScope,
+  resolveMixinBinding,
+  selectedParts,
+} = require('pugneum-walker/mixin-slots');
+const {
   asciiLowerCase,
   block,
-  childNamespaceMode,
   documentLeaf,
   elementContext,
   htmlContext,
@@ -182,14 +188,13 @@ class MixinExpander {
         node.attrs = this.resolveAttributes(node.attrs);
       else if (node.type === 'Tag' || node.type === 'InterpolatedTag') {
         const element = elementContext(node, this.imageElement);
-        const selected = isHtmlImage(node, element)
-          ? 'alt'
-          : element.namespace === 'math' && element.name === 'annotation-xml'
-          ? 'encoding'
-          : null;
-        node.attrs = selected
-          ? this.resolveAttributes(node.attrs, selected)
-          : [];
+        if (isHtmlImage(node, element))
+          node.attrs = this.resolveAttributes(node.attrs, 'alt');
+        else if (
+          element.namespace !== 'math' ||
+          element.name !== 'annotation-xml'
+        )
+          node.attrs = [];
       } else node.attrs = [];
     }
 
@@ -296,7 +301,15 @@ class MixinExpander {
     if (!parent) return this.expandBody(node.block);
     const context = elementContext(node, parent);
     if (isHtmlImage(node, context)) return block(node, []);
-    this.imageElement = context;
+    const environment = this.callStack.at(-1)?.environment;
+    this.imageElement = annotationContext(context, () => {
+      node.attrs = projectedEncoding(node.attrs, (value, attr) =>
+        resolveRetainedInterpolation(value, attr, (name) =>
+          this.variableFrom(environment, name, attr),
+        ),
+      );
+      return node.attrs;
+    });
     try {
       return this.expandBody(node.block);
     } finally {
@@ -332,14 +345,17 @@ class MixinExpander {
   }
 
   resolveVariable(name, node) {
-    if (this.callStack.length === 0) {
+    return this.variableFrom(this.callStack.at(-1)?.environment, name, node);
+  }
+
+  variableFrom(environment, name, node) {
+    if (!environment) {
       this.error(
         'VARIABLE_OUTSIDE_MIXIN',
         `Variable '${name}' used outside mixin`,
         node,
       );
     }
-    const environment = this.callStack.at(-1).environment;
     if (!Object.prototype.hasOwnProperty.call(environment, name)) {
       this.error('UNDEFINED_VARIABLE', `Variable '${name}' is undefined`, node);
     }
@@ -457,19 +473,54 @@ class MixinExpander {
       : this.commentDepth
       ? 'comment'
       : 'document';
-    const slotKey = this.imageElement
-      ? 'image-' + childNamespaceMode(this.imageElement)
-      : projection;
+    const slotKey = this.imageElement || projection;
     let slots = binding.slots.get(slotKey);
     if (!slots) {
       slots = inspectMixinSlots(
         binding,
+        mixin,
         projection,
         this.imageElement || htmlContext,
         environment,
-        this,
+        {
+          document: true,
+          html: htmlContext,
+          maxDepth: MAX_MIXIN_DEPTH,
+          noteBindings: this.noteBindings,
+          charge: (node) =>
+            this.compilation.charge(
+              'astNodes',
+              1,
+              this.locate(node),
+              'inspecting forwarded mixin slots',
+            ),
+          bind: (declaration, args, outer) =>
+            bindMixinParameters(
+              declaration,
+              args,
+              (name) => outer[name] ?? null,
+            ),
+          element: (node, parent, bindings) => {
+            const element = elementContext(node, parent);
+            if (isHtmlImage(node, element)) return null;
+            return annotationContext(element, () =>
+              projectedEncoding(node.attrs, (value, attr) =>
+                resolveRetainedInterpolation(
+                  value,
+                  attr,
+                  (name) => bindings[name] ?? null,
+                ),
+              ),
+            );
+          },
+        },
       );
-      if (slots.cacheable) binding.slots.set(slotKey, slots);
+      if (slots.cacheable)
+        binding.slots.set(slotKey, {
+          usesNamedBlocks: slots.usesNamedBlocks,
+          usesUnnamedBlock: slots.usesUnnamedBlock,
+          namedBlockNames: slots.namedBlockNames,
+        });
     }
     let namedBlocks = null;
     let unnamedBlock = null;
@@ -615,41 +666,19 @@ class MixinExpander {
     if (!callerBlocks) return this.expandNodes(namedBlock.nodes);
 
     delete frame.namedBlocks[namedBlock.name];
-    let base = {nodes: namedBlock.nodes, scope: 'callee'};
-    const prepends = [];
-    const appends = [];
     try {
-      for (const callerBlock of callerBlocks) {
-        const fragment = {nodes: callerBlock.nodes, scope: 'caller'};
-        switch (callerBlock.mode) {
-          case 'replace':
-            base = fragment;
-            prepends.length = 0;
-            appends.length = 0;
-            break;
-          case 'append':
-            appends.push(fragment);
-            break;
-          case 'prepend':
-            prepends.push(fragment);
-            break;
-          default:
-            this.error(
-              'UNKNOWN_BLOCK_MODE',
-              `Unknown block mode '${callerBlock.mode}'`,
-              callerBlock,
-            );
-        }
-      }
-
       const result = [];
-      for (let index = prepends.length - 1; index >= 0; index--) {
-        appendItems(result, this.expandFragment(prepends[index], namedBlock));
-      }
-      appendItems(result, this.expandFragment(base, namedBlock));
-      for (const fragment of appends) {
-        appendItems(result, this.expandFragment(fragment, namedBlock));
-      }
+      for (const part of selectedParts(namedBlock, callerBlocks))
+        appendItems(
+          result,
+          this.expandFragment(
+            {
+              nodes: part.nodes,
+              scope: part === namedBlock ? 'callee' : 'caller',
+            },
+            namedBlock,
+          ),
+        );
       return result;
     } finally {
       frame.namedBlocks[namedBlock.name] = callerBlocks;
@@ -713,6 +742,29 @@ class MixinExpander {
   }
 }
 
+function annotationContext(element, read) {
+  if (element.namespace === 'math' && element.name === 'annotation-xml')
+    Object.defineProperty(element, 'attrs', {
+      configurable: true,
+      get() {
+        const value = read();
+        Object.defineProperty(element, 'attrs', {value, configurable: true});
+        return value;
+      },
+    });
+  return element;
+}
+
+function projectedEncoding(attrs, resolve) {
+  for (const attr of attrs) {
+    if (asciiLowerCase(attr.name) !== 'encoding') continue;
+    const val =
+      typeof attr.val === 'string' ? resolve(attr.val, attr) : attr.val;
+    if (val !== null) return [{name: attr.name, val}];
+  }
+  return [];
+}
+
 function bindMixinParameters(declared, args, resolveVariable) {
   const environment = Object.create(null);
   for (let index = 0; index < declared.args.length; index++) {
@@ -739,170 +791,6 @@ function bindMixinParameters(declared, args, resolveVariable) {
     );
   }
   return environment;
-}
-
-function inspectMixinSlots(
-  binding,
-  projection,
-  inheritedElement,
-  environment,
-  expander,
-  active = new Set(),
-  sites,
-) {
-  const scope = createMixinScope(binding.scope);
-  const namedBlockNames = new Set();
-  let usesUnnamedBlock = false;
-  let cacheable = true;
-  active.add(binding.declaration);
-
-  function resolveEncoding(attr) {
-    if (typeof attr.val !== 'string') return attr.val;
-    return resolveRetainedInterpolation(attr.val, attr, (name) => {
-      // A parameter can change whether child image bodies expose slots.
-      cacheable = false;
-      return environment[name] ?? null;
-    });
-  }
-
-  function insertionParent(parent) {
-    // Resolve the namespace selector before the yield or call changes scope.
-    if (parent.namespace !== 'math' || parent.name !== 'annotation-xml')
-      return parent;
-    const mode = childNamespaceMode(
-      parent,
-      parent === inheritedElement ? undefined : resolveEncoding,
-    );
-    return {
-      ...parent,
-      attrs: [{name: 'encoding', val: mode === 'html' ? 'text/html' : ''}],
-    };
-  }
-  function recordSite(name, context, parent) {
-    if (!sites) return;
-    if (!sites.has(name)) sites.set(name, new Map());
-    parent = insertionParent(parent);
-    const mode = context === 'image' ? childNamespaceMode(parent) : context;
-    sites.get(name).set(mode, {context, parent});
-  }
-  function inspect(node, context, parent) {
-    if (sites)
-      expander.compilation.charge(
-        'astNodes',
-        1,
-        expander.locate(node),
-        'inspecting forwarded mixin slots',
-      );
-    switch (node.type) {
-      case 'MixinBlock':
-        usesUnnamedBlock = true;
-        recordSite(null, context, parent);
-        break;
-      case 'NamedBlock':
-      case 'Block':
-        if (node.type === 'NamedBlock') {
-          namedBlockNames.add(node.name);
-          recordSite(node.name, context, parent);
-        }
-        for (const child of node.nodes) inspect(child, context, parent);
-        break;
-      case 'Mixin': {
-        if (!node.call) {
-          scope.bindings[node.name] = {declaration: node, scope};
-          break;
-        }
-        if (!node.block) break;
-        const callee =
-          context === 'image' &&
-          resolveMixinBinding(scope, node.name, expander.noteBindings);
-        const yielded = new Map();
-        let inner;
-        if (
-          callee &&
-          !active.has(callee.declaration) &&
-          active.size < MAX_MIXIN_DEPTH
-        ) {
-          // The available namespace can change with a helper's lexical
-          // binding, its arguments, or the location of each rendered yield.
-          cacheable = false;
-          const args = bindMixinParameters(
-            callee.declaration,
-            node.args,
-            (name) => environment[name] ?? null,
-          );
-          inner = inspectMixinSlots(
-            callee,
-            context,
-            insertionParent(parent),
-            args,
-            expander,
-            active,
-            yielded,
-          );
-        }
-        for (const contribution of callerBlockNodes(node.block)) {
-          const named =
-            contribution.type === 'NamedBlock' &&
-            (!inner || inner.usesNamedBlocks);
-          const positions = inner
-            ? yielded.get(named ? contribution.name : null)?.values() || []
-            : [{context, parent}];
-          for (const position of positions) {
-            if (named) {
-              for (const child of contribution.nodes)
-                inspect(child, position.context, position.parent);
-            } else inspect(contribution, position.context, position.parent);
-          }
-        }
-        break;
-      }
-      case 'Footnotes':
-        if (context === 'document')
-          for (const definition of node.definitions)
-            inspect(definition.block, context, parent);
-        break;
-      case 'BlockComment':
-        if (node.buffer && context !== 'image')
-          inspect(node.block, 'comment', htmlContext);
-        break;
-      case 'ReferenceImage':
-        inspect(
-          node.block,
-          context === 'comment' ? 'comment' : 'image',
-          context === 'image' ? parent : htmlContext,
-        );
-        break;
-      case 'Tag':
-      case 'InterpolatedTag': {
-        const element =
-          context === 'image'
-            ? elementContext(
-                node,
-                parent,
-                parent === inheritedElement ? undefined : resolveEncoding,
-              )
-            : parent;
-        if (context !== 'image' || !isHtmlImage(node, element))
-          inspect(node.block, context, element);
-        break;
-      }
-      case 'Given':
-      case 'Filter':
-      case 'ReferenceLink':
-      case 'Include':
-        if (node.type === 'Given') namedBlockNames.add(node.name);
-        if (node.block) inspect(node.block, context, parent);
-        break;
-    }
-  }
-  inspect(binding.declaration.block, projection, inheritedElement);
-  active.delete(binding.declaration);
-  return {
-    cacheable,
-    namedBlockNames,
-    usesNamedBlocks: namedBlockNames.size > 0,
-    usesUnnamedBlock,
-  };
 }
 
 function collectFootnoteRefs(ast, enqueue) {
@@ -968,10 +856,6 @@ function discardedMixinBodies(block, frame) {
   return discarded;
 }
 
-function createMixinScope(parent) {
-  return {bindings: Object.create(null), parent};
-}
-
 // Deferred bodies retain the bindings visible at registration. Copy scope
 // links as well as lookup tables: a saved helper may call another helper in
 // its declaration scope. Keep declaration identities for usage and recursion.
@@ -990,27 +874,6 @@ function snapshotMixinScope(scope, copies, noteBindings) {
     };
   }
   return snapshot;
-}
-
-// Includes and structured filters introduce transparent Block wrappers. Tags
-// and nested calls remain content owned by their enclosing caller fragment.
-function* callerBlockNodes(block) {
-  if (block.type !== 'Block') {
-    yield block;
-    return;
-  }
-  for (const node of block.nodes) {
-    if (node.type === 'Block') yield* callerBlockNodes(node);
-    else yield node;
-  }
-}
-
-function resolveMixinBinding(scope, name, noteBindings) {
-  while (scope) {
-    const bindings = noteBindings?.get(scope) || scope.bindings;
-    if (name in bindings) return bindings[name];
-    scope = scope.parent;
-  }
 }
 
 function mixinIdentity(identities, mixin) {

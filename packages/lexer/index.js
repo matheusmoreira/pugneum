@@ -5,6 +5,9 @@ const attributeInterpolationSource = Symbol.for(
 const attributeInterpolationValue = Symbol.for(
   'pugneum.attributeInterpolationValue',
 );
+const mixinArgumentInterpolation = Symbol.for(
+  'pugneum.mixinArgumentInterpolation',
+);
 
 const MAX_TEMPLATE_DEPTH = 256;
 const MAX_INLINE_ELEMENT_DEPTH = MAX_TEMPLATE_DEPTH - 1;
@@ -563,6 +566,7 @@ function mixinArgumentsFrame() {
 // lexing supplies the complete list and collects its decoded arguments here.
 function scanMixinArguments(str, start, frame, args) {
   let argument = '';
+  let interpolationSource = '';
   for (let i = start; i < str.length; i++) {
     const ch = str[i];
     if (frame.quote) {
@@ -570,8 +574,22 @@ function scanMixinArguments(str, start, frame, args) {
         frame.quote = null;
         frame.afterQuote = true;
       } else {
+        if (args && ch === '\\') {
+          const run = backslashRun(str, i);
+          if (run.variable) {
+            // Public arguments are cooked strings. Preserve the original
+            // interpolation escape parity for later forwarding in a caller.
+            argument += '\\'.repeat(Math.floor(run.length / 2));
+            interpolationSource += '\\'.repeat(run.length);
+            i += run.length - 1;
+            continue;
+          }
+        }
         if (ch === '\\' && i + 1 < str.length) i++;
-        if (args) argument += str[i];
+        if (args) {
+          argument += str[i];
+          interpolationSource += str[i];
+        }
       }
       continue;
     }
@@ -584,9 +602,25 @@ function scanMixinArguments(str, start, frame, args) {
       (frame.atStart || frame.afterQuote) && nonAsciiWhitespaceRe.test(ch);
     if (unicodePadding) frame.invalidBoundary ??= i;
     if (closesList || whitespaceRe.test(ch) || unicodePadding) {
-      if (args && !frame.atStart) args.push(argument);
+      if (args && !frame.atStart) {
+        const index = args.length;
+        args.push(argument);
+        if (interpolationSource !== argument) {
+          if (!args[mixinArgumentInterpolation])
+            Object.defineProperty(args, mixinArgumentInterpolation, {
+              configurable: true,
+              writable: true,
+              value: [],
+            });
+          args[mixinArgumentInterpolation][index] = {
+            value: argument,
+            source: interpolationSource,
+          };
+        }
+      }
       if (closesList) return i;
       argument = '';
+      interpolationSource = '';
       frame.atStart = true;
       frame.afterQuote = false;
       continue;
@@ -601,7 +635,10 @@ function scanMixinArguments(str, start, frame, args) {
     } else {
       if (ch === '(') frame.depth++;
       else if (ch === ')') frame.depth--;
-      if (args) argument += ch;
+      if (args) {
+        argument += ch;
+        interpolationSource += ch;
+      }
     }
     frame.atStart = false;
   }

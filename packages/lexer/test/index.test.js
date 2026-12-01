@@ -989,6 +989,27 @@ describe('tag-name boundary', () => {
 });
 
 describe('mixin call line boundaries', () => {
+  test('quoted calls retain interpolation escape parity without changing their cooked arguments', () => {
+    const key = Symbol.for('pugneum.mixinArgumentInterpolation');
+    for (const quote of ['"', "'"])
+      for (let count = 0; count <= 8; count++) {
+        const value = 'Type ' + '\\'.repeat(count) + '#{name} here';
+        const args = lex('+show(' + quote + value + quote + ' tail)')[0].args;
+        const cooked =
+          'Type ' + '\\'.repeat(Math.floor(count / 2)) + '#{name} here';
+        assert.deepEqual(args, [cooked, 'tail']);
+        assert.deepEqual(Object.keys(args), ['0', '1']);
+        if (count)
+          assert.deepEqual(args[key][0], {value: cooked, source: value});
+        else assert.equal(args[key], undefined);
+      }
+    assert.deepEqual(lex('+show("a\\"b" \'c\\\'d\' "\\q")')[0].args, [
+      'a"b',
+      "c'd",
+      'q',
+    ]);
+  });
+
   test('raw inline scans apply folded separators in child, call and resource heads', () => {
     for (const newline of ['\n', '\r', '\r\n'])
       for (const delimiter of ['(', ')'])

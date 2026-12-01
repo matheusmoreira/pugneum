@@ -9,6 +9,9 @@ const attributeInterpolationSource = Symbol.for(
 const attributeInterpolationValue = Symbol.for(
   'pugneum.attributeInterpolationValue',
 );
+const mixinArgumentInterpolation = Symbol.for(
+  'pugneum.mixinArgumentInterpolation',
+);
 const attributeInterpolationResolved = Symbol.for(
   'pugneum.attributeInterpolationResolved',
 );
@@ -747,13 +750,15 @@ class Compiler {
     return this.resolveInterpolatedValue(str, attr);
   }
 
-  resolveInterpolatedValue(str, record) {
-    const retained = record[attributeInterpolationSource];
-    const source =
-      typeof retained === 'string' &&
-      record[attributeInterpolationValue] === str
-        ? retained
-        : str;
+  resolveInterpolatedValue(str, record, source) {
+    if (source === undefined) {
+      const retained = record[attributeInterpolationSource];
+      source =
+        typeof retained === 'string' &&
+        record[attributeInterpolationValue] === str
+          ? retained
+          : str;
+    }
     if (!source.includes('#{')) return source;
 
     const pieces = [];
@@ -867,9 +872,19 @@ class Compiler {
         this.callStack.length === 0 &&
         !this.options[Symbol.for('pugneum.enclosingMixinCall')]
           ? rawArgs
-          : rawArgs.map((argument) =>
-              this.resolveInterpolatedValue(String(argument), mixin),
-            );
+          : rawArgs.map((argument, index) => {
+              const retained = rawArgs[mixinArgumentInterpolation]?.[index];
+              const source =
+                typeof retained?.source === 'string' &&
+                retained.value === argument
+                  ? retained.source
+                  : String(argument);
+              return this.resolveInterpolatedValue(
+                String(argument),
+                mixin,
+                source,
+              );
+            });
       const environment = Object.create(null);
 
       for (let i = 0; i < len; ++i) {

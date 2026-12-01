@@ -1679,6 +1679,40 @@ describe('alignment + explicit style attr', () => {
 // DECISION #4: cell/caption text keeps inline shorthands ACTIVE, but a literal
 // `#{` is neutralized so tabular data cannot crash with VARIABLE_OUTSIDE_MIXIN.
 describe('literal #{ in cell/caption text', () => {
+  test('quoted inline calls keep literal markers through direct and forwarded binding', () => {
+    const definition = 'mixin show(value)\n  span #{value}\n';
+    for (const quote of ['"', "'"])
+      for (let count = 0; count <= 4; count++)
+        for (const forward of [false, true]) {
+          const value = 'Type ' + '\\'.repeat(count) + '#{missing} here';
+          const call = '#(+show(' + quote + value + quote + '))';
+          for (const table of [
+            '| ' + call + ' |',
+            '| th(scope="col") ' + call + ' |',
+            'caption ' + call + '\n| content |',
+          ]) {
+            const indent = forward ? '    ' : '  ';
+            const source =
+              definition +
+              (forward ? 'mixin outer(x)\n  :table\n' : ':table\n') +
+              table
+                .split('\n')
+                .map((line) => indent + line)
+                .join('\n') +
+              (forward ? '\n+outer(VALUE)' : '');
+            const html = render(applyTableSource(source));
+            assert.ok(
+              html.includes(
+                '<span>Type ' +
+                  '\\'.repeat(Math.floor(count / 2)) +
+                  '#{missing} here</span>',
+              ),
+              source + '\n' + html,
+            );
+          }
+        }
+  });
+
   test('a cell containing #{x} does not crash and re-lexes', () => {
     var input = '| --- |\n| value #{x} here |';
     var result = tableFilter.filter(input, {});

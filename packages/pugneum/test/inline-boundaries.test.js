@@ -5,6 +5,32 @@ const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const pg = require('../');
 
+test('nested mixin arguments retain authored escape parity across the full pipeline', () => {
+  for (const quote of ['"', "'"])
+    for (let count = 0; count <= 8; count++) {
+      const value = 'Type ' + '\\'.repeat(count) + '#{x} here';
+      const call = '#(+show(' + quote + value + quote + '))';
+      const definition = 'mixin show(value)\n  span #{value}\nmixin outer(x)\n';
+      const plain = definition + '  p ' + call + '\n+outer(VALUE)';
+      const table =
+        definition + '  :table\n    | ' + call + ' |\n+outer(VALUE)';
+      const prefix = 'Type ' + '\\'.repeat(Math.floor(count / 2));
+      assert.equal(
+        pg.render(plain),
+        '<p><span>' +
+          prefix +
+          (count % 2 ? '#{x}' : 'VALUE') +
+          ' here</span></p>',
+      );
+      assert.equal(
+        pg.render(table),
+        '<table><tbody><tr><td><span>' +
+          prefix +
+          '#{x} here</span></td></tr></tbody></table>',
+      );
+    }
+});
+
 test('literal image alternatives accept standalone and paired escaped reference openers', () => {
   const prefix = 'references\n  logo /logo.svg\n';
   for (const sigil of ['@', '!', '^'])

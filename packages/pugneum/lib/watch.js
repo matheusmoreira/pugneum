@@ -23,6 +23,7 @@ function fingerprint(
   watchDirectories,
   observations = new Map(),
   shallow = false,
+  shallowTargets = new Set(),
 ) {
   // A handoff can query several target sets. Share their filesystem samples so
   // the next poll baseline is exactly the observation compared with the build.
@@ -43,6 +44,24 @@ function fingerprint(
     return entry.value;
   }
   const records = new Map();
+  // Resolve only existing ancestors of a missing path. This distinguishes a
+  // future build-created child beneath an existing alias from a new user alias
+  // that happens to point at an output parent after the build.
+  function missingLocation(filename) {
+    const suffix = [];
+    let parent = filename;
+    for (;;) {
+      const name = path.basename(parent);
+      if (!name || name === '.' || name === '..') return;
+      suffix.unshift(name);
+      parent = path.dirname(parent);
+      try {
+        return path.join(sample('realpathSync', parent), ...suffix);
+      } catch (error) {
+        if (error.code !== 'ENOENT') return;
+      }
+    }
+  }
   const visited = new Set();
   const overlap =
     outputDirectory &&
@@ -64,7 +83,11 @@ function fingerprint(
       if (explicit && stat.isSymbolicLink())
         stat = sample('statSync', filename, {bigint: true});
     } catch (error) {
-      records.set(filename, error.code);
+      records.set(filename, {
+        error: error.code,
+        expectedPath:
+          error.code === 'ENOENT' ? missingLocation(filename) : undefined,
+      });
       return;
     }
     try {
@@ -75,8 +98,15 @@ function fingerprint(
         if (excluded(real, explicit)) return;
         // Every explicit alias needs its own identity even when another root
         // has already enumerated the same physical directory.
-        records.set(filename, {directory: real});
-        if (shallow) return;
+        records.set(filename, {
+          directory: real,
+          identity: stat.dev + ':' + stat.ino,
+        });
+        if (
+          shallow ||
+          (shallowTargets.has(filename) && !watchDirectories.includes(filename))
+        )
+          return;
         if (visited.has(real)) return;
         visited.add(real);
         for (const entry of sample('readdirSync', real).sort())
@@ -97,26 +127,13 @@ function fingerprint(
   return records;
 }
 
-function signature(
-  records,
-  generated,
-  targets,
-  outputDirectory,
-  createdParents,
-) {
+function signature(records, generated, targets, createdParents) {
   return JSON.stringify(
     [...records]
-      .filter(([name, value]) => {
+      .filter(([name]) => {
         if (createdParents?.has(name)) return false;
         if (targets.has(name)) return true;
-        if (generated.has(name)) return false;
-        // Creating an output parent is publication bookkeeping. Files beneath
-        // that directory still have their own records and remain watched.
-        return !(
-          value?.directory &&
-          outputDirectory &&
-          within(name, outputDirectory)
-        );
+        return !generated.has(name);
       })
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   );
@@ -171,7 +188,11 @@ module.exports = function watch(configuration, options = {}) {
     pending,
     closed = false;
   let watchDirectories = [];
-  let generated = new Set();
+  const empty = new Set();
+  let generation = {directory: undefined, paths: empty};
+  let shallowTargets = new Set();
+  const generatedPathsForOutput = () =>
+    generation.directory === outputDirectory ? generation.paths : empty;
   let readyResolve, readyReject;
   controller.ready = new Promise((resolve, reject) => {
     readyResolve = resolve;
@@ -202,8 +223,17 @@ module.exports = function watch(configuration, options = {}) {
     const oldOutput = outputDirectory;
     const oldDirectories = watchDirectories;
     const snapshots = [];
-    const observedKinds = [new Set(), new Set()];
+    const observedContexts = new Map();
+    const nextShallowTargets = new Set();
+    const createdDirectories = new Map();
     function capture(names, output, directories, shallow = false) {
+      directories = [...(directories || [])];
+      // A new output exclusion changes what a recursive root observes. Capture
+      // it again before reads, even when the configured root name is unchanged.
+      const context = JSON.stringify([output, [...directories].sort()]);
+      let observedKinds = observedContexts.get(context);
+      if (!observedKinds)
+        observedContexts.set(context, (observedKinds = [new Set(), new Set()]));
       const observed = observedKinds[Number(shallow)];
       const targets = new Set(names.filter((name) => !observed.has(name)));
       if (!targets.size) return;
@@ -213,13 +243,35 @@ module.exports = function watch(configuration, options = {}) {
         output,
         directories,
         shallow,
-        before: fingerprint(targets, output, directories, new Map(), shallow),
+        shallowTargets: new Set(shallowTargets),
+        before: fingerprint(
+          targets,
+          output,
+          directories,
+          new Map(),
+          shallow,
+          shallowTargets,
+        ),
       });
     }
     capture([...oldTargets], oldOutput, oldDirectories);
     // Configuration roots and newly resolved dependencies are captured before
     // their contents can be read by this build, including the initial build.
-    const result = build(configuration, {...options, cwd}, capture);
+    const result = build(
+      configuration,
+      {...options, cwd},
+      {
+        inputs: capture,
+        dependency(filename, shallow, output, directories) {
+          if (shallow) nextShallowTargets.add(filename);
+          capture([filename], output, directories, shallow);
+        },
+        createdDirectory(filename) {
+          const stat = fs.statSync(filename, {bigint: true});
+          createdDirectories.set(filename, stat.dev + ':' + stat.ino);
+        },
+      },
+    );
     controller.result = result;
     const next = new Set([
       ...(result.dependencies || []),
@@ -228,53 +280,65 @@ module.exports = function watch(configuration, options = {}) {
     // Failed configuration/load passes retain known inputs so fixing a missing
     // or temporarily invalid dependency can recover without restarting.
     targets = result.ok ? next : new Set([...targets, ...next]);
+    shallowTargets = result.ok
+      ? nextShallowTargets
+      : new Set([...shallowTargets, ...nextShallowTargets]);
     outputDirectory = result.outputDirectory || outputDirectory;
     watchDirectories = result.ok
       ? result.watchDirectories
       : [...new Set([...watchDirectories, ...result.watchDirectories])];
-    const previousGenerated = generated;
-    if (result.published) generated = generatedPaths(result);
-    // Exclude both retired and newly generated paths from the before/after
-    // comparison, so a publication does not masquerade as an input edit.
-    const ignored = new Set([...previousGenerated, ...generated]);
+    let ignored = empty;
+    if (result.published) {
+      const previous = generatedPathsForOutput();
+      generation = {directory: outputDirectory, paths: generatedPaths(result)};
+      // Only this destination changed. After a move, the former output can be
+      // a source and must participate in the same before/after comparison.
+      ignored = new Set([...previous, ...generation.paths]);
+    }
     const observations = new Map();
     const changedDuringBuild = snapshots.some(
-      ({targets, output, directories, shallow, before}) => {
+      ({targets, output, directories, shallow, shallowTargets, before}) => {
         const after = fingerprint(
           targets,
           output,
           directories,
           observations,
           shallow,
+          shallowTargets,
         );
         const createdParents = new Set();
-        // Ignore only the publication's absent-to-directory handoff. The poll
-        // baseline keeps explicit parents, including their future removal.
-        if (result.published)
-          for (const [name, value] of after)
-            if (
-              before.get(name) === 'ENOENT' &&
-              value?.directory &&
-              within(value.directory, outputDirectory)
-            )
-              createdParents.add(name);
+        for (const [name, value] of after) {
+          const prior = before.get(name);
+          const expected =
+            prior === undefined
+              ? name
+              : prior.error === 'ENOENT'
+              ? prior.expectedPath
+              : undefined;
+          if (
+            expected &&
+            value?.directory === expected &&
+            createdDirectories.get(expected) === value.identity
+          )
+            createdParents.add(name);
+        }
         return (
-          signature(
-            after,
-            ignored,
-            targets,
-            outputDirectory,
-            createdParents,
-          ) !==
-          signature(before, ignored, targets, outputDirectory, createdParents)
+          signature(after, ignored, targets, createdParents) !==
+          signature(before, ignored, targets, createdParents)
         );
       },
     );
     last = signature(
-      fingerprint(targets, outputDirectory, watchDirectories, observations),
-      generated,
+      fingerprint(
+        targets,
+        outputDirectory,
+        watchDirectories,
+        observations,
+        false,
+        shallowTargets,
+      ),
+      generatedPathsForOutput(),
       targets,
-      outputDirectory,
     );
     if (preview) {
       preview.update(result);
@@ -298,10 +362,16 @@ module.exports = function watch(configuration, options = {}) {
         timer = setInterval(() => {
           try {
             const current = signature(
-              fingerprint(targets, outputDirectory, watchDirectories),
-              generated,
+              fingerprint(
+                targets,
+                outputDirectory,
+                watchDirectories,
+                new Map(),
+                false,
+                shallowTargets,
+              ),
+              generatedPathsForOutput(),
               targets,
-              outputDirectory,
             );
             if (current !== last) {
               last = current;

@@ -146,9 +146,35 @@ function rethrowInputBoundary(error, relative) {
   throw error;
 }
 
-function prepareOutputDirectory(directory) {
+function prepareOutputDirectory(directory, observer) {
   try {
-    fs.mkdirSync(directory, {recursive: true});
+    const missing = [];
+    let parent = directory;
+    for (;;) {
+      try {
+        if (!fs.statSync(parent).isDirectory())
+          throw Object.assign(new Error('output parent is not a directory'), {
+            code: 'ENOTDIR',
+          });
+        break;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        missing.push(parent);
+        parent = path.dirname(parent);
+      }
+    }
+    // Attribute each creation to this build even if later compilation fails.
+    // An independently created directory is never reported as our own work.
+    for (const filename of missing.reverse()) {
+      try {
+        fs.mkdirSync(filename);
+      } catch (error) {
+        if (error.code === 'EEXIST' && fs.statSync(filename).isDirectory())
+          continue;
+        throw error;
+      }
+      if (observer) observer.createdDirectory(filename);
+    }
     return fs.realpathSync.native(directory);
   } catch (error) {
     if (error && ['EEXIST', 'ELOOP', 'ENOTDIR'].includes(error.code)) {
@@ -423,8 +449,8 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   ];
   // Remember root identity before any validation probe can fail. Recursive
   // content capture follows once the physical output exclusion is known.
-  if (state.observeInputs)
-    state.observeInputs(
+  if (state.observer)
+    state.observer.inputs(
       state.watchDirectories,
       config.outputDirectory,
       state.watchDirectories,
@@ -487,8 +513,8 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   for (const target of config.watchTargets)
     assertOutsideOutput(realOutputDir, target, 'a watch input');
   state.watchDirectories.push(resolvedInputDir, canonicalPath(baseDirectory));
-  if (state.observeInputs)
-    state.observeInputs(
+  if (state.observer)
+    state.observer.inputs(
       state.watchDirectories,
       realOutputDir,
       state.watchDirectories,
@@ -531,7 +557,10 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     asset.destination = claim(asset.destination, 'asset');
   let publish;
   if (!options.check) {
-    const parent = prepareOutputDirectory(path.dirname(realOutputDir));
+    const parent = prepareOutputDirectory(
+      path.dirname(realOutputDir),
+      state.observer,
+    );
     if (parent !== path.dirname(realOutputDir))
       throw outputError('Output parent changed while preparing publication');
     publish = createRootedFilesystem(parent).prepareDirectoryReplacement(
@@ -738,7 +767,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   }
 }
 
-module.exports = function build(configuration, options = {}, observeInputs) {
+module.exports = function build(configuration, options = {}, observer) {
   if (!options || typeof options !== 'object' || Array.isArray(options))
     throw new TypeError('Build options must be an object');
   const cwd = absolutePath(process.cwd(), options.cwd || process.cwd());
@@ -753,12 +782,20 @@ module.exports = function build(configuration, options = {}, observeInputs) {
     postPublicationWarnings: [],
     published: false,
     dependencies: new Set(),
-    observeInputs,
+    observer,
   };
-  pgOptions[Symbol.for('pugneum.observeDependencyPath')] = (filename) => {
+  pgOptions[Symbol.for('pugneum.observeDependencyPath')] = (
+    filename,
+    {shallow = false} = {},
+  ) => {
     state.dependencies.add(filename);
-    if (observeInputs)
-      observeInputs([filename], state.outputDirectory, state.watchDirectories);
+    if (observer)
+      observer.dependency(
+        filename,
+        shallow,
+        state.outputDirectory,
+        state.watchDirectories,
+      );
   };
   if (configuration === undefined || typeof configuration === 'string')
     state.dependencies.add(absolutePath(cwd, configuration || 'pugneum.json'));

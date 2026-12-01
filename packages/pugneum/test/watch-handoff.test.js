@@ -1,0 +1,181 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {once} = require('node:events');
+const {setTimeout: delay} = require('node:timers/promises');
+const {test} = require('node:test');
+const pg = require('../');
+
+function project(t, source = 'p Page') {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-handoff-'));
+  let watcher;
+  const builds = [];
+  const write = (name, text) => {
+    const filename = path.join(cwd, name);
+    fs.mkdirSync(path.dirname(filename), {recursive: true});
+    fs.writeFileSync(filename, text);
+  };
+  write('src/index.pg', source);
+  t.after(async () => {
+    if (watcher) await watcher.close();
+    fs.rmSync(cwd, {recursive: true, force: true});
+  });
+  return {
+    cwd,
+    write,
+    builds,
+    read: (name) => fs.readFileSync(path.join(cwd, name), 'utf8'),
+    configure: (config) => write('pugneum.json', JSON.stringify(config)),
+    async start() {
+      watcher = pg.watch(undefined, {cwd, pollInterval: 50, debounce: 0});
+      watcher.on('build', (result) => builds.push(result));
+      await watcher.ready;
+      return watcher;
+    },
+  };
+}
+
+function nextBuild(watcher) {
+  return once(watcher, 'build', {signal: AbortSignal.timeout(2500)}).then(
+    ([result]) => result,
+  );
+}
+
+test('moving output keeps edits to former generated files visible during handoff', async (t) => {
+  for (const sharedAssetRoot of [false, true])
+    await t.test(String(sharedAssetRoot), async (t) => {
+      const p = project(t);
+      p.write('static/asset.txt', 'A');
+      const oldOutput = sharedAssetRoot ? 'static/original' : 'original';
+      const config = {
+        inputDirectory: 'src',
+        outputDirectory: oldOutput,
+        assets: [{from: 'static', to: 'copied'}],
+      };
+      p.configure(config);
+      const watcher = await p.start();
+      assert.equal(watcher.result.ok, true);
+      const source = oldOutput + '/copied/asset.txt';
+      const destination = sharedAssetRoot
+        ? 'dist/copied/original/copied/asset.txt'
+        : 'dist/copied/asset.txt';
+      const rename = fs.renameSync;
+      let changed = false;
+      t.mock.method(fs, 'renameSync', function (from, to) {
+        const value = Reflect.apply(rename, this, arguments);
+        if (
+          !changed &&
+          path.basename(to) === 'dist' &&
+          path.basename(from).startsWith('.dist.pugneum-stage-')
+        ) {
+          changed = true;
+          p.write(source, 'B');
+        }
+        return value;
+      });
+      const moved = nextBuild(watcher);
+      p.configure({
+        ...config,
+        outputDirectory: 'dist',
+        assets: [
+          {from: sharedAssetRoot ? 'static' : 'original/copied', to: 'copied'},
+        ],
+      });
+      assert.equal((await moved).ok, true);
+      assert.equal(changed, true);
+      assert.equal((await nextBuild(watcher)).ok, true);
+      assert.equal(p.read(destination), 'B');
+      await delay(180);
+      assert.equal(p.builds.length, 3);
+    });
+});
+
+test('output parent creation on a failed build is bookkeeping for every existing alias', async (t) => {
+  const p = project(t, 'p(');
+  fs.symlinkSync(p.cwd, path.join(p.cwd, 'alias'), 'junction');
+  p.configure({
+    inputDirectory: 'src',
+    outputDirectory: 'generated/site',
+    watchTargets: ['generated', './generated', 'alias/generated'],
+  });
+  const watcher = await p.start();
+  assert.equal(watcher.result.ok, false);
+  await delay(220);
+  assert.equal(p.builds.length, 1);
+  assert.equal(fs.existsSync(path.join(p.cwd, 'generated/site')), false);
+  const fixed = nextBuild(watcher);
+  p.write('src/index.pg', 'p Fixed');
+  assert.equal((await fixed).ok, true);
+  await delay(180);
+  assert.equal(p.builds.length, 2);
+});
+
+test('an independently created watched alias to an output parent is an input change', async (t) => {
+  const p = project(t);
+  fs.mkdirSync(path.join(p.cwd, 'generated'));
+  p.configure({
+    inputDirectory: 'src',
+    outputDirectory: 'generated/site',
+    watchTargets: ['observer'],
+  });
+  const rename = fs.renameSync;
+  let created = false;
+  t.mock.method(fs, 'renameSync', function (from, to) {
+    const value = Reflect.apply(rename, this, arguments);
+    if (
+      !created &&
+      path.basename(to) === 'site' &&
+      path.basename(from).startsWith('.site.pugneum-stage-')
+    ) {
+      created = true;
+      fs.symlinkSync(
+        path.join(p.cwd, 'generated'),
+        path.join(p.cwd, 'observer'),
+        'junction',
+      );
+    }
+    return value;
+  });
+  const watcher = await p.start();
+  assert.equal(created, true);
+  assert.equal((await nextBuild(watcher)).ok, true);
+  await delay(180);
+  assert.equal(p.builds.length, 2);
+});
+
+test('manifestless package selection observes directory identity without scanning package contents', async (t) => {
+  const p = project(t, 'include @shadow-kit/part.pg');
+  p.write('node_modules/shadow-kit/part.pg', 'p Far');
+  p.configure({inputDirectory: 'src', outputDirectory: 'site'});
+  const readdir = fs.readdirSync;
+  const scanned = [];
+  t.mock.method(fs, 'readdirSync', function (filename, options) {
+    // The source inventory uses Dirents and can legitimately visit an authored
+    // node_modules subtree. Watch's directory-name scans must stay shallow.
+    if (
+      !options?.withFileTypes &&
+      String(filename).split(path.sep).includes('node_modules')
+    )
+      scanned.push(filename);
+    return Reflect.apply(readdir, this, arguments);
+  });
+  const watcher = await p.start();
+  assert.equal(watcher.result.ok, true);
+  const shadowed = nextBuild(watcher);
+  p.write('src/node_modules/shadow-kit/other.pg', 'p Other');
+  assert.equal((await shadowed).ok, false);
+  assert.equal(
+    watcher.result.diagnostics[0].code,
+    'PUGNEUM:LIBRARY_PATH_UNAVAILABLE',
+  );
+  const restored = nextBuild(watcher);
+  fs.rmSync(path.join(p.cwd, 'src/node_modules/shadow-kit'), {recursive: true});
+  assert.equal((await restored).ok, true);
+  assert.equal(p.read('site/index.html'), '<p>Far</p>');
+  assert.deepEqual(scanned, []);
+  await delay(180);
+  assert.equal(p.builds.length, 3);
+});

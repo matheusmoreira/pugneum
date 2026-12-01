@@ -278,6 +278,10 @@ names must also resolve to different destinations after path normalization.
 Neither name may resolve to the output root or serve as the other name's
 parent directory; shared parents such as `feeds/atom.xml` and `feeds/rss.xml`
 are allowed.
+When the input and write directories overlap, neither feed may replace the
+index or an article file used to generate it. This includes directory indexes
+and HTML files selected by extensionless lookup. A separate write directory
+can use the same relative filename.
 Shape/path failures use `PUGNEUM:FEED_INVALID_OPTIONS`; an invalid
 `feeds.buildDate` uses `PUGNEUM:FEED_INVALID_BUILD_DATE`. Both fail before
 filesystem access. Resolved metadata failures use `PUGNEUM:FEED_MISSING_TITLE`,

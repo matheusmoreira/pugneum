@@ -39,6 +39,15 @@ function canonicalDestination(writeDirectory, outputPath) {
   return process.platform === 'win32' ? destination.toLowerCase() : destination;
 }
 
+function assertDistinctInputs(writeDirectory, feeds, inputs) {
+  for (const role of ['atom', 'rss']) {
+    if (inputs.has(canonicalDestination(writeDirectory, feeds[role])))
+      invalidOptions(
+        `feeds.${role} must not replace a feed input: ${feeds[role]}`,
+      );
+  }
+}
+
 function validateFilename(value, field) {
   validatePathString(value, field);
   if (path.parse(value).root !== '')
@@ -152,6 +161,12 @@ function validateOptions(options) {
     invalidOptions(
       'feeds.atom and feeds.rss must not contain one another as directories',
     );
+  if (writeDirectory === outputDirectory)
+    assertDistinctInputs(
+      writeDirectory,
+      {atom, rss},
+      new Set([canonicalDestination(outputDirectory, index)]),
+    );
 
   let compilationContext;
   try {
@@ -185,12 +200,9 @@ function validateOptions(options) {
   };
 }
 
-function cachedBoundedReader(inputFiles, compilation) {
-  const cache = new Map();
+function cachedBoundedReader(inputFiles, compilation, cache) {
   return function readFile(requestedPath, options) {
-    const normalized = path.normalize(requestedPath);
-    const identity =
-      process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+    const identity = canonicalDestination(inputFiles.root, requestedPath);
     let raw = cache.get(identity);
     if (raw === undefined) {
       try {
@@ -367,6 +379,16 @@ function throwArticlePathTraversal(href) {
   );
 }
 
+function openWriteDirectory(directory) {
+  try {
+    return createRootedFilesystem(directory);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    fs.mkdirSync(directory, {recursive: true});
+    return createRootedFilesystem(directory);
+  }
+}
+
 module.exports = function generateFeeds(options) {
   const validatedOptions = validateOptions(options);
   const feedsConfig = validatedOptions.feeds;
@@ -389,7 +411,8 @@ module.exports = function generateFeeds(options) {
   const rssPath = feedsConfig.rss;
 
   const inputFiles = createRootedFilesystem(outputDir);
-  const readInput = cachedBoundedReader(inputFiles, compilation);
+  const inputs = new Map();
+  const readInput = cachedBoundedReader(inputFiles, compilation, inputs);
 
   // Phase 1: Extract feed-level metadata from a regular, no-follow index file
   // rooted beneath outputDirectory.
@@ -569,8 +592,10 @@ module.exports = function generateFeeds(options) {
   const rssChunks = boundedChunks(generateRss.chunks(feed), 'RSS', compilation);
 
   try {
-    fs.mkdirSync(writeDir, {recursive: true});
-    const outputFiles = createRootedFilesystem(writeDir);
+    const outputFiles = openWriteDirectory(writeDir);
+    // The cache contains the index and actual article candidates that supplied
+    // content. A nested or symlinked write root may name the same entries.
+    assertDistinctInputs(outputFiles.root, feedsConfig, inputs);
 
     // Create each contained parent chain without following symlinks. The batch
     // writer then preflights both final names, stages and syncs both documents,
@@ -582,6 +607,7 @@ module.exports = function generateFeeds(options) {
       {path: rssPath, chunks: rssChunks, options: {encoding: 'utf8'}},
     ]);
   } catch (error) {
+    if (error.code === 'PUGNEUM:FEED_INVALID_OPTIONS') throw error;
     const compilationLimit = findCompilationLimit(error);
     if (compilationLimit) throw compilationLimit;
     if (isFilesystemBoundary(error, true)) {

@@ -1198,6 +1198,69 @@ describe('article URL to filesystem mapping', () => {
 });
 
 describe('option validation', () => {
+  test('rejects a feed that replaces its index, including disabled configurations', () => {
+    for (const enabled of [false, true])
+      for (const role of ['atom', 'rss'])
+        assertInvalidOptions(
+          {
+            outputDirectory: unreadableRoot,
+            feeds: {
+              enabled,
+              index: 'news/index.html',
+              [role]: 'unused/../news/index.html',
+            },
+          },
+          'feeds.' + role,
+        );
+    assert.equal(fs.existsSync(unreadableRoot), false);
+  });
+
+  test('protects selected article files and directory indexes in overlapping write roots', (t) => {
+    const fixture = boundaryFixture(t);
+    const articles = path.join(fixture.input, 'articles');
+    const alias = path.join(fixture.outside, 'articles');
+    if (!makeSymlinkOrSkip(t, articles, alias, 'dir')) return;
+    fs.mkdirSync(path.join(articles, 'section'));
+    fs.writeFileSync(
+      path.join(articles, 'section/index.html'),
+      feedArticle('section'),
+    );
+    for (const [href, name] of [
+      ['articles/post.html', 'post.html'],
+      ['articles/post?view=full#post', 'post.html'],
+      ['articles/section', 'section/index.html'],
+    ]) {
+      fs.writeFileSync(path.join(fixture.input, 'index.html'), feedIndex(href));
+      const original = fs.readFileSync(path.join(articles, name));
+      for (const [directory, destination] of [
+        [fixture.input, 'unused/../articles/' + name],
+        [alias, name],
+      ]) {
+        for (const role of ['atom', 'rss']) {
+          const other = role === 'atom' ? 'rss' : 'atom';
+          assertInvalidOptions(
+            {
+              outputDirectory: fixture.input,
+              writeDirectory: directory,
+              extensionless: true,
+              feeds: {[role]: destination, [other]: 'new/other.xml'},
+            },
+            'feeds.' + role,
+          );
+          assert.deepEqual(
+            fs.readFileSync(path.join(articles, name)),
+            original,
+          );
+          assert.equal(fs.existsSync(path.join(directory, 'new')), false);
+        }
+      }
+      fixture.generate({atom: 'articles/' + name}, true);
+      assertValidAtom(
+        fs.readFileSync(path.join(fixture.output, 'articles', name), 'utf8'),
+      );
+    }
+  });
+
   test('rejects invalid extensionless options even when feeds are disabled', () => {
     for (const extensionless of [null, 0, 1, 'true', 'false', {}, []])
       assertInvalidOptions(

@@ -112,7 +112,9 @@ the ordinary root policy above.
 
 Failure before commit restores the previous tree and staging where possible.
 An unrecoverable rollback throws `WRITE_FAILED`, names the retained previous tree
-in its message, and exposes its `recoveryPath`. After commit, backup cleanup or
+in its message, and exposes its `recoveryPath`. If housekeeping also fails before
+commit, the publication error carries `cleanupError`. Its `artifactPath` names
+a backup directory that could not be removed. After commit, backup cleanup or
 handle-close failures return a `cleanupError` instead of reporting publication as
 failed. The caller should surface that error as a housekeeping warning.
 

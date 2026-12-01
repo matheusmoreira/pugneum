@@ -1200,7 +1200,12 @@ module.exports = function createRootedFilesystem(root) {
     existing,
   ) {
     let rootHandle, handle, parent, sourceStat, sourcePath, targetPath;
-    let backupPath, backupStat, backupFd, previousPath, recoveryPath;
+    let backupPath,
+      backupDirectory,
+      backupStat,
+      backupFd,
+      previousPath,
+      recoveryPath;
     let oldMoved = false,
       newMoved = false,
       committed = false,
@@ -1258,6 +1263,7 @@ module.exports = function createRootedFilesystem(root) {
       if (existing) {
         const backupName = privateSiblingName('directory-rollback');
         backupPath = path.join(handle.basePath, backupName);
+        backupDirectory = path.join(parent.expectedRealpath, backupName);
         fs.mkdirSync(backupPath, {mode: 0o700});
         backupStat = fs.lstatSync(backupPath);
         let backupBase = backupPath;
@@ -1275,11 +1281,7 @@ module.exports = function createRootedFilesystem(root) {
           if (descriptor) backupBase = descriptor.path;
         }
         previousPath = path.join(backupBase, 'previous');
-        recoveryPath = path.join(
-          parent.expectedRealpath,
-          backupName,
-          'previous',
-        );
+        recoveryPath = path.join(backupDirectory, 'previous');
         verifyParent();
         verifyDirectory(targetPath, existing);
         fs.renameSync(targetPath, previousPath);
@@ -1354,10 +1356,9 @@ module.exports = function createRootedFilesystem(root) {
         cleanupError = writeFailed(
           destination.requestedPath,
           error,
-          `Could not remove directory publication backup: ${
-            recoveryPath || backupPath
-          }`,
+          `Could not remove directory publication backup: ${backupDirectory}`,
         );
+        cleanupError.artifactPath = backupDirectory;
       }
       for (const close of [
         () => {
@@ -1376,7 +1377,13 @@ module.exports = function createRootedFilesystem(root) {
         }
       }
     }
-    if (!committed) throw failure || cleanupError;
+    if (!committed) {
+      if (failure && cleanupError) {
+        failure.cleanupError = cleanupError;
+        failure.message += '. ' + cleanupError.message;
+      }
+      throw failure || cleanupError;
+    }
     // Once committed, housekeeping cannot turn the new site into a failed call.
     return {cleanupError};
   }

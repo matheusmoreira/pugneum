@@ -212,6 +212,43 @@ test('a rollback sync failure identifies the restored output rather than a remov
   assert.deepEqual(fs.readdirSync(p.root).sort(), ['site', 'stage']);
 });
 
+test('a promotion failure retains the cause and names a leftover rollback container', (t) => {
+  const p = fixture(t);
+  const publish = p.files.prepareDirectoryReplacement('site');
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (path.basename(from) === 'stage') throw ioFailure('promotion');
+    return rename(from, to);
+  });
+  const rm = fs.rmSync;
+  t.mock.method(fs, 'rmSync', (name, options) => {
+    if (path.basename(name).endsWith('.directory-rollback'))
+      throw ioFailure('backup cleanup');
+    return rm(name, options);
+  });
+  assert.throws(
+    () => publish('stage'),
+    (error) => {
+      assert.equal(error.code, rooted.ERROR_CODES.WRITE_FAILED);
+      assert.equal(error.cause.message, 'promotion');
+      const cleanup = error.cleanupError;
+      assert.equal(cleanup.cause.message, 'backup cleanup');
+      assert.ok(error.message.includes(cleanup.artifactPath));
+      assert.equal(path.dirname(cleanup.artifactPath), p.root);
+      assert.deepEqual(fs.readdirSync(cleanup.artifactPath), []);
+      return true;
+    },
+  );
+  assert.equal(
+    fs.readFileSync(path.join(p.site, 'old.html'), 'utf8'),
+    'old site',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(p.stage, 'new.html'), 'utf8'),
+    'new site',
+  );
+});
+
 test('backup cleanup failure reports committed output without claiming publication failed', (t) => {
   const p = fixture(t);
   const publish = p.files.prepareDirectoryReplacement('site');

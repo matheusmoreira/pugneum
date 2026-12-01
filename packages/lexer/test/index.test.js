@@ -1832,6 +1832,25 @@ describe('quoted reference-definition URLs', () => {
 describe('mixin definition parameter boundaries', () => {
   const quoteCases = ["'", '"'];
 
+  test('unquoted defaults own their quotes and balanced parentheses', () => {
+    for (const value of ["O'Reilly", 'a"b', 'a(b(c))', "a('b)"]) {
+      for (const tail of ['', ' other=Library', " other=O'Reilly"]) {
+        const source = 'mixin book(name=' + value + tail + ')';
+        const args = mixinToken(source).args;
+        assert.deepEqual(args[0], {name: 'name', default: value});
+        assert.equal(args.length, tail ? 2 : 1);
+      }
+    }
+    assertParameterError(
+      "mixin book(name=ok\u00a0other=O'Reilly)",
+      'NON_ASCII_WHITESPACE',
+      19,
+    );
+    assert.throws(() => lex('mixin book(name=(one next)'), {
+      code: 'PUGNEUM:INVALID_MIXIN_PARAM',
+    });
+  });
+
   test('Unicode parameter padding reports its physical position and source', () => {
     for (const space of ['\u00a0', '\u202f', '\u200b'])
       for (const parameters of [

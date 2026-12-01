@@ -3016,40 +3016,19 @@ class Lexer {
     let end = captures[0].length;
     while (horizontalWhitespaceRe.test(this.input[end])) end++;
 
-    let params = '';
-    let paramsStart = end;
+    let params = [];
     if (this.input[end] === '(') {
       const lineEnd = this.input.indexOf('\n');
       const line =
         lineEnd === -1 ? this.input : this.input.substring(0, lineEnd);
-      let range;
-      try {
-        range = parseExpressionUntil(line, ')', end + 1);
-      } catch (ex) {
-        if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
-          if (Number.isInteger(ex.quoteStart)) {
-            this.incrementColumn(ex.quoteStart);
-            this.error(
-              'INVALID_MIXIN_PARAM',
-              'Unclosed quote in mixin parameter list.',
-            );
-          }
-          this.advanceLocation(line.slice(0, ex.index));
-          this.error(
-            'NO_END_BRACKET',
-            'End of line reached with no closing ) for mixin parameters.',
-          );
-        }
-        throw ex;
-      }
-      params = range.src;
-      paramsStart = end + 1;
-      end = range.end + 1;
+      const parsed = this.parseMixinParams(line.slice(end + 1), end + 1);
+      params = parsed.params;
+      end += parsed.end + 2;
       while (horizontalWhitespaceRe.test(this.input[end])) end++;
     }
 
     const tok = this.tok('mixin', captures[1]);
-    tok.args = this.parseMixinParams(params, paramsStart);
+    tok.args = params;
     this.consume(end);
     this.incrementColumn(end);
     this.tokens.push(this.tokEnd(tok));
@@ -3057,7 +3036,9 @@ class Lexer {
   }
 
   /**
-   * Parse mixin definition parameter list into an array of objects.
+   * Parse a mixin definition parameter list through its closing parenthesis.
+   * The default-value grammar owns quote and parenthesis boundaries, so an
+   * apostrophe inside an unquoted default is ordinary text.
    * Each object has a `name` property and an optional `default` property.
    *
    * Supports:
@@ -3075,6 +3056,7 @@ class Lexer {
     while (i < str.length) {
       // skip whitespace
       while (i < str.length && horizontalWhitespaceRe.test(str[i])) i++;
+      if (str[i] === ')') return {params, end: i};
       if (i >= str.length) break;
       this.rejectNonAsciiStructuralWhitespace(str[i], paramsStart + i);
 
@@ -3116,9 +3098,21 @@ class Lexer {
           i++; // skip closing quote
         } else {
           // unquoted default value
+          let depth = 0;
           while (i < str.length && !horizontalWhitespaceRe.test(str[i])) {
+            if (str[i] === ')') {
+              if (depth === 0) break;
+              depth--;
+            } else if (str[i] === '(') depth++;
             this.rejectNonAsciiStructuralWhitespace(str[i], paramsStart + i);
             dflt += str[i++];
+          }
+          if (depth > 0 && i < str.length) {
+            this.incrementColumn(paramsStart + i);
+            this.error(
+              'INVALID_MIXIN_PARAM',
+              'Unclosed parenthesis in an unquoted mixin default.',
+            );
           }
         }
         params.push({name, default: dflt});
@@ -3127,7 +3121,11 @@ class Lexer {
       }
     }
 
-    return params;
+    this.advanceLocation(this.input.slice(0, paramsStart + i));
+    this.error(
+      'NO_END_BRACKET',
+      'End of line reached with no closing ) for mixin parameters.',
+    );
   }
 
   /**

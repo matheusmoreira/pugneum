@@ -7,6 +7,15 @@ const parse = require('pugneum-parser');
 const render = require('pugneum-renderer');
 const pg = require('../');
 
+test('unquoted mixin defaults keep literal apostrophes independently of later parameters', () => {
+  for (const suffix of ['', ' other=Library', " other=O'Reilly"]) {
+    const source =
+      "mixin book(name=O'Reilly" + suffix + ')\n  b #{name}\n+book';
+    assert.equal(pg.render(source), "<b>O'Reilly</b>");
+    assert.equal(render(parse(lex(source))), "<b>O'Reilly</b>");
+  }
+});
+
 test('quoted decoding cannot turn authored literal text into a nested argument binding', () => {
   const definition = 'mixin show(value)\n  span #{value}\nmixin outer(x)\n';
   for (const quote of ['"', "'"]) {

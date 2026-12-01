@@ -10,6 +10,7 @@ const resolveRetainedInterpolation =
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
 const retainedSources = Symbol.for('pugneum.sourceRegistry');
+const generatedOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 
 const diagnosticSources = diagnostics.sources;
 const error = diagnostics.error;
@@ -393,7 +394,6 @@ link.resolve = function (ast, options) {
   return resolveDocument(
     assemble.cloneAst(
       ast,
-      undefined,
       false,
       options.compilationContext,
       diagnostics.context(ast, diagnosticSources(options)),
@@ -409,18 +409,44 @@ function prepareLink(ast, options) {
   assemble.validateRoot(ast, diagnosticSources(options));
   if (options.warnings === undefined) options.warnings = [];
   const normalized = Object.assign({}, options);
-  const retained = ast[retainedSources];
-  if (retained)
-    normalized.sources = sourceRegistry.merge(
-      retained,
-      normalized.sources === retained ? undefined : normalized.sources,
-    );
   const compilation = makeError.getCompilationContext(normalized);
   delete normalized.compilationLimits;
   normalized.compilationContext = compilation;
   normalized.warnings = compilation.wrapWarnings(options.warnings);
   const roles = new Map();
   const fields = new WeakMap();
+  const registryCopies = new Map();
+  function addCarrier(record) {
+    const original = record[retainedSources];
+    if (!original) return;
+    if (!fields.has(record)) fields.set(record, new Map());
+    fields.get(record).set(retainedSources, original);
+    if (registryCopies.has(original)) return;
+    if (!registryCopies.size) {
+      normalized.sources = sourceRegistry.merge(
+        original,
+        normalized.sources === original ? undefined : normalized.sources,
+      );
+      registryCopies.set(normalized.sources, normalized.sources);
+    } else {
+      // Entries from the including document and explicit overlays take precedence.
+      const fallback = sourceRegistry.merge(original);
+      for (const [target, source] of [
+        [normalized.sources, fallback],
+        [normalized.sources[generatedOrigins], fallback[generatedOrigins]],
+      ]) {
+        for (const key of Object.getOwnPropertyNames(source))
+          if (!Object.hasOwn(target, key))
+            Object.defineProperty(
+              target,
+              key,
+              Object.getOwnPropertyDescriptor(source, key),
+            );
+      }
+    }
+    registryCopies.set(original, normalized.sources);
+  }
+  addCarrier(ast);
   try {
     walk.validate(ast, {
       compilationContext: compilation,
@@ -430,6 +456,8 @@ function prepareLink(ast, options) {
       [Symbol.for('pugneum.collectCloneFields')]: fields,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         add(record, role) {
+          if (role === 'Block' && record !== ast && retainedSources in record)
+            addCarrier(record);
           const previous = roles.get(record);
           if (previous === undefined) roles.set(record, role);
           else if (previous instanceof Set) previous.add(role);
@@ -443,10 +471,10 @@ function prepareLink(ast, options) {
       diagnosticSources(normalized),
       fields,
     );
-    if (retained) {
-      ownership.registry = {original: retained, sources: normalized.sources};
+    if (registryCopies.size) {
+      ownership.registryCopies = registryCopies;
       if (!fields.has(ast)) fields.set(ast, new Map());
-      fields.get(ast).set(retainedSources, retained);
+      fields.get(ast).set(retainedSources, normalized.sources);
     }
     normalized[Symbol.for('pugneum.linkerOwnership')] = ownership;
   } catch (failure) {

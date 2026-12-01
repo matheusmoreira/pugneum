@@ -29,6 +29,8 @@ module.exports = function cloneGraph(root, options = {}) {
 
   function allocate(value) {
     if (value === null || typeof value !== 'object') return value;
+    if (options.sharedCopies?.has(value))
+      return options.sharedCopies.get(value);
     if (copies.has(value)) return copies.get(value);
     options.compilationContext?.charge(
       'materializedNodes',

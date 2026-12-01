@@ -285,6 +285,42 @@ test('linked stages retain source accessor receivers for subsequent render diagn
   assert.equal(registry['foreign.pg'], 'br child');
 });
 
+test('prefiltered includes and layouts publish their sources to the whole document', () => {
+  const child = 'child.pg',
+    input = ':gen',
+    source = 'p @[missing]';
+  const nested = filter(
+    parse(lex(input, {filename: child}), {filename: child}),
+    {gen: {type: 'pugneum', filter: () => source}},
+  );
+  const identity = nested.nodes[0].filename;
+  for (const kind of ['include', 'extends']) {
+    const entry = parse(lex(kind + ' child.pg'));
+    entry.nodes[0].file.ast = nested;
+    for (const sources of [undefined, {[identity]: ''}]) {
+      const options = {sources, warnings: []};
+      const assembled = link.assemble(entry, options);
+      const expected = sources ? '' : source;
+      assert.equal(filter.sources(assembled)[identity], expected);
+      assert.equal(
+        filter.sources(assembled)[Symbol.for('pugneum.generatedSourceOrigins')][
+          identity
+        ],
+        child,
+      );
+      for (const resolve of [
+        () => link(entry, options),
+        () => link.resolve(assembled),
+      ])
+        assert.throws(resolve, {
+          code: 'PUGNEUM:UNDEFINED_REFERENCE',
+          filename: identity,
+          source: expected,
+        });
+    }
+  }
+});
+
 test('heading labels and image alternatives read only rendered syntax edges', () => {
   for (const image of [false, true]) {
     const span = {

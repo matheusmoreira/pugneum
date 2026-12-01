@@ -989,6 +989,22 @@ describe('tag-name boundary', () => {
 });
 
 describe('mixin call line boundaries', () => {
+  test('inline group offsets account for raw physical newline forms', () => {
+    for (const newline of ['\n', '\r', '\r\n']) {
+      for (const label of ['caption ( A', 'caption ) A']) {
+        const args = '(one' + newline + '"' + label + '")';
+        assert.deepEqual(lex('+show' + args)[0].args, ['one', label]);
+        for (const gap of ['', newline]) {
+          const item = '#(+show' + gap + args + ')';
+          assert.equal(
+            lex.scanInlineGroup('pre ' + item + ' tail', 4),
+            4 + item.length,
+          );
+        }
+      }
+    }
+  });
+
   test('the call head accepts horizontal whitespace only', () => {
     const tokens = lex('+\tfoo\t(alpha\tbeta)', {filename: 'call.pg'});
     const call = tokens.find((tok) => tok.type === 'call');

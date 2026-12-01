@@ -149,7 +149,7 @@ function escapeLiveInterpolations(source) {
 lex.hasLiveInterpolation = hasLiveInterpolation;
 lex.escapeLiveInterpolations = escapeLiveInterpolations;
 
-const whitespaceRe = /[ \n\t]/;
+const whitespaceRe = /[ \t\r\n]/;
 const horizontalWhitespaceRe = /[ \t]/;
 
 // Curly "smart" quotes that editors and AI tools auto-substitute for straight
@@ -863,10 +863,12 @@ function scanInlineContexts(str, state, start) {
           i++;
           continue;
         }
-        if (ch === ' ' || ch === '\t' || ch === '\n') {
+        if (whitespaceRe.test(ch)) {
+          const lineBreak = ch === '\n' || ch === '\r';
           if (frame.head === 'call-name') frame.head = 'call-args';
-          else if (frame.head === 'tag' || ch === '\n') frame.head = 'text';
-          i++;
+          else if (frame.head === 'tag' || lineBreak) frame.head = 'text';
+          // Public grammar scans retain raw offsets, even for CRLF input.
+          i += ch === '\r' && next === '\n' ? 2 : 1;
           continue;
         }
         if (frame.head === 'start') {

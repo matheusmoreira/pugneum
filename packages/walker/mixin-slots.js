@@ -74,6 +74,7 @@ function inspectMixinSlots(
     repeat = false;
     const active = new Set();
     const scopeCopies = new Map();
+    let noteWrites;
     // Existing bindings remain visible. Declarations encountered by discovery
     // are isolated from the real compiler and from any subsequent pass.
     function scopeFor(scope) {
@@ -192,6 +193,10 @@ function inspectMixinSlots(
           break;
         case 'Mixin': {
           if (!node.call) {
+            if (noteWrites && !noteWrites.has(owner.scope)) {
+              noteWrites.set(owner.scope, owner.scope.bindings);
+              owner.scope.bindings = Object.create(owner.scope.bindings);
+            }
             owner.scope.bindings[node.name] = {
               declaration: node,
               scope: owner.scope,
@@ -234,10 +239,17 @@ function inspectMixinSlots(
         case 'Footnotes':
           if (options.document && context === 'document')
             for (const definition of node.definitions) {
-              const previous = owner.scope;
-              owner.scope = localScope(previous);
-              visit(definition.block, owner, context, parent);
-              owner.scope = previous;
+              // A deferred note sees the same captured scopes as its helpers
+              // and caller yields. Isolate declarations in each scope it writes.
+              const previous = noteWrites;
+              noteWrites = new Map();
+              try {
+                visit(definition.block, owner, context, parent);
+              } finally {
+                for (const [scope, bindings] of noteWrites)
+                  scope.bindings = bindings;
+                noteWrites = previous;
+              }
             }
           break;
         case 'BlockComment':

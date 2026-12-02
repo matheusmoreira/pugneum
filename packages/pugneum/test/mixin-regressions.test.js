@@ -907,3 +907,68 @@ test('caller-supplied helpers can yield before their first named site', () => {
   ].join('\n');
   assertBoth(source, 'Kept');
 });
+
+test('discovery isolates deferred declarations across callee and caller scopes', () => {
+  const note = (nodes) => ({
+    type: 'syntax',
+    filter: () => [
+      {
+        type: 'Footnotes',
+        definitions: [{name: 'n', block: {type: 'Block', nodes}}],
+      },
+    ],
+  });
+  const inherited = [
+    'mixin relay',
+    '  block',
+    'mixin outer',
+    '  :note',
+    '  +relay',
+    '    block wanted',
+    '      | D',
+    '+outer',
+    '  block inject',
+    '    mixin relay',
+    '      | changed',
+    '  block wanted',
+    '    | PASS',
+  ];
+  for (const reached of [false, true]) {
+    const lines = inherited.slice();
+    if (reached) lines.splice(7, 0, '  p ^[n]');
+    const html = pg.render(lines.join('\n'), {
+      warnings: [],
+      filters: {
+        note: note([
+          {type: 'NamedBlock', name: 'inject', mode: 'replace', nodes: []},
+        ]),
+      },
+    });
+    assert.ok(html.includes('PASS'));
+    assert.ok(!html.includes('changed'));
+  }
+
+  const local = [
+    'mixin wrap',
+    '  mixin relay',
+    '    | Old',
+    '  mixin layer',
+    '    +relay',
+    '      block',
+    '  block stable',
+    '  p ^[n]',
+    '  :note',
+    '+wrap',
+    '  block inside',
+    '    | Supplied',
+  ].join('\n');
+  const body = parse(
+    lex('mixin relay\n  block\n+layer\n  block inside\n    | Default'),
+  );
+  const html = pg.render(local, {
+    warnings: [],
+    filters: {note: note(body.nodes)},
+  });
+  assert.ok(html.includes('Supplied'));
+  assert.ok(!html.includes('Default'));
+});

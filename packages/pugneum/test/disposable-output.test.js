@@ -791,11 +791,11 @@ test('a new output accepts current-directory components without check mode creat
   }
 });
 
-test('first publication uses the stored spelling of a newly created output parent', (t) => {
+test('first publication reports stored spellings for both a new parent and its output leaf', (t) => {
   const p = project(t);
   const requested = 'café';
   const stored = requested.normalize('NFD');
-  // Model a volume that stores the new parent in NFD and returns the
+  // Model a volume that stores new names in NFD and returns the
   // stored spelling from realpath. Only this fixture component is aliased.
   const physical = (name) =>
     typeof name === 'string'
@@ -816,15 +816,22 @@ test('first publication uses the stored spelling of a newly created output paren
       original(physical(name), ...args),
     );
   }
-  const config = {outputDirectory: requested + '/sub/site'};
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) =>
+    rename(physical(from), physical(to)),
+  );
+  const config = {outputDirectory: requested + '/sub/' + requested};
   success(p.build(config, {check: true}));
   assert.equal(fs.existsSync(path.join(p.cwd, stored)), false);
   const first = p.build(config);
   success(first);
   const destination = fs.realpathSync.native(
-    path.join(p.cwd, stored, 'sub/site'),
+    path.join(p.cwd, stored, 'sub', stored),
   );
   assert.equal(first.outputDirectory, destination);
+  const second = p.build(config);
+  success(second);
+  assert.equal(second.outputDirectory, destination);
   assert.equal(
     fs.readFileSync(path.join(destination, 'index.html'), 'utf8'),
     '<p>Hello</p>',

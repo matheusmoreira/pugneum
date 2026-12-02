@@ -97,7 +97,7 @@ For a wholly disposable output directory, prepare its replacement before buildin
 const parent = rootedFilesystem('build');
 const publish = parent.prepareDirectoryReplacement('site');
 // Populate and finish writing build/staged-site using the usual rooted APIs.
-const {cleanupError} = publish('staged-site');
+const {directory, cleanupError} = publish('staged-site');
 ```
 
 The staging and destination paths must name distinct sibling directories inside
@@ -108,7 +108,8 @@ entry is replaced, including files absent from the new tree. Staging is consumed
 on success; the destination retains its previous basic permission bits, or uses
 ordinary directory creation permissions when first created. Symlink entries cannot
 serve as the staging or destination directory; a configured symlinked root follows
-the ordinary root policy above.
+the ordinary root policy above. The returned `directory` is the canonical path
+of the published tree, including the volume's spelling of a newly created name.
 
 Failure before commit restores the previous tree and staging where possible.
 An unrecoverable rollback throws `WRITE_FAILED`, names the retained previous tree

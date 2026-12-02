@@ -1365,7 +1365,7 @@ module.exports = function createRootedFilesystem(root) {
       newMoved = false,
       committed = false,
       modeChanged = false;
-    let failure, cleanupError;
+    let publishedDirectory, failure, cleanupError;
 
     function verifyParent() {
       if (!handle.descriptorBacked)
@@ -1448,6 +1448,10 @@ module.exports = function createRootedFilesystem(root) {
       verifyDirectory(targetPath, null);
       fs.renameSync(sourcePath, targetPath);
       newMoved = true;
+      // The destination's stored spelling only exists after the rename. Resolve
+      // it while rollback is available and verify it names the staged tree.
+      publishedDirectory = fs.realpathSync.native(targetPath);
+      verifyDirectory(publishedDirectory, sourceStat);
       syncDirectory(backupFd);
       syncDirectory(handle.fd === undefined ? rootHandle.fd : handle.fd);
       committed = true;
@@ -1541,7 +1545,7 @@ module.exports = function createRootedFilesystem(root) {
       throw failure || cleanupError;
     }
     // Once committed, housekeeping cannot turn the new site into a failed call.
-    return {cleanupError};
+    return {directory: publishedDirectory, cleanupError};
   }
 
   return Object.freeze({

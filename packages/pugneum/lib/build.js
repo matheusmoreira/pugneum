@@ -878,6 +878,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       );
     }
     state.published = true;
+    state.outputDirectory = publication.directory;
     stagingDirectory = undefined;
     if (publication.cleanupError) {
       state.postPublicationWarnings.push({

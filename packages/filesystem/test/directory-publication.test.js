@@ -35,7 +35,9 @@ test('directory publication replaces the complete tree and preserves basic permi
     fs.readFileSync(path.join(p.site, 'old.html'), 'utf8'),
     'old site',
   );
-  assert.equal(publish('stage').cleanupError, undefined);
+  const result = publish('stage');
+  assert.equal(result.cleanupError, undefined);
+  assert.equal(result.directory, fs.realpathSync.native(p.site));
   assert.deepEqual(fs.readdirSync(p.root), ['site']);
   assert.deepEqual(fs.readdirSync(p.site), ['new.html']);
   assert.equal(
@@ -60,7 +62,7 @@ test('directory publication supports first and empty builds', (t) => {
   assert.deepEqual(fs.readdirSync(p.root), ['site']);
 });
 
-for (const phase of ['backup', 'promote', 'sync']) {
+for (const phase of ['backup', 'promote', 'realpath', 'sync']) {
   test(`a ${phase} failure restores the previous directory and staged tree`, (t) => {
     if (phase === 'sync' && process.platform === 'win32') {
       t.skip('Node does not open directory handles on Windows');
@@ -85,6 +87,19 @@ for (const phase of ['backup', 'promote', 'sync']) {
       }
       rename(source, destination);
       if (path.basename(source) === 'stage') promoted = true;
+    });
+    const realpath = fs.realpathSync.native;
+    t.mock.method(fs.realpathSync, 'native', (name, ...args) => {
+      if (
+        phase === 'realpath' &&
+        promoted &&
+        !failed &&
+        path.basename(name) === 'site'
+      ) {
+        failed = true;
+        throw ioFailure(phase);
+      }
+      return realpath(name, ...args);
     });
     t.mock.method(fs, 'fsyncSync', (fd) => {
       if (phase === 'sync' && promoted && !failed) {
@@ -303,6 +318,7 @@ test('backup cleanup failure reports committed output without claiming publicati
   });
   const result = publish('stage');
   assert.equal(result.cleanupError.code, rooted.ERROR_CODES.WRITE_FAILED);
+  assert.equal(result.directory, fs.realpathSync.native(p.site));
   assert.deepEqual(fs.readdirSync(p.site), ['new.html']);
   const backup = fs
     .readdirSync(p.root)

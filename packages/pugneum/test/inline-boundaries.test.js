@@ -242,6 +242,46 @@ test('tables preserve literal names while protecting adjacent values and labels'
   }
 });
 
+test('reference keys keep shorthand-looking punctuation out of their label grammar', () => {
+  for (const name of [
+    'doc*(draft',
+    'cover#(en',
+    'ref#{id}*(draft',
+    'doc@[draft',
+    'doc@[x]',
+    'doc*(a]b)',
+    String.raw`doc\]x`,
+    String.raw`doc\*(open`,
+  ]) {
+    const definitions = 'references\n  ' + name + ' /ok\n';
+    for (const [sigil, label, expected] of [
+      ['@', '*(Rich)', '<a href="/ok"><strong>Rich</strong></a>'],
+      ['!', '*(Rich)', '<img src="/ok" alt="*(Rich)">'],
+    ]) {
+      const item = sigil + '[' + name + ' ' + label + ']';
+      assert.equal(lex.scanInlineGroup(item + ' tail', 0), item.length, name);
+      assert.equal(
+        pg.render(definitions + 'p ' + item),
+        '<p>' + expected + '</p>',
+      );
+      assert.equal(
+        pg.render(
+          definitions + 'p.\n  ' + item.replace(' ' + label, '\n    ' + label),
+        ),
+        '<p>' + expected + '</p>',
+      );
+      assert.equal(
+        pg.render(definitions + ':table\n  | ' + item + ' |'),
+        '<table><tbody><tr><td>' + expected + '</td></tr></tbody></table>',
+      );
+    }
+    assert.equal(
+      pg.render(definitions + 'p @[' + name + ']'),
+      '<p><a href="/ok">' + name + '</a></p>',
+    );
+  }
+});
+
 test('table calls retain backslashes before already-literal malformed markers', () => {
   const declaration = 'mixin echo(value other)\n  span #{value}|#{other}\n';
   for (const marker of ['#{oops1}', '#{}', '#{']) {

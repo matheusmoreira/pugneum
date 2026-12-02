@@ -618,6 +618,7 @@ function bracketFrame(sigil, escaped, stop, parent) {
   const nested = parent?.referenceText;
   return {
     kind: 'bracket',
+    identifier: !escaped && !nested && sigil !== '^',
     // A reference inside another reference is literal bracketed text. Its
     // payload inherits the enclosing text grammar, not the nested sigil's.
     rich: nested ? parent.rich : escaped || sigil !== '!',
@@ -961,6 +962,52 @@ function escapedBracketOpener(str, state, index, parent) {
   if (!cache.unpaired?.has(opener)) return opener;
 }
 
+// A reference key is one opaque word. A complete group wholly inside the key
+// can protect a literal ']', just as it does in existing bracketed spellings.
+// An incomplete example in the name cannot consume its rich label or closer.
+function referenceIdentifierEnd(str, start, parent) {
+  let word, nextClose, lastParen, lastBracket;
+  for (let i = start; i < str.length; ) {
+    const ch = str[i];
+    if (ch === ']' || whitespaceRe.test(ch)) return i;
+    const escaped = ch === '\\';
+    const sigil = escaped ? str[i + 1] : ch;
+    const payload = i + (escaped ? 3 : 2);
+    const delimiter = str[payload - 1];
+    let frame;
+    if (delimiter === '(' && parenShorthandBySigil[sigil] !== undefined)
+      frame = parenFrame(sigil, escaped, true);
+    else if (delimiter === '[' && bracketShorthandBySigil[sigil] !== undefined)
+      frame = bracketFrame(sigil, escaped, true, parent);
+    if (frame) {
+      if (word === undefined) {
+        let end = payload;
+        while (end < str.length && !whitespaceRe.test(str[end])) end++;
+        word = str.slice(start, end);
+        nextClose = word.indexOf(']');
+        lastParen = word.lastIndexOf(')');
+        lastBracket = str.lastIndexOf(']') - start;
+      }
+      if (nextClose !== -1 && nextClose < payload - start)
+        nextClose = word.indexOf(']', payload - start);
+      if (nextClose === -1) return start + word.length;
+      if (
+        nextClose < lastBracket &&
+        (delimiter === '[' || nextClose < lastParen)
+      ) {
+        frame.stop = true;
+        const end = scanCompleteInline(word, payload - start, frame);
+        if (end >= nextClose && end < lastBracket) {
+          i = start + end + 1;
+          continue;
+        }
+      }
+    }
+    i += escaped && str[i + 1] && !whitespaceRe.test(str[i + 1]) ? 2 : 1;
+  }
+  return str.length;
+}
+
 function scanInlineContexts(str, state, start) {
   let i = start;
 
@@ -969,6 +1016,12 @@ function scanInlineContexts(str, state, start) {
     const next = str[i + 1];
     const delimiter = str[i + 2];
     const frame = state.stack[state.stack.length - 1];
+
+    if (frame.identifier) {
+      frame.identifier = false;
+      i = referenceIdentifierEnd(str, i, frame);
+      continue;
+    }
 
     // Escaped shorthand openers retain their paired closer. Rich text inside
     // those pairs can still contain active markup.

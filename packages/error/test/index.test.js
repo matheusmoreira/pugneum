@@ -1180,3 +1180,36 @@ describe('bounded source indexing', function () {
     assert.doesNotMatch(retry, /atomic-old/);
   });
 });
+
+test('source composition reserves authored suffixes and preserves lazy receivers', () => {
+  const {compose} = require('../source-registry');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const key = '<generated>';
+  const authored = {
+    [key]: 'authored',
+    [key + ' [fragment 2]']: 'physical suffix',
+  };
+  const registry = {[origins]: {[key]: 'input.pg'}};
+  let reads = 0;
+  Object.defineProperty(registry, key, {
+    get() {
+      assert.equal(this, registry);
+      reads++;
+      return 'generated';
+    },
+  });
+  Object.freeze(registry);
+  const {sources, carrierNames, registryCopies} = compose(
+    new Set([registry, authored]),
+  );
+  assert.equal(reads, 0);
+  const selected = carrierNames.get(registry).get(key);
+  assert.equal(selected, key + ' [fragment 3]');
+  assert.equal(sources[key], 'authored');
+  assert.equal(sources[key + ' [fragment 2]'], 'physical suffix');
+  assert.equal(sources[origins][selected], 'input.pg');
+  assert.equal(registryCopies.get(registry), sources);
+  assert.equal(registryCopies.get(registry[origins]), sources[origins]);
+  assert.equal(sources[selected], 'generated');
+  assert.equal(reads, 1);
+});

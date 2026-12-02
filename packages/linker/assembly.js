@@ -473,6 +473,7 @@ function cloneAst(
       if (
         carriers &&
         role &&
+        role !== 'MixinParameter' &&
         key === 'filename' &&
         Object.hasOwn(descriptor, 'value') &&
         !descriptor.writable
@@ -559,6 +560,7 @@ function cloneAst(
       locate: () => location,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         add(record, role, parent) {
+          if (role === 'MixinParameter') return;
           const names = carriers.has(record)
             ? carriers.get(record)
             : carriers.get(parent);

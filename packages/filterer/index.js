@@ -1658,6 +1658,7 @@ function bodyNodeToTypedValue(
   // than letting the renderer fail on an unresolved implementation detail.
   let unresolved = null;
   let externalContext = null;
+  const carriers = sourceRegistries.trackCarriers(undefined, options.sources);
   const enclosingDefinition = mixinContext.insideDefinition;
   const mixins = trackMixinContext();
   walk(
@@ -1713,16 +1714,44 @@ function bodyNodeToTypedValue(
     },
     (candidate) => mixins.leave(candidate),
     {
+      [Symbol.for('pugneum.collectValidatedObjects')]: carriers,
       compilationContext: context.compilation,
       locate: (node) => nodeLocation(node, options),
     },
   );
+  let composed;
+  if (carriers.registries.size) {
+    const registries = options.sources?.[generatedSourceOrigins]
+      ? new Set([options.sources, ...carriers.registries])
+      : carriers.registries;
+    const authored = new Set();
+    sourceRegistries.reserveFilename(
+      authored,
+      options.filename,
+      options.sources,
+    );
+    for (const [record, registry] of carriers.owners)
+      sourceRegistries.reserveFilename(authored, record.filename, registry);
+    composed = sourceRegistries.compose(registries, options.sources, authored);
+    options = {...options, sources: composed.sources};
+  }
+  const mappedFilename = (record) =>
+    composed?.carrierNames
+      .get(carriers.owners.get(record))
+      ?.get(record.filename);
+  function location(record) {
+    const filename = mappedFilename(record);
+    return nodeLocation(
+      filename ? {filename, line: record.line, column: record.column} : record,
+      options,
+    );
+  }
   if (externalContext) {
     throw error(
       'UNSUPPORTED_FILTER_CONSTRUCT',
       `Filter '${invocation.name}' cannot serialize nested ${externalContext.role} requiring its enclosing mixin; ` +
         'keep this output structured until mixin expansion',
-      nodeLocation(externalContext.node, options),
+      location(externalContext.node),
     );
   }
   if (unresolved) {
@@ -1730,10 +1759,24 @@ function bodyNodeToTypedValue(
       'UNSUPPORTED_FILTER_CONSTRUCT',
       `Filter '${invocation.name}' cannot serialize nested ${unresolved.type} ` +
         'before document resolution; keep document-global constructs in structured output',
-      nodeLocation(unresolved, options),
+      location(unresolved),
     );
   }
   const render = require('pugneum-renderer');
+  if (composed?.carrierNames.size) {
+    // String serialization owns its remapped coordinates. The syntax result
+    // can also be retained by its plugin for a subsequent independent render.
+    node = cloneGraph(node, {
+      sharedCopies: composed.registryCopies,
+      compilationContext: context.compilation,
+      location: location(invocation),
+      detail: 'composing nested filter source identities',
+      materialize(record) {
+        const filename = mappedFilename(record);
+        if (filename) return new Map([['filename', filename]]);
+      },
+    });
+  }
   return {
     type: 'html',
     value: render(node, {

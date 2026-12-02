@@ -1309,3 +1309,138 @@ test('invalid dependency root types retain the rejected file and its coordinates
     assert.throws(() => link.assemble(root, options), expected);
   }
 });
+
+test('preflight reads the generated source of the failing fragment before assembly', () => {
+  const generated = (value) =>
+    filter(parse(lex(':emit')), {
+      emit: {type: 'pugneum', filter: () => value},
+    });
+  const first = generated('p First');
+  const second = generated('p Second');
+  second.nodes[0].nodes[0].attrs = [{name: 'title', val: false}];
+  const original = second.nodes[0].filename;
+  for (const order of [
+    [first, second],
+    [second, first],
+  ]) {
+    const entry = parse(lex('include one.pg\ninclude two.pg'));
+    entry.nodes.forEach((node, index) => {
+      node.file.ast = order[index];
+    });
+    for (const operation of [
+      () => link.assemble(entry),
+      () => link.resolve(block(...order)),
+    ]) {
+      assert.throws(operation, (failure) => {
+        assert.equal(failure.code, 'PUGNEUM:INVALID_AST');
+        assert.equal(failure.source, 'p Second');
+        assert.ok(failure.filename.startsWith(original));
+        assert.ok(failure.msg.includes(failure.filename));
+        return true;
+      });
+    }
+    assert.throws(
+      () => link.assemble(entry, {sources: {[original]: 'overlay'}}),
+      {code: 'PUGNEUM:INVALID_AST', filename: original, source: 'overlay'},
+    );
+  }
+});
+
+test('authored filenames reserve their spelling across generated source carriers', () => {
+  const generated = filter(parse(lex(':emit')), {
+    emit: {type: 'pugneum', filter: () => 'p Generated'},
+  });
+  const filename = generated.nodes[0].filename;
+  const source = 'p @[missing]\n:emit';
+  const authored = filter(
+    parse(lex(source, {filename}), {filename}),
+    {
+      emit: {type: 'pugneum', filter: () => 'p Extra'},
+    },
+    {filename, sources: {[filename]: source}},
+  );
+  for (const order of [
+    [generated, authored],
+    [authored, generated],
+  ]) {
+    const entry = parse(lex('include one.pg\ninclude two.pg'));
+    entry.nodes.forEach((node, index) => {
+      node.file.ast = order[index];
+    });
+    const assembled = link.assemble(entry);
+    const registry = filter.sources(assembled);
+    const name = assembled.nodes[order.indexOf(generated)].nodes[0].filename;
+    assert.notEqual(name, filename);
+    assert.equal(registry[name], 'p Generated');
+    assert.equal(registry[filename], source);
+    assert.equal(
+      Object.hasOwn(
+        registry[Symbol.for('pugneum.generatedSourceOrigins')],
+        filename,
+      ),
+      false,
+    );
+    for (const operation of [
+      () => link(entry),
+      () => link.resolve(block(...order)),
+      () => link.resolve(assembled),
+    ]) {
+      assert.throws(operation, {
+        code: 'PUGNEUM:UNDEFINED_REFERENCE',
+        filename,
+        source,
+      });
+    }
+    assert.throws(
+      () => link(entry, {sources: {[filename]: 'authored overlay'}}),
+      {
+        code: 'PUGNEUM:UNDEFINED_REFERENCE',
+        filename,
+        source: 'authored overlay',
+      },
+    );
+  }
+});
+
+test('early structured filter serialization keeps independently retained source identities', () => {
+  const filename = 'foreign.pg';
+  const fragment = (result) =>
+    filter(parse(lex(':seed', {filename}), {filename}), {
+      seed: {type: 'pugneum', filter: () => result},
+    });
+  for (const [value, code] of [
+    ['br child', 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT'],
+    ['p @[missing]', 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT'],
+  ]) {
+    const second = fragment(value);
+    Object.freeze(filter.sources(second));
+    const original = second.nodes[0].filename;
+    for (const siblings of [
+      [second],
+      [fragment('p First'), second],
+      [second, fragment('p Last')],
+    ]) {
+      for (const overlay of [undefined, {[original]: 'source overlay'}]) {
+        assert.throws(
+          () =>
+            pg.render(':outer:inner', {
+              filename: 'main.pg',
+              sources: overlay,
+              filters: {
+                outer: {type: 'html', filter: (input) => input},
+                inner: {type: 'syntax', filter: () => siblings},
+              },
+            }),
+          (failure) => {
+            assert.equal(failure.code, code);
+            assert.equal(failure.source, overlay ? 'source overlay' : value);
+            assert.ok(failure.filename.startsWith(original));
+            assert.equal(failure.line, 1);
+            return true;
+          },
+        );
+        assert.equal(second.nodes[0].filename, original);
+      }
+    }
+  }
+});

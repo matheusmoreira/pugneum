@@ -113,11 +113,21 @@ function walkAST(ast, before, after, options) {
   context.structures = {nodes: new WeakMap(), definitions: new WeakMap()};
   const sourceRegistries = context.clone ? new WeakSet() : undefined;
   const locate = options.locate;
+  const observer = options[collectValidatedObjects];
+  const owned = context.clone ? undefined : context.ownedObjects;
   validateAST(ast, {
     [collectCloneFields]: cloneFields,
     [collectSourceRegistries]: sourceRegistries,
     allowAliases: context.aliasMode === 'per-edge',
-    [collectValidatedObjects]: context.clone ? undefined : context.ownedObjects,
+    [collectValidatedObjects]:
+      observer && owned
+        ? {
+            add(record, role, parent) {
+              owned.add(record);
+              observer.add(record, role, parent);
+            },
+          }
+        : observer || owned,
     compilationContext: context.compilationContext,
     locate,
     maxDepth: context.maxDepth,
@@ -1327,7 +1337,9 @@ function validateAST(ast, options) {
           validationState.cloneFields || !locate
             ? validationLocation(node, validationState)
             : node;
-        location = locate ? locate(node, coordinates) : coordinates;
+        location = locate
+          ? locate(node, coordinates, entry.parent?.node)
+          : coordinates;
         compilationContext.charge(
           'astNodes',
           1,
@@ -1467,6 +1479,7 @@ function validateAST(ast, options) {
         }
       }
     }
+    objectCollector?.invalid?.(failure, entry);
     throw failure;
   }
   if (validationState.deferredRoots?.length)

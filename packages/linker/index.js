@@ -11,7 +11,6 @@ const resolveRetainedInterpolation =
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
 const retainedSources = Symbol.for('pugneum.sourceRegistry');
-const generatedOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 
 const diagnosticSources = diagnostics.sources;
 const error = diagnostics.error;
@@ -362,19 +361,6 @@ link.resolve = function (ast, options) {
   );
 };
 
-// Lazy providers cannot be compared without evaluating an unrelated source.
-function sameDataEntry(left, right, key) {
-  const a = Object.getOwnPropertyDescriptor(left, key);
-  const b = Object.getOwnPropertyDescriptor(right, key);
-  return (
-    a &&
-    b &&
-    Object.hasOwn(a, 'value') &&
-    Object.hasOwn(b, 'value') &&
-    a.value === b.value
-  );
-}
-
 function prepareLink(ast, options) {
   options = validateOptions(options);
   const fields = new WeakMap();
@@ -386,101 +372,76 @@ function prepareLink(ast, options) {
   normalized.compilationContext = compilation;
   normalized.warnings = compilation.wrapWarnings(options.warnings);
   const roles = new Map();
-  const registryCopies = new Map();
-  const generatedNames = new Map();
-  const carrierNames = new Map();
-  function addCarrier(record) {
-    const original = record[retainedSources];
-    if (!original) return;
-    if (!fields.has(record)) fields.set(record, new Map());
-    fields.get(record).set(retainedSources, original);
-    if (!registryCopies.size) {
-      const overlay = normalized.sources;
-      normalized.sources = sourceRegistry.merge();
-      registryCopies.set(normalized.sources, normalized.sources);
-      const origins = normalized.sources[generatedOrigins];
-      registryCopies.set(origins, origins);
-      mergeRegistry(original, false, true);
-      mergeRegistry(overlay, false, false);
-    } else mergeRegistry(original, true, true);
+  const carriers = sourceRegistry.trackCarriers((record) =>
+    readField(record, retainedSources, fields),
+  );
+  carriers.add(ast, 'Block');
+  let failedCarrier;
+  function composeSources(failed, carrier) {
+    if (!carriers.registries.size) return;
+    const authored = new Set();
+    const reserve = (name, registry) =>
+      sourceRegistry.reserveFilename(
+        authored,
+        name,
+        registry || options.sources,
+      );
+    reserve(options.filename, carriers.owners.get(ast));
+    if (failed) reserve(failed.filename, carrier);
+    else
+      for (const [record, registry] of carriers.owners)
+        reserve(readField(record, 'filename', fields), registry);
+    const composed = sourceRegistry.compose(
+      carriers.registries,
+      options.sources,
+      authored,
+    );
+    normalized.sources = composed.sources;
+    return composed;
   }
-
-  function mergeRegistry(registry, fallback, carrier) {
-    if (!registry || registryCopies.has(registry)) return;
-    const origins = registry[generatedOrigins];
-    const merged = normalized.sources;
-    let names;
-    if (carrier && origins) {
-      for (const key of Object.getOwnPropertyNames(origins)) {
-        if (!Object.hasOwn(registry, key)) continue;
-        const previous = generatedNames.get(key);
-        if (!previous) {
-          generatedNames.set(key, {registry, origins, next: 2});
-          continue;
-        }
-        if (options.sources && Object.hasOwn(options.sources, key)) continue;
-        if (
-          sameDataEntry(previous.registry, registry, key) &&
-          sameDataEntry(previous.origins, origins, key)
-        )
-          continue;
-        let distinct;
-        do {
-          distinct = key + ' [fragment ' + previous.next++ + ']';
-        } while (
-          generatedNames.has(distinct) ||
-          Object.hasOwn(registry, distinct) ||
-          (Object.hasOwn(merged, distinct) &&
-            !Object.hasOwn(options.sources || {}, distinct))
-        );
-        if (!names) carrierNames.set(registry, (names = new Map()));
-        names.set(key, distinct);
-        generatedNames.set(distinct, {registry, origins, next: 2});
-      }
+  function preflightLocation(record, coordinates, parent) {
+    // The compilation context requests this resolution only when a budget is
+    // exhausted. Ordinary successful traversal leaves source providers lazy.
+    let location;
+    function resolve() {
+      if (location) return location;
+      if (retainedSources in record)
+        carriers.add(record, readField(record, 'type', fields), parent);
+      const carrier =
+        carriers.owners.get(record) || carriers.owners.get(parent);
+      const composed = composeSources(coordinates, carrier);
+      const filename =
+        composed?.carrierNames.get(carrier)?.get(coordinates.filename) ??
+        coordinates.filename;
+      location = diagnostics.context(
+        {...coordinates, filename},
+        diagnosticSources(normalized),
+      );
+      return location;
     }
-    for (const [target, source] of [
-      [merged, registry],
-      [merged[generatedOrigins], origins],
-    ]) {
-      if (!source) continue;
-      if (!fallback) sourceRegistry.copyEntries(target, source);
-      else {
-        // Including documents and explicit overlays take precedence.
-        const entries = sourceRegistry.copyEntries(Object.create(null), source);
-        for (const key of Object.getOwnPropertyNames(entries)) {
-          const name = names?.get(key) ?? key;
-          if (Object.hasOwn(target, name)) continue;
-          const entry = Object.getOwnPropertyDescriptor(entries, key);
-          if (names && source === origins) {
-            if (Object.hasOwn(entry, 'value'))
-              entry.value = names.get(entry.value) ?? entry.value;
-            else if (entry.get) {
-              const read = entry.get;
-              entry.get = () => {
-                const value = read();
-                return names.get(value) ?? value;
-              };
-            }
-          }
-          Object.defineProperty(target, name, entry);
-        }
-      }
-    }
-    registryCopies.set(registry, merged);
-    if (origins) registryCopies.set(origins, merged[generatedOrigins]);
+    return {
+      line: coordinates.line,
+      column: coordinates.column,
+      get filename() {
+        return resolve().filename;
+      },
+      get source() {
+        return resolve().source;
+      },
+    };
   }
-  addCarrier(ast);
   try {
     walk.validate(ast, {
       compilationContext: compilation,
-      locate: (_, coordinates) =>
-        diagnostics.context(coordinates, diagnosticSources(normalized)),
+      locate: preflightLocation,
       maxDepth: walk.MAX_AST_DEPTH,
       [Symbol.for('pugneum.collectCloneFields')]: fields,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
-        add(record, role) {
-          if (role === 'Block' && record !== ast && retainedSources in record)
-            addCarrier(record);
+        invalid(failure, entry) {
+          failedCarrier = carriers.atFailure(entry);
+        },
+        add(record, role, parent) {
+          carriers.add(record, role, parent);
           const previous = roles.get(record);
           if (previous === undefined) roles.set(record, role);
           else if (previous instanceof Set) previous.add(role);
@@ -490,15 +451,27 @@ function prepareLink(ast, options) {
       },
     });
     const ownership = assemble.syntaxOwnership(roles, fields);
-    if (registryCopies.size) {
-      ownership.registryCopies = registryCopies;
-      if (carrierNames.size) ownership.carrierNames = carrierNames;
-      if (!fields.has(ast)) fields.set(ast, new Map());
-      fields.get(ast).set(retainedSources, normalized.sources);
+    const composed = composeSources();
+    if (composed) {
+      ownership.registryCopies = composed.registryCopies;
+      if (composed.carrierNames.size)
+        ownership.carrierNames = composed.carrierNames;
+      if (!carriers.owners.get(ast)) {
+        if (!fields.has(ast)) fields.set(ast, new Map());
+        fields.get(ast).set(retainedSources, composed.sources);
+      }
     }
     normalized[Symbol.for('pugneum.linkerOwnership')] = ownership;
   } catch (failure) {
     if (!failure || failure.code !== 'INVALID_AST') throw failure;
+    const composed = composeSources(failure, failedCarrier);
+    const name = composed?.carrierNames
+      .get(failedCarrier)
+      ?.get(failure.filename);
+    if (name) {
+      failure.filename = name;
+      failure.inheritLocation({});
+    }
     error(
       'INVALID_AST',
       failure.message,

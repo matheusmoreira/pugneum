@@ -441,6 +441,78 @@ test('current lazy revisions refresh shared diagnostics and older views cannot o
   assert.equal(sourceOrigin(sources, 'data.txt'), 'data.txt');
 });
 
+test('independent loader installations share current source publication and rollback', (t) => {
+  const filter = require('pugneum-filterer');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-loader-copies-'));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  for (const name of ['loader', 'walker', 'error']) {
+    const manifest = require.resolve('pugneum-' + name + '/package.json');
+    const target = path.join(directory, 'node_modules', 'pugneum-' + name);
+    fs.mkdirSync(target, {recursive: true});
+    for (const file of ['package.json', ...require(manifest).files])
+      fs.copyFileSync(
+        path.join(path.dirname(manifest), file),
+        path.join(target, file),
+      );
+  }
+  const separate = require(
+    path.join(directory, 'node_modules', 'pugneum-loader'),
+  );
+  assert.notEqual(separate, load);
+  for (const [first, second] of [
+    [load, separate],
+    [separate, load],
+  ]) {
+    for (const freshKind of ['include', 'include:text']) {
+      for (const rollback of [false, true]) {
+        const sources = {'data.txt': 'before'};
+        const read = (loader, kind, value) =>
+          loader(parse(lex(kind + ' data.txt')), {
+            lex,
+            parse,
+            sources,
+            resolve: (name) => name,
+            read: () => value,
+          });
+        const oldRoot = read(
+          first,
+          rollback ? 'include:fail' : 'include:text',
+          'old',
+        );
+        const old = oldRoot.nodes[0].file;
+        const publish = () => {
+          const fresh = read(second, freshKind, 'new').nodes[0].file;
+          assert.equal(fresh.str, 'new');
+          assert.equal(sources['data.txt'], 'new');
+        };
+        if (rollback)
+          assert.throws(
+            () =>
+              filter(
+                oldRoot,
+                {
+                  fail: {
+                    type: 'text',
+                    filter(input) {
+                      assert.equal(input, 'old');
+                      publish();
+                      throw Error('outer failure');
+                    },
+                  },
+                },
+                {sources},
+              ),
+            {code: 'PUGNEUM:FILTER_ERROR'},
+          );
+        else publish();
+        assert.equal(sources['data.txt'], 'new');
+        assert.equal(old.str, 'old');
+        assert.equal(sources['data.txt'], 'new');
+      }
+    }
+  }
+});
+
 test('reloading binary dependencies preserves lazy input and reconstructs fresh attachments', () => {
   for (const bytes of [Buffer.from([0xff, 0, 65]), Buffer.from('valid text')]) {
     const source = 'include:binary payload.bin';

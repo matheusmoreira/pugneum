@@ -22,7 +22,14 @@ const DEFAULT_MAX_LOAD_DEPTH = 256;
 const loadState = Symbol('pugneumLoaderState');
 const observeDependencyPath = Symbol.for('pugneum.observeDependencyPath');
 const readLazySource = Symbol.for('pugneum.readLazySource');
-const lazySourceRevisions = new WeakMap();
+// Independently installed loaders can publish into the same caller registry.
+// Their attachment readers and rollback records must share writer authority.
+const lazySourceRevisionsKey = Symbol.for('pugneum.loader.lazySourceRevisions');
+if (!Object.hasOwn(globalThis, lazySourceRevisionsKey))
+  Object.defineProperty(globalThis, lazySourceRevisionsKey, {
+    value: new WeakMap(),
+  });
+const lazySourceRevisions = globalThis[lazySourceRevisionsKey];
 
 // Resolve/resolveLibrary throw before they have access to the AST node, so
 // they cannot supply a real source location. load()'s catch re-stamps the

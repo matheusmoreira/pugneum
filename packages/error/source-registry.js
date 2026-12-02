@@ -2,7 +2,12 @@
 
 const registryKey = Symbol.for('pugneum.sourceRegistry');
 const originsKey = Symbol.for('pugneum.generatedSourceOrigins');
-const copiedReaders = new WeakMap();
+// An AST can cross several installations of the same packages. Share reader
+// identity within the realm without inspecting any caller-supplied function.
+const readersKey = Symbol.for('pugneum.sourceRegistry.copiedReaders');
+if (!Object.hasOwn(globalThis, readersKey))
+  Object.defineProperty(globalThis, readersKey, {value: new WeakMap()});
+const copiedReaders = globalThis[readersKey];
 
 // Both source composition and AST graph copies keep a reader bound to the
 // original registry. A subsequent copy can reuse that same bound function.

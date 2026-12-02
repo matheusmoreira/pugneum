@@ -288,6 +288,58 @@ test('source copies leave provider function metadata unread', () => {
   }
 });
 
+test('an independently installed walker preserves physical reader identity', (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pugneum-nested-walker-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const walker = path.join(root, 'node_modules', 'pugneum-walker');
+  const error = path.join(walker, 'node_modules', 'pugneum-error');
+  for (const [name, target] of [
+    ['walker', walker],
+    ['error', error],
+  ]) {
+    const manifest = require.resolve('pugneum-' + name + '/package.json');
+    fs.mkdirSync(target, {recursive: true});
+    for (const file of ['package.json', ...require(manifest).files])
+      fs.copyFileSync(
+        path.join(path.dirname(manifest), file),
+        path.join(target, file),
+      );
+  }
+  const filename = 'host.pg';
+  const source = 'img(src=two)';
+  const part = filter(parse(lex(':make', {filename}), {filename}), {
+    make: {type: 'pugneum', filter: () => source},
+  });
+  const registry = filter.sources(part);
+  const key = part.nodes[0].filename;
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  let reads = 0;
+  for (const [receiver, value] of [
+    [registry, source],
+    [registry[origins], filename],
+  ])
+    Object.defineProperty(receiver, key, {
+      get() {
+        assert.equal(this, receiver);
+        reads++;
+        return value;
+      },
+    });
+  const owned = require(walker)(part, null, {clone: true});
+  assert.equal(reads, 0);
+  const warnings = pg.createWarningCollector();
+  const combined = filter.sources(link.resolve(block(part, owned), {warnings}));
+  assert.deepEqual(Object.getOwnPropertyNames(combined), [key]);
+  assert.deepEqual(
+    warnings.map((warning) => [warning.filename, warning.source]),
+    [[key, source]],
+  );
+  assert.equal(combined[origins][key], filename);
+});
+
 test('retained source copies share their filename after unrelated fragments', () => {
   const filename = 'host.pg';
   const fragment = (value) =>

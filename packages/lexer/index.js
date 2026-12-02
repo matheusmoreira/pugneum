@@ -892,9 +892,22 @@ function finishInlineFrame(str, state, frame, index) {
     const opener = state.end - frame.position;
     (state.images ??= []).push([frame.position, index - opener]);
   }
+  if (state.keyProbe && frame.keySuffixes)
+    for (const position of frame.keySuffixes)
+      state.keyProbe.results.set(position, true);
   popInlineFrame(state, frame);
   const parent = state.stack.at(-1);
   if (parent) {
+    if (
+      state.keyProbe &&
+      parent.kind === 'bracket' &&
+      parent.rich === state.keyProbe.rich &&
+      (str[index + 1] === undefined ||
+        whitespaceRe.test(str[index + 1]) ||
+        str[index + 1] === ']')
+    ) {
+      (parent.keySuffixes ??= []).push(state.end - index - 1);
+    }
     if (frame.recoveredImage) parent.recoveredImage = true;
     // An escaped child can claim its parent's ']', or hide its ')'. If that
     // parent remains open, try its own closer before disturbing a sibling.
@@ -1008,8 +1021,8 @@ function recoverEscapedBrackets(state) {
   return true;
 }
 
-function scanCompleteInline(str, start, frame, cache) {
-  const state = {cache, end: str.length};
+function scanCompleteInline(str, start, frame, cache, keyProbe) {
+  const state = {cache, end: str.length, keyProbe};
   do {
     state.stack = [
       {...frame, requiredParens: frame.kind === 'bracket' ? 0 : 1},
@@ -1023,6 +1036,21 @@ function scanCompleteInline(str, start, frame, cache) {
       return end;
     }
   } while (recoverEscapedBrackets(state));
+  if (keyProbe) {
+    for (const remaining of state.stack) {
+      // Starting at this mandatory, unfinished bracket cannot reach a
+      // subsequent closer. This also covers immediately adjacent references.
+      if (
+        remaining.kind === 'bracket' &&
+        remaining.position !== undefined &&
+        remaining.rich === keyProbe.rich
+      )
+        keyProbe.results.set(remaining.position, false);
+      if (remaining.keySuffixes)
+        for (const position of remaining.keySuffixes)
+          keyProbe.results.set(position, false);
+    }
+  }
   return -1;
 }
 
@@ -1053,10 +1081,36 @@ function escapedBracketOpener(str, state, index, parent) {
   if (!cache.unpaired?.has(opener)) return opener;
 }
 
+// A closer inside a punctuation-bearing key belongs to that key only if the
+// reference can still end beyond it. Complete elements following that point
+// keep their own delimiters, including those in attached attributes.
+function hasReferenceCloser(str, start, wordEnd, parent, state) {
+  if (str[start - 1] === ']' && str[start] === '(') {
+    const attributes = scanExpressionGroup(str, start);
+    if (attributes !== -1) start = attributes;
+  }
+  const cache = state.cache ?? state;
+  const key = parent.rich ? 'richKeyClosers' : 'literalKeyClosers';
+  const closers = (cache[key] ??= new Map());
+  const position = str.length - start;
+  if (closers.has(position)) return closers.get(position);
+  const label = bracketFrame(parent.rich ? '@' : '!', false, true);
+  label.identifier = false;
+  const probe = {rich: parent.rich, start, wordEnd, results: new Map()};
+  const found = scanCompleteInline(str, start, label, undefined, probe) !== -1;
+  // A row of ambiguous names visits these suffixes in nested bracket frames.
+  // Reuse their results when no escaped opener made them depend on an earlier
+  // choice in the surrounding label.
+  if (!probe.escaped)
+    for (const [suffix, result] of probe.results) closers.set(suffix, result);
+  closers.set(position, found);
+  return found;
+}
+
 // A reference key is one opaque word. A complete group wholly inside the key
 // can protect a literal ']', just as it does in existing bracketed spellings.
 // An incomplete example in the name cannot consume its rich label or closer.
-function referenceIdentifierEnd(str, start, parent) {
+function referenceIdentifierEnd(str, start, parent, state) {
   let word, nextClose, lastParen, lastBracket;
   for (let i = start; i < str.length; ) {
     const ch = str[i];
@@ -1072,11 +1126,27 @@ function referenceIdentifierEnd(str, start, parent) {
       frame = bracketFrame(sigil, escaped, true, parent);
     if (frame) {
       if (word === undefined) {
-        let end = payload;
-        while (end < str.length && !whitespaceRe.test(str[end])) end++;
-        word = str.slice(start, end);
+        // Adjacent references may all be part of the same whitespace-free
+        // word. Its endpoint and last parenthesis are shared by suffix scans.
+        const cache = state.cache ?? state;
+        const position = str.length - payload;
+        let bounds = cache.referenceWord;
+        if (!bounds || position > bounds.start || position < bounds.end) {
+          let end = payload;
+          let paren = Infinity;
+          while (end < str.length && !whitespaceRe.test(str[end])) {
+            if (str[end] === ')') paren = str.length - end;
+            end++;
+          }
+          bounds = cache.referenceWord = {
+            start: position,
+            end: str.length - end,
+            paren,
+          };
+        }
+        word = str.slice(start, str.length - bounds.end);
         nextClose = word.indexOf(']');
-        lastParen = word.lastIndexOf(')');
+        lastParen = str.length - bounds.paren - start;
         lastBracket = str.lastIndexOf(']') - start;
       }
       if (nextClose !== -1 && nextClose < payload - start)
@@ -1088,7 +1158,17 @@ function referenceIdentifierEnd(str, start, parent) {
       ) {
         frame.stop = true;
         const end = scanCompleteInline(word, payload - start, frame);
-        if (end >= nextClose && end < lastBracket) {
+        if (
+          end >= nextClose &&
+          end < lastBracket &&
+          hasReferenceCloser(
+            str,
+            start + end + 1,
+            start + word.length,
+            parent,
+            state,
+          )
+        ) {
           i = start + end + 1;
           continue;
         }
@@ -1124,7 +1204,7 @@ function scanInlineContexts(str, state, start) {
     }
     if (frame.identifier) {
       frame.identifier = false;
-      i = referenceIdentifierEnd(str, i, frame);
+      i = referenceIdentifierEnd(str, i, frame, state);
       continue;
     }
 
@@ -1148,6 +1228,7 @@ function scanInlineContexts(str, state, start) {
         continue;
       }
       if (delimiter === '[' && bracketShorthandBySigil[next] !== undefined) {
+        if (state.keyProbe) state.keyProbe.escaped = true;
         const child = bracketFrame(next, true, false, frame);
         const opener = escapedBracketOpener(str, state, i, frame);
         if (opener === undefined || state.literalOpeners?.has(opener)) {
@@ -1348,6 +1429,27 @@ function scanInlineContexts(str, state, start) {
     // Following constructs and appended attributes then belong to its outside
     // text, so their payloads cannot lend the reference another delimiter.
     // This boundary check does not change the literal image's rendered text.
+    if (
+      state.keyProbe &&
+      (!frame.rich ||
+        (state.stack.length === 1 && i < state.keyProbe.wordEnd)) &&
+      next === '(' &&
+      parenShorthandBySigil[ch] !== undefined
+    ) {
+      const child = parenFrame(ch, false, true);
+      child.stop = true;
+      const end = scanCompleteInline(str, i + 2, child);
+      if (end !== -1) {
+        child.stop = false;
+        pushInlineFrame(state, child, i);
+        i = finishInlineFrame(str, state, child, end).next;
+        continue;
+      }
+      // An incomplete marker within the same opaque word remains key text.
+      // Literal image labels likewise admit an unpaired opening parenthesis.
+      i += 2;
+      continue;
+    }
     if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
       const possibleSibling = frame.rich
         ? undefined
@@ -1366,7 +1468,22 @@ function scanInlineContexts(str, state, start) {
     }
 
     if (next === '[' && bracketShorthandBySigil[ch] !== undefined) {
-      pushInlineFrame(state, bracketFrame(ch, false, false, frame), i);
+      if (
+        state.keyProbe &&
+        state.stack.length === 1 &&
+        i > state.keyProbe.start &&
+        i < state.keyProbe.wordEnd &&
+        str[i - 1] !== ']' &&
+        str[i - 1] !== ')'
+      ) {
+        // A further marker joined to key characters may itself be an
+        // incomplete spelling in the same opaque word.
+        i += 2;
+        continue;
+      }
+      const child = bracketFrame(ch, false, false, frame);
+      if (state.keyProbe && child.attributes) child.trailingAttributes = true;
+      pushInlineFrame(state, child, i);
       i += 2;
       continue;
     }

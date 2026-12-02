@@ -282,6 +282,89 @@ test('reference keys keep shorthand-looking punctuation out of their label gramm
   }
 });
 
+test('opaque reference keys keep the closers of independent elements separate', () => {
+  for (const [sigil, html] of [
+    ['@', '<a href="/A">doc@[draft</a>'],
+    ['!', '<img src="/A" alt="">'],
+  ]) {
+    const first = sigil + '[doc@[draft]';
+    for (const [sibling, siblingHtml] of [
+      ['@[r]', '<a href="/R">r</a>'],
+      ['![r]', '<img src="/R" alt="">'],
+      ['`(])', '<code>]</code>'],
+      ['~(`(]))', '<del><code>]</code></del>'],
+      ['@[r L](title="]")', '<a href="/R" title="]">L</a>'],
+      ['#(b(title="]") T)', '<b title="]">T</b>'],
+    ]) {
+      const definitions =
+        'references\n  doc@[draft /A\n' +
+        (sibling.includes('[r') ? '  r /R\n' : '');
+      for (const between of ['', ' then ']) {
+        const line = first + between + sibling;
+        assert.equal(lex.scanInlineGroup('🌱 ' + line, 3), 3 + first.length);
+        assert.equal(
+          pg.render(definitions + 'p ' + line),
+          '<p>' + html + between + siblingHtml + '</p>',
+        );
+      }
+      assert.equal(
+        pg.render(definitions + 'p.\r\n  ' + first + '\r\n  ' + sibling),
+        '<p>' + html + '\n' + siblingHtml + '</p>',
+      );
+      assert.equal(
+        pg.render(
+          definitions + ':table\n  | ' + first + ' | ' + sibling + ' |',
+        ),
+        '<table><tbody><tr><td>' +
+          html +
+          '</td><td>' +
+          siblingHtml +
+          '</td></tr></tbody></table>',
+      );
+    }
+  }
+  for (const [sigil, html] of [
+    ['@', '<a href="/A" title="]">doc@[draft</a>'],
+    ['!', '<img src="/A" alt="" title="]">'],
+  ]) {
+    const first = sigil + '[doc@[draft](title="]")';
+    const line = first + ' `(])';
+    assert.equal(lex.scanInlineGroup(line, 0), first.length);
+    assert.equal(
+      pg.render('references\n  doc@[draft /A\np ' + line),
+      '<p>' + html + ' <code>]</code></p>',
+    );
+  }
+  const mixedNames = 'references\n  doc@[draft /A\n  doc@[x]word@[open /B\n';
+  for (const separator of ['', ' ']) {
+    const inputs = ['@[doc@[draft]', '@[doc@[draft]', '@[doc@[x]word@[open]'];
+    const links = [
+      '<a href="/A">doc@[draft</a>',
+      '<a href="/A">doc@[draft</a>',
+      '<a href="/B">doc@[x]word@[open</a>',
+    ];
+    assert.equal(
+      pg.render(mixedNames + 'p ' + inputs.join(separator)),
+      '<p>' + links.join(separator) + '</p>',
+    );
+  }
+  for (const [name, sigil, label, html] of [
+    ['doc@[draft]', '@', '', '<a href="/A">doc@[draft]</a>'],
+    ['doc@[draft]', '@', ' *(Rich)', '<a href="/A"><strong>Rich</strong></a>'],
+    ['doc@[draft]', '!', ' *(open', '<img src="/A" alt="*(open">'],
+    ['doc@[x]word@[open', '@', '', '<a href="/A">doc@[x]word@[open</a>'],
+    ['doc@[x]word*(open', '@', '', '<a href="/A">doc@[x]word*(open</a>'],
+  ]) {
+    const item = sigil + '[' + name + label + ']';
+    const line = item + ' `(])';
+    assert.equal(lex.scanInlineGroup(line, 0), item.length);
+    assert.equal(
+      pg.render('references\n  ' + name + ' /A\np ' + line),
+      '<p>' + html + ' <code>]</code></p>',
+    );
+  }
+});
+
 test('table calls retain backslashes before already-literal malformed markers', () => {
   const declaration = 'mixin echo(value other)\n  span #{value}|#{other}\n';
   for (const marker of ['#{oops1}', '#{}', '#{']) {

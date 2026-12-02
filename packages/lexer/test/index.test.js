@@ -1875,6 +1875,50 @@ describe('context-aware reference shorthand boundaries', () => {
     }
   });
 
+  test('neighboring opaque keys retain their source positions and use bounded work', () => {
+    const source = 'p.\r\n  🌱 @[doc@[draft]\r\n  @[r]';
+    const tokens = lex(source, {filename: 'key.pg'});
+    assert.deepEqual(
+      tokens
+        .filter((token) => token.type === 'start-ref-link')
+        .map((token) => [token.val, token.loc.start]),
+      [
+        ['doc@[draft', {line: 2, column: 6}],
+        ['r', {line: 3, column: 3}],
+      ],
+    );
+    assertPhysicalTokenLocations(source, tokens, source);
+
+    const count = 512;
+    const row = 'p ' + Array(count).fill('@[doc@[draft]').join('');
+    const push = Array.prototype.push;
+    const testChar = RegExp.prototype.test;
+    let frames = 0;
+    let characters = 0;
+    let references;
+    Array.prototype.push = function (...items) {
+      if (items[0]?.kind) frames++;
+      return Reflect.apply(push, this, items);
+    };
+    RegExp.prototype.test = function (value) {
+      if (value?.length === 1) characters++;
+      return testChar.call(this, value);
+    };
+    try {
+      references = lex(row).filter((token) => token.type === 'start-ref-link');
+    } finally {
+      Array.prototype.push = push;
+      RegExp.prototype.test = testChar;
+    }
+    assert.equal(references.length, count);
+    assert.ok(references.every((token) => token.val === 'doc@[draft'));
+    assert.ok(frames <= 3 * count, frames + ' frames for ' + count + ' names');
+    assert.ok(
+      characters <= 3 * row.length,
+      characters + ' single-character tests for ' + row.length + ' input units',
+    );
+  });
+
   test('footnote references retain the shared bracket boundary for valid names', () => {
     const source = 'p ^[note-1] tail';
     const tokens = lex(source, {filename: 'boundary.pg'});

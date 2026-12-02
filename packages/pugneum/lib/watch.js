@@ -190,7 +190,8 @@ function fingerprint(
       const opened = new Set();
       for (const [name, route] of before.routes || []) {
         const blocked = route.missing;
-        if (!blocked || !routes.get(name)?.parts.includes(blocked)) continue;
+        const afterRoute = routes.get(name);
+        if (!blocked || !afterRoute?.parts.includes(blocked)) continue;
         // A new output or one of its new parents can make dir/../external
         // usable for the first time. Confirm our exact parent identity.
         const stat = observations.get('lstatSync\0' + blocked)?.value;
@@ -216,7 +217,23 @@ function fingerprint(
             createdDirectories.get(value.directory) === value.identity
           )
             createdParents.add(name);
-        } else opened.add(name);
+        } else {
+          // A new symlink can lead outside the created parent. Its physical
+          // target alone cannot tell us who made the route usable.
+          const authored = afterRoute.parts.some((part) => {
+            if (
+              !within(blocked, part, false) ||
+              (published && within(published, part))
+            )
+              return false;
+            const entry = observations.get('lstatSync\0' + part)?.value;
+            return (
+              entry &&
+              createdDirectories.get(part) !== entry.dev + ':' + entry.ino
+            );
+          });
+          if (!authored) opened.add(name);
+        }
       }
       return opened;
     },

@@ -110,6 +110,30 @@ describe('generated-source interpolation helpers', () => {
     assert.strictEqual(content.val, 'price #{n}');
   });
 
+  test('inline literalization distinguishes malformed rich markers, resources and call arguments', () => {
+    const resource = '!(/#{no1} alt #{})';
+    const attr = '#(b(title="#{no1}") ';
+    const call = '#(+show(#{no1}))';
+    for (const newline of [' ', '\r\n']) {
+      const source =
+        '🪴 #{v} #{no1} ' +
+        resource +
+        newline +
+        attr +
+        '#{no1}) ' +
+        call +
+        ' #{';
+      const expected =
+        '🪴 \\#{v} \\#{no1} ' +
+        resource +
+        newline +
+        attr +
+        '\\#{no1}) #(+show("#{no1}")) \\#{';
+      assert.equal(lex.escapeInlineInterpolations(source), expected);
+      assert.equal(lex.escapeInlineInterpolations(expected), expected);
+    }
+  });
+
   test('both helpers require a string', () => {
     assert.throws(
       () => lex.hasLiveInterpolation(null),

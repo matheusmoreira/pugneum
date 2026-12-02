@@ -214,9 +214,11 @@ than maintaining parallel grammar fragments:
   to preserve literal interpolation text through re-lexing, including inside
   inline code spans.
 - `lex.escapeInlineInterpolations(source)` prepares generated inline text that
-  may contain mixin calls. It escapes literal `#{` openers and quotes unquoted
-  call arguments where needed so top-level and nested calls receive the same
-  literal value. Other inline shorthands remain active.
+  may contain mixin calls. It protects `#{` openers in rich text and valid
+  interpolation markers in resource or attribute values. A malformed marker
+  such as `#{x1}` keeps its spelling in a URL or image alternative. The helper
+  quotes unquoted call arguments where needed so top-level and nested calls
+  receive the same literal value. Other inline shorthands remain active.
 
 ## License
 

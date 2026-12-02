@@ -125,7 +125,9 @@ pugneum inline content**:
   text — a table documenting shell prompts or pugneum syntax will not crash.
   Backslashes follow the lexer contract: an odd-length run before `#{` already
   escapes it, while an even-length run leaves it live and is neutralized by the
-  filter. Inline mixin arguments follow the same rule in cells and captions.
+  filter. Resource and attribute values already treat malformed markers as
+  literal. For example, `@(/p#{x1} go)` links to the exact URL `/p#{x1}`.
+  Inline mixin arguments also preserve literal markers in cells and captions.
   For example, `#(+label(#{name}))` passes the literal text `#{name}` to `label`,
   including when the surrounding table appears inside another mixin.
 - **Verbatim heads do not interpolate.** Attribute groups on captions, sections,

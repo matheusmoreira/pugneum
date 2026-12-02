@@ -126,7 +126,7 @@ function hasLiveInterpolation(source) {
   }
 }
 
-function escapeLiveInterpolations(source) {
+function escapeInterpolationOpeners(source, select) {
   assertInterpolationSource(source);
   const pieces = [];
   let copiedThrough = 0;
@@ -135,7 +135,10 @@ function escapeLiveInterpolations(source) {
   for (;;) {
     const marker = source.indexOf('#{', searchFrom);
     if (marker === -1) break;
-    if (interpolationOpenerIsLive(source, marker)) {
+    if (
+      interpolationOpenerIsLive(source, marker) &&
+      (!select || select(marker))
+    ) {
       pieces.push(source.slice(copiedThrough, marker), '\\#{');
       copiedThrough = marker + 2;
     }
@@ -145,6 +148,10 @@ function escapeLiveInterpolations(source) {
   if (pieces.length === 0) return source;
   pieces.push(source.slice(copiedThrough));
   return pieces.join('');
+}
+
+function escapeLiveInterpolations(source) {
+  return escapeInterpolationOpeners(source);
 }
 
 // Generated-source producers must share the lexer's odd/even backslash rule.
@@ -158,28 +165,40 @@ lex.escapeLiveInterpolations = escapeLiveInterpolations;
 // execute so call-like text in code, image alternatives and attributes stays
 // in its original spelling.
 lex.escapeInlineInterpolations = function escapeInlineInterpolations(source) {
-  const escaped = escapeLiveInterpolations(source);
-  if (
-    !escaped.includes('#{') ||
-    !escaped.includes('#(') ||
-    !escaped.includes('+')
-  )
-    return escaped;
+  // Valid bindings need protection everywhere. Other openers are already
+  // literal in attributes and resources, but would be errors in rich text.
+  let hasMalformed = false;
+  const escaped = escapeInterpolationOpeners(source, (marker) => {
+    if (validVariableAt(source, marker)) return true;
+    hasMalformed = true;
+    return false;
+  });
+  const discoverCalls =
+    escaped.includes('#{') && escaped.includes('#(') && escaped.includes('+');
+  if (!hasMalformed && !discoverCalls) return escaped;
 
   // Discover folded inline syntax while retaining one string index per
   // authored UTF-16 unit. Copy all replacements from the original spelling.
   const line = escaped.replace(/[\r\n]/g, ' ');
-  const lexer = new Lexer(line, {}, {originalInput: line});
+  const replacements = [];
+  const lexer = new Lexer(
+    line,
+    {},
+    {
+      originalInput: line,
+      recordTextMarker: hasMalformed
+        ? (start) => replacements.push({start, end: start, text: '\\'})
+        : undefined,
+    },
+  );
   try {
     lexer.addText('text', line);
   } catch (failure) {
     if (!failure.code?.startsWith('PUGNEUM:')) throw failure;
     // The normal generated-source lexer owns the diagnostic and its location.
-    return escaped;
+    return escapeLiveInterpolations(source);
   }
 
-  const pieces = [];
-  let copied = 0;
   for (const token of lexer.tokens) {
     if (token.type !== 'call' || !token.args.some((arg) => arg.includes('#{')))
       continue;
@@ -194,11 +213,22 @@ lex.escapeInlineInterpolations = function escapeInlineInterpolations(source) {
         if (match.endsWith('#{')) return match;
         return match === '"' ? '\\"' : match + match;
       });
-      pieces.push(escaped.slice(copied, start), '"', literal, '"');
-      copied = start + value.length;
+      replacements.push({
+        start,
+        end: start + value.length,
+        text: '"' + literal + '"',
+      });
     }
   }
-  return pieces.length ? pieces.join('') + escaped.slice(copied) : escaped;
+  if (!replacements.length) return escaped;
+  replacements.sort((a, b) => a.start - b.start);
+  const pieces = [];
+  let copied = 0;
+  for (const {start, end, text} of replacements) {
+    pieces.push(escaped.slice(copied, start), text);
+    copied = end;
+  }
+  return pieces.join('') + escaped.slice(copied);
 };
 
 const whitespaceRe = /[ \t\r\n]/;
@@ -1486,6 +1516,7 @@ class Lexer {
     this.boundedText = childContext.boundedText || false;
     this.referenceText = childContext.referenceText || false;
     this.literalBindings = childContext.literalBindings || false;
+    this.recordTextMarker = childContext.recordTextMarker;
     this.depth = childContext.depth || 0;
     this.lineno = 1;
     this.colno = 1;
@@ -2187,6 +2218,11 @@ class Lexer {
           };
         }
         if (ch === '#' && next === '{') {
+          if (this.recordTextMarker && !this.literalBindings) {
+            const location = this.sourceLocation(this.lineno, this.colno + i);
+            this.recordTextMarker(location.column - 1);
+            continue;
+          }
           const variable = this.literalBindings
             ? validVariableAt(value, i)
             : parseVariableAt(value, i);
@@ -2231,6 +2267,7 @@ class Lexer {
         interpolated: options.interpolated,
         boundedText: options.boundedText,
         literalBindings: options.literalBindings,
+        recordTextMarker: this.recordTextMarker,
         referenceText:
           options.referenceText === undefined
             ? this.referenceText

@@ -96,6 +96,46 @@ test('nested mixin arguments retain authored escape parity across the full pipel
     }
 });
 
+test('malformed markers preserve the ordinary spelling of literal attributes and resources', () => {
+  const references = 'references\n  r /r\n';
+  for (const marker of ['#{x1}', '#{}', '#{']) {
+    for (let count = 0; count <= 4; count++) {
+      const value = '\\'.repeat(count) + marker;
+      const contents = [
+        '@(/p' + value + ')',
+        '@(/p' + value + ' go)',
+        '!(/p' + value + ' alt ' + value + ')',
+        '?(word title ' + value + ')',
+        '#(b(title="' + value + '") example)',
+        '![r label ' + value + '](title="' + value + '")',
+      ].join(' ');
+      const ordinary = references + 'p ' + contents;
+      const expected = pg.render(ordinary).slice(3, -4);
+      const table =
+        references +
+        ':table\n  caption ' +
+        contents +
+        '\n  | ' +
+        contents +
+        ' | td(class="cell") ' +
+        contents +
+        ' |';
+      const html = pg.render(table);
+      assert.equal(
+        html,
+        '<table><caption>' +
+          expected +
+          '</caption><tbody><tr><td>' +
+          expected +
+          '</td><td class="cell">' +
+          expected +
+          '</td></tr></tbody></table>',
+        table,
+      );
+    }
+  }
+});
+
 test('table calls preserve mixed arguments and leave code examples literal', () => {
   const definition = 'mixin show(a b c d)\n  b #{a}|#{b}|#{c}|#{d}\n';
   const call = String.raw`+show("quoted #{v}" C:\art\sample O'Reilly(#{v} end)"q)`;
@@ -111,6 +151,29 @@ test('table calls preserve mixed arguments and leave code examples literal', () 
       definition + 'mixin outer(v)\n  :table\n    ' + row + '\n+outer(x)',
     ),
     expected,
+  );
+});
+
+test('mixed table prose and mixin calls keep malformed and valid markers literal', () => {
+  const declarations =
+    'references\n  r /r\nmixin show(a b)\n  span #{a}|#{b}\n';
+  const contents =
+    '🌿 #{x} #{bad1} @(/#{bad1} link #{}) ?(#{bad1} title #{}) ' +
+    '@[r ref #{bad1}] !(/#{x} alt #{bad1}) #(+show(#{bad1} #{x}))';
+  const table = ':table\n  | ' + contents + ' |';
+  const html =
+    '<table><tbody><tr><td>🌿 #{x} #{bad1} <a href="/#{bad1}">link #{}</a> ' +
+    '<abbr title="title #{}">#{bad1}</abbr> <a href="/r">ref #{bad1}</a> ' +
+    '<img src="/#{x}" alt="alt #{bad1}"> <span>#{bad1}|#{x}</span></td></tr></tbody></table>';
+  assert.equal(pg.render(declarations + table), html);
+  assert.equal(
+    pg.render(
+      declarations +
+        'mixin outer(x)\n  ' +
+        table.replace('\n', '\n  ') +
+        '\n+outer(bound)',
+    ),
+    html,
   );
 });
 

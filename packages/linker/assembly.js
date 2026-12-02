@@ -148,7 +148,12 @@ function createState(options) {
   };
 }
 
-function linkInner(ast, options, state, depth) {
+function linkDependency(file, options, state, depth) {
+  const dependency = state.ownership.dependencies.get(file);
+  return linkInner(dependency.ast, options, state, depth + 1, dependency.names);
+}
+
+function linkInner(ast, options, state, depth, inheritedNames) {
   const sources = diagnostics.sources(options);
   validateRoot(ast, sources, state.ownership.fields);
   // Each physical AST is copied at its ownership boundary. FileReference.ast
@@ -159,6 +164,7 @@ function linkInner(ast, options, state, depth) {
     ast,
     state,
     diagnostics.context(ast, sources, state.ownership.fields),
+    inheritedNames,
   );
   let extendsNode = null;
   if (ast.nodes.length) {
@@ -193,12 +199,7 @@ function linkInner(ast, options, state, depth) {
       }
     });
 
-    const parent = linkInner(
-      state.ownership.dependencies.get(extendsNode.file),
-      options,
-      state,
-      depth + 1,
-    );
+    const parent = linkDependency(extendsNode.file, options, state, depth);
     extend(parent, expectedBlocks, sources, state);
     parent.nodes = declarations.concat(parent.nodes);
     invalidateSlotSummary(parent, state);
@@ -393,12 +394,7 @@ function applyIncludes(ast, options, state, depth) {
         );
         // linkInner, not the public entry: the included subtree is linted as
         // part of the final assembled tree, not once per include depth.
-        let childAST = linkInner(
-          state.ownership.dependencies.get(node.file),
-          options,
-          state,
-          depth + 1,
-        );
+        let childAST = linkDependency(node.file, options, state, depth);
         if (state.extendedTrees.has(childAST)) {
           childAST = removeBlocks(childAST, state);
         }
@@ -454,10 +450,11 @@ function cloneAst(
   location,
   detail,
   ownership,
+  inheritedNames,
 ) {
   const {types: nodeTypes, fields, carrierNames} = ownership;
   const carriers = carrierNames && new WeakMap();
-  let remap = false;
+  let remap = Boolean(inheritedNames);
   const copies = new Map();
   const fixedCoordinates = [];
   const result = cloneGraph(value, {
@@ -525,10 +522,9 @@ function cloneAst(
         if (names) remap = true;
       }
       if (deferDependencies && ownership.structuredFiles.has(source))
-        ownership.dependencies.set(
-          copy,
-          cloneGraph.readField(source, 'ast', fields),
-        );
+        ownership.dependencies.set(copy, {
+          ast: cloneGraph.readField(source, 'ast', fields),
+        });
       if (
         nodeTypes.get(source) === 'FileReference' &&
         !Object.hasOwn(source, 'str')
@@ -552,6 +548,8 @@ function cloneAst(
     },
   });
   if (remap) {
+    if (inheritedNames && !carriers.has(result))
+      carriers.set(result, inheritedNames);
     // A physical source can be included twice. Follow its owned occurrence
     // and stop inheriting names at the next independent source carrier.
     walk.validate(result, {
@@ -566,6 +564,8 @@ function cloneAst(
             : carriers.get(parent);
           if (!names) return;
           carriers.set(record, names);
+          const dependency = ownership.dependencies.get(record);
+          if (dependency) dependency.names = names;
           if (names.has(record.filename))
             record.filename = names.get(record.filename);
         },
@@ -581,7 +581,7 @@ function cloneAst(
 // inputs. Each dependency is copied independently when its include/extends edge
 // is followed, which gives every rendered occurrence single ownership even if
 // a direct API caller reuses the same FileReference.ast object.
-function cloneOwnedAst(value, state, location) {
+function cloneOwnedAst(value, state, location, inheritedNames) {
   return cloneAst(
     value,
     true,
@@ -589,6 +589,7 @@ function cloneOwnedAst(value, state, location) {
     location,
     'taking ownership of an assembled AST',
     state.ownership,
+    inheritedNames,
   );
 }
 

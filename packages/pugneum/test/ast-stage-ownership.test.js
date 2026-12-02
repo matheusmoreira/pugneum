@@ -1444,3 +1444,54 @@ test('early structured filter serialization keeps independently retained source 
     }
   }
 });
+
+test('generated source mappings follow deferred include and extends edges without a local carrier', () => {
+  for (const directive of ['include', 'extends']) {
+    function fragment(result) {
+      const options = {
+        filename: '/virtual/host.pg',
+        lex,
+        parse,
+        read: () => ':seed',
+        resolve: () => '/virtual/nested.pg',
+        warnings: [],
+      };
+      const source = directive + ' nested.pg';
+      const ast = load(parse(lex(source, options), options), options);
+      return filter(
+        ast,
+        {seed: {type: 'pugneum', filter: () => result}},
+        options,
+      );
+    }
+    const valid = fragment('p FIRST'),
+      invalid = fragment('p @[missing]');
+    for (const [first, second] of [
+      [valid, invalid],
+      [invalid, valid],
+    ]) {
+      const document = parse(lex('include a.pg\ninclude b.pg'));
+      document.nodes[0].file.ast = first;
+      document.nodes[1].file.ast = second;
+      const assembled = link.assemble(document);
+      const names = [];
+      require('pugneum-walker')(assembled, (node) => {
+        if (node.type === 'Tag') names.push(node.filename);
+      });
+      const registry = filter.sources(assembled);
+      assert.notEqual(names[0], names[1]);
+      assert.deepEqual(
+        names.map((name) => registry[name]),
+        first === valid
+          ? ['p FIRST', 'p @[missing]']
+          : ['p @[missing]', 'p FIRST'],
+      );
+      for (const run of [() => link(document), () => link.resolve(assembled)]) {
+        assert.throws(run, {
+          code: 'PUGNEUM:UNDEFINED_REFERENCE',
+          source: 'p @[missing]',
+        });
+      }
+    }
+  }
+});

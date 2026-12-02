@@ -1253,6 +1253,12 @@ function extractTocText(children, inheritedContext) {
     const {node, parent} = entry;
     const context = elementContext(node, parent);
     if (!context.live) continue;
+    if (
+      node.type === 'YieldBlock' ||
+      ((node.type === 'Comment' || node.type === 'BlockComment') &&
+        !node.buffer)
+    )
+      continue;
     if (node.type === 'Text') {
       parser.write(node.val);
       continue;
@@ -1295,7 +1301,7 @@ function extractTocText(children, inheritedContext) {
     ) {
       pending.push({node: node.block, parent: context});
     } else {
-      // Omitted comments and footnote markers still separate text tokens.
+      // Rendered nodes whose label text is omitted still separate HTML tokens.
       parser.write('<!---->');
     }
   }

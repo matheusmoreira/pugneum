@@ -381,6 +381,35 @@ test('TOC raw HTML projection preserves split markup, entities and stored conten
   assert.deepEqual(tocEntries(boundary.document), [['#topic', '©;']]);
 });
 
+test('TOC labels keep text contiguous across discarded source and empty yields', () => {
+  for (const omitted of [
+    '//- discarded',
+    '//- discarded\n    i Hidden',
+    'yield',
+  ]) {
+    for (const [before, after, expected] of [
+      ['&am', 'p;', '&'],
+      ['<em', '>Joined</em>', 'Joined'],
+    ]) {
+      const result = compile(
+        'toc\nh2#topic\n  | ' + before + '\n  ' + omitted + '\n  | ' + after,
+      );
+      assert.deepEqual(tocEntries(result.document), [['#topic', expected]]);
+      assert.equal(
+        DomUtils.textContent(tags(result.document, 'h2')[0]),
+        expected,
+      );
+    }
+  }
+  for (const buffered of ['// kept', '// kept\n    i Comment content']) {
+    const result = compile(
+      'toc\nh2#topic\n  | &am\n  ' + buffered + '\n  | p;',
+    );
+    assert.deepEqual(tocEntries(result.document), [['#topic', '&amp;']]);
+    assert.equal(DomUtils.textContent(tags(result.document, 'h2')[0]), '&amp;');
+  }
+});
+
 test('TOC line breaks preserve HTML text boundaries without spacing adjacent inline elements', () => {
   for (const name of ['br', 'BR', 'Br']) {
     const result = compile(`toc\nh2#heading First#(${name})Second`);

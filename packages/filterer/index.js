@@ -473,7 +473,10 @@ function rawDescriptor(file) {
 
 function readBinaryInput(file, rollback) {
   const indexed = rollback.reads.get(file);
-  if (indexed && indexed.get === rawDescriptor(file)?.get) return indexed.value;
+  if (indexed && indexed.get === rawDescriptor(file)?.get) {
+    if (Object.hasOwn(indexed, 'failure')) throw indexed.failure;
+    return indexed.value;
+  }
   return file.raw;
 }
 
@@ -484,17 +487,18 @@ function rememberBinaryInput(input, file, node, options, context) {
     // A transfer detaches every view of the backing store, including files
     // whose callbacks have not run. Index attachments on first binary use.
     for (const owner of rollback.files) {
-      let view;
+      let view, get;
       try {
         if (owner === file) view = input;
         else {
-          const get = rawDescriptor(owner)?.get;
+          get = rawDescriptor(owner)?.get;
           view = owner.raw;
           if (get) rollback.reads.set(owner, {get, value: view});
         }
-      } catch {
-        // A lazy attachment may have no readable bytes. Its own consumer
-        // reports a read failure if it actually requests that input.
+      } catch (failure) {
+        // Deliver this first outcome only if its consumer still uses the same
+        // accessor. An earlier failure or a text consumer never observes it.
+        if (get) rollback.reads.set(owner, {get, failure});
         continue;
       }
       if (!Buffer.isBuffer(view)) continue;
@@ -571,15 +575,14 @@ function restoreBinaryInputs(buffers) {
     for (const record of records) {
       record.replacement.set(record.bytes);
       for (const file of record.files) {
-        if (rawDescriptor(file)?.set) {
-          try {
-            if (Reflect.set(file, 'raw', record.replacement)) continue;
-          } catch {
-            // A failing setter may still be replaceable. Retain the original
-            // filter failure even if recovery cannot reconnect this attachment.
-          }
-        }
         try {
+          if (rawDescriptor(file)?.set) {
+            try {
+              if (Reflect.set(file, 'raw', record.replacement)) continue;
+            } catch {
+              // A throwing setter may still have a replaceable descriptor.
+            }
+          }
           const own = Object.getOwnPropertyDescriptor(file, 'raw');
           if (own ? own.configurable : Object.isExtensible(file))
             writeFilterField(file, 'raw', record.replacement);

@@ -2003,3 +2003,100 @@ test('early serialization diagnoses attribute interpolation by schema role', () 
     );
   }
 });
+
+test('indexed binary read failures belong to their original provider and consumer', () => {
+  for (const mode of ['consume', 'replace', 'earlier failure', 'text']) {
+    const ast = parseSource(
+      'include:bytes one.bin\ninclude:' +
+        (mode === 'text' ? 'text' : 'bytes') +
+        ' two.bin',
+    );
+    const [one, two] = ast.nodes.map((node) => node.file);
+    one.raw = Buffer.from('A');
+    two.str = 'text';
+    const readFailure = Error('first read');
+    const earlier = Error('earlier filter');
+    let reads = 0;
+    Object.defineProperty(two, 'raw', {
+      configurable: true,
+      get() {
+        if (++reads === 1) throw readFailure;
+        return Buffer.from('B');
+      },
+    });
+    const run = (first) =>
+      applyFilters(ast, {
+        bytes: {
+          type: 'text',
+          binary: true,
+          filter(input) {
+            if (input.toString() === 'A' && first) first();
+            return input.toString();
+          },
+        },
+        text: {type: 'text', filter: (input) => input},
+      });
+    if (mode === 'earlier failure')
+      assert.throws(
+        () =>
+          run(() => {
+            throw earlier;
+          }),
+        (e) => e.cause === earlier,
+      );
+    else if (mode === 'consume')
+      assert.throws(
+        () => run(),
+        (e) => e === readFailure,
+      );
+    else {
+      const output = run(
+        mode === 'replace'
+          ? () =>
+              Object.defineProperty(two, 'raw', {get: () => Buffer.from('new')})
+          : undefined,
+      );
+      assert.deepEqual(
+        output.nodes.map((node) => node.val),
+        ['A', mode === 'text' ? 'text' : 'new'],
+      );
+    }
+    assert.equal(reads, 1);
+    if (mode === 'consume' || mode === 'earlier failure') {
+      assert.deepEqual(
+        run().nodes.map((node) => node.val),
+        ['A', 'B'],
+      );
+      assert.equal(reads, 2);
+    }
+  }
+});
+
+test('an inaccessible raw descriptor during recovery preserves the filter failure', () => {
+  const ast = parseSource('include:bytes one.bin');
+  const file = ast.nodes[0].file;
+  file.raw = Buffer.allocUnsafeSlow(1);
+  let transferred = false;
+  ast.nodes[0].file = new Proxy(file, {
+    getOwnPropertyDescriptor(target, key) {
+      if (transferred && key === 'raw') throw Error('descriptor unavailable');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+  });
+  const original = Error('filter failure');
+  assert.throws(
+    () =>
+      applyFilters(ast, {
+        bytes: {
+          type: 'text',
+          binary: true,
+          filter(input) {
+            input.buffer.transfer();
+            transferred = true;
+            throw original;
+          },
+        },
+      }),
+    (e) => e.cause === original,
+  );
+});

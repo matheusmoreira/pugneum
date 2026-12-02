@@ -350,6 +350,41 @@ test('mixed table prose and mixin calls keep malformed and valid markers literal
   );
 });
 
+test('whitespace-led inline text shares its boundary with tables and pipeless text', () => {
+  for (const space of [' ', '\t']) {
+    const group = '#(' + space + "*(don't))";
+    assert.equal(lex.scanInlineGroup(group + ' tail', 0), group.length);
+    assert.equal(pg.render('p ' + group), "<p><strong>don't</strong></p>");
+    for (const newline of ['\n', '\r\n'])
+      assert.equal(
+        pg.render('p.' + newline + '  ' + group + newline + '  Next'),
+        "<p><strong>don't</strong>\nNext</p>",
+      );
+    assert.equal(
+      pg.render(':table\n  | ' + group + ' | Next |'),
+      "<table><tbody><tr><td><strong>don't</strong></td><td>Next</td></tr></tbody></table>",
+    );
+  }
+  for (const space of ['   ', '\t', '\r\n  ']) {
+    const group = '#(div:' + space + 'b(title="(") don\'t)';
+    assert.equal(lex.scanInlineGroup(group + ' tail', 0), group.length);
+    assert.equal(
+      pg.render('p.\n  ' + group.replace(/\r\n/g, '\n  ') + '\n  Next'),
+      '<p><div><b title="(">don\'t</b></div>\nNext</p>',
+    );
+    const call = '#(+' + space + 'show("don\'t"))';
+    assert.equal(lex.scanInlineGroup(call + ' tail', 0), call.length);
+    assert.equal(
+      pg.render(
+        'mixin show(x)\n  b #{x}\np.\n  ' +
+          call.replace(/\r\n/g, '\n  ') +
+          '\n  Next',
+      ),
+      "<p><b>don't</b>\nNext</p>",
+    );
+  }
+});
+
 test('direct variables keep their inline boundary and become literal text in generated tables', () => {
   for (const [group, markup] of [
     ['#(span#{x})', '<span>VALUE</span>'],

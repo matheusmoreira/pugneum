@@ -1179,7 +1179,12 @@ function scanInlineContexts(str, state, start) {
         continue;
       }
 
-      if (frame.depth === 0 && (ch === '|' || (ch === '#' && next === '{')))
+      if (
+        frame.depth === 0 &&
+        (ch === '|' ||
+          (ch === '#' && next === '{') ||
+          (frame.head === 'start' && (ch === ' ' || ch === '\t')))
+      )
         frame.head = 'text';
 
       if (frame.depth === 0 && frame.head !== 'text') {
@@ -1188,7 +1193,8 @@ function scanInlineContexts(str, state, start) {
         // Other head whitespace begins prose, whose quotes are ordinary text.
         if (ch === ':' && whitespaceRe.test(next)) {
           frame.head = 'start';
-          i += next === '\r' && str[i + 2] === '\n' ? 3 : 2;
+          i += 2;
+          while (whitespaceRe.test(str[i])) i++;
           continue;
         }
         if (ch === '(') {

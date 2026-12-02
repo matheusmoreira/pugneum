@@ -91,6 +91,12 @@ already absent path is a checked no-op. Chunk iterables are consumed one file
 at a time, allowing large outputs to be staged without retaining every
 complete document in memory.
 
+DOS short names can depend on the other entries in their directory. When a
+prospective short name could alias another destination, preflight briefly creates
+empty directories at the proposed spellings in the checked parent. It verifies
+their identities and removes them before consuming chunks. Existing regular files
+retain their contents throughout this check.
+
 For a wholly disposable output directory, prepare its replacement before building:
 
 ```js

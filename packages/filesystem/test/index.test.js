@@ -1147,6 +1147,9 @@ describe('rooted transactional publication', () => {
     const probe = t.mock.method(fs, 'mkdtempSync', () => {
       throw Object.assign(new Error('read-only ancestor'), {code: 'EACCES'});
     });
+    const mkdir = t.mock.method(fs, 'mkdirSync', () => {
+      throw Object.assign(new Error('read-only ancestor'), {code: 'EACCES'});
+    });
     for (const paths of [
       ['.gone-a', '.gone-b'],
       ['missing/file', 'other/file'],
@@ -1156,7 +1159,50 @@ describe('rooted transactional publication', () => {
       files.writeFilesTransaction(paths.map((path) => ({path, remove: true})));
     }
     assert.equal(probe.mock.callCount(), 0);
+    assert.equal(mkdir.mock.callCount(), 0);
     assert.deepEqual(fs.readdirSync(root), []);
+  });
+
+  test('occupied short names are checked in the actual parent before reading chunks', (t) => {
+    const root = temporaryRoot(t);
+    const files = createRootedFilesystem(root);
+    fs.writeFileSync(path.join(root, 'LONGFO~1'), 'occupied');
+    const stat = fs.statSync;
+    t.mock.method(fs, 'statSync', (name, ...args) => {
+      if (
+        typeof name === 'string' &&
+        path.basename(name) === 'LONGFO~2' &&
+        fs.existsSync(path.join(path.dirname(name), 'LONGFO~1'))
+      )
+        name = path.join(path.dirname(name), 'LongFolderName');
+      return stat(name, ...args);
+    });
+    let consumed = false;
+    const write = {
+      path: 'LongFolderName',
+      chunks: {
+        *[Symbol.iterator]() {
+          consumed = true;
+          yield 'feed';
+        },
+      },
+    };
+    const remove = {path: 'LONGFO~2', remove: true};
+    for (const operations of [
+      [write, remove],
+      [remove, write],
+    ]) {
+      assert.throws(
+        () => files.writeFilesTransaction(operations),
+        /duplicate destination/,
+      );
+      assert.equal(consumed, false);
+      assert.deepEqual(fs.readdirSync(root), ['LONGFO~1']);
+    }
+    assert.equal(
+      fs.readFileSync(path.join(root, 'LONGFO~1'), 'utf8'),
+      'occupied',
+    );
   });
 
   test('independent hard-link destinations can be replaced separately', (t) => {
@@ -1172,6 +1218,69 @@ describe('rooted transactional publication', () => {
     ]);
     assert.equal(fs.readFileSync(first, 'utf8'), 'one');
     assert.equal(fs.readFileSync(second, 'utf8'), 'two');
+  });
+
+  test('short-name preflight preserves an entry that wins exclusive creation', (t) => {
+    const root = temporaryRoot(t);
+    const long = path.join(root, 'LongFolderName');
+    const short = path.join(root, 'LONGFO~1');
+    const mkdir = fs.mkdirSync;
+    t.mock.method(fs, 'mkdirSync', (name, options) => {
+      if (name === long)
+        fs.writeFileSync(long, 'Independent entry', {flag: 'wx'});
+      return mkdir(name, options);
+    });
+    assert.throws(
+      () => require('../path-identity').matchesEntry(long, [short]),
+      {code: 'EEXIST'},
+    );
+    assert.equal(fs.readFileSync(long, 'utf8'), 'Independent entry');
+  });
+
+  test('an unverifiable newly created probe retains its path and primary error', (t) => {
+    const root = temporaryRoot(t);
+    const long = path.join(root, 'LongFolderName');
+    const short = path.join(root, 'LONGFO~1');
+    const primary = Object.assign(new Error('cannot confirm identity'), {
+      code: 'EACCES',
+    });
+    const lstat = fs.lstatSync;
+    t.mock.method(fs, 'lstatSync', (name, ...args) => {
+      if (name === long && fs.existsSync(name)) throw primary;
+      return lstat(name, ...args);
+    });
+    assert.throws(
+      () =>
+        require('../path-identity').matchesEntry(long, [short], {
+          allowTempFallback: true,
+        }),
+      (error) => error === primary && error.artifactPath === long,
+    );
+    assert.deepEqual(fs.readdirSync(root), ['LongFolderName']);
+  });
+
+  test('short-name cleanup verifies identity and retains the primary failure', (t) => {
+    const root = temporaryRoot(t);
+    const long = path.join(root, 'LongFolderName');
+    const short = path.join(root, 'LONGFO~1');
+    const moved = path.join(root, 'saved');
+    const primary = Object.assign(new Error('lookup failed'), {code: 'EIO'});
+    const stat = fs.statSync;
+    t.mock.method(fs, 'statSync', (name, ...args) => {
+      if (name === long && fs.existsSync(long)) {
+        fs.renameSync(long, moved);
+        fs.mkdirSync(long);
+        throw primary;
+      }
+      return stat(name, ...args);
+    });
+    assert.throws(
+      () => require('../path-identity').matchesEntry(long, [short]),
+      (error) =>
+        error === primary &&
+        /directory changed/.test(error.cleanupError.message),
+    );
+    assert.deepEqual(fs.readdirSync(root).sort(), ['LongFolderName', 'saved']);
   });
 
   test('publishes a complete set and removes transaction artifacts', (t) => {

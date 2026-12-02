@@ -416,6 +416,7 @@ function containsPath(directory, filename, includeRoot, existing, check) {
     !existing &&
     matchesEntry(directory, ancestors, {
       mkdtemp: check ? makeCheckDirectory : fs.mkdtempSync,
+      allowTempFallback: check,
     })
   );
 }

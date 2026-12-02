@@ -1432,6 +1432,86 @@ describe('option validation', () => {
       },
     );
 
+  test('a native short name for a prospective feed file or parent cannot shadow an article', (t) => {
+    const fixture = boundaryFixture(t);
+    const short = 'LONGFO~2';
+    const long = 'LongFolderName';
+    const occupied = path.join(fixture.input, 'LONGFO~1');
+    fs.writeFileSync(occupied, 'Keep occupied alias');
+    const article = path.join(fixture.input, short + '.html');
+    fs.writeFileSync(article, feedArticle('Original article'));
+    fs.writeFileSync(path.join(fixture.input, 'index.html'), feedIndex(short));
+    const stat = fs.statSync;
+    // In this volume model the actual parent has ~1 occupied. An empty
+    // private directory would assign ~1, while the real parent must assign ~2.
+    t.mock.method(fs, 'statSync', (name, ...args) => {
+      if (typeof name === 'string') {
+        const parts = name.split(path.sep);
+        const index = parts.indexOf(short);
+        if (
+          index !== -1 &&
+          fs.existsSync(
+            path.join(parts.slice(0, index).join(path.sep), 'LONGFO~1'),
+          )
+        ) {
+          parts[index] = long;
+          name = parts.join(path.sep);
+        }
+      }
+      return stat(name, ...args);
+    });
+    for (const atom of [long, long + '/index.html']) {
+      assertInvalidOptions(
+        {outputDirectory: fixture.input, extensionless: true, feeds: {atom}},
+        'feeds.atom',
+      );
+      assert.equal(fs.existsSync(path.join(fixture.input, long)), false);
+      assert.equal(fs.existsSync(path.join(fixture.input, 'rss.xml')), false);
+    }
+    assert.equal(fs.readFileSync(occupied, 'utf8'), 'Keep occupied alias');
+    assert.match(fs.readFileSync(article, 'utf8'), /Original article/);
+  });
+
+  test('both feed parents participate in native short-name allocation', (t) => {
+    const fixture = boundaryFixture(t);
+    const article = path.join(fixture.input, 'LONGFO~2.html');
+    fs.writeFileSync(article, feedArticle('Original article'));
+    fs.writeFileSync(
+      path.join(fixture.input, 'index.html'),
+      feedIndex('LONGFO~2'),
+    );
+    const first = path.join(fixture.input, 'LongFolderAtom');
+    const second = path.join(fixture.input, 'LongFolderRss');
+    const stat = fs.statSync;
+    // Simulate ~2 being allocated to the second new directory only while
+    // both output parents coexist in the actual directory.
+    t.mock.method(fs, 'statSync', (name, ...args) => {
+      const short = path.join(fixture.input, 'LONGFO~2');
+      if (
+        typeof name === 'string' &&
+        (name === short || name.startsWith(short + path.sep)) &&
+        fs.existsSync(first) &&
+        fs.existsSync(second)
+      )
+        name = second + name.slice(short.length);
+      return stat(name, ...args);
+    });
+    assertInvalidOptions(
+      {
+        outputDirectory: fixture.input,
+        extensionless: true,
+        feeds: {
+          atom: 'LongFolderAtom/index.html',
+          rss: 'LongFolderRss/index.html',
+        },
+      },
+      'feeds.rss',
+    );
+    assert.equal(fs.existsSync(first), false);
+    assert.equal(fs.existsSync(second), false);
+    assert.match(fs.readFileSync(article, 'utf8'), /Original article/);
+  });
+
   test('protects an input named through a case-folding filesystem lookup', (t) => {
     const fixture = boundaryFixture(t);
     const articles = path.join(fixture.input, 'articles');

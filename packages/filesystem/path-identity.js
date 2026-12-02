@@ -124,17 +124,22 @@ function prospectiveEntry(filename, directories) {
   }
 }
 
-function possibleSpelling(a, b) {
-  // Distinct ASCII spellings beyond letter case cannot be case or Unicode
-  // normalization aliases. Ask the actual volume about other differing names.
-  return a.toLowerCase() === b.toLowerCase() || /[^\x00-\x7f]/.test(a + b);
-}
-
 // Distinct ordinary ASCII components cannot be case, normalization or DOS
 // short-name aliases. Other spellings must be compared by the destination FS.
 function spellingKey(name) {
   if (/^\.?[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(name))
     return name.toLowerCase();
+}
+
+function possibleSpelling(a, b) {
+  if (a === b) return true;
+  const left = spellingKey(a);
+  const right = spellingKey(b);
+  return left === undefined || right === undefined || left === right;
+}
+
+function shortName(name) {
+  return /^[^.]{0,6}~\d+(?:\.[^.]{1,3})?$/.test(name);
 }
 
 function mayShareProspectiveTail(tails) {
@@ -168,9 +173,113 @@ function mayShareProspectiveTail(tails) {
   return false;
 }
 
-// The caller has verified the ancestor directory. Equal-depth missing tails
-// can all be represented as files in one private directory on its volume.
+// DOS alias allocation depends on the other entries in the actual directory.
+// Represent prospective files with empty directories so every regular file
+// keeps its original contents throughout the probe. Callers verify the nearest
+// existing ancestor of every tail before entering this operation.
+function probeDirectoryEntries(entries, inspect) {
+  const owned = new Map();
+  let failure;
+  function create(name) {
+    try {
+      fs.mkdirSync(name, {mode: 0o700});
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const stat = fs.lstatSync(name, {bigint: true});
+      if (!owned.has(stat.dev + ':' + stat.ino)) throw error;
+      return;
+    }
+    let stat;
+    try {
+      stat = fs.lstatSync(name, {bigint: true});
+    } catch (error) {
+      // Without its identity we cannot safely remove this newly created entry.
+      // Retain the path for recovery, including when the original error is a
+      // transient permissions error during a check-mode probe.
+      const failure =
+        error instanceof Error && Object.isExtensible(error)
+          ? error
+          : new Error('Could not verify newly created directory: ' + name, {
+              cause: error,
+            });
+      failure.artifactPath = name;
+      throw failure;
+    }
+    if (!stat.isDirectory())
+      throw new Error('Prospective directory changed: ' + name);
+    owned.set(stat.dev + ':' + stat.ino, {name, stat});
+  }
+  try {
+    // Publication prepares parent directories before installing final files.
+    for (const {directory, tail} of entries) {
+      let parent = directory;
+      for (const part of tail.split(path.sep).slice(0, -1)) {
+        parent = path.join(parent, part);
+        create(parent);
+      }
+    }
+    for (const {directory, tail} of entries) create(path.join(directory, tail));
+    return inspect();
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    const errors = [];
+    for (const {name, stat} of [...owned.values()].reverse()) {
+      try {
+        const current = fs.lstatSync(name, {
+          bigint: true,
+          throwIfNoEntry: false,
+        });
+        if (!current) continue;
+        if (!sameIdentity(current, stat))
+          throw new Error('Prospective directory changed: ' + name);
+        fs.rmdirSync(name);
+      } catch (error) {
+        if (error.code !== 'ENOENT') errors.push(error);
+      }
+    }
+    if (errors.length) {
+      const cleanup = new AggregateError(
+        errors,
+        'Prospective directory cleanup failed: ' + errors[0].message,
+        {cause: errors[0]},
+      );
+      if (failure === undefined) throw cleanup;
+      if (failure instanceof Error && Object.isExtensible(failure))
+        failure.cleanupError = cleanup;
+      else
+        throw new AggregateError(
+          [failure, cleanup],
+          'Prospective directory probe and cleanup failed',
+          {cause: failure},
+        );
+    }
+  }
+}
+
+function duplicateIdentity(directory, tails) {
+  const identities = new Set();
+  for (const tail of tails) {
+    const stat = fs.statSync(path.join(directory, tail), {bigint: true});
+    const key = stat.dev + ':' + stat.ino;
+    if (identities.has(key)) return tail;
+    identities.add(key);
+  }
+}
+
 function duplicateProspectiveTail(directory, tails) {
+  const long = [],
+    short = [];
+  for (const tail of tails) {
+    const entries = tail.split(path.sep).some(shortName) ? short : long;
+    entries.push({directory, tail});
+  }
+  if (short.length)
+    return probeDirectoryEntries([...long, ...short], () =>
+      duplicateIdentity(directory, tails),
+    );
+  // Case and normalization can be checked in a private directory on the volume.
   const probe = fs.mkdtempSync(path.join(directory, '.names.pugneum-stage-'));
   try {
     for (const tail of tails) {
@@ -183,22 +292,45 @@ function duplicateProspectiveTail(directory, tails) {
         throw error;
       }
     }
-    const identities = new Set();
-    for (const tail of tails) {
-      const stat = fs.statSync(path.join(probe, tail), {bigint: true});
-      const key = stat.dev + ':' + stat.ino;
-      if (identities.has(key)) return tail;
-      identities.add(key);
-    }
+    return duplicateIdentity(probe, tails);
   } finally {
     fs.rmSync(probe, {recursive: true, maxRetries: 2, retryDelay: 10});
   }
 }
 
+function projectedEntriesMatch(
+  destination,
+  candidate,
+  publicationPaths,
+  directories,
+  verifyParent,
+) {
+  const pending = [];
+  for (const filename of publicationPaths) {
+    if (fs.lstatSync(filename, {throwIfNoEntry: false})) continue;
+    const entry = prospectiveEntry(filename, directories);
+    if (entry) {
+      verifyParent?.(entry.directory);
+      pending.push(entry);
+    }
+  }
+  return probeDirectoryEntries(pending, () =>
+    sameIdentity(
+      fs.statSync(destination, {bigint: true, throwIfNoEntry: false}),
+      fs.statSync(candidate, {bigint: true, throwIfNoEntry: false}),
+    ),
+  );
+}
+
 function matchesEntry(
   destination,
   candidates,
-  {verifyParent, mkdtemp = fs.mkdtempSync} = {},
+  {
+    verifyParent,
+    mkdtemp = fs.mkdtempSync,
+    allowTempFallback = false,
+    publicationPaths = [destination],
+  } = {},
 ) {
   const directories = new Map();
   let output, probe;
@@ -212,10 +344,11 @@ function matchesEntry(
       const candidate = prospectiveEntry(name, directories);
       if (!candidate || !sameIdentity(output.stat, candidate.stat)) continue;
       if (output.tail === candidate.tail) return true;
+      const left = output.tail.split(path.sep);
+      const right = candidate.tail.split(path.sep);
       if (
-        output.tail.split(path.sep).length !==
-          candidate.tail.split(path.sep).length ||
-        !possibleSpelling(output.tail, candidate.tail)
+        left.length !== right.length ||
+        !left.every((part, i) => possibleSpelling(part, right[i]))
       )
         continue;
       const outputStat = fs.lstatSync(destination, {
@@ -234,6 +367,34 @@ function matchesEntry(
         )
           return true;
         continue;
+      }
+      if (
+        left.some(
+          (part, i) =>
+            part !== right[i] && (shortName(part) || shortName(right[i])),
+        )
+      ) {
+        try {
+          if (
+            projectedEntriesMatch(
+              destination,
+              name,
+              publicationPaths,
+              directories,
+              verifyParent,
+            )
+          )
+            return true;
+          continue;
+        } catch (error) {
+          if (
+            !allowTempFallback ||
+            error.artifactPath ||
+            error.cleanupError ||
+            !['EACCES', 'EPERM', 'EROFS'].includes(error.code)
+          )
+            throw error;
+        }
       }
       // An absent name has no inode. Try the proposed spelling in a private
       // directory on the volume whose naming rules apply to the new entry.

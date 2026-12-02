@@ -247,8 +247,7 @@ function trackLocations(
           add(record, read(record, 'type', fields), parent, fields);
         return (
           carriers.roots.get(record) ||
-          carriers.owners.get(parent) ||
-          carriers.owners.get(record)
+          (parent ? carriers.owners.get(parent) : carriers.owners.get(record))
         );
       });
     },

@@ -9,6 +9,42 @@ const parse = require('pugneum-parser');
 const filter = require('pugneum-filterer');
 const link = require('pugneum-linker');
 
+test('preflight resource diagnostics use the current shared-node source context', () => {
+  const sourceRegistry = Symbol.for('pugneum.sourceRegistry');
+  function fragment(source) {
+    const options = {filename: 'main.pg'};
+    return filter(parse(lex(':emit', options), options), {
+      emit: {type: 'pugneum', filter: () => source},
+    });
+  }
+  for (const consume of [link.assemble, link.resolve, render])
+    for (const shared of [false, true])
+      for (const retained of [false, true]) {
+        const first = fragment('| First');
+        const second = fragment('| Second');
+        const key = first.nodes[0].filename;
+        if (shared) second.nodes[0].nodes[0] = first.nodes[0].nodes[0];
+        if (!retained) delete second[sourceRegistry];
+        const options = {
+          compilationLimits: {astNodes: 12},
+          ...(retained ? {} : {sources: {[key]: '| Physical'}}),
+        };
+        assert.throws(
+          () => consume({type: 'Block', nodes: [first, second]}, options),
+          {
+            code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+            resource: 'astNodes',
+            attempted: 13,
+            filename: retained ? key + ' [fragment 2]' : key,
+            line: 1,
+            column: 3,
+            source: retained ? '| Second' : '| Physical',
+            message: /validating AST nodes/,
+          },
+        );
+      }
+});
+
 test('shared attributes report the active tag source and their own coordinates', () => {
   for (const insideMixin of [false, true]) {
     for (const attribute of ['title', 'class']) {

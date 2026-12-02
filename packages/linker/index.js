@@ -451,7 +451,8 @@ function prepareLink(ast, options) {
       if (retainedSources in record)
         carriers.add(record, readField(record, 'type', fields), parent);
       const carrier =
-        carriers.owners.get(record) || carriers.owners.get(parent);
+        carriers.roots.get(record) ||
+        (parent ? carriers.owners.get(parent) : carriers.owners.get(record));
       const composed = composeSources(coordinates, carrier);
       const filename =
         composed?.carrierNames.get(carrier)?.get(coordinates.filename) ??

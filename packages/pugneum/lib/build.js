@@ -47,15 +47,14 @@ function processDirectory(
   directory,
   f,
   activeDirectories,
-  excludedDirectory,
+  excludedIdentity,
   excluded = () => false,
 ) {
-  if (directory === excludedDirectory) return;
   if (excluded(directory)) return;
 
   activeDirectories = activeDirectories || new Set();
-  const stat = fs.lstatSync(directory);
-  if (stat.isSymbolicLink()) return;
+  const stat = fs.lstatSync(directory, {bigint: true});
+  if (stat.isSymbolicLink() || sameIdentity(excludedIdentity, stat)) return;
   // Inode (dev:ino) loop guard: defence-in-depth against directory cycles that
   // the per-entry symlink skip would not catch (e.g. hardlinked dirs / bind
   // mounts). On ordinary filesystems the symlink skips already prevent cycles.
@@ -88,7 +87,7 @@ function processDirectory(
           path.join(directory, entry.name),
           f,
           activeDirectories,
-          excludedDirectory,
+          excludedIdentity,
           excluded,
         );
       } else {
@@ -359,7 +358,6 @@ function containsPath(directory, filename, includeRoot, existing) {
   const ancestors = [];
   let candidate = includeRoot ? filename : path.dirname(filename);
   for (;;) {
-    ancestors.push(candidate);
     if (
       existing &&
       sameIdentity(
@@ -368,6 +366,7 @@ function containsPath(directory, filename, includeRoot, existing) {
       )
     )
       return true;
+    if (!existing) ancestors.push(candidate);
     const parent = path.dirname(candidate);
     if (parent === candidate) break;
     candidate = parent;
@@ -382,11 +381,11 @@ function assertOutsideOutput(
   allowRoot = false,
   lookupProbe = false,
 ) {
-  function check(candidate, intermediate = false) {
   const existing = fs.statSync(outputDirectory, {
     bigint: true,
     throwIfNoEntry: false,
   });
+  function check(candidate, intermediate = false) {
     if (
       containsPath(
         outputDirectory,
@@ -601,14 +600,10 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       realOutputDir,
       state.watchDirectories,
     );
-  const outputRelativeToInput = path.relative(resolvedInputDir, realOutputDir);
-  const nestedOutputDir =
-    outputRelativeToInput &&
-    !path.isAbsolute(outputRelativeToInput) &&
-    outputRelativeToInput !== '..' &&
-    !outputRelativeToInput.startsWith('..' + path.sep)
-      ? realOutputDir
-      : undefined;
+  const outputIdentity = fs.statSync(realOutputDir, {
+    bigint: true,
+    throwIfNoEntry: false,
+  });
 
   // Freeze the source inventory before creating a sibling staging directory.
   // This keeps a nested output/staging layout from becoming input during the
@@ -618,12 +613,12 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     resolvedInputDir,
     (input) => inputs.push(input),
     undefined,
-    nestedOutputDir,
+    outputIdentity,
     (filename) =>
       isExcluded(path.relative(resolvedInputDir, filename), exclude),
   );
 
-  const copied = assetInventory(assets, cwd, realOutputDir);
+  const copied = assetInventory(assets, cwd, outputIdentity);
   for (const asset of copied)
     state.dependencies.add(path.join(asset.root, asset.relative));
   for (const mapping of assets)

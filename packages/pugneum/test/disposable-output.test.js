@@ -292,6 +292,30 @@ test('the physical output identity cannot also be an input or its ancestor', (t)
   }
 });
 
+test('page and asset discovery skip a nested output by its directory identity', (t) => {
+  if (path.sep !== '/') return t.skip('POSIX spelling-preserving volume');
+  const p = project(t);
+  p.write('src/site/previous.pg', 'p Old publication');
+  const stored = path.join(p.cwd, 'src/site');
+  const alias = path.join(p.cwd, 'src/SITE');
+  // Simulate a volume that preserves the lookup spelling for this directory.
+  const real = fs.realpathSync.native;
+  const stat = fs.statSync;
+  t.mock.method(fs.realpathSync, 'native', (name, ...args) =>
+    name === alias ? alias : real(name, ...args),
+  );
+  t.mock.method(fs, 'statSync', (name, ...args) =>
+    stat(name === alias ? stored : name, ...args),
+  );
+  const result = p.build(
+    {outputDirectory: 'src/SITE', assets: [{from: 'src', to: 'copy'}]},
+    {check: true},
+  );
+  success(result);
+  assert.deepEqual(result.files, [path.join('copy', 'index.pg'), 'index.html']);
+  assert.equal(p.read('src/site/previous.pg'), 'p Old publication');
+});
+
 test('a prospective output uses the volume spelling of a watched descendant', async (t) => {
   if (path.sep !== '/') return t.skip('POSIX volume equivalence');
   for (const [actual, alternate] of [

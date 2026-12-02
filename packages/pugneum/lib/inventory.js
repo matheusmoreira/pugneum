@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const {sameIdentity} = require('pugneum-filesystem/path-identity');
 const {inputError, absolutePath} = require('./config');
 
 const MAX_FILES = 1000000;
@@ -61,7 +62,7 @@ function isBuildArtifact(name) {
   );
 }
 
-function assetInventory(mappings, cwd, outputDirectory) {
+function assetInventory(mappings, cwd, outputIdentity) {
   const files = [];
   function add(root, relative, destination) {
     if (files.length >= MAX_FILES)
@@ -85,14 +86,16 @@ function assetInventory(mappings, cwd, outputDirectory) {
     if (!fs.statSync(source).isDirectory())
       throw inputError(`Asset source must be a file or directory: ${source}`);
     const root = fs.realpathSync.native(source);
-    if (root === outputDirectory)
-      throw inputError('An asset source cannot be the output directory');
     const active = new Set();
     function visit(relative) {
       const directory = path.join(root, relative);
-      if (directory === outputDirectory) return;
-      const stat = fs.lstatSync(directory);
+      const stat = fs.lstatSync(directory, {bigint: true});
       if (stat.isSymbolicLink()) return;
+      if (sameIdentity(outputIdentity, stat)) {
+        if (!relative)
+          throw inputError('An asset source cannot be the output directory');
+        return;
+      }
       const identity = stat.dev + ':' + stat.ino;
       if (active.has(identity)) return;
       active.add(identity);

@@ -7,6 +7,42 @@ function sameIdentity(a, b) {
   return a && b && a.dev === b.dev && a.ino === b.ino;
 }
 
+function directoryEntries(parent) {
+  return {names: new Set(fs.readdirSync(parent))};
+}
+
+function storedName(filename, parent, stat, entries) {
+  const name = path.basename(fs.realpathSync.native(filename));
+  if (entries.names.has(name)) return name;
+  // Some POSIX volumes preserve the lookup spelling even in realpath.
+  // A folded spelling identifies candidates only. Verify actual entry identity.
+  const fold = (value) => value.normalize('NFD').toUpperCase();
+  if (!entries.spellings) {
+    entries.spellings = new Map();
+    for (const entry of entries.names) {
+      const key = fold(entry);
+      if (!entries.spellings.has(key)) entries.spellings.set(key, []);
+      entries.spellings.get(key).push(entry);
+    }
+  }
+  function findIdentity(candidates) {
+    let matched;
+    for (const entry of candidates) {
+      const candidate = fs.lstatSync(path.join(parent, entry), {bigint: true});
+      if (!sameIdentity(stat, candidate)) continue;
+      if (matched !== undefined) return;
+      matched = entry;
+    }
+    return matched;
+  }
+  const matched = findIdentity(entries.spellings.get(fold(name)) || []);
+  if (matched !== undefined) return matched;
+  // A volume may have naming rules beyond Unicode case and normalization.
+  // A directory or singly linked file can still be identified unambiguously.
+  if (stat.isDirectory() || stat.nlink === 1n)
+    return findIdentity(entries.names);
+}
+
 function sameFileEntry(input, destination, stat) {
   // One link to this inode can only be one entry. Multiple links may be
   // replaced independently, including when they are in the same directory.
@@ -19,28 +55,52 @@ function sameFileEntry(input, destination, stat) {
     )
   )
     return false;
-  const names = fs.readdirSync(parent);
-  function storedName(filename) {
-    const name = path.basename(fs.realpathSync.native(filename));
-    if (names.includes(name)) return name;
-    // Some POSIX volumes preserve the lookup spelling even in realpath.
-    // Match an enumerated entry only when its spelling and inode agree.
-    const fold = (value) => value.normalize('NFD').toUpperCase();
-    const folded = fold(name);
-    const matches = names.filter(
-      (entry) =>
-        fold(entry) === folded &&
-        sameIdentity(
-          stat,
-          fs.lstatSync(path.join(parent, entry), {bigint: true}),
-        ),
-    );
-    return matches.length === 1 ? matches[0] : undefined;
-  }
-  const source = storedName(input);
-  const output = storedName(destination);
+  const entries = directoryEntries(parent);
+  const source = storedName(input, parent, stat, entries);
+  const output = storedName(destination, parent, stat, entries);
   // Ambiguous aliases of the same inode cannot safely be replaced.
   return !source || !output || source === output;
+}
+
+// Recover an inventory spelling even if realpath preserves the lookup spelling.
+// Every step is a real entry inside the private staging tree.
+function storedRelativeFile(root, relative, directories = new Map()) {
+  const components = relative.split(path.sep);
+  if (
+    path.parse(relative).root !== '' ||
+    components.some((part) => !part || part === '.' || part === '..')
+  )
+    return;
+  let directory = root;
+  const verified = [];
+  for (let i = 0; i < components.length; i++) {
+    directory = path.join(directory, components[i]);
+    const stat = fs.lstatSync(directory, {bigint: true, throwIfNoEntry: false});
+    if (i === components.length - 1 ? !stat?.isFile() : !stat?.isDirectory())
+      return;
+    verified.push(stat);
+  }
+  // Missing links require no directory enumeration.
+  const stored = [];
+  directory = root;
+  for (let i = 0; i < components.length; i++) {
+    const requested = components[i];
+    if (!directories.has(directory))
+      directories.set(directory, directoryEntries(directory));
+    const entries = directories.get(directory);
+    const name = entries.names.has(requested)
+      ? requested
+      : storedName(
+          path.join(directory, requested),
+          directory,
+          verified[i],
+          entries,
+        );
+    if (name === undefined) return;
+    stored.push(name);
+    directory = path.join(directory, name);
+  }
+  return stored.join(path.sep);
 }
 
 // Identify the existing directory and the missing tail that publication would
@@ -131,4 +191,9 @@ function matchesEntry(destination, candidates, verifyParent) {
   }
 }
 
-module.exports = {matchesEntry, sameFileEntry, sameIdentity};
+module.exports = {
+  matchesEntry,
+  sameFileEntry,
+  sameIdentity,
+  storedRelativeFile,
+};

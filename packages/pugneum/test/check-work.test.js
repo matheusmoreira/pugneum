@@ -43,9 +43,10 @@ function site(t) {
       fs.mkdirSync(path.dirname(path.join(root, name)), {recursive: true});
       fs.writeFileSync(path.join(root, name), text);
     },
-    run(files) {
+    run(files, extensionless = false) {
       let reads = 0;
       const input = {
+        root: actual.root,
         readFile(name, options) {
           reads++;
           return actual.readFile(name, options);
@@ -55,6 +56,7 @@ function site(t) {
         files,
         stagingFiles: input,
         outputDirectory: root,
+        extensionless,
         compilation: pg.createCompilationContext(),
       });
       return {diagnostics, reads};
@@ -100,4 +102,76 @@ test('link targets come exclusively from each check’s current inventory', (t) 
     'newly inventoried assets must be recognized in the next check',
   );
   assert.strictEqual(second.reads, 2);
+});
+
+test('volume-equivalent links and fragments use the inventoried directory entry', (t) => {
+  const p = site(t);
+  p.write(
+    'index.html',
+    '<a href="POST.HTML#heading">Post</a><a href="POST.HTML#absent">Missing fragment</a>' +
+      '<a href="GUIDE/CAFE%CC%81#heading">Guide</a><a href="UNLISTED.HTML#heading">Unlisted</a>',
+  );
+  p.write('post.html', '<h1 id="heading">Post</h1>');
+  p.write('guide/café.html', '<h1 id="heading">Guide</h1>');
+  fs.linkSync(
+    path.join(p.root, 'post.html'),
+    path.join(p.root, 'unlisted.html'),
+  );
+  const [guide] = fs.readdirSync(path.join(p.root, 'guide'));
+  const files = ['index.html', 'post.html', path.join('guide', guide)];
+  if (!fs.existsSync(path.join(p.root, 'POST.HTML'))) {
+    const native = p.run(files, true);
+    assert.ok(
+      native.diagnostics.some(
+        ({code, message}) =>
+          code === 'PUGNEUM:BROKEN_LINK' &&
+          message.includes('POST.HTML#heading'),
+      ),
+    );
+  }
+
+  // Simulate case and normalization equivalence while realpath retains the
+  // requested spelling. The unlisted entry shares the listed post's inode.
+  const spellings = new Map([
+    ['POST.HTML', 'post.html'],
+    ['UNLISTED.HTML', 'unlisted.html'],
+    ['GUIDE', 'guide'],
+    ['CAFE\u0301.html', guide],
+  ]);
+  function physical(name) {
+    if (typeof name !== 'string' || !name.startsWith(p.root + path.sep))
+      return name;
+    return path.join(
+      p.root,
+      ...path
+        .relative(p.root, name)
+        .split(path.sep)
+        .map((part) => spellings.get(part) ?? part),
+    );
+  }
+  const lstat = fs.lstatSync;
+  const realpath = fs.realpathSync.native;
+  t.mock.method(fs, 'lstatSync', (name, ...args) =>
+    lstat(physical(name), ...args),
+  );
+  t.mock.method(fs.realpathSync, 'native', (name, ...args) => {
+    const stored = physical(name);
+    const resolved = realpath(stored, ...args);
+    return stored === name ? resolved : name;
+  });
+
+  const first = p.run(files, true);
+  assert.deepEqual(
+    first.diagnostics.map(({code}) => code),
+    ['PUGNEUM:BROKEN_FRAGMENT', 'PUGNEUM:BROKEN_LINK'],
+  );
+  assert.match(first.diagnostics[0].message, /POST.HTML#absent/);
+  assert.match(first.diagnostics[1].message, /UNLISTED.HTML#heading/);
+  assert.equal(first.reads, files.length);
+  const second = p.run([...files, 'unlisted.html'], true);
+  assert.deepEqual(
+    second.diagnostics.map(({code}) => code),
+    ['PUGNEUM:BROKEN_FRAGMENT'],
+  );
+  assert.equal(second.reads, files.length + 1);
 });

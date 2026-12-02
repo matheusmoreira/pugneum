@@ -4,8 +4,8 @@ const path = require('node:path');
 const {Parser, DomHandler} = require('htmlparser2');
 const makeError = require('pugneum-error');
 const createSiteMapping = require('pugneum-filesystem/site-mapping');
+const {storedRelativeFile} = require('pugneum-filesystem/path-identity');
 const readInput = require('./read-input');
-const {destinationKey} = require('./inventory');
 
 class BoundedDomHandler extends DomHandler {
   constructor(compilation, filename) {
@@ -106,19 +106,21 @@ module.exports = function checkSite({
     duplicates: true,
     ...checks,
   };
-  const current = new Map(files.map((name) => [destinationKey(name), name]));
+  const current = new Set(files);
+  const directories = new Map();
+  const aliases = new Map();
   const documents = new Map();
   const diagnostics = [];
   const site = createSiteMapping(siteUrl || 'https://pugneum.invalid/');
 
-  function reader(name) {
-    const key = destinationKey(name);
-    if (current.has(key)) return {files: stagingFiles, name: current.get(key)};
-    return null;
-  }
-
-  function exists(name) {
-    return current.has(destinationKey(name));
+  function listedName(name) {
+    if (current.has(name)) return name;
+    if (!stagingFiles.root) return;
+    if (!aliases.has(name)) {
+      const stored = storedRelativeFile(stagingFiles.root, name, directories);
+      aliases.set(name, current.has(stored) ? stored : undefined);
+    }
+    return aliases.get(name);
   }
 
   function documentUrl(name) {
@@ -126,14 +128,11 @@ module.exports = function checkSite({
   }
 
   function loadDocument(name) {
-    const key = destinationKey(name);
-    if (documents.has(key)) return documents.get(key);
-    const input = reader(name);
-    if (!input) return null;
+    if (documents.has(name)) return documents.get(name);
     const filename = path.join(outputDirectory, name);
     const bytes = readInput(
-      input.files,
-      input.name,
+      stagingFiles,
+      name,
       compilation,
       filename,
       'checking rendered HTML',
@@ -198,7 +197,7 @@ module.exports = function checkSite({
       effectiveBase,
       lines,
     };
-    documents.set(key, document);
+    documents.set(name, document);
     return document;
   }
 
@@ -235,10 +234,14 @@ module.exports = function checkSite({
     const name = site.path(url);
     if (name === null) return null;
     const candidates = createSiteMapping.fileCandidates(name, extensionless);
-    const selected = candidates.find((candidate) => exists(candidate.path));
+    let selected;
+    for (const candidate of candidates) {
+      selected = listedName(candidate.path);
+      if (selected !== undefined) break;
+    }
     return {
-      name: (selected || candidates[0]).path,
-      found: Boolean(selected),
+      name: selected ?? candidates[0].path,
+      found: selected !== undefined,
       fragment: url.hash.slice(1).split(':~:')[0],
     };
   }

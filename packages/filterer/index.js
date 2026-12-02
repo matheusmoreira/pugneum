@@ -641,7 +641,11 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     options.sources = sources;
   }
 
-  let origins = sources[generatedSourceOrigins];
+  const originDescriptor = Object.getOwnPropertyDescriptor(
+    sources,
+    generatedSourceOrigins,
+  );
+  let origins = originDescriptor && sources[generatedSourceOrigins];
   if (origins == null || !Object.isExtensible(origins)) {
     const previous = origins;
     origins = sourceRegistries.copyEntries(Object.create(null), previous);
@@ -649,10 +653,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
       sources,
       previous,
       origins,
-      descriptor: Object.getOwnPropertyDescriptor(
-        sources,
-        generatedSourceOrigins,
-      ),
+      descriptor: originDescriptor,
     });
     Object.defineProperty(sources, generatedSourceOrigins, {
       configurable: true,
@@ -677,7 +678,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     (retained && Object.hasOwn(retained, identity))
   );
   state.entries.push({sources, origins, identity});
-  sources[identity] = result;
+  writeFilterField(sources, identity, result);
   let authoredOrigin = filename || invocation.filename;
   const inputOrigins = retained?.[generatedSourceOrigins] || origins;
   const seen = new Set();
@@ -691,7 +692,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   }
   // Identity retains the immediate invocation; warning ownership uses the
   // terminal authored source even through several generated filter levels.
-  origins[identity] = authoredOrigin;
+  writeFilterField(origins, identity, authoredOrigin);
   locations.invalidate();
   return identity;
 }

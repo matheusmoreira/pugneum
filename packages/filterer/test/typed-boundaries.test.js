@@ -1120,6 +1120,68 @@ test('generated source registries survive standalone stages with optional or fro
   }
 });
 
+test('generated source and origin entries own their keys over inherited descriptors', () => {
+  const filename = 'entry.pg';
+  const key = '<filter emit output #1 from entry.pg:1:1>';
+  const originKey = Symbol.for('pugneum.generatedSourceOrigins');
+  const generated = 'p @[missing]';
+  const filters = {emit: {type: 'pugneum', filter: () => generated}};
+  for (const descriptor of [
+    {value: 'inherited', writable: false},
+    {
+      get() {
+        assert.fail('inherited filename getter was invoked');
+      },
+      set() {
+        assert.fail('inherited filename setter was invoked');
+      },
+    },
+  ]) {
+    const inherited = Object.defineProperty({}, key, descriptor);
+    const origins = Object.create(inherited);
+    const sources = Object.assign(Object.create(inherited), {
+      [originKey]: origins,
+    });
+    const options = {filename, sources};
+    const ast = applyFilters(parseSource(':emit', options), filters, options);
+    assert.equal(ast.nodes[0].filename, key);
+    assert.equal(
+      Object.getOwnPropertyDescriptor(sources, key).value,
+      generated,
+    );
+    assert.equal(Object.getOwnPropertyDescriptor(origins, key).value, filename);
+    assert.throws(() => link.resolve(ast), {
+      code: 'PUGNEUM:UNDEFINED_REFERENCE',
+      filename: key,
+      source: generated,
+    });
+  }
+});
+
+test('a child registry owns its origin table through failure and retry', () => {
+  const parent = {};
+  const originKey = Symbol.for('pugneum.generatedSourceOrigins');
+  const filters = {
+    emit: {type: 'pugneum', filter: () => 'p Generated'},
+    broken: null,
+  };
+  const apply = (source, filename, sources) => {
+    const options = {filename, sources};
+    return applyFilters(parseSource(source, options), filters, options);
+  };
+  const parentKey = apply(':emit', 'parent.pg', parent).nodes[0].filename;
+  const child = Object.create(parent);
+  assert.throws(() => apply(':emit\n:broken', 'child.pg', child), {
+    code: 'PUGNEUM:INVALID_FILTER_DESCRIPTOR',
+  });
+  assert.deepEqual(Reflect.ownKeys(child), []);
+  assert.deepEqual(Object.keys(parent[originKey]), [parentKey]);
+  const childKey = apply(':emit', 'child.pg', child).nodes[0].filename;
+  assert.ok(Object.hasOwn(child, originKey));
+  assert.deepEqual({...child[originKey]}, {[childKey]: 'child.pg'});
+  assert.deepEqual({...parent[originKey]}, {[parentKey]: 'parent.pg'});
+});
+
 test('generated source carrier is restored on failed repeated filtering', () => {
   const source = ':generated';
   const options = Object.freeze({

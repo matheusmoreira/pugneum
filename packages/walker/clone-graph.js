@@ -1,6 +1,7 @@
 'use strict';
 
 const {types} = require('node:util');
+const {bindReader} = require('pugneum-error/source-registry');
 const nativeErrorStack = require('./native-error-stack');
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayName = Object.getOwnPropertyDescriptor(
@@ -216,7 +217,7 @@ module.exports = function cloneGraph(root, options = {}) {
         descriptor.get &&
         options.sourceRegistries?.has(value)
       )
-        descriptor.get = Function.prototype.bind.call(descriptor.get, value);
+        descriptor.get = bindReader(descriptor.get, value);
       if (
         Object.hasOwn(descriptor, 'value') &&
         !options.reference?.(value, key)

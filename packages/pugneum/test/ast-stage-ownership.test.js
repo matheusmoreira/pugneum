@@ -192,6 +192,52 @@ test('source overlays do not duplicate a retained receiver-backed filter source'
   }
 });
 
+test('graph copies preserve physical source and origin readers across stages', () => {
+  const walk = require('pugneum-walker');
+  const originKey = Symbol.for('pugneum.generatedSourceOrigins');
+  const filename = 'host.pg';
+  const parsed = (source) => parse(lex(source, {filename}), {filename});
+  for (const copy of [
+    (part) => walk(part, null, {clone: true}),
+    (part) => load(part, {lex, parse}),
+    (part) =>
+      filter(parsed(':reuse'), {
+        reuse: {type: 'syntax', filter: () => [Object.freeze(part)]},
+      }),
+  ]) {
+    const source = 'img(src=two)';
+    const part = filter(parsed(':make'), {
+      make: {type: 'pugneum', filter: () => source},
+    });
+    const registry = filter.sources(part);
+    const key = part.nodes[0].filename;
+    let reads = 0;
+    for (const [receiver, value] of [
+      [registry, source],
+      [registry[originKey], filename],
+    ])
+      Object.defineProperty(receiver, key, {
+        configurable: true,
+        get() {
+          assert.equal(this, receiver);
+          reads++;
+          return value;
+        },
+      });
+    const owned = copy(part);
+    assert.equal(reads, 0);
+    const warnings = pg.createWarningCollector();
+    const document = link.resolve(block(part, owned), {warnings});
+    assert.deepEqual(
+      warnings.map((warning) => [warning.filename, warning.source]),
+      [[key, source]],
+    );
+    const combined = filter.sources(document);
+    assert.deepEqual(Object.getOwnPropertyNames(combined), [key]);
+    assert.equal(combined[originKey][key], filename);
+  }
+});
+
 test('retained source copies share their filename after unrelated fragments', () => {
   const filename = 'host.pg';
   const fragment = (value) =>

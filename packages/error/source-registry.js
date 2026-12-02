@@ -4,6 +4,15 @@ const registryKey = Symbol.for('pugneum.sourceRegistry');
 const originsKey = Symbol.for('pugneum.generatedSourceOrigins');
 const copiedReaders = new WeakMap();
 
+// Both source composition and AST graph copies keep a reader bound to the
+// original registry. A subsequent copy can reuse that same bound function.
+function bindReader(getter, receiver) {
+  if (copiedReaders.has(getter)) return getter;
+  const bound = Function.prototype.bind.call(getter, receiver);
+  copiedReaders.set(bound, {getter, receiver});
+  return bound;
+}
+
 function lookup(registry, filename) {
   if (
     typeof filename !== 'string' ||
@@ -36,15 +45,9 @@ function copyEntries(
       entry.value = map(descriptor.value);
       entry.writable = true;
     } else {
-      entry.get = descriptor.get && (() => map(descriptor.get.call(registry)));
-      if (entry.get && (!remapValues || !names?.size))
-        copiedReaders.set(
-          entry.get,
-          copiedReaders.get(descriptor.get) || {
-            getter: descriptor.get,
-            receiver: registry,
-          },
-        );
+      const reader = descriptor.get && bindReader(descriptor.get, registry);
+      entry.get =
+        reader && remapValues && names?.size ? () => map(reader()) : reader;
     }
     Object.defineProperty(target, name, entry);
   }
@@ -376,6 +379,7 @@ function compose(registries, overlay, authoredNames) {
 }
 
 module.exports = {
+  bindReader,
   compose,
   copyEntries,
   lookup,

@@ -852,6 +852,93 @@ test('a recovered image cannot borrow a delimiter from a later independent inlin
   );
 });
 
+test('an image cannot use a protected parenthesis to absorb a following element', () => {
+  const definitions = 'references\n  r /r\n';
+  const image = String.raw`![r \@[x] *(open]`;
+  const imageHtml = String.raw`<img src="/r" alt="\@[x] *(open">`;
+  const second = String.raw`*(\@[x ) o] end)`;
+  const secondHtml = '<strong>@[x ) o] end</strong>';
+  for (const [tail, tailHtml] of [
+    [String.raw` \)`, ' )'],
+    [' (detail)', ' (detail)'],
+    [' `(k)', ' <code>k</code>'],
+    [' #(b(title=")") nested)', ' <b title=")">nested</b>'],
+  ]) {
+    const first = '*(' + image + tail + ')';
+    const firstHtml = '<strong>' + imageHtml + tailHtml + '</strong>';
+    assert.equal(lex.scanInlineGroup(first + ' ' + second, 0), first.length);
+    assert.equal(
+      pg.render(definitions + 'p ' + first + ' ' + second),
+      '<p>' + firstHtml + ' ' + secondHtml + '</p>',
+    );
+    assert.equal(
+      pg.render(definitions + 'p.\r\n  ' + first + '\r\n  ' + second),
+      '<p>' + firstHtml + '\n' + secondHtml + '</p>',
+    );
+    assert.equal(
+      pg.render(definitions + ':table\n  | ' + first + ' | ' + second + ' |'),
+      '<table><tbody><tr><td>' +
+        firstHtml +
+        '</td><td>' +
+        secondHtml +
+        '</td></tr></tbody></table>',
+    );
+  }
+});
+
+test('a paired escape in outside prose can own its last parenthesis', () => {
+  const definitions = 'references\n  r /r\n';
+  const first = '*(![r \\@[x] *(open])';
+  const line = first + ' \\@[paired ) end]';
+  assert.equal(lex.scanInlineGroup(line, 0), first.length);
+  assert.equal(
+    pg.render(definitions + 'p ' + line),
+    '<p><strong><img src="/r" alt="\\@[x] *(open"></strong> @[paired ) end]</p>',
+  );
+  const spare = first + ' \\@[unpaired before) @[r]';
+  assert.equal(lex.scanInlineGroup(spare, 0), spare.indexOf(') @[') + 1);
+});
+
+test('proposed image attributes cannot end inside following code', () => {
+  const definitions = 'references\n  r /r\n';
+  const code = '`(\\))';
+  const codeHtml = '<code>)</code>';
+  for (const [first, firstHtml] of [
+    ['![r \\@[x](a]', '<img src="/r" alt="\\@[x](a">'],
+    // This apparent attribute group would even have valid balanced names.
+    ['![r \\@[x](data[y]', '<img src="/r" alt="\\@[x](data[y">'],
+    // The explicit attribute owns the marker inside its quoted value.
+    [
+      '![r \\@[x](title="] `(\\))")',
+      '<img src="/r" alt="\\@[x" title="] `(\\))">',
+    ],
+    ['![r \\@[x](data[y]=yes)', '<img src="/r" alt="\\@[x" data[y]="yes">'],
+  ]) {
+    const line = first + ' ' + code;
+    assert.equal(lex.scanInlineGroup(line, 0), first.length);
+    assert.equal(
+      pg.render(definitions + 'p ' + line),
+      '<p>' + firstHtml + ' ' + codeHtml + '</p>',
+    );
+    assert.equal(
+      pg.render(definitions + 'p *(' + line + ')'),
+      '<p><strong>' + firstHtml + ' ' + codeHtml + '</strong></p>',
+    );
+    assert.equal(
+      pg.render(definitions + 'p.\r\n  ' + first + '\r\n  ' + code),
+      '<p>' + firstHtml + '\n' + codeHtml + '</p>',
+    );
+    assert.equal(
+      pg.render(definitions + ':table\n  | ' + first + ' | ' + code + ' |'),
+      '<table><tbody><tr><td>' +
+        firstHtml +
+        '</td><td>' +
+        codeHtml +
+        '</td></tr></tbody></table>',
+    );
+  }
+});
+
 test('recovering a literal image leaves genuine siblings and adjacent groups independent', () => {
   const definitions = 'references\n  r /r\n';
   const image = ['![r \\@[x] *(open]', '<img src="/r" alt="\\@[x] *(open">'];

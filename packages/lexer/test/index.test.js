@@ -1875,6 +1875,34 @@ describe('context-aware reference shorthand boundaries', () => {
     }
   });
 
+  test('repeated images preserve protected parentheses with bounded boundary work', () => {
+    const count = 256;
+    const first = '*(![r \\@[x] *(open] \\)) *(\\@[x ) o] end)';
+    const second = '![r \\@[x](data[y] `(\\))';
+    const source =
+      'p ' +
+      Array(count)
+        .fill(first + ' ' + second)
+        .join(' ');
+    const push = Array.prototype.push;
+    let frames = 0;
+    let tokens;
+    Array.prototype.push = function (...items) {
+      if (items[0]?.kind) frames++;
+      return Reflect.apply(push, this, items);
+    };
+    try {
+      tokens = lex(source);
+    } finally {
+      Array.prototype.push = push;
+    }
+    assert.equal(
+      tokens.filter((token) => token.type === 'start-ref-image').length,
+      2 * count,
+    );
+    assert.ok(frames <= 24 * count, frames + ' frames for ' + count + ' pairs');
+  });
+
   test('neighboring opaque keys retain their source positions and use bounded work', () => {
     const source = 'p.\r\n  🌱 @[doc@[draft]\r\n  @[r]';
     const tokens = lex(source, {filename: 'key.pg'});

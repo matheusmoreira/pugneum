@@ -770,7 +770,14 @@ function hasSiblingCloser(str, index, end, required, offsets) {
 // Find a closing parenthesis in outside prose. Complete following elements
 // own their internal delimiters. Direct suffix scans share the result for
 // each position reached at the outer depth.
-function outsideClosingParen(str, state, start, required, referenceText) {
+function outsideClosingParen(
+  str,
+  state,
+  start,
+  required,
+  referenceText,
+  limit = str.length,
+) {
   const cache = state.cache ?? state;
   const key = referenceText ? 'referenceOutsideParens' : 'outsideParens';
   const boundaries = (cache[key] ??= new Map());
@@ -781,6 +788,7 @@ function outsideClosingParen(str, state, start, required, referenceText) {
     const probe = {
       stack: [frame],
       end: str.length,
+      limit,
       literalProbe: true,
       outside: {boundaries, visited: []},
     };
@@ -792,6 +800,50 @@ function outsideClosingParen(str, state, start, required, referenceText) {
     start = end + 1;
   }
   return start - 1;
+}
+
+// After a paired escaped bracket, '(' may be literal reference text or an
+// attribute group on a reference that closed earlier. The latter cannot use
+// the closing parenthesis of a complete element following the literal text.
+function prospectiveAttributeEnd(str, state, start) {
+  const end = scanExpressionGroup(str, start);
+  if (end === -1) return -1;
+  const bracket = str.indexOf(']', start + 1);
+  if (bracket === -1 || bracket >= end) return end;
+
+  const reference = {...state.stack.at(-1), stop: true, afterEscape: undefined};
+  const probe = {
+    stack: [reference],
+    end: state.end,
+    limit: end,
+    literalProbe: true,
+  };
+  const literalEnd = scanInlineContexts(str, probe, start);
+  if (literalEnd === -1) return end;
+
+  let quote = null;
+  for (let i = start + 1; i < end - 1; ) {
+    const ch = str[i];
+    if (quote || ch === '"' || ch === "'") {
+      ({i, quote} = scanChar(str, i, quote));
+      continue;
+    }
+    if (i > literalEnd) {
+      if (ch === '\\') {
+        if (i + 1 === end - 1) return -1;
+        i += 2;
+        continue;
+      }
+      const sibling = scanInlineGroupAt(str, i);
+      if (sibling >= end) return -1;
+      if (sibling !== -1) {
+        i = sibling;
+        continue;
+      }
+    }
+    i++;
+  }
+  return end;
 }
 
 function possibleSiblingOpener(str, state, index, opener) {
@@ -806,6 +858,9 @@ function possibleSiblingOpener(str, state, index, opener) {
   const offsets = (cache.parenOffsets ??= []);
   const required = state.stack.at(-1).requiredParens;
   if (!hasSiblingCloser(str, index, str.length, required, offsets)) return;
+  const start =
+    str[index] === '(' ? prospectiveAttributeEnd(str, state, index) : index;
+  if (start === -1) return;
   if (required === 0) return opener;
 
   const enclosing = state.stack.findLastIndex(
@@ -824,27 +879,30 @@ function possibleSiblingOpener(str, state, index, opener) {
   }
   if (index < scope.literalEnd) {
     const outside = state.stack[enclosing - 1]?.requiredParens ?? 0;
+    // Only closers outside the candidate sibling, escapes and balanced groups
+    // can close these enclosing frames before their known literal boundary.
     if (
-      !hasSiblingCloser(
+      outsideClosingParen(
         str,
-        index,
-        scope.literalEnd,
+        scope,
+        start,
         required - outside,
-        (scope.literalParens ??= []),
-      )
-    ) {
-      const end = outsideClosingParen(
-        str,
-        state,
-        scope.literalEnd,
-        outside + 1,
         scope.referenceText,
-      );
-      if (end === -1) return;
-      // If the image remains open at this available enclosing closer, recover
-      // its own bracket before attempting to read the following element.
-      state.stack.at(-1).siblingLimit = end;
-    }
+        scope.literalEnd,
+      ) !== -1
+    )
+      return opener;
+    const end = outsideClosingParen(
+      str,
+      state,
+      scope.literalEnd,
+      outside + 1,
+      scope.referenceText,
+    );
+    if (end === -1) return;
+    // If the image remains open at this available enclosing closer, recover
+    // its own bracket before attempting to read the following element.
+    state.stack.at(-1).siblingLimit = end;
   }
   return opener;
 }
@@ -1191,7 +1249,8 @@ function referenceIdentifierEnd(str, start, parent, state) {
 function scanInlineContexts(str, state, start) {
   let i = start;
 
-  while (i < str.length) {
+  const limit = state.limit ?? str.length;
+  while (i < limit) {
     const ch = str[i];
     const next = str[i + 1];
     const delimiter = str[i + 2];
@@ -1240,6 +1299,19 @@ function scanInlineContexts(str, state, start) {
         if (state.keyProbe) frame.keyEscape = true;
         const child = bracketFrame(next, true, false, frame);
         const opener = escapedBracketOpener(str, state, i, frame);
+        if (opener === undefined && state.outside && state.stack.length === 1) {
+          // Outside prose has no parent that needs a ')'. A paired escaped
+          // example can therefore own the last parenthesis in the source.
+          const last = (state.lastOutsideBracket ??= str.lastIndexOf(']'));
+          if (last >= i + 3) {
+            child.stop = true;
+            const end = scanCompleteInline(str, i + 3, child);
+            if (end !== -1) {
+              i = end + 1;
+              continue;
+            }
+          }
+        }
         if (opener === undefined || state.literalOpeners?.has(opener)) {
           if (state.closedSiblings?.has(opener)) frame.recoveredImage = true;
           i += 3;

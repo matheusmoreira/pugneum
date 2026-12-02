@@ -1427,6 +1427,7 @@ function validateAST(ast, options) {
         completedDepth !== undefined &&
         (maxDepth === Infinity || entry.depth <= completedDepth)
       ) {
+        entry.reused = true;
         // A resource charge can observe fresh coordinates at this attachment
         // even when the rest of its schema is already known.
         if (entry.coordinates)

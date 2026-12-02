@@ -152,20 +152,21 @@ function trackLocations(
   const authored = new Set();
   let view, registryCount, authoredCount, outputRegistry;
 
-  function add(record, role, parent, fields) {
+  function add(record, role, parent, fields, trackFilename = true) {
     if (role === 'MixinParameter') return;
     const seen = carriers.owners.has(record);
     const previous = carriers.owners.get(record);
     carriers.add(record, role, parent, fields);
     const carrier = carriers.owners.get(record);
-    if (!seen || previous !== carrier) pending.push({record, carrier, fields});
+    if (trackFilename && (!seen || previous !== carrier))
+      pending.push({record, carrier, fields});
   }
 
   function reserveAuthoredNames() {
-    for (const {record, carrier, fields} of pending)
+    for (const {record, filename, carrier, fields} of pending)
       reserveFilename(
         authored,
-        read(record, 'filename', fields),
+        record ? read(record, 'filename', fields) : filename,
         carrier || options.sources,
       );
     pending.length = 0;
@@ -233,6 +234,22 @@ function trackLocations(
     roots: carriers.roots,
     atFailure: carriers.atFailure,
     sources,
+    reserve(filename, carrier) {
+      if (filename) pending.push({filename, carrier});
+    },
+    mayExposeAuthoredName(previous, current) {
+      reserveAuthoredNames();
+      const origins = (previous || options.sources)?.[originsKey];
+      const other = (current || options.sources)?.[originsKey];
+      return (
+        origins !== other &&
+        origins &&
+        Object.getOwnPropertyNames(origins).some(
+          (name) =>
+            !authored.has(name) && (!other || !Object.hasOwn(other, name)),
+        )
+      );
+    },
     hasAuthoredFilename(filename) {
       reserveAuthoredNames();
       return authored.has(filename);
@@ -241,10 +258,11 @@ function trackLocations(
       view = undefined;
     },
     location,
-    preflight(record, coordinates, parent, fields) {
+    preflight(record, coordinates, parent, fields, prepare) {
       return location(coordinates, undefined, () => {
         if (registryKey in record && !carriers.roots.has(record))
-          add(record, read(record, 'type', fields), parent, fields);
+          add(record, read(record, 'type', fields), parent, fields, !prepare);
+        prepare?.();
         return (
           carriers.roots.get(record) ||
           (parent ? carriers.owners.get(parent) : carriers.owners.get(record))
@@ -257,9 +275,9 @@ function trackLocations(
 // A filename observed outside its generating registry is authored, even when
 // the caller supplies its text through the scalar entry source.
 function reserveFilename(authored, filename, registry) {
+  if (!filename) return;
   const origins = registry && registry[originsKey];
-  if (filename && (!origins || !Object.hasOwn(origins, filename)))
-    authored.add(filename);
+  if (!origins || !Object.hasOwn(origins, filename)) authored.add(filename);
 }
 
 // A copied reader still refers to the same physical provider and receiver.

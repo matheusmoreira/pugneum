@@ -16,6 +16,93 @@ function generatedFragment(source) {
   });
 }
 
+test('renderer source names include the filename accepted at every attachment', () => {
+  const registry = Symbol.for('pugneum.sourceRegistry');
+  const block = (...nodes) => ({type: 'Block', nodes});
+  const sources = {
+    get [Symbol.for('pugneum.generatedSourceOrigins')]() {
+      assert.fail('unused origin registry was read');
+    },
+  };
+  assert.equal(
+    render(block({type: 'Text', val: 'X', filename: 'unused.pg'}), {sources}),
+    'X',
+  );
+  for (const shape of [
+    'distinct',
+    'alias',
+    'memoized',
+    'retained',
+    'different second reading',
+    'budget',
+  ]) {
+    const generated = generatedFragment('br bad');
+    const filename = generated.nodes[0].filename;
+    const text = {type: 'Text', val: 'X', line: 7, column: 9};
+    const transparent = block(text),
+      retained = block(transparent);
+    retained[registry] = generated[registry];
+    let reads = 0;
+    const readings =
+      shape === 'alias'
+        ? [undefined, filename]
+        : shape === 'distinct'
+        ? [undefined]
+        : shape === 'different second reading'
+        ? [filename, 'other.pg']
+        : [filename];
+    Object.defineProperty(text, 'filename', {
+      get() {
+        assert.ok(reads < readings.length, 'accepted filename was read again');
+        return readings[reads++];
+      },
+    });
+    let ast;
+    if (shape === 'distinct' || shape === 'alias') {
+      ast = block(
+        generated,
+        text,
+        shape === 'alias' ? text : {type: 'Text', val: 'X', filename},
+      );
+    } else {
+      const later =
+        shape === 'different second reading' ? block(block(text)) : transparent;
+      const boundary = block(later);
+      if (shape === 'retained')
+        boundary[registry] = generatedFragment('br bad')[registry];
+      ast = block(generated, retained, shape === 'retained' ? boundary : later);
+    }
+    if (shape === 'budget') {
+      assert.throws(
+        () =>
+          render(ast, {
+            sources: {[filename]: 'Physical'},
+            compilationLimits: {astNodes: 18},
+          }),
+        {
+          code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+          attempted: 19,
+          filename,
+          line: 7,
+          column: 9,
+          source: 'Physical',
+          msg: /collecting AST source contexts/,
+        },
+      );
+    } else {
+      const authored = !['retained', 'different second reading'].includes(
+        shape,
+      );
+      assert.throws(() => render(ast), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        filename: authored ? filename + ' [fragment 2]' : filename,
+        source: 'br bad',
+      });
+    }
+    assert.equal(reads, readings.length);
+  }
+});
+
 test('slot discovery charges the active shared declaration body and helper child', () => {
   for (const body of [true, false])
     for (const shared of [true, false])

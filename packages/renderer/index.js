@@ -158,6 +158,61 @@ function compileToHTML(ast, options) {
   return new Compiler(ast, options).compile();
 }
 
+function reserveOccurrenceFilenames(entries, start, locations, compilation) {
+  const seen = new WeakMap();
+  const compatible = new Map();
+  const pending = [];
+  function revisit(entry, carrier) {
+    const expanded = entry.children ? entry : entry.reusedFrom;
+    if (!expanded || expanded.carrier === carrier) return;
+    const previous = expanded.carrier;
+    if (compatible.get(previous)?.has(carrier)) return;
+    if (!seen.has(expanded)) seen.set(expanded, new Set());
+    const contexts = seen.get(expanded);
+    if (contexts.has(carrier)) return;
+    contexts.add(carrier);
+    if (locations.mayExposeAuthoredName(previous, carrier))
+      pending.push({expanded, carrier});
+    else {
+      if (!compatible.has(previous)) compatible.set(previous, new Set());
+      compatible.get(previous).add(carrier);
+    }
+  }
+  for (let index = start; index < entries.length; index++) {
+    const entry = entries[index];
+    entry.carrier =
+      (entry.type === 'Block' && locations.roots.get(entry.node)) ||
+      entry.parent?.carrier;
+    locations.reserve(entry.coordinates?.filename, entry.carrier);
+  }
+  // A skipped subtree can turn a generated filename into an authored spelling
+  // in a different physical source. Only that additional work consumes budget.
+  for (let index = start; index < entries.length; index++) {
+    const entry = entries[index];
+    if (entry.reused) revisit(entry, entry.carrier);
+  }
+  while (pending.length) {
+    const {expanded, carrier} = pending.pop();
+    function observe(child) {
+      if (child.type === 'Block' && locations.roots.get(child.node)) return;
+      if (compilation)
+        compilation.charge(
+          'astNodes',
+          1,
+          locations.location(child.coordinates || {}, carrier),
+          'collecting AST source contexts',
+        );
+      locations.reserve(child.coordinates?.filename, carrier);
+      revisit(child, carrier);
+    }
+    for (const child of Object.values(expanded.children)) {
+      if (Array.isArray(child)) {
+        for (const item of child) observe(item);
+      } else observe(child);
+    }
+  }
+}
+
 class Compiler {
   constructor(node, options) {
     this.options = options = options || {};
@@ -183,23 +238,38 @@ class Compiler {
     // Reuse its accepted children while keeping fresh coordinates at the
     // incoming edge. A deeper validation records its own children's readings.
     const expanded = new WeakMap();
+    const entries = [];
+    let reserved = 0;
+    const reserve = (compilation) => {
+      reserveOccurrenceFilenames(
+        entries,
+        reserved,
+        this.locations,
+        compilation,
+      );
+      reserved = entries.length;
+    };
     const occurrence = (entry, role) => {
       if (role === 'MixinParameter') return;
-      entry.reusedChildren = expanded.get(entry.node);
+      entries.push(entry);
+      if (entry.type) entry.reusedFrom = expanded.get(entry.node);
       const parent = entry.parent;
       if (!parent) this.rootOccurrence = entry;
-      else if (entry.field !== undefined) {
+      else {
         if (!parent.children) {
           parent.children = Object.create(null);
-          expanded.set(parent.node, parent.children);
+          expanded.set(parent.node, parent);
         }
-        if (entry.index === undefined) parent.children[entry.field] = entry;
+        if (entry.field === undefined)
+          (parent.children.records ??= []).push(entry);
+        else if (entry.index === undefined)
+          parent.children[entry.field] = entry;
         else (parent.children[entry.field] ??= [])[entry.index] = entry;
       }
     };
     this.childSite = (node, parent, field, index) => {
       const entry = parent?.occurrence;
-      const child = (entry?.children || entry?.reusedChildren)?.[field];
+      const child = (entry?.children || entry?.reusedFrom?.children)?.[field];
       const occurrence = index === undefined ? child : child?.[index];
       return {
         occurrence,
@@ -224,9 +294,17 @@ class Compiler {
     try {
       walk.validate(node, {
         compilationContext: this.compilation,
-        locate: this.locations.preflight,
+        locate: (record, coordinates, parent) =>
+          this.locations.preflight(
+            record,
+            coordinates,
+            parent,
+            this.fields,
+            reserve,
+          ),
         [Symbol.for('pugneum.collectValidatedObjects')]: {
-          add: this.locations.add,
+          add: (record, role, parent) =>
+            this.locations.add(record, role, parent, this.fields, false),
           occurrence,
           invalid: (_, frame) => {
             failedCarrier = this.locations.atFailure(frame);
@@ -237,6 +315,7 @@ class Compiler {
       });
     } catch (failure) {
       if (!failure || failure.code !== 'INVALID_AST') throw failure;
+      reserve();
       const location = this.locations.location(failure, failedCarrier);
       if (
         failure.kind === 'shape' &&
@@ -258,6 +337,7 @@ class Compiler {
       }
       throw makeError('INVALID_AST', failure.message, location);
     }
+    reserve(this.compilation);
   }
 
   locate(site = this.currentSite) {

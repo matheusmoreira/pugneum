@@ -178,8 +178,8 @@ function trackLocations(
   }
 
   function sources(filename, carrier) {
-    reserveAuthoredNames();
     if (!carriers.registries.size) return {sources: options.sources};
+    reserveAuthoredNames();
     reserveFilename(authored, filename, carrier || options.sources);
     if (
       !view ||

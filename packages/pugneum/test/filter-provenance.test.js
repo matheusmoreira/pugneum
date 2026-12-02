@@ -5,6 +5,59 @@ const parse = require('pugneum-parser');
 const load = require('pugneum-loader');
 const filter = require('pugneum-filterer');
 
+test('ordinary filtering and rendering leave unused origin metadata lazy', () => {
+  const render = require('pugneum-renderer');
+  const pg = require('../');
+  const filename = 'entry.pg';
+  for (const stage of ['facade', 'filterer', 'renderer']) {
+    const source = stage === 'renderer' ? 'br bad' : ':pass';
+    let reads = 0;
+    const sources = Object.defineProperty(
+      {[filename]: source},
+      Symbol.for('pugneum.generatedSourceOrigins'),
+      {
+        get() {
+          reads++;
+          throw Error('unused origin metadata');
+        },
+      },
+    );
+    let calls = 0;
+    const filters = {
+      pass: {
+        type: 'text',
+        filter(input, attrs, context) {
+          calls++;
+          assert.equal(context.invocation.source, source);
+          return 'Plain';
+        },
+      },
+    };
+    const options = {filename, sources, filters};
+    if (stage === 'renderer')
+      assert.throws(
+        () => render(parse(lex(source, options), options), options),
+        {
+          code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+          filename,
+          source,
+        },
+      );
+    else {
+      const result =
+        stage === 'facade'
+          ? pg.render(source, options)
+          : render(
+              filter(parse(lex(source, options), options), filters, options),
+              options,
+            );
+      assert.equal(result, 'Plain');
+      assert.equal(calls, 1);
+    }
+    assert.equal(reads, 0);
+  }
+});
+
 test('generated names reserve authored filenames supplied through the scalar entry source', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

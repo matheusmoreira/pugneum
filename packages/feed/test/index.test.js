@@ -1432,6 +1432,59 @@ describe('option validation', () => {
       },
     );
 
+  test('feed pairs allocate both parent directories before installing leaves in order', async (t) => {
+    const long = 'LongFolderName';
+    const short = 'LONGFO~1';
+    for (const [atom, rss, valid] of [
+      [long, short + '/rss.xml', true],
+      [short, long + '/rss.xml', false],
+      [short + '/atom.xml', long, true],
+      [long + '/atom.xml', short, false],
+      [short, long, true],
+      [long, short, false],
+    ]) {
+      await t.test(atom + ' and ' + rss, (t) => {
+        const fixture = boundaryFixture(t);
+        const options = {
+          outputDirectory: fixture.input,
+          writeDirectory: fixture.output,
+          feeds: {atom, rss},
+        };
+        function verifyPair(writeDirectory) {
+          generateFeeds({...options, writeDirectory});
+          assertValidAtom(
+            fs.readFileSync(path.join(writeDirectory, atom), 'utf8'),
+          );
+          assertValidRss(
+            fs.readFileSync(path.join(writeDirectory, rss), 'utf8'),
+          );
+        }
+        // Native positive control on volumes that leave these names distinct.
+        fs.mkdirSync(path.join(fixture.outside, long));
+        if (!fs.existsSync(path.join(fixture.outside, short)))
+          verifyPair(path.join(fixture.outside, 'native'));
+        require('../../filesystem/test/fixtures/stored-aliases')(
+          t,
+          new Map([[short, long]]),
+        );
+        if (!valid) {
+          assertInvalidOptions(options, 'feeds.atom and feeds.rss');
+          assert.deepEqual(fs.readdirSync(fixture.output), []);
+          return;
+        }
+        verifyPair(fixture.output);
+        if ([atom, rss].some((name) => path.dirname(name) === short)) {
+          const occupied = path.join(fixture.outside, 'preexisting');
+          fs.mkdirSync(path.join(occupied, short), {recursive: true});
+          const marker = path.join(occupied, short, 'keep');
+          fs.writeFileSync(marker, 'prior file');
+          verifyPair(occupied);
+          assert.equal(fs.readFileSync(marker, 'utf8'), 'prior file');
+        }
+      });
+    }
+  });
+
   test('a native short name for a prospective feed file or parent cannot shadow an article', (t) => {
     const fixture = boundaryFixture(t);
     const short = 'LONGFO~2';

@@ -61,6 +61,7 @@ function assertFeedDestinations(outputFiles, feeds, inputs, earlierCandidates) {
     path.resolve(outputFiles.root, name),
   );
   const compare = {
+    publicationPaths,
     verifyParent: (directory) =>
       outputFiles.ensureDirectory(
         path.relative(outputFiles.root, directory) || '.',
@@ -89,10 +90,7 @@ function assertFeedDestinations(outputFiles, feeds, inputs, earlierCandidates) {
     if (inputs.has(destination)) collision();
     if (
       earlierCandidates.has(destination) ||
-      matchesEntry(destination, earlierCandidates, {
-        ...compare,
-        publicationPaths,
-      })
+      matchesEntry(destination, earlierCandidates, compare)
     )
       invalidOptions(
         `feeds.${role} must not shadow a feed article URL: ${feeds[role]}`,

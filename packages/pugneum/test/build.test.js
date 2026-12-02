@@ -699,6 +699,37 @@ describe('entry selection and assets', () => {
     }
   });
 
+  test('check and publishing builds use the feed installation order for short-name aliases', (t) => {
+    const p = project(t);
+    const long = 'LongFolderName';
+    const short = 'LONGFO~1';
+    require('../../filesystem/test/fixtures/stored-aliases')(
+      t,
+      new Map([[short, long]]),
+    );
+    const feeds = {
+      title: 'Site',
+      description: 'Description',
+      url: 'https://example.test/',
+    };
+    for (const check of [true, false]) {
+      const result = p.build(
+        {feeds: {...feeds, atom: short, rss: long}},
+        {check},
+      );
+      assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+      assert.deepEqual(result.files, [short, long, 'index.html']);
+      const collision = p.build(
+        {feeds: {...feeds, atom: long, rss: short}},
+        {check},
+      );
+      assert.equal(collision.published, false);
+      assert.equal(collision.diagnostics[0].code, 'PUGNEUM:CLI_FEED_ERROR');
+    }
+    assert.match(p.read('site/' + short), /<feed /);
+    assert.match(p.read('site/' + long), /<rss /);
+  });
+
   test('every staged owner rejects case and normalization aliases of another output', (t) => {
     const p = project(t);
     const feed = {

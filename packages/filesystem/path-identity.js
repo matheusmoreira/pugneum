@@ -328,16 +328,27 @@ function duplicateIdentity(directory, tails) {
   }
 }
 
-function duplicateProspectiveTail(directory, tails) {
-  const long = [],
-    short = [];
+function duplicateProspectiveTail(directory, tails, willWrite = () => false) {
+  const writes = [],
+    longRemovals = [],
+    shortRemovals = [];
+  let hasShortName = false;
   for (const tail of tails) {
-    const entries = tail.split(path.sep).some(shortName) ? short : long;
+    const short = tail.split(path.sep).some(shortName);
+    if (short) hasShortName = true;
+    const entries = willWrite(tail)
+      ? writes
+      : short
+      ? shortRemovals
+      : longRemovals;
     entries.push({directory, tail});
   }
-  if (short.length)
-    return probeDirectoryEntries([...long, ...short], () =>
-      duplicateIdentity(directory, tails),
+  // Actual writes allocate aliases in install order. Absent removals must
+  // remain distinct from those files and from each other in either order.
+  if (hasShortName)
+    return probeDirectoryEntries(
+      [...writes, ...longRemovals, ...shortRemovals],
+      () => duplicateIdentity(directory, tails),
     );
   // Case and normalization can be checked in a private directory on the volume.
   const probe = fs.mkdtempSync(path.join(directory, '.names.pugneum-stage-'));

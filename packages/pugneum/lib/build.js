@@ -804,10 +804,13 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
           claim(feeds.rss, 'RSS feed');
           requireUnused(feeds.atom, 'Atom feed');
           requireUnused(feeds.rss, 'RSS feed');
+          const publicationPaths = [feeds.atom, feeds.rss].map((filename) =>
+            path.join(stagingDirectory, filename),
+          );
           if (
-            matchesEntry(path.join(stagingDirectory, feeds.atom), [
-              path.join(stagingDirectory, feeds.rss),
-            ])
+            matchesEntry(publicationPaths[0], [publicationPaths[1]], {
+              publicationPaths,
+            })
           )
             throw inputError(`Output collision at ${feeds.rss} (RSS feed)`);
           generateFeeds({

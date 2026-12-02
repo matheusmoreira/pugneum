@@ -910,7 +910,11 @@ module.exports = function createRootedFilesystem(root) {
           )
         )
           throw changedDestination();
-        return duplicateProspectiveTail(handle.basePath, [...tails.keys()]);
+        return duplicateProspectiveTail(
+          handle.basePath,
+          [...tails.keys()],
+          (tail) => !tails.get(tail).remove,
+        );
       } finally {
         if (!record.handle) closeParent(handle);
       }

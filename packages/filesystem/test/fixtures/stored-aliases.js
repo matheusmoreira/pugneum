@@ -9,12 +9,28 @@ module.exports = function modelStoredAliases(t, aliases) {
   const lstat = fs.lstatSync;
   function physical(name) {
     if (typeof name !== 'string') return name;
-    const stored = aliases.get(path.basename(name));
-    if (!stored || lstat(name, {throwIfNoEntry: false})) return name;
-    const file = path.join(path.dirname(name), stored);
-    return lstat(file, {throwIfNoEntry: false}) ? file : name;
+    const parts = name.split(path.sep);
+    for (let i = 0; i < parts.length; i++) {
+      const stored = aliases.get(parts[i]);
+      if (!stored) continue;
+      const parent = parts.slice(0, i).join(path.sep);
+      if (
+        !lstat(path.join(parent, parts[i]), {throwIfNoEntry: false}) &&
+        lstat(path.join(parent, stored), {throwIfNoEntry: false})
+      )
+        parts[i] = stored;
+    }
+    return parts.join(path.sep);
   }
-  for (const method of ['lstatSync', 'statSync', 'chmodSync', 'unlinkSync']) {
+  for (const method of [
+    'lstatSync',
+    'statSync',
+    'mkdirSync',
+    'rmdirSync',
+    'openSync',
+    'chmodSync',
+    'unlinkSync',
+  ]) {
     const original = fs[method];
     t.mock.method(fs, method, (name, ...args) =>
       original(physical(name), ...args),

@@ -1207,21 +1207,53 @@ module.exports = function createRootedFilesystem(root) {
         closeRoot(rootHandle);
       }
     }
+    function sharesParent(source) {
+      if (
+        path.dirname(source.physicalPath) ===
+        path.dirname(destination.physicalPath)
+      )
+        return true;
+      let sourceRoot;
+      try {
+        sourceRoot = openRoot(source.requestedPath);
+        const sourceParent = prepareParent(source, sourceRoot);
+        return sameIdentity(sourceParent.expectedStat, parent.expectedStat);
+      } catch (error) {
+        if (
+          ['ENOENT', 'ENOTDIR', ERROR_CODES.NOT_DIRECTORY].includes(error.code)
+        )
+          return false;
+        throw error;
+      } finally {
+        closeRoot(sourceRoot);
+      }
+    }
     let used = false;
     return function publishDirectory(sourcePath) {
       if (used)
         throw new Error('directory publication has already been attempted');
       const source = resolveRequest(sourcePath, false);
       if (
-        path.relative(source.physicalPath, destination.physicalPath) === '' ||
-        path.relative(
-          path.dirname(source.physicalPath),
-          path.dirname(destination.physicalPath),
-        ) !== ''
+        source.physicalPath === destination.physicalPath ||
+        !sharesParent(source)
       )
         throw new TypeError(
           'staging and output must be distinct sibling directories',
         );
+      // Win32 lexical equality can describe either one entry or two different
+      // siblings. Preserve the early rejection only for the actual old entry.
+      if (
+        existing &&
+        path.relative(source.physicalPath, destination.physicalPath) === ''
+      ) {
+        const sourceEntry = fs.lstatSync(source.physicalPath, {
+          throwIfNoEntry: false,
+        });
+        if (sourceEntry && sameIdentity(sourceEntry, existing))
+          throw new TypeError(
+            'staging and output must be distinct sibling directories',
+          );
+      }
       used = true;
       return replacePreparedDirectory(source, destination, parent, existing);
     };

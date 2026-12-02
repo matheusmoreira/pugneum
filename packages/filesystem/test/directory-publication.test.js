@@ -335,6 +335,36 @@ test('destination replacement or creation during generation is rejected before m
   }
 });
 
+test('Win32 sibling checks use the actual directory entries and parents', (t) => {
+  const p = fixture(t);
+  if (fs.existsSync(path.join(p.root, 'SITE')))
+    return t.skip('requires case-sensitive directory entries');
+  const upper = path.join(p.root, 'SITE');
+  fs.mkdirSync(upper);
+  fs.writeFileSync(path.join(upper, 'page'), 'new');
+  for (const name of ['A', 'a']) {
+    fs.mkdirSync(path.join(p.root, name, 'stage'), {recursive: true});
+    fs.writeFileSync(path.join(p.root, name, 'stage/page'), name);
+  }
+  // Model Win32 lexical equality on a case-sensitive test volume.
+  const relative = path.relative;
+  t.mock.method(path, 'relative', (from, to) =>
+    from !== to && from.toLowerCase() === to.toLowerCase()
+      ? ''
+      : relative(from, to),
+  );
+  p.files.prepareDirectoryReplacement('site')('SITE');
+  assert.equal(fs.readFileSync(path.join(p.site, 'page'), 'utf8'), 'new');
+  const publish = p.files.prepareDirectoryReplacement('a/site');
+  assert.throws(() => publish('A/stage'), /distinct sibling directories/);
+  for (const name of ['A', 'a'])
+    assert.equal(
+      fs.readFileSync(path.join(p.root, name, 'stage/page'), 'utf8'),
+      name,
+    );
+  assert.equal(fs.existsSync(path.join(p.root, 'a/site')), false);
+});
+
 test('publication paths must be distinct siblings inside the checked root', (t) => {
   const p = fixture(t);
   assert.throws(() => p.files.prepareDirectoryReplacement('../outside'), {

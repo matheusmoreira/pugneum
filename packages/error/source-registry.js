@@ -75,41 +75,45 @@ function trackCarriers(read = (record) => record[registryKey], fallback) {
   const owners = new Map();
   const registries = new Set();
   const entries = [];
-  const children = new WeakMap();
+  const expanded = new WeakMap();
   return {
     registries,
     owners,
     roots,
-    // Validation can reuse a subtree's schema, but each incoming attachment
-    // can supply a different physical source. Retain the accepted edges once.
+    // The validator captures coordinates on each incoming edge. If it reuses
+    // a schema, its descendants belong to the previously expanded occurrence.
     occurrence(entry, role) {
       if (role === 'MixinParameter') return;
-      const item = {record: entry.node, role};
-      if (!entry.parent) {
-        entries.push(item);
+      entry.previousChildren = expanded.get(entry.node)?.get(role);
+      const parent = entry.parent;
+      if (!parent) {
+        entries.push(entry);
         return;
       }
-      const parent = entry.parent.node;
-      if (!children.has(parent)) children.set(parent, new Map());
-      const roles = children.get(parent);
-      if (!roles.has(entry.parent.type)) roles.set(entry.parent.type, []);
-      roles.get(entry.parent.type).push(item);
+      if (!parent.children) {
+        parent.children = [];
+        if (!expanded.has(parent.node)) expanded.set(parent.node, new Map());
+        expanded.get(parent.node).set(parent.type, parent.children);
+      }
+      parent.children.push(entry);
     },
     *occurrences() {
       const seen = new WeakMap();
-      const pending = entries.map((entry) => ({...entry, carrier: fallback}));
+      const pending = entries.map((entry) => ({entry, carrier: fallback}));
       while (pending.length) {
-        const {record, role, carrier: inherited} = pending.pop();
-        const carrier = (role === 'Block' && roots.get(record)) || inherited;
-        if (!seen.has(record)) seen.set(record, new Map());
-        const roles = seen.get(record);
-        if (!roles.has(role)) roles.set(role, new Set());
-        const carriers = roles.get(role);
+        const {entry, carrier: inherited} = pending.pop();
+        const carrier =
+          (entry.type === 'Block' && roots.get(entry.node)) || inherited;
+        yield [entry, carrier];
+        const children = entry.reused ? entry.previousChildren : entry.children;
+        if (!children) continue;
+        // A shared subtree can have many incoming edges. Expand its accepted
+        // children only once per physical source, even across nested diamonds.
+        if (!seen.has(children)) seen.set(children, new Set());
+        const carriers = seen.get(children);
         if (carriers.has(carrier)) continue;
         carriers.add(carrier);
-        yield [record, carrier];
-        for (const child of children.get(record)?.get(role) || [])
-          pending.push({...child, carrier});
+        for (const child of children) pending.push({entry: child, carrier});
       }
     },
     add(record, role, parent, fields) {

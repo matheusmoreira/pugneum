@@ -326,6 +326,151 @@ test('failed linker preflight retains physical filenames accepted before the fai
   }
 });
 
+test('linker source-collection failures reserve every accepted authored name', () => {
+  for (const consume of [link.assemble, link.resolve])
+    for (const physicalFirst of [false, true])
+      for (const suffix of [false, true]) {
+        const generated = generatedFragment('p generated');
+        const key = generated.nodes[0].filename;
+        const physicalName = key + (suffix ? ' [fragment 2]' : '');
+        const options = {filename: physicalName};
+        const physical = parse(lex('p physical', options), options);
+        const fragments = suffix
+          ? [generatedFragment('p first'), generated]
+          : [generated];
+        const ast = {
+          type: 'Block',
+          nodes: physicalFirst
+            ? [physical, ...fragments]
+            : [...fragments, physical],
+        };
+        const context = require('pugneum-error').createCompilationContext();
+        walk.validate(ast, {compilationContext: context});
+        // The generated text follows the root, two fragment blocks, the tag
+        // and its body. A physical subtree costs four more nodes when first visited.
+        const limit =
+          context.snapshot().used.astNodes + 5 + (physicalFirst ? 0 : 4);
+        assert.throws(
+          () =>
+            consume(ast, {
+              sources: {[physicalName]: 'p physical'},
+              compilationLimits: {astNodes: limit},
+            }),
+          {
+            code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+            msg: /collecting AST source contexts/,
+            attempted: limit + 1,
+            filename: key + (suffix ? ' [fragment 3]' : ' [fragment 2]'),
+            line: 1,
+            column: 3,
+            source: 'p generated',
+          },
+        );
+      }
+});
+
+test('linker validation and source collection charge the accepted attachment coordinates', () => {
+  for (const consume of [link.assemble, link.resolve])
+    for (const limit of [12, 16])
+      for (const share of [false, true])
+        for (const authored of [false, true]) {
+          const first = generatedFragment('| First');
+          const second = generatedFragment('\n| Second');
+          const key = first.nodes[0].filename;
+          const a = first.nodes[0].nodes[0],
+            b = second.nodes[0].nodes[0];
+          if (share) second.nodes[0].nodes[0] = a;
+          const reads = {};
+          for (const [field, values] of [
+            ['filename', authored ? ['first.pg', 'second.pg'] : [key, key]],
+            ['line', [2, 4]],
+            ['column', [3, 9]],
+          ]) {
+            if (share) {
+              reads[field] = 0;
+              Object.defineProperty(a, field, {
+                get() {
+                  assert.ok(reads[field] < values.length);
+                  return values[reads[field]++];
+                },
+              });
+            } else {
+              a[field] = values[0];
+              b[field] = values[1];
+            }
+          }
+          assert.throws(
+            () =>
+              consume(
+                {type: 'Block', nodes: [first, second]},
+                {
+                  compilationLimits: {astNodes: limit},
+                  sources: {'first.pg': 'FIRST', 'second.pg': 'SECOND'},
+                },
+              ),
+            {
+              code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+              msg:
+                limit === 12
+                  ? /validating AST nodes/
+                  : /collecting AST source contexts/,
+              attempted: limit + 1,
+              filename: authored ? 'second.pg' : key + ' [fragment 2]',
+              line: 4,
+              column: 9,
+              source: authored ? 'SECOND' : '\n| Second',
+            },
+          );
+          if (share) assert.deepEqual(reads, {filename: 2, line: 2, column: 2});
+        }
+});
+
+test('linker reuses the accepted child readings of a memoized physical subtree', () => {
+  for (const consume of [link.assemble, link.resolve])
+    for (const deeper of [false, true]) {
+      const first = generatedFragment('| First'),
+        second = generatedFragment('\n| Second');
+      const leaf = first.nodes[0].nodes[0];
+      const key = leaf.filename;
+      const wrapper = {type: 'Block', nodes: [leaf]};
+      const readings = deeper ? [3, 9] : [3];
+      let reads = 0;
+      Object.defineProperty(leaf, 'column', {
+        get() {
+          assert.ok(reads < readings.length);
+          return readings[reads++];
+        },
+      });
+      first.nodes[0].nodes = [wrapper];
+      second.nodes[0].nodes = [
+        deeper ? {type: 'Block', nodes: [wrapper]} : wrapper,
+      ];
+      const nodes = [first, second];
+      if (deeper) {
+        const third = generatedFragment('\n\n| Third');
+        third.nodes[0].nodes = [wrapper];
+        nodes.push(third);
+      }
+      const limit = deeper ? 29 : 19;
+      assert.throws(
+        () =>
+          consume(
+            {type: 'Block', nodes},
+            {compilationLimits: {astNodes: limit}},
+          ),
+        {
+          code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+          msg: /collecting AST source contexts/,
+          attempted: limit + 1,
+          filename: key + (deeper ? ' [fragment 3]' : ' [fragment 2]'),
+          column: readings.at(-1),
+          source: deeper ? '\n\n| Third' : '\n| Second',
+        },
+      );
+      assert.equal(reads, readings.length);
+    }
+});
+
 test('shared records report the location accepted for their failing schema role', () => {
   for (const consume of [walk.validate, render]) {
     const shared = {

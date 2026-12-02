@@ -332,6 +332,45 @@ test('shared dependencies reserve every inherited physical source context', () =
         }
 });
 
+test('assembly reserves owned and per-attachment filenames of shared dependencies', () => {
+  for (const owned of [false, true]) {
+    const options = {filename: 'host.pg'};
+    const part = filter(parse(lex(':gen', options), options), {
+      gen: {type: 'pugneum', filter: () => 'p generated'},
+    });
+    const key = part.nodes[0].filename;
+    const renamed = key + ' [fragment 2]';
+    const filenames = owned ? [key, 'other.pg'] : [undefined, key];
+    const shared = text('shared');
+    let reads = 0;
+    Object.defineProperty(shared, 'filename', {
+      get() {
+        assert.ok(reads < filenames.length);
+        return filenames[reads++];
+      },
+    });
+    function dependency() {
+      const include = parse(lex('include dep.pg')).nodes[0];
+      include.file.ast = block(shared);
+      return include;
+    }
+    part.nodes.push(dependency());
+    const assembled = link.assemble(block(part, dependency()), {
+      sources: {[key]: 'physical'},
+    });
+    const texts = [];
+    require('pugneum-walker')(assembled, (node) => {
+      if (node.type === 'Text') texts.push([node.val, node.filename]);
+    });
+    assert.deepEqual(texts, [
+      ['generated', renamed],
+      ['shared', owned ? renamed : undefined],
+      ['shared', owned ? key : undefined],
+    ]);
+    assert.equal(reads, filenames.length);
+  }
+});
+
 test('collecting physical source contexts remains within the AST work budget', () => {
   const filename = 'entry.pg';
   const part = filter(parse(lex(':make', {filename}), {filename}), {
@@ -349,6 +388,42 @@ test('collecting physical source contexts remains within the AST work budget', (
     source: '| Generated',
     message: /collecting AST source contexts/,
   });
+});
+
+test('shared source-context work stays linear in the accepted edges per carrier', () => {
+  const walk = require('pugneum-walker');
+  const {createCompilationContext} = require('pugneum-error');
+  const depth = 16;
+  const options = {filename: 'entry.pg'};
+  for (const carriers of [1, 2]) {
+    const parts = Array.from({length: carriers}, (_, index) =>
+      filter(parse(lex(':make', options), options), {
+        make: {type: 'pugneum', filter: () => '| Source ' + index},
+      }),
+    );
+    let subtree = parts[0].nodes[0].nodes[0];
+    for (let i = 0; i < depth; i++) subtree = block(subtree, subtree);
+    for (const part of parts) part.nodes[0].nodes = [subtree];
+    const ast = block(...parts);
+    const validation = createCompilationContext();
+    walk.validate(ast, {
+      compilationContext: validation,
+      maxDepth: walk.MAX_AST_DEPTH,
+    });
+    const astNodes =
+      validation.snapshot().used.astNodes + 1 + carriers * (2 * depth + 3);
+    // The collection must finish within this bound before cloning is stopped.
+    assert.throws(
+      () =>
+        link.resolve(ast, {
+          compilationLimits: {astNodes, materializedNodes: 0},
+        }),
+      {
+        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+        resource: 'materializedNodes',
+      },
+    );
+  }
 });
 
 test('linker distinguishes an empty default from a missing or undefined default', () => {

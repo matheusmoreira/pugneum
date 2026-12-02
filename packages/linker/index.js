@@ -387,25 +387,38 @@ function prepareLink(ast, options) {
         name,
         registry || options.sources,
       );
+    function reserveOccurrence(entry, registry) {
+      // Ownership copies keep the record's first accepted filename. An alias
+      // can also supply a different filename for this attachment's diagnostics.
+      const owned = readField(entry.node, 'filename', fields);
+      reserve(owned, registry);
+      if (entry.coordinates?.filename !== owned)
+        reserve(entry.coordinates?.filename, registry);
+    }
     reserve(options.filename, carriers.owners.get(ast));
-    for (const [record, registry] of carriers.occurrences()) {
-      const original = readField(record, 'filename', fields);
-      reserve(original, registry);
+    const occurrences = carriers.occurrences();
+    for (const [entry, registry] of occurrences) {
+      reserveOccurrence(entry, registry);
       if (charge) {
         let location;
+        const coordinates = entry.coordinates;
         const locate = () => {
           if (!location) {
+            // The context only requests this location for a charge that will
+            // throw. Finish reserving accepted names without charging again.
+            for (const [other, carrier] of occurrences)
+              reserveOccurrence(other, carrier);
             const view = sourceRegistry.compose(
               carriers.registries,
               options.sources,
               authored,
             );
+            const original = coordinates.filename;
             location = diagnostics.context(
               {
+                ...coordinates,
                 filename:
                   view.carrierNames.get(registry)?.get(original) ?? original,
-                line: readField(record, 'line', fields),
-                column: readField(record, 'column', fields),
               },
               {...diagnosticSources(options), byFilename: view.sources},
             );
@@ -416,14 +429,10 @@ function prepareLink(ast, options) {
           'astNodes',
           1,
           {
+            line: coordinates.line,
+            column: coordinates.column,
             get filename() {
               return locate().filename;
-            },
-            get line() {
-              return locate().line;
-            },
-            get column() {
-              return locate().column;
             },
             get source() {
               return locate().source;

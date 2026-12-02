@@ -8,7 +8,7 @@ const copiedReaders = new WeakMap();
 // original registry. A subsequent copy can reuse that same bound function.
 function bindReader(getter, receiver) {
   if (copiedReaders.has(getter)) return getter;
-  const bound = Function.prototype.bind.call(getter, receiver);
+  const bound = () => Reflect.apply(getter, receiver, []);
   copiedReaders.set(bound, {getter, receiver});
   return bound;
 }

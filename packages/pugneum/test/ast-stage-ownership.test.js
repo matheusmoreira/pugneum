@@ -238,6 +238,56 @@ test('graph copies preserve physical source and origin readers across stages', (
   }
 });
 
+test('source copies leave provider function metadata unread', () => {
+  const walk = require('pugneum-walker');
+  const originKey = Symbol.for('pugneum.generatedSourceOrigins');
+  const filename = 'host.pg';
+  const source = 'p regular';
+  for (const metadata of ['name', 'length']) {
+    for (const copy of [
+      (part) => link.assemble(part),
+      (part) => walk(part, null, {clone: true}),
+      (part) => load(part, {lex, parse}),
+    ]) {
+      const part = filter(parse(lex(':make', {filename}), {filename}), {
+        make: {type: 'pugneum', filter: () => source},
+      });
+      const registry = filter.sources(part);
+      const key = part.nodes[0].filename;
+      let reads = 0;
+      let metadataReads = 0;
+      for (const [receiver, value] of [
+        [registry, source],
+        [registry[originKey], filename],
+      ]) {
+        const provider = function () {
+          assert.equal(this, receiver);
+          reads++;
+          return value;
+        };
+        Object.defineProperty(provider, metadata, {
+          get() {
+            metadataReads++;
+            throw new Error('unused provider metadata');
+          },
+        });
+        Object.defineProperty(receiver, key, {
+          configurable: true,
+          get: provider,
+        });
+      }
+      const owned = copy(part);
+      assert.equal(reads, 0);
+      assert.equal(metadataReads, 0);
+      const retained = filter.sources(owned);
+      assert.equal(retained[key], source);
+      assert.equal(retained[originKey][key], filename);
+      assert.equal(reads, 2);
+      assert.equal(metadataReads, 0);
+    }
+  }
+});
+
 test('retained source copies share their filename after unrelated fragments', () => {
   const filename = 'host.pg';
   const fragment = (value) =>

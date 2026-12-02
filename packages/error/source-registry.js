@@ -71,10 +71,44 @@ function trackCarriers(read = (record) => record[registryKey], fallback) {
   const roots = new WeakMap();
   const owners = new Map();
   const registries = new Set();
+  const entries = [];
+  const children = new WeakMap();
   return {
     registries,
     owners,
     roots,
+    // Validation can reuse a subtree's schema, but each incoming attachment
+    // can supply a different physical source. Retain the accepted edges once.
+    occurrence(entry, role) {
+      if (role === 'MixinParameter') return;
+      const item = {record: entry.node, role};
+      if (!entry.parent) {
+        entries.push(item);
+        return;
+      }
+      const parent = entry.parent.node;
+      if (!children.has(parent)) children.set(parent, new Map());
+      const roles = children.get(parent);
+      if (!roles.has(entry.parent.type)) roles.set(entry.parent.type, []);
+      roles.get(entry.parent.type).push(item);
+    },
+    *occurrences() {
+      const seen = new WeakMap();
+      const pending = entries.map((entry) => ({...entry, carrier: fallback}));
+      while (pending.length) {
+        const {record, role, carrier: inherited} = pending.pop();
+        const carrier = (role === 'Block' && roots.get(record)) || inherited;
+        if (!seen.has(record)) seen.set(record, new Map());
+        const roles = seen.get(record);
+        if (!roles.has(role)) roles.set(role, new Set());
+        const carriers = roles.get(role);
+        if (carriers.has(carrier)) continue;
+        carriers.add(carrier);
+        yield [record, carrier];
+        for (const child of children.get(record)?.get(role) || [])
+          pending.push({...child, carrier});
+      }
+    },
     add(record, role, parent, fields) {
       // Mixin parameter descriptors have no source-location schema.
       if (role === 'MixinParameter') return;

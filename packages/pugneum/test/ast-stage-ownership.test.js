@@ -192,6 +192,70 @@ test('source overlays do not duplicate a retained receiver-backed filter source'
   }
 });
 
+test('shared dependencies reserve every inherited physical source context', () => {
+  const parsed = (source, filename) =>
+    parse(lex(source, {filename}), {filename});
+  for (const shared of [false, true])
+    for (const reversed of [false, true])
+      for (const unlocated of [false, true])
+        for (const failing of [false, true]) {
+          const generated =
+            (failing ? 'p @[missing]' : 'p Valid') + '\n//- generated';
+          const physical = generated.replace('generated', 'physical');
+          const root = filter(parsed(':make', 'host.pg'), {
+            make: {type: 'pugneum', filter: () => generated},
+          });
+          const child = root.nodes[0];
+          const key = child.filename;
+          const first = parsed('include dep.pg', 'host.pg').nodes[0];
+          first.file.ast = child;
+          const second = parsed('include dep.pg', 'outer.pg').nodes[0];
+          second.file.ast = shared ? child : parsed(generated, key);
+          if (unlocated) {
+            delete child.filename;
+            delete second.file.ast.filename;
+          }
+          root.nodes = [first];
+          const ast = block(...(reversed ? [second, root] : [root, second]));
+          const options = {sources: {[key]: physical}};
+          if (failing) {
+            assert.throws(() => link(ast, options), {
+              code: 'PUGNEUM:UNDEFINED_REFERENCE',
+              filename: reversed ? key : key + ' [fragment 2]',
+              source: reversed ? physical : generated,
+            });
+          } else {
+            const names = [];
+            require('pugneum-walker')(link.assemble(ast, options), (node) => {
+              if (node.type === 'Tag') names.push(node.filename);
+            });
+            const expected = [key + ' [fragment 2]', key];
+            assert.deepEqual(names, reversed ? expected.reverse() : expected);
+          }
+          assert.equal(first.file.ast, child);
+          assert.equal(second.file.ast === child, shared);
+        }
+});
+
+test('collecting physical source contexts remains within the AST work budget', () => {
+  const filename = 'entry.pg';
+  const part = filter(parse(lex(':make', {filename}), {filename}), {
+    make: {type: 'pugneum', filter: () => '| Generated'},
+  });
+  const context = require('pugneum-error').createCompilationContext();
+  require('pugneum-walker').validate(part, {compilationContext: context});
+  const astNodes = context.snapshot().used.astNodes + 1;
+  assert.throws(() => link.resolve(part, {compilationLimits: {astNodes}}), {
+    code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+    resource: 'astNodes',
+    filename: part.nodes[0].filename,
+    line: 1,
+    column: 1,
+    source: '| Generated',
+    message: /collecting AST source contexts/,
+  });
+});
+
 test('linker distinguishes an empty default from a missing or undefined default', () => {
   const source = 'mixin label(x)\n  p(title="#{x}") #{x}\n+label';
   for (const [parameter, expected] of [

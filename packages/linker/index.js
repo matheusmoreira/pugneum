@@ -378,7 +378,7 @@ function prepareLink(ast, options) {
   );
   carriers.add(ast, 'Block');
   let failedCarrier;
-  function composeSources(failed, carrier) {
+  function composeSources(failed, carrier, charge = false) {
     if (!carriers.registries.size) return;
     const authored = new Set();
     const reserve = (name, registry) =>
@@ -388,8 +388,51 @@ function prepareLink(ast, options) {
         registry || options.sources,
       );
     reserve(options.filename, carriers.owners.get(ast));
-    for (const [record, registry] of carriers.owners)
-      reserve(readField(record, 'filename', fields), registry);
+    for (const [record, registry] of carriers.occurrences()) {
+      const original = readField(record, 'filename', fields);
+      reserve(original, registry);
+      if (charge) {
+        let location;
+        const locate = () => {
+          if (!location) {
+            const view = sourceRegistry.compose(
+              carriers.registries,
+              options.sources,
+              authored,
+            );
+            location = diagnostics.context(
+              {
+                filename:
+                  view.carrierNames.get(registry)?.get(original) ?? original,
+                line: readField(record, 'line', fields),
+                column: readField(record, 'column', fields),
+              },
+              {...diagnosticSources(options), byFilename: view.sources},
+            );
+          }
+          return location;
+        };
+        compilation.charge(
+          'astNodes',
+          1,
+          {
+            get filename() {
+              return locate().filename;
+            },
+            get line() {
+              return locate().line;
+            },
+            get column() {
+              return locate().column;
+            },
+            get source() {
+              return locate().source;
+            },
+          },
+          'collecting AST source contexts',
+        );
+      }
+    }
     if (failed) reserve(failed.filename, carrier);
     const composed = sourceRegistry.compose(
       carriers.registries,
@@ -437,6 +480,7 @@ function prepareLink(ast, options) {
       maxDepth: walk.MAX_AST_DEPTH,
       [Symbol.for('pugneum.collectCloneFields')]: fields,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
+        occurrence: carriers.occurrence,
         invalid(failure, entry) {
           failedCarrier = carriers.atFailure(entry);
         },
@@ -451,7 +495,7 @@ function prepareLink(ast, options) {
       },
     });
     const ownership = assemble.syntaxOwnership(roles, fields);
-    const composed = composeSources();
+    const composed = composeSources(undefined, undefined, true);
     if (composed) {
       ownership.registryCopies = composed.registryCopies;
       if (composed.carrierNames.size)

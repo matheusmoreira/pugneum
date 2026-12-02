@@ -1417,6 +1417,9 @@ function validateAST(ast, options) {
         throw err;
       }
 
+      entry.type = type;
+      objectCollector?.occurrence?.(entry, type);
+
       // Reuse a completed subtree only for the same accepted schema and an
       // already-checked depth. A typed alias may require a different schema.
       const completedDepth = completed.get(node)?.get(type);
@@ -2099,7 +2102,7 @@ function validateReferenceDefinitions(node, path, state) {
 }
 
 function validateRecord(record, path, expected, state, locationNode, role) {
-  state.record = {node: record, role};
+  state.record = {node: record, role, parent: state.entry, path};
   if (!isNode(record)) {
     throw validationError(
       state,
@@ -2133,8 +2136,10 @@ function validateRecord(record, path, expected, state, locationNode, role) {
       record,
     );
   }
-  if (state.objectCollector)
+  if (state.objectCollector) {
+    state.objectCollector.occurrence?.(state.record, role);
     state.objectCollector.add(record, role, locationNode);
+  }
   state.recordObjects.add(record);
 }
 

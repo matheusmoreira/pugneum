@@ -1596,12 +1596,20 @@ function currentOccurrence(node, state) {
 }
 
 function readCoordinate(node, field, state, occurrence) {
-  if (!occurrence || state.cloneFields) return readEdge(node, field, state);
-  // A public validator can accept the same object in multiple schema roles.
-  // Keep each observation with its own occurrence while formatting failures.
+  if (!occurrence) return readEdge(node, field, state);
+  // An accepted object can occur in several schema roles. Diagnostics belong
+  // to the current occurrence even when ownership retains the first value.
   const coordinates = (occurrence.coordinates ??= {});
-  if (!Object.hasOwn(coordinates, field))
-    coordinates[field] = readEdge(node, field, state);
+  if (!Object.hasOwn(coordinates, field)) {
+    let fields = state.cloneFields;
+    if (fields) {
+      const owners = (state.coordinateOwners ??= new WeakMap());
+      const first = owners.get(node);
+      if (!first) owners.set(node, occurrence);
+      else if (first !== occurrence) fields = undefined;
+    }
+    coordinates[field] = cloneGraph.readField(node, field, fields);
+  }
   return coordinates[field];
 }
 

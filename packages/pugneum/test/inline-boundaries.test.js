@@ -448,6 +448,26 @@ test('whitespace-led inline text shares its boundary with tables and pipeless te
       "<table><tbody><tr><td><strong>don't</strong></td><td>Next</td></tr></tbody></table>",
     );
   }
+  for (const newline of ['\n', '\r', '\r\n']) {
+    for (const indent of ['', '    ']) {
+      const group = '#(' + newline + indent + "*(don't))";
+      assert.equal(
+        lex.scanInlineGroup('🌱' + group + ' tail', 2),
+        2 + group.length,
+      );
+      assert.equal(
+        pg.render(
+          'p.' +
+            newline +
+            '  ' +
+            group.replace(newline, newline + '  ') +
+            newline +
+            '  Next',
+        ),
+        "<p><strong>don't</strong>\nNext</p>",
+      );
+    }
+  }
   for (const space of ['   ', '\t', '\r\n  ']) {
     const group = '#(div:' + space + 'b(title="(") don\'t)';
     assert.equal(lex.scanInlineGroup(group + ' tail', 0), group.length);

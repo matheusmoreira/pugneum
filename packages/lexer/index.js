@@ -1346,7 +1346,7 @@ function scanInlineContexts(str, state, start) {
         frame.depth === 0 &&
         (ch === '|' ||
           (ch === '#' && next === '{') ||
-          (frame.head === 'start' && (ch === ' ' || ch === '\t')))
+          (frame.head === 'start' && whitespaceRe.test(ch)))
       )
         frame.head = 'text';
 

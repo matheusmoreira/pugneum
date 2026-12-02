@@ -1052,6 +1052,110 @@ describe('rooted transactional publication', () => {
     assert.deepEqual(fs.readdirSync(root), []);
   });
 
+  test('transaction compares native parent aliases before consuming chunks in either order', (t) => {
+    const root = temporaryRoot(t);
+    const files = createRootedFilesystem(root);
+    fs.mkdirSync(path.join(root, 'AlternateFolder'));
+    // Model an existing Windows short name for the same physical parent.
+    const physical = (name) =>
+      typeof name !== 'string'
+        ? name
+        : name
+            .split(path.sep)
+            .map((part) => (part === 'ALTERN~1' ? 'AlternateFolder' : part))
+            .join(path.sep);
+    for (const [owner, key] of [
+      [fs, 'statSync'],
+      [fs, 'lstatSync'],
+      [fs, 'openSync'],
+      [fs.realpathSync, 'native'],
+    ]) {
+      const original = owner[key];
+      t.mock.method(owner, key, (name, ...args) =>
+        original(physical(name), ...args),
+      );
+    }
+    let consumed = false;
+    const write = {
+      path: 'AlternateFolder/news.xml',
+      chunks: {
+        *[Symbol.iterator]() {
+          consumed = true;
+          yield 'news';
+        },
+      },
+    };
+    const remove = {path: 'ALTERN~1/news.xml', remove: true};
+    for (const ops of [
+      [write, remove],
+      [remove, write],
+    ]) {
+      assert.throws(
+        () => files.writeFilesTransaction(ops),
+        /duplicate destination/,
+      );
+      assert.equal(consumed, false);
+      assert.deepEqual(fs.readdirSync(path.join(root, 'AlternateFolder')), []);
+    }
+  });
+
+  test('native Unicode equivalence and absent removals participate in transaction preflight', (t) => {
+    const root = temporaryRoot(t);
+    const files = createRootedFilesystem(root);
+    const stat = fs.statSync;
+    // Only the private spelling probe equates sharp s and capital sharp s.
+    // JavaScript NFD-uppercase leaves them in different string buckets.
+    t.mock.method(fs, 'statSync', (name, ...args) => {
+      if (typeof name === 'string' && name.includes('.names.pugneum-stage-'))
+        name = name.replace('straẞe', 'straße');
+      return stat(name, ...args);
+    });
+    let consumed = false;
+    const chunks = {
+      *[Symbol.iterator]() {
+        consumed = true;
+        yield 'data';
+      },
+    };
+    for (const pair of [
+      [
+        {path: 'straẞe', chunks},
+        {path: 'straße', chunks},
+      ],
+      [
+        {path: 'missing/straẞe', remove: true},
+        {path: 'missing/straße', remove: true},
+      ],
+    ]) {
+      assert.throws(
+        () => files.writeFilesTransaction(pair),
+        /duplicate destination/,
+      );
+      assert.equal(consumed, false);
+      assert.deepEqual(fs.readdirSync(root), []);
+    }
+    files.writeFilesTransaction([
+      {path: 'missing/one', remove: true},
+      {path: 'missing/two', remove: true},
+    ]);
+    assert.deepEqual(fs.readdirSync(root), []);
+  });
+
+  test('independent hard-link destinations can be replaced separately', (t) => {
+    const root = temporaryRoot(t);
+    const files = createRootedFilesystem(root);
+    const first = path.join(root, 'first');
+    const second = path.join(root, 'second');
+    fs.writeFileSync(first, 'shared');
+    fs.linkSync(first, second);
+    files.writeFilesTransaction([
+      {path: 'first', data: 'one'},
+      {path: 'second', data: 'two'},
+    ]);
+    assert.equal(fs.readFileSync(first, 'utf8'), 'one');
+    assert.equal(fs.readFileSync(second, 'utf8'), 'two');
+  });
+
   test('publishes a complete set and removes transaction artifacts', (t) => {
     const root = temporaryRoot(t);
     fs.writeFileSync(path.join(root, 'atom.xml'), 'old atom');

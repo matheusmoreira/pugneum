@@ -3,7 +3,11 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const {matchesEntry} = require('./path-identity');
+const {
+  duplicateProspectiveTail,
+  prospectiveEntry,
+  sameFileEntry,
+} = require('./path-identity');
 
 const ERROR_CODES = Object.freeze({
   PATH_ESCAPE: 'PUGNEUM:FILESYSTEM_PATH_ESCAPE',
@@ -849,39 +853,99 @@ module.exports = function createRootedFilesystem(root) {
     });
   }
 
-  // Different spellings can still designate one destination. Use the checked
-  // parent handles for volume probes before consuming any chunk producers.
-  function checkTransactionNames(records) {
-    const groups = new Map();
-    // An absent removal has no parent handle and creates nothing. Compare its
-    // requested spelling with other operations using their verified parents.
-    const ordered = records
-      .filter((record) => record.absent)
-      .concat(records.filter((record) => !record.absent));
-    for (const record of ordered) {
-      const key = record.resolved.relative.normalize('NFD').toUpperCase();
-      if (!groups.has(key)) groups.set(key, []);
-      const previous = groups.get(key);
-      if (record.handle && previous.length) {
-        const duplicate = runTransactionOperation(record, () =>
-          matchesEntry(record.targetPath, previous, {
-            verifyParent() {
-              if (!record.handle.descriptorBacked)
-                verifyParentByName(
-                  record.resolved,
-                  record.parent,
-                  record.rootHandle,
-                );
-            },
-          }),
-        );
-        if (duplicate)
-          throw new TypeError(
-            `File transaction contains a duplicate destination: ${record.requestedPath}`,
-          );
-      }
-      previous.push(record.targetPath || record.resolved.physicalPath);
+  function duplicateDestination(record) {
+    return new TypeError(
+      `File transaction contains a duplicate destination: ${record.requestedPath}`,
+    );
+  }
+
+  function checkMissingNames(names) {
+    if (names.length === 1) return;
+    const tails = new Map();
+    const simpleNames = new Set();
+    for (const {record, entry} of names) {
+      if (tails.has(entry.tail)) throw duplicateDestination(record);
+      tails.set(entry.tail, record);
+      // Different plain ASCII basenames cannot be case/normalization aliases
+      // or DOS short-name aliases. This keeps ordinary absent removals read-only.
+      const basename = path.basename(entry.tail);
+      if (/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(basename))
+        simpleNames.add(basename.toLowerCase());
     }
+    if (simpleNames.size === names.length) return;
+
+    // A write already has its checked parent handle. An absent removal may
+    // have several missing components; hold its nearest extant parent instead.
+    const {record, entry} = names.find(({record}) => record.handle) || names[0];
+    const duplicate = runTransactionOperation(record, () => {
+      const resolved = record.handle
+        ? record.resolved
+        : {
+            requestedPath: record.requestedPath,
+            relative: path.join(
+              path.relative(record.rootHandle.basePath, entry.directory),
+              path.basename(entry.tail),
+            ),
+          };
+      const parent =
+        record.parent || prepareParent(resolved, record.rootHandle);
+      const handle =
+        record.handle || openParent(resolved, parent, record.rootHandle);
+      try {
+        if (!handle.descriptorBacked)
+          verifyParentByName(resolved, parent, record.rootHandle);
+        if (
+          !sameIdentity(
+            entry.stat,
+            fs.statSync(handle.basePath, {bigint: true}),
+          )
+        )
+          throw changedDestination();
+        return duplicateProspectiveTail(handle.basePath, [...tails.keys()]);
+      } finally {
+        if (!record.handle) closeParent(handle);
+      }
+    });
+    if (duplicate !== undefined)
+      throw duplicateDestination(tails.get(duplicate));
+  }
+
+  function checkTransactionNames(records) {
+    if (records.length === 1) return;
+    const files = new Map();
+    const directories = new Map();
+    const prospective = new Map();
+    for (const record of records) {
+      const target =
+        record.targetPath ||
+        path.join(record.rootHandle.basePath, record.resolved.relative);
+      if (record.existing) {
+        const stat = runTransactionOperation(record, () =>
+          fs.lstatSync(target, {bigint: true}),
+        );
+        const key = stat.dev + ':' + stat.ino;
+        const previous = files.get(key) || [];
+        if (
+          runTransactionOperation(record, () =>
+            previous.some((name) => sameFileEntry(name, target, stat)),
+          )
+        )
+          throw duplicateDestination(record);
+        previous.push(target);
+        files.set(key, previous);
+      } else {
+        const entry = runTransactionOperation(record, () => {
+          const entry = prospectiveEntry(target, directories);
+          if (!entry) throw changedDestination();
+          return entry;
+        });
+        const depth = entry.tail.split(path.sep).length;
+        const key = entry.stat.dev + ':' + entry.stat.ino + ':' + depth;
+        if (!prospective.has(key)) prospective.set(key, []);
+        prospective.get(key).push({record, entry});
+      }
+    }
+    for (const names of prospective.values()) checkMissingNames(names);
   }
 
   function stageTransactionFile(record) {

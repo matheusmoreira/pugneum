@@ -130,6 +130,33 @@ function possibleSpelling(a, b) {
   return a.toLowerCase() === b.toLowerCase() || /[^\x00-\x7f]/.test(a + b);
 }
 
+// The caller has verified the ancestor directory. Equal-depth missing tails
+// can all be represented as files in one private directory on its volume.
+function duplicateProspectiveTail(directory, tails) {
+  const probe = fs.mkdtempSync(path.join(directory, '.names.pugneum-stage-'));
+  try {
+    for (const tail of tails) {
+      const name = path.join(probe, tail);
+      fs.mkdirSync(path.dirname(name), {recursive: true});
+      try {
+        fs.writeFileSync(name, '', {flag: 'wx'});
+      } catch (error) {
+        if (error.code === 'EEXIST') return tail;
+        throw error;
+      }
+    }
+    const identities = new Set();
+    for (const tail of tails) {
+      const stat = fs.statSync(path.join(probe, tail), {bigint: true});
+      const key = stat.dev + ':' + stat.ino;
+      if (identities.has(key)) return tail;
+      identities.add(key);
+    }
+  } finally {
+    fs.rmSync(probe, {recursive: true, maxRetries: 2, retryDelay: 10});
+  }
+}
+
 function matchesEntry(
   destination,
   candidates,
@@ -194,7 +221,9 @@ function matchesEntry(
 }
 
 module.exports = {
+  duplicateProspectiveTail,
   matchesEntry,
+  prospectiveEntry,
   sameFileEntry,
   sameIdentity,
   storedRelativeFile,

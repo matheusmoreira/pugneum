@@ -1819,6 +1819,26 @@ describe('context-aware reference shorthand boundaries', () => {
     assertPhysicalTokenLocations(source, tokens, source);
   });
 
+  test('a row of literal image labels reserves its enclosing closer in linear work', () => {
+    const count = 512;
+    const image = '![r \\@[x] *(open]';
+    const source = '*(' + Array(count).fill(image).join(' ') + ')';
+    const push = Array.prototype.push;
+    let frames = 0;
+    let end;
+    Array.prototype.push = function (...items) {
+      if (items[0]?.kind) frames++;
+      return Reflect.apply(push, this, items);
+    };
+    try {
+      end = lex.scanInlineGroup(source, 0);
+    } finally {
+      Array.prototype.push = push;
+    }
+    assert.equal(end, source.length);
+    assert.ok(frames <= 3 * count, frames + ' frames for ' + count + ' images');
+  });
+
   test('footnote references retain the shared bracket boundary for valid names', () => {
     const source = 'p ^[note-1] tail';
     const tokens = lex(source, {filename: 'boundary.pg'});

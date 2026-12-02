@@ -409,6 +409,104 @@ test('prospective siblings retain their own nested image grammar', () => {
   );
 });
 
+test('a literal image cannot spend its enclosing shorthand closer on a possible sibling', () => {
+  const definitions = 'references\n  r /r\n';
+  const wrappers = [
+    ['*(', ')', '<strong>', '</strong>'],
+    ['#(em ', ')', '<em>', '</em>'],
+    ['@(/go ', ')', '<a href="/go">', '</a>'],
+    ['*(#(i ', '))', '<strong><i>', '</i></strong>'],
+  ];
+  for (const sigil of ['@', '!', '^']) {
+    for (const tail of [' *(open', ' #(b: open', '(open']) {
+      const alt = 'Use \\' + sigil + '[x]' + tail;
+      const image = '![r ' + alt + ']';
+      for (const [open, close, startTag, endTag] of wrappers) {
+        const group = open + image + close;
+        const html = startTag + '<img src="/r" alt="' + alt + '">' + endTag;
+        assert.equal(
+          lex.scanInlineGroup('🌱 ' + group + ' *(next)', 3),
+          3 + group.length,
+        );
+        assert.equal(
+          pg.render(definitions + 'p ' + group),
+          '<p>' + html + '</p>',
+        );
+        const folded = group.replace('Use ', 'Use\r\n    ');
+        assert.equal(
+          pg.render(definitions + 'p.\r\n  ' + folded + '\r\n  Next'),
+          '<p>' + html + '\nNext</p>',
+        );
+        assert.equal(
+          pg.render(definitions + ':table\n  | ' + group + ' | next |'),
+          '<table><tbody><tr><td>' +
+            html +
+            '</td><td>next</td></tr></tbody></table>',
+        );
+      }
+    }
+  }
+  assert.equal(lex.scanInlineGroup('*(![r \\@[x] *(open]', 0), -1);
+});
+
+test('recovering a literal image leaves genuine siblings and adjacent groups independent', () => {
+  const definitions = 'references\n  r /r\n';
+  const image = ['![r \\@[x] *(open]', '<img src="/r" alt="\\@[x] *(open">'];
+  const siblings = [
+    '![r \\@[ words] `(])',
+    '<img src="/r" alt="\\@[ words"> <code>]</code>',
+  ];
+  const strong = '*(![r \\@[x] *(open]))';
+  const strongHTML =
+    '<strong><img src="/r" alt="\\@[x"> <strong>open]</strong></strong>';
+  const attrs = '*(![r \\@[ words](title="]"))';
+  const attrsHTML =
+    '<strong><img src="/r" alt="\\@[ words" title="]"></strong>';
+  const cases = [
+    ['*(' + image[0] + ')', '<strong>' + image[1] + '</strong>'],
+    ['*(' + siblings[0] + ')', '<strong>' + siblings[1] + '</strong>'],
+    [strong, strongHTML],
+    [attrs, attrsHTML],
+  ];
+  for (const [first, second] of [
+    [image, siblings],
+    [siblings, image],
+    [image, image],
+  ]) {
+    const source = '*(' + first[0] + ' ' + second[0] + ')';
+    const html = '<strong>' + first[1] + ' ' + second[1] + '</strong>';
+    assert.equal(lex.scanInlineGroup(source, 0), source.length);
+    assert.equal(pg.render(definitions + 'p ' + source), '<p>' + html + '</p>');
+  }
+  // Every kind can follow every other kind, with enough groups to exercise
+  // reuse of scanner decisions across a line and across physical lines.
+  for (const first of cases) {
+    const groups = cases.flatMap((other) => [first, other]);
+    const sources = groups.map(([source]) => source);
+    const html = groups.map(([, value]) => value);
+    const line = sources.join(' ');
+    let start = 0;
+    for (const source of sources) {
+      assert.equal(lex.scanInlineGroup(line, start), start + source.length);
+      start += source.length + 1;
+    }
+    assert.equal(
+      pg.render(definitions + 'p ' + line),
+      '<p>' + html.join(' ') + '</p>',
+    );
+    assert.equal(
+      pg.render(definitions + 'p.\r\n  ' + sources.join('\r\n  ')),
+      '<p>' + html.join('\n') + '</p>',
+    );
+    assert.equal(
+      pg.render(definitions + ':table\n  | ' + sources.join(' | ') + ' |'),
+      '<table><tbody><tr><td>' +
+        html.join('</td><td>') +
+        '</td></tr></tbody></table>',
+    );
+  }
+});
+
 test('an escaped reference opener can stand alone in a rich inline element', () => {
   for (const sigil of ['@', '!', '^']) {
     for (const rest of [' here', 'name']) {

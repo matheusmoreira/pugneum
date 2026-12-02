@@ -350,6 +350,57 @@ test('mixed table prose and mixin calls keep malformed and valid markers literal
   );
 });
 
+test('direct variables keep their inline boundary and become literal text in generated tables', () => {
+  for (const [group, markup] of [
+    ['#(span#{x})', '<span>VALUE</span>'],
+    ['#(span: #{x})', '<span>VALUE</span>'],
+    ['#(#{x})', 'VALUE'],
+    ["#(span#{x}*(it's fine))", "<span>VALUE<strong>it's fine</strong></span>"],
+    ['#(i(title=")")#{x}#{x} (end))', '<i title=")">VALUEVALUE (end)</i>'],
+  ]) {
+    assert.equal(lex.scanInlineGroup(group + ' #(b Next)', 0), group.length);
+    const source = 'mixin demo(x)\n  p ' + group + ' #(b Next)\n+demo(Bound)';
+    for (const compile of [pg.render, (s) => render(parse(lex(s)))]) {
+      assert.equal(
+        compile(source),
+        '<p>' + markup.replaceAll('VALUE', 'Bound') + ' <b>Next</b></p>',
+      );
+    }
+    const create = lex.escapeInlineInterpolations(group);
+    assert.equal(lex.escapeInlineInterpolations(create), create);
+    const table = ':table\n  caption ' + group + '\n  | ' + group + ' |';
+    const cell = markup.replaceAll('VALUE', '#{x}');
+    const expected =
+      '<table><caption>' +
+      cell +
+      '</caption><tbody><tr><td>' +
+      cell +
+      '</td></tr></tbody></table>';
+    assert.equal(pg.render(table), expected);
+    assert.equal(
+      pg.render(
+        'mixin demo(x)\n  ' + table.replaceAll('\n', '\n  ') + '\n+demo(Bound)',
+      ),
+      expected,
+    );
+  }
+  const folded =
+    '\ufeffmixin demo(x)\r\n  p.\r\n    🌱 #(span#{x} tail\r\n      *(end)) after\r\n+demo(x)';
+  const tail = lex(folded).find((tok) => tok.val === ' after');
+  assert.deepEqual(tail.loc.start, {line: 4, column: 14});
+  assert.equal(
+    pg.render(folded),
+    '<p>🌱 <span>x tail <strong>end</strong></span> after</p>',
+  );
+  assert.throws(() => lex('p #(span#{bad1} end)'), {
+    code: 'PUGNEUM:INVALID_VARIABLE_NAME',
+  });
+  assert.equal(
+    pg.render(':table\n  | #(b("data-#{x}"="#{x}")#{bad1} end) |'),
+    '<table><tbody><tr><td><b data-#{x}="#{x}">#{bad1} end</b></td></tr></tbody></table>',
+  );
+});
+
 test('hand-authored unquoted calls keep their top-level and nested binding rules', () => {
   const definition = 'mixin show(v)\n  b #{v}\n';
   for (let count = 0; count <= 4; count++) {

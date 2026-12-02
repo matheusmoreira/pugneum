@@ -134,7 +134,7 @@ function* variableMarkers(source) {
   }
 }
 
-function escapeInterpolationOpeners(source, select) {
+function escapeInterpolationOpeners(source, replacement) {
   assertInterpolationSource(source);
   const pieces = [];
   let copiedThrough = 0;
@@ -143,11 +143,9 @@ function escapeInterpolationOpeners(source, select) {
   for (;;) {
     const marker = source.indexOf('#{', searchFrom);
     if (marker === -1) break;
-    if (
-      interpolationOpenerIsLive(source, marker) &&
-      (!select || select(marker))
-    ) {
-      pieces.push(source.slice(copiedThrough, marker), '\\#{');
+    const escaped = replacement ? replacement(marker) : '\\#{';
+    if (escaped !== undefined && interpolationOpenerIsLive(source, marker)) {
+      pieces.push(source.slice(copiedThrough, marker), escaped);
       copiedThrough = marker + 2;
     }
     searchFrom = marker + 2;
@@ -180,7 +178,7 @@ lex.escapeInlineInterpolations = function escapeInlineInterpolations(source) {
   // authored UTF-16 unit. Only the grammar consuming a field can mark it:
   // reference identifiers and attribute names keep their exact spelling.
   const line = source.replace(/[\r\n]/g, ' ');
-  const inlineMarkers = new Set();
+  const inlineMarkers = new Map();
   const lexer = new Lexer(line, {}, {originalInput: line, inlineMarkers});
   try {
     lexer.addText('text', line);
@@ -194,7 +192,7 @@ lex.escapeInlineInterpolations = function escapeInlineInterpolations(source) {
   let copied = 0;
   function escapeRange(start, end) {
     return escapeInterpolationOpeners(source.slice(start, end), (marker) =>
-      inlineMarkers.has(start + marker),
+      inlineMarkers.get(start + marker),
     );
   }
   for (const token of lexer.tokens) {
@@ -1153,6 +1151,9 @@ function scanInlineContexts(str, state, start) {
         i += next === undefined ? 1 : 2;
         continue;
       }
+
+      if (frame.depth === 0 && (ch === '|' || (ch === '#' && next === '{')))
+        frame.head = 'text';
 
       if (frame.depth === 0 && frame.head !== 'text') {
         // A colon begins a new child expression. Mixin call heads also permit
@@ -2429,9 +2430,9 @@ class Lexer {
     this.advanceLocation(value);
   }
 
-  recordInlineMarker(offset) {
+  recordInlineMarker(offset, escaped = '\\#{') {
     const location = this.sourceLocation(this.lineno, this.colno + offset);
-    this.inlineMarkers.add(location.column - 1);
+    this.inlineMarkers.set(location.column - 1, escaped);
   }
 
   recordInlineBindings(value, offset) {
@@ -2984,22 +2985,24 @@ class Lexer {
       this.scan(/^([ \t])/, 'text') ||
       this.scan(/^\|([ \t]?)/, 'text');
     if (tok) {
-      // A bounded inline tag already owns its final closing parenthesis.
-      // Leave it for endInterpolation, so literal parentheses inside nested
-      // reference text cannot terminate the tag early.
-      if (
-        this.interpolated &&
-        this.boundedText &&
-        !this.input &&
-        tok.val.endsWith(')')
-      ) {
-        this.input = ')';
-        tok.val = tok.val.slice(0, -1);
-        if (!tok.val) return true;
-      }
-      this.addText('text', tok.val);
+      this.addLineText(tok.val);
       return true;
     }
+  }
+
+  addLineText(value) {
+    // The containing inline tag owns the final ')' in a bounded child.
+    if (
+      this.interpolated &&
+      this.boundedText &&
+      !this.input &&
+      value.endsWith(')')
+    ) {
+      this.input = ')';
+      value = value.slice(0, -1);
+      if (!value) return;
+    }
+    this.addText('text', value);
   }
 
   /**
@@ -3174,29 +3177,32 @@ class Lexer {
   }
 
   variable() {
-    const variable = parseVariableAt(this.input, 0);
-    if (variable) {
+    if (!this.input.startsWith('#{')) return;
+    if (this.inlineMarkers) {
+      // Generated text needs a text introducer at an expression head. It
+      // supplies no visible bytes, including immediately after a tag name.
+      this.recordInlineMarker(0, '| \\#{');
+      this.consume(2);
+      this.incrementColumn(2);
+    } else {
+      const variable = parseVariableAt(this.input, 0);
       if (variable.error) this.raiseVariableError(variable);
-      if (this.inlineMarkers) this.recordInlineMarker(0);
       const tok = this.tok('variable', variable.name);
       this.tokens.push(tok);
       this.incrementColumn(variable.length);
       this.consume(variable.length);
       this.tokEnd(tok);
-
-      // A bare variable can immediately follow a tag or begin a mixin-body
-      // expression. Once it has claimed that line as inline content, scan the
-      // physical suffix in the same text context instead of redispatching an
-      // identifier as a sibling tag or dropping a leading space delimiter.
-      const newline = this.input.indexOf('\n');
-      const continuation =
-        newline === -1 ? this.input : this.input.substring(0, newline);
-      if (continuation) {
-        this.consume(continuation.length);
-        this.addText('text', continuation);
-      }
-      return true;
     }
+
+    // A bare variable claims its remaining physical line as inline text.
+    const newline = this.input.indexOf('\n');
+    const continuation =
+      newline === -1 ? this.input : this.input.substring(0, newline);
+    if (continuation) {
+      this.consume(continuation.length);
+      this.addLineText(continuation);
+    }
+    return true;
   }
 
   /**

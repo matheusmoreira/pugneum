@@ -1740,6 +1740,25 @@ describe('nested inline parenthesis depth', () => {
   });
 });
 
+test('image attribute groups check the nesting of unquoted names and values', () => {
+  for (const head of ['img', 'p !(/icon alt)', 'p ![icon alt]', 'p #(img']) {
+    const close = head === 'p #(img' ? ')' : '';
+    for (const group of ['data-[=x', 'title=[open', 'title={]']) {
+      const source = head + '(' + group + ')' + close;
+      assert.throws(() => lex(source, {filename: 'image.pg'}), {
+        code: 'PUGNEUM:INCORRECT_NESTING',
+        filename: 'image.pg',
+        line: 1,
+        column: source.indexOf(group) + 1,
+        source,
+      });
+    }
+    const tokens = lex(head + '("data-["=x title="[open")' + close);
+    assert.equal(tokens.find((tok) => tok.name === 'data-[').val, 'x');
+    assert.equal(tokens.find((tok) => tok.name === 'title').val, '[open');
+  }
+});
+
 describe('context-aware reference shorthand boundaries', () => {
   const families = [
     {open: '@[', start: 'start-ref-link'},

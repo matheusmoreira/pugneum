@@ -2618,6 +2618,7 @@ class Lexer {
       this.incrementColumn(1); // primary shorthand close
       this.incrementColumn(1); // appended attribute block open
       let attrs = attrRange.src;
+      this.assertNestingCorrect(attrs);
       while (attrs) attrs = this.attribute(attrs);
       this.incrementColumn(1); // appended attribute block close
       afterImage = afterImage.substring(attrRange.end + 1);

@@ -13,6 +13,7 @@ const {
 } = require('pugneum-filesystem/path-identity');
 const {
   readConfiguration,
+  inputError,
   validateWarningPolicy,
   absolutePath,
   pathComponents,
@@ -652,6 +653,14 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       : createStagingDirectory(realOutputDir);
     const stagingFiles = createRootedFilesystem(stagingDirectory);
     const prepare = prepareParents(stagingFiles);
+    function requireUnused(filename, kind) {
+      if (
+        fs.lstatSync(path.join(stagingDirectory, filename), {
+          throwIfNoEntry: false,
+        })
+      )
+        throw inputError(`Output collision at ${filename} (${kind})`);
+    }
 
     for (const asset of copied) {
       const compilation = pgOptions.compilationContext;
@@ -671,6 +680,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       );
       compilation.charge('outputBytes', bytes.length, {}, 'copying asset');
       prepare(asset.destination);
+      requireUnused(asset.destination, 'asset');
       stagingFiles.writeFileAtomic(asset.destination, bytes);
     }
 
@@ -703,6 +713,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
         );
         try {
           prepare(outputPath);
+          requireUnused(outputPath, 'page');
           stagingFiles.writeFileAtomic(outputPath, output, {encoding: 'utf8'});
         } catch (error) {
           rethrowOutputBoundary(error, outputPath);
@@ -753,6 +764,14 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
           const generateFeeds = require('pugneum-feed');
           claim(feeds.atom, 'Atom feed');
           claim(feeds.rss, 'RSS feed');
+          requireUnused(feeds.atom, 'Atom feed');
+          requireUnused(feeds.rss, 'RSS feed');
+          if (
+            matchesEntry(path.join(stagingDirectory, feeds.atom), [
+              path.join(stagingDirectory, feeds.rss),
+            ])
+          )
+            throw inputError(`Output collision at ${feeds.rss} (RSS feed)`);
           generateFeeds({
             compilationContext: pgOptions.compilationContext,
             outputDirectory: stagingDirectory,
@@ -777,6 +796,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       pgOptions.compilationContext,
     );
     try {
+      requireUnused(OUTPUT_MANIFEST, 'output inventory manifest');
       stagingFiles.writeFileAtomic(OUTPUT_MANIFEST, manifest, {
         encoding: 'utf8',
       });

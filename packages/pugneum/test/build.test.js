@@ -659,6 +659,77 @@ describe('entry selection and assets', () => {
     assert.equal(fs.existsSync(path.join(p.cwd, 'site/unmanaged.txt')), false);
   });
 
+  test('every staged owner rejects case and normalization aliases of another output', (t) => {
+    const p = project(t);
+    const feed = {
+      title: 'Site',
+      author: 'Author',
+      description: 'Description',
+      url: 'https://example.test/',
+    };
+    p.write('src/about.pg', 'p About');
+    p.write('static/file', 'Asset');
+    const asset = (to) => ({from: 'static/file', to});
+    const cases = [
+      {assets: [asset('ABOUT.HTML')]},
+      {assets: [asset('café.txt'), asset('cafe\u0301.txt')]},
+      {feeds: {...feed, atom: 'ABOUT.HTML'}},
+      {assets: [asset('app.css')], feeds: {...feed, rss: 'APP.CSS'}},
+      {feeds: {...feed, atom: 'feed.xml', rss: 'FEED.XML'}},
+      {assets: [asset('.PUGNEUM-MANIFEST.JSON')]},
+      {feeds: {...feed, rss: '.PUGNEUM-MANIFEST.JSON'}},
+    ];
+    p.write('static/probe', '');
+    p.write('static/café', '');
+    const caseSensitive = !fs.existsSync(path.join(p.cwd, 'static/PROBE'));
+    const normalizationSensitive = !fs.existsSync(
+      path.join(p.cwd, 'static/cafe\u0301'),
+    );
+    if (caseSensitive && process.platform !== 'win32') {
+      for (const config of cases.filter((_, i) => i !== 1))
+        assert.equal(p.build(config, {check: true}).ok, true);
+    }
+    if (normalizationSensitive)
+      assert.equal(p.build(cases[1], {check: true}).ok, true);
+    if (caseSensitive || normalizationSensitive) {
+      // Model equivalent entries only in private staging directories.
+      const folded = (name) => name.normalize('NFD').toUpperCase();
+      for (const method of ['statSync', 'lstatSync']) {
+        const original = fs[method];
+        t.mock.method(fs, method, (name, ...args) => {
+          if (
+            typeof name === 'string' &&
+            (name.includes('.pugneum-stage-') ||
+              name.includes('pugneum-check-'))
+          ) {
+            const parent = path.dirname(name);
+            const leaf = path.basename(name);
+            if (fs.existsSync(parent) && !fs.existsSync(name)) {
+              const entry = fs
+                .readdirSync(parent)
+                .find((entry) => folded(entry) === folded(leaf));
+              if (entry) name = path.join(parent, entry);
+            }
+          }
+          return original(name, ...args);
+        });
+      }
+    }
+    p.write('site/prior.txt', 'Published');
+    for (const config of cases) {
+      for (const check of [true, false]) {
+        const result = p.build(config, {check});
+        assert.equal(result.ok, false, JSON.stringify(config));
+        assert.equal(result.published, false);
+        assert.match(
+          result.diagnostics[0].message,
+          /collision|invalid .*output/i,
+        );
+        assert.equal(p.read('site/prior.txt'), 'Published');
+      }
+    }
+  });
+
   test('prevents page, asset, reserved, and ancestor output collisions', (t) => {
     const p = project(t);
     p.write('static/file', 'asset');

@@ -1152,6 +1152,10 @@ describe('rooted transactional publication', () => {
     });
     for (const paths of [
       ['.gone-a', '.gone-b'],
+      ['First edition.txt', 'Second edition.txt'],
+      ['left+part.txt', 'right+part.xml'],
+      ['photo(1).webp', 'file(2).pdf'],
+      ['résumé.txt', 'archive.zip'],
       ['missing/file', 'other/file'],
       ['missing/café', 'other/cafe\u0301'],
       ['LongFolderName/one', 'LONGFO~1/two'],

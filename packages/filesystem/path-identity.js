@@ -124,22 +124,38 @@ function prospectiveEntry(filename, directories) {
   }
 }
 
-// Distinct ordinary ASCII components cannot be case, normalization or DOS
-// short-name aliases. Other spellings must be compared by the destination FS.
-function spellingKey(name) {
-  if (/^\.?[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(name))
-    return name.toLowerCase();
+function asciiKey(value) {
+  if (/^[\x00-\x7f]*$/.test(value)) return value.toLowerCase();
+}
+
+// Check a whole ASCII name, or just the known ASCII extension of a Unicode
+// name. Win32 can ignore terminal dots/spaces and allocate a DOS short alias.
+// For an ambiguous spelling the actual volume still makes the decision.
+function spellingKeys(name) {
+  const trimmed = name.replace(/[. ]+$/, '');
+  if (shortName(trimmed) || (path.sep === '\\' && /[<>:"|?*]/.test(trimmed)))
+    return [undefined, undefined];
+  const whole = asciiKey(trimmed);
+  const dot = trimmed.lastIndexOf('.');
+  const extension =
+    dot < 0
+      ? whole === undefined
+        ? undefined
+        : ''
+      : asciiKey(trimmed.slice(dot));
+  return [whole, extension];
 }
 
 function possibleSpelling(a, b) {
   if (a === b) return true;
-  const left = spellingKey(a);
-  const right = spellingKey(b);
-  return left === undefined || right === undefined || left === right;
+  const right = spellingKeys(b);
+  return spellingKeys(a).every(
+    (key, i) => key === undefined || right[i] === undefined || key === right[i],
+  );
 }
 
 function shortName(name) {
-  return /^[^.]{0,6}~\d+(?:\.[^.]{1,3})?$/.test(name);
+  return /^[^.]{0,6}~\d+(?:\.[^.]{1,3})?$/.test(name.replace(/[. ]+$/, ''));
 }
 
 function mayShareProspectiveTail(tails) {
@@ -148,7 +164,7 @@ function mayShareProspectiveTail(tails) {
   // An unknown component can match any spelling at its position.
   const index = new Map();
   for (const tail of tails) {
-    const keys = tail.split(path.sep).map(spellingKey);
+    const keys = tail.split(path.sep).flatMap(spellingKeys);
     let matches = [index];
     for (const key of keys) {
       const next = [];

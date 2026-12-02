@@ -244,39 +244,31 @@ function fingerprint(
           !stat?.isDirectory() ||
           !(
             sameIdentity(published?.identity, stat) ||
-            stat.dev + ':' + stat.ino === createdDirectories.get(blocked)
+            createdDirectories.has(stat.dev + ':' + stat.ino)
           )
         )
           continue;
         const value = records.get(name);
         const physical = value?.directory || value?.file;
         const created = boundary(blocked);
+        // Even a route that ends at a build-created directory can have an
+        // independently added symlink (or a directory traversed before "..").
+        const authored = afterRoute.parts.some((part) => {
+          if (!created.includes(part, false) || published?.includes(part))
+            return false;
+          const entry = observations.get('lstatSync\0' + part)?.value;
+          return entry && !createdDirectories.has(entry.dev + ':' + entry.ino);
+        });
+        if (authored) continue;
         if (
           physical &&
           created.includes(physical) &&
           !published?.includes(physical)
         ) {
-          // A build-created parent has no prior contents. Keep its recursive
-          // observations, including authored siblings of the output itself.
-          if (
-            value.directory &&
-            createdDirectories.get(value.directory) === value.identity
-          )
+          // Retain recursive observations, including independent siblings.
+          if (value.directory && createdDirectories.has(value.identity))
             createdParents.add(name);
-        } else {
-          // A new symlink can lead outside the created parent. Its physical
-          // target alone cannot tell us who made the route usable.
-          const authored = afterRoute.parts.some((part) => {
-            if (!created.includes(part, false) || published?.includes(part))
-              return false;
-            const entry = observations.get('lstatSync\0' + part)?.value;
-            return (
-              entry &&
-              createdDirectories.get(part) !== entry.dev + ':' + entry.ino
-            );
-          });
-          if (!authored) opened.add(name);
-        }
+        } else opened.add(name);
       }
       return opened;
     },
@@ -425,7 +417,7 @@ module.exports = function watch(configuration, options = {}) {
     const snapshots = [];
     const observedContexts = new Map();
     const nextShallowTargets = new Set();
-    const createdDirectories = new Map();
+    const createdDirectories = new Set();
     function capture(names, output, directories, shallow = false) {
       directories = [...(directories || [])];
       // A new output exclusion changes what a recursive root observes. Capture
@@ -469,7 +461,7 @@ module.exports = function watch(configuration, options = {}) {
         },
         createdDirectory(filename) {
           const stat = fs.statSync(filename, {bigint: true});
-          createdDirectories.set(filename, stat.dev + ':' + stat.ino);
+          createdDirectories.add(stat.dev + ':' + stat.ino);
         },
       },
     );
@@ -528,10 +520,19 @@ module.exports = function watch(configuration, options = {}) {
               : undefined;
           if (
             expected &&
-            value?.directory === expected &&
-            createdDirectories.get(expected) === value.identity
-          )
-            createdParents.add(name);
+            value?.directory &&
+            createdDirectories.has(value.identity)
+          ) {
+            // Compare the expected entry itself, keeping independently created
+            // symlinks distinct from alternate spellings of the created parent.
+            const entry = observations.get('lstatSync\0' + expected)?.value;
+            if (
+              value.directory === expected ||
+              (entry?.isDirectory() &&
+                entry.dev + ':' + entry.ino === value.identity)
+            )
+              createdParents.add(name);
+          }
         }
         return (
           signature(

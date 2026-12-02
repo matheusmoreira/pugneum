@@ -74,50 +74,57 @@ test('physical watch roots outside a nested output do not disable its exclusion'
 
 test('watch excludes a nested output when enumeration normalizes its spelling', async (t) => {
   if (path.sep !== '/') return t.skip('POSIX volume naming simulation');
-  const p = project(t);
-  const src = path.join(p.cwd, 'src');
-  const name = 'café';
-  const stored = name.normalize('NFD');
-  const listed = path.join(src, stored);
-  const output = path.join(src, name);
-  const physical = (filename) =>
-    typeof filename === 'string' &&
-    (filename === listed || filename.startsWith(listed + path.sep))
-      ? output + filename.slice(listed.length)
-      : filename;
-  // Model a volume that enumerates NFD while realpath preserves lookup spelling.
-  for (const method of ['statSync', 'lstatSync']) {
-    const original = fs[method];
-    t.mock.method(fs, method, (filename, ...args) =>
-      original(physical(filename), ...args),
-    );
-  }
-  const real = fs.realpathSync.native;
-  t.mock.method(fs.realpathSync, 'native', (filename, ...args) => {
-    const native = physical(filename);
-    const resolved = real(native, ...args);
-    return native === filename ? resolved : filename;
-  });
-  const readdir = fs.readdirSync;
-  t.mock.method(fs, 'readdirSync', (filename, ...args) => {
-    const entries = readdir(physical(filename), ...args);
-    if (filename !== src) return entries;
-    return entries.map((entry) => {
-      if (entry === name) return stored;
-      if (entry.name === name) entry.name = stored;
-      return entry;
+  for (const parent of [false, true])
+    await t.test(parent ? 'created parent' : 'output directory', async (t) => {
+      const p = project(t);
+      const src = path.join(p.cwd, 'src');
+      const name = 'café';
+      const stored = name.normalize('NFD');
+      const listed = path.join(src, stored);
+      const output = path.join(src, name);
+      const physical = (filename) =>
+        typeof filename === 'string' &&
+        (filename === listed || filename.startsWith(listed + path.sep))
+          ? output + filename.slice(listed.length)
+          : filename;
+      // Model a volume that enumerates NFD while realpath preserves lookup spelling.
+      for (const method of ['statSync', 'lstatSync']) {
+        const original = fs[method];
+        t.mock.method(fs, method, (filename, ...args) =>
+          original(physical(filename), ...args),
+        );
+      }
+      const real = fs.realpathSync.native;
+      t.mock.method(fs.realpathSync, 'native', (filename, ...args) => {
+        const native = physical(filename);
+        const resolved = real(native, ...args);
+        return native === filename ? resolved : filename;
+      });
+      const readdir = fs.readdirSync;
+      t.mock.method(fs, 'readdirSync', (filename, ...args) => {
+        const entries = readdir(physical(filename), ...args);
+        if (filename !== src) return entries;
+        return entries.map((entry) => {
+          if (entry === name) return stored;
+          if (entry.name === name) entry.name = stored;
+          return entry;
+        });
+      });
+      p.configure({
+        inputDirectory: 'src',
+        outputDirectory: 'src/' + name + (parent ? '/site' : ''),
+        watchTargets: parent ? ['src/' + stored] : [],
+      });
+      const watcher = await p.start();
+      assert.equal(watcher.result.published, true);
+      await delay(180);
+      assert.equal(p.builds.length, 1);
+      const changed = nextBuild(watcher);
+      p.write('src/new.pg', 'p New');
+      assert.equal((await changed).published, true);
+      await delay(180);
+      assert.equal(p.builds.length, 2);
     });
-  });
-  p.configure({inputDirectory: 'src', outputDirectory: 'src/' + name});
-  const watcher = await p.start();
-  assert.equal(watcher.result.published, true);
-  await delay(180);
-  assert.equal(p.builds.length, 1);
-  const changed = nextBuild(watcher);
-  p.write('src/new.pg', 'p New');
-  assert.equal((await changed).published, true);
-  await delay(180);
-  assert.equal(p.builds.length, 2);
 });
 
 test('pre-existing dangling aliases to build-created parents do not trigger a follow-up', async (t) => {
@@ -465,34 +472,37 @@ test('a recursive alias observes authored siblings inside a build-created parent
 
 test('a watched symlink created inside a new output parent triggers a follow-up', async (t) => {
   if (path.sep !== '/') return t.skip('POSIX dangling symlink layout');
-  const p = project(t);
-  p.write('external', 'Authored target');
-  fs.symlinkSync('generated', path.join(p.cwd, 'alias'));
-  p.configure({
-    inputDirectory: 'src',
-    outputDirectory: 'generated/site',
-    watchTargets: ['alias/marker'],
-  });
-  const rename = fs.renameSync;
-  let created = false;
-  t.mock.method(fs, 'renameSync', function (from, to) {
-    const result = Reflect.apply(rename, this, arguments);
-    if (
-      !created &&
-      path.basename(to) === 'site' &&
-      path.basename(from).startsWith('.site.pugneum-stage-')
-    ) {
-      fs.symlinkSync('../external', path.join(p.cwd, 'generated/marker'));
-      created = true;
-    }
-    return result;
-  });
-  const watcher = await p.start();
-  assert.ok(created);
-  assert.equal(watcher.result.published, true);
-  assert.equal((await nextBuild(watcher)).published, true);
-  await delay(180);
-  assert.equal(p.builds.length, 2);
+  for (const target of ['../external', 'child'])
+    await t.test(target, async (t) => {
+      const p = project(t);
+      p.write('external', 'Authored target');
+      fs.symlinkSync('generated', path.join(p.cwd, 'alias'));
+      p.configure({
+        inputDirectory: 'src',
+        outputDirectory: 'generated/child/site',
+        watchTargets: ['alias/marker'],
+      });
+      const rename = fs.renameSync;
+      let created = false;
+      t.mock.method(fs, 'renameSync', function (from, to) {
+        const result = Reflect.apply(rename, this, arguments);
+        if (
+          !created &&
+          path.basename(to) === 'site' &&
+          path.basename(from).startsWith('.site.pugneum-stage-')
+        ) {
+          fs.symlinkSync(target, path.join(p.cwd, 'generated/marker'));
+          created = true;
+        }
+        return result;
+      });
+      const watcher = await p.start();
+      assert.ok(created);
+      assert.equal(watcher.result.published, true);
+      assert.equal((await nextBuild(watcher)).published, true);
+      await delay(180);
+      assert.equal(p.builds.length, 2);
+    });
 });
 
 test('output parent creation on a failed build is bookkeeping for every existing alias', async (t) => {

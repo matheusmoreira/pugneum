@@ -734,11 +734,17 @@ class Compiler {
         'VARIABLE_OUTSIDE_MIXIN',
         `Variable '${name}' used outside mixin`,
         node,
+        this.currentCarrier,
       );
     }
     const frame = this.callStack.at(-1);
     if (!Object.prototype.hasOwnProperty.call(frame.environment, name)) {
-      this.error('UNDEFINED_VARIABLE', `Variable '${name}' is undefined`, node);
+      this.error(
+        'UNDEFINED_VARIABLE',
+        `Variable '${name}' is undefined`,
+        node,
+        this.currentCarrier,
+      );
     }
     return frame.environment[name];
   }

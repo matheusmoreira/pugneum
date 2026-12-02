@@ -9,6 +9,54 @@ const parse = require('pugneum-parser');
 const filter = require('pugneum-filterer');
 const link = require('pugneum-linker');
 
+test('shared attributes report the active tag source and their own coordinates', () => {
+  for (const insideMixin of [false, true]) {
+    for (const attribute of ['title', 'class']) {
+      for (const reversed of [false, true]) {
+        function fragment(label) {
+          const options = {filename: 'part.pg'};
+          const paragraph = `p(\n  ${attribute}="#{missing}"\n) ${label}`;
+          const source = insideMixin
+            ? 'mixin show()\n  ' + paragraph.replace(/\n/g, '\n  ') + '\n+show'
+            : paragraph;
+          const ast = filter(parse(lex(':emit', options), options), {
+            emit: {type: 'pugneum', filter: () => source},
+          });
+          let tag;
+          walk(ast, (node) => {
+            if (node.type === 'Tag' && node.name === 'p') tag = node;
+          });
+          return {ast, tag, source};
+        }
+        const first = fragment('First');
+        const second = fragment('Second');
+        const shared = first.tag.attrs[0];
+        second.tag.attrs[0] = shared;
+        const ordered = reversed ? [second, first] : [first, second];
+        assert.notEqual(shared.line, first.tag.line);
+        assert.throws(
+          () => render({type: 'Block', nodes: ordered.map(({ast}) => ast)}),
+          (failure) => {
+            assert.equal(
+              failure.code,
+              insideMixin
+                ? 'PUGNEUM:UNDEFINED_VARIABLE'
+                : 'PUGNEUM:VARIABLE_OUTSIDE_MIXIN',
+            );
+            assert.equal(failure.filename, shared.filename);
+            assert.equal(failure.source, ordered[0].source);
+            assert.equal(failure.line, shared.line);
+            assert.equal(failure.column, shared.column);
+            return true;
+          },
+        );
+        assert.equal(first.tag.attrs[0], shared);
+        assert.equal(second.tag.attrs[0], shared);
+      }
+    }
+  }
+});
+
 test('failed linker preflight retains physical filenames accepted before the failure', () => {
   function generated(source) {
     const options = {filename: 'foreign.pg'};

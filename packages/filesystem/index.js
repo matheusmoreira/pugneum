@@ -645,6 +645,7 @@ module.exports = function createRootedFilesystem(root) {
     let targetPath;
     let tempPath;
     let tempFd;
+    let publicationFailure;
 
     try {
       rootHandle = openRoot(requestedPath);
@@ -688,17 +689,41 @@ module.exports = function createRootedFilesystem(root) {
           if (!['EBADF', 'EINVAL', 'ENOTSUP'].includes(error.code)) throw error;
         }
       }
+    } catch (error) {
+      publicationFailure = error;
+      throw error;
     } finally {
-      if (tempFd !== undefined) fs.closeSync(tempFd);
-      if (tempPath !== undefined) {
+      const cleanupErrors = [];
+      function release(operation, ignoreMissing = false) {
         try {
-          fs.unlinkSync(tempPath);
+          operation();
         } catch (error) {
-          if (error.code !== 'ENOENT') throw error;
+          if (!ignoreMissing || error.code !== 'ENOENT')
+            cleanupErrors.push(error);
         }
       }
-      if (handle) closeParent(handle);
-      closeRoot(rootHandle);
+      if (tempFd !== undefined) release(() => fs.closeSync(tempFd));
+      if (tempPath !== undefined) release(() => fs.unlinkSync(tempPath), true);
+      if (handle) release(() => closeParent(handle));
+      if (rootHandle) release(() => closeRoot(rootHandle));
+      if (cleanupErrors.length) {
+        const cleanupError =
+          cleanupErrors.length === 1
+            ? cleanupErrors[0]
+            : new AggregateError(cleanupErrors, 'Atomic write cleanup failed');
+        if (publicationFailure === undefined) throw cleanupError;
+        if (
+          publicationFailure instanceof Error &&
+          Object.isExtensible(publicationFailure)
+        )
+          publicationFailure.cleanupError = cleanupError;
+        else
+          throw new AggregateError(
+            [publicationFailure, cleanupError],
+            'Atomic write and cleanup failed',
+            {cause: publicationFailure},
+          );
+      }
     }
   }
 

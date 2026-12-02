@@ -675,6 +675,47 @@ describe('rooted atomic publication', () => {
     assert.equal(fs.readdirSync(path.join(root, 'nested')).length, 2);
   });
 
+  test('a failed atomic cleanup preserves the publication error and releases all handles', (t) => {
+    const root = temporaryRoot(t);
+    fs.mkdirSync(path.join(root, 'nested'));
+    const target = path.join(root, 'nested', 'page');
+    fs.writeFileSync(target, 'old');
+    const files = createRootedFilesystem(root);
+    const publication = Object.assign(new Error('rename denied'), {
+      code: 'EACCES',
+    });
+    const cleanup = Object.assign(new Error('unlink denied'), {code: 'EACCES'});
+    const opened = new Set();
+    const open = fs.openSync;
+    const close = fs.closeSync;
+    t.mock.method(fs, 'openSync', (...args) => {
+      const fd = open(...args);
+      opened.add(fd);
+      return fd;
+    });
+    t.mock.method(fs, 'closeSync', (fd) => {
+      close(fd);
+      opened.delete(fd);
+    });
+    t.mock.method(fs, 'renameSync', () => {
+      throw publication;
+    });
+    t.mock.method(fs, 'unlinkSync', () => {
+      throw cleanup;
+    });
+    try {
+      assert.throws(
+        () => files.writeFileAtomic('nested/page', 'new'),
+        (error) => error === publication && error.cleanupError === cleanup,
+      );
+      assert.equal(opened.size, 0);
+    } finally {
+      for (const fd of opened) close(fd);
+      t.mock.restoreAll();
+    }
+    assert.equal(fs.readFileSync(target, 'utf8'), 'old');
+  });
+
   test('syncs each published file and its containing directory', (t) => {
     if (process.platform === 'win32') {
       t.skip('Node does not expose writable Windows directory handles');

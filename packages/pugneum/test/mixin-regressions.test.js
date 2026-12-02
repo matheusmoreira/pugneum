@@ -972,3 +972,74 @@ test('discovery isolates deferred declarations across callee and caller scopes',
   assert.ok(html.includes('Supplied'));
   assert.ok(!html.includes('Default'));
 });
+
+test('repeated caller-block occurrences keep their own slot decisions on replay', () => {
+  const source = [
+    'mixin twice',
+    '  block',
+    '  block change',
+    '  block',
+    'mixin outer',
+    '  mixin relay',
+    '    block',
+    '  mixin mixed',
+    '    block',
+    '    +relay',
+    '      block option',
+    '  block stable',
+    '  +twice',
+    '    +mixed',
+    '      block option',
+    '        | D',
+    '    block change',
+    '      mixin relay',
+    '        | I',
+    '+outer',
+    '  block option',
+    '    | X',
+  ].join('\n');
+  assertBoth(source, 'DXI');
+
+  for (const svgFirst of [true, false]) {
+    const contexts = svgFirst
+      ? ['  svg', '    block', '  block']
+      : ['  block', '  svg', '    block'];
+    const input = [
+      'mixin mixed',
+      '  block',
+      '  img(alt=I)',
+      '    block option',
+      'mixin twice',
+      ...contexts,
+      'mixin outer',
+      '  block stable',
+      '  +twice',
+      '    +mixed',
+      '      block option',
+      '        | D',
+      'references',
+      '  pic /pic',
+      ':emit',
+    ].join('\n');
+    const html = pg.render(input, {
+      warnings: [],
+      filters: {
+        emit: {
+          type: 'syntax',
+          filter: () => [
+            {
+              type: 'ReferenceImage',
+              name: 'pic',
+              attrs: [],
+              block: parse(lex('+outer\n  block option\n    | X')),
+            },
+          ],
+        },
+      },
+    });
+    assert.equal(
+      html,
+      svgFirst ? '<img src="/pic" alt="DXI">' : '<img src="/pic" alt="XID">',
+    );
+  }
+});

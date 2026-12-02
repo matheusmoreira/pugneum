@@ -117,14 +117,32 @@ function inspectMixinSlots(
       plan,
       call.block,
     );
-    function children(nodes, owner, context, parent) {
-      for (const node of nodes) visit(node, owner, context, parent);
+    // Persist decisions only for actual call occurrences. A yielded caller
+    // block can execute at multiple sites, with different bindings or namespaces.
+    const route = [];
+    function invocationPlan() {
+      let current = plan;
+      for (const step of route) {
+        const children = (current.children ??= new Map());
+        if (!children.has(step)) children.set(step, {});
+        current = children.get(step);
+      }
+      return current;
     }
-    function yieldToCaller(nodes, owner, context, parent) {
+    function children(nodes, owner, context, parent, skipNamed) {
+      for (let index = 0; index < nodes.length; index++) {
+        const node = nodes[index];
+        if (skipNamed && node.type === 'NamedBlock') continue;
+        route.push(index);
+        visit(node, owner, context, parent);
+        route.pop();
+      }
+    }
+    function yieldToCaller(nodes, owner, context, parent, skipNamed) {
       if (!owner.caller) return;
       const suspended = active.delete(owner.declaration);
       try {
-        children(nodes, owner.caller, context, parent);
+        children(nodes, owner.caller, context, parent, skipNamed);
       } finally {
         if (suspended) active.add(owner.declaration);
       }
@@ -155,14 +173,7 @@ function inspectMixinSlots(
           const incoming = (owner.incoming ??= [
             ...callerBlockNodes(owner.block),
           ]);
-          yieldToCaller(
-            named
-              ? incoming.filter((node) => node.type !== 'NamedBlock')
-              : incoming,
-            owner,
-            context,
-            parent,
-          );
+          yieldToCaller(incoming, owner, context, parent, named);
           break;
         }
         case 'Block':
@@ -179,8 +190,10 @@ function inspectMixinSlots(
           }
           owner.activeSlots.add(node.name);
           for (const part of selectedParts(node, contributions)) {
+            route.push(part);
             if (part === node) children(node.nodes, owner, context, parent);
             else yieldToCaller(part.nodes, owner, context, parent);
+            route.pop();
           }
           owner.activeSlots.delete(node.name);
           break;
@@ -212,11 +225,7 @@ function inspectMixinSlots(
             active.size >= options.maxDepth
           )
             break;
-          const calls = (owner.plan.calls ??= new WeakMap());
-          if (!calls.has(node)) calls.set(node, new WeakMap());
-          const bindings = calls.get(node);
-          if (!bindings.has(callee.declaration))
-            bindings.set(callee.declaration, {});
+          route.push(callee.declaration);
           const args = options.bind?.(
             callee.declaration,
             node.args,
@@ -228,12 +237,13 @@ function inspectMixinSlots(
               localScope(callee.scope),
               args,
               owner,
-              bindings.get(callee.declaration),
+              invocationPlan(),
               node.block,
             ),
             context,
             parent,
           );
+          route.pop();
           break;
         }
         case 'Footnotes':
@@ -243,12 +253,14 @@ function inspectMixinSlots(
               // and caller yields. Isolate declarations in each scope it writes.
               const previous = noteWrites;
               noteWrites = new Map();
+              route.push(definition);
               try {
                 visit(definition.block, owner, context, parent);
               } finally {
                 for (const [scope, bindings] of noteWrites)
                   scope.bindings = bindings;
                 noteWrites = previous;
+                route.pop();
               }
             }
           break;

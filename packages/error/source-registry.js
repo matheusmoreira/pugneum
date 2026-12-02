@@ -65,13 +65,17 @@ function trackCarriers(read = (record) => record[registryKey], fallback) {
   return {
     registries,
     owners,
-    add(record, role, parent) {
+    roots,
+    add(record, role, parent, fields) {
       // Mixin parameter descriptors have no source-location schema.
       if (role === 'MixinParameter') return;
       let own;
       if (role === 'Block') {
         if (!roots.has(record))
-          roots.set(record, registryKey in record ? read(record) : undefined);
+          roots.set(
+            record,
+            registryKey in record ? read(record, fields) : undefined,
+          );
         own = roots.get(record);
         if (own) registries.add(own);
       }
@@ -85,6 +89,117 @@ function trackCarriers(read = (record) => record[registryKey], fallback) {
         const own = roots.get(frame.node);
         if (own) return own;
       }
+    },
+  };
+}
+
+// Read-only stages retain the physical carrier alongside each diagnostic.
+// Reserve filenames incrementally so a later independent fragment cannot take
+// an authored spelling already observed in an earlier part of the document.
+function trackLocations(
+  root,
+  options,
+  read = (record, key) => record[key],
+  overlay = options.sources,
+) {
+  const carriers = trackCarriers((record, fields) =>
+    read(record, registryKey, fields),
+  );
+  const pending = [];
+  const authored = new Set();
+  let view, registryCount, authoredCount, outputRegistry;
+
+  function add(record, role, parent, fields) {
+    if (role === 'MixinParameter') return;
+    const seen = carriers.owners.has(record);
+    const previous = carriers.owners.get(record);
+    carriers.add(record, role, parent, fields);
+    const carrier = carriers.owners.get(record);
+    if (!seen || previous !== carrier) pending.push({record, carrier, fields});
+  }
+
+  function sources(filename, carrier) {
+    if (!carriers.registries.size) return {sources: options.sources};
+    for (const {record, carrier, fields} of pending)
+      reserveFilename(
+        authored,
+        read(record, 'filename', fields),
+        carrier || options.sources,
+      );
+    pending.length = 0;
+    reserveFilename(
+      authored,
+      options.filename,
+      carriers.owners.get(root) || options.sources,
+    );
+    reserveFilename(authored, filename, carrier || options.sources);
+    if (
+      !view ||
+      registryCount !== carriers.registries.size ||
+      authoredCount !== authored.size ||
+      outputRegistry !== options.sources
+    ) {
+      const registries = options.sources?.[originsKey]
+        ? new Set([options.sources, ...carriers.registries])
+        : carriers.registries;
+      view = compose(registries, overlay || options.sources, authored);
+      registryCount = carriers.registries.size;
+      authoredCount = authored.size;
+      outputRegistry = options.sources;
+    }
+    return view;
+  }
+
+  function location(coordinates, carrier, prepare) {
+    let view, filename;
+    function resolve() {
+      if (view) return;
+      if (prepare) carrier = prepare();
+      const original = coordinates.filename;
+      view = sources(original, carrier);
+      filename =
+        view.carrierNames?.get(carrier || options.sources)?.get(original) ??
+        original;
+    }
+    return {
+      line: coordinates.line,
+      column: coordinates.column,
+      get filename() {
+        resolve();
+        return filename;
+      },
+      get source() {
+        resolve();
+        return (
+          lookup(view.sources, filename) ??
+          (!filename || filename === options.filename
+            ? options.source || ''
+            : '')
+        );
+      },
+    };
+  }
+
+  return {
+    add,
+    owners: carriers.owners,
+    roots: carriers.roots,
+    atFailure: carriers.atFailure,
+    sources,
+    invalidate() {
+      view = undefined;
+    },
+    location,
+    preflight(record, coordinates, parent, fields) {
+      return location(coordinates, undefined, () => {
+        if (registryKey in record && !carriers.roots.has(record))
+          add(record, read(record, 'type', fields), parent, fields);
+        return (
+          carriers.roots.get(record) ||
+          carriers.owners.get(parent) ||
+          carriers.owners.get(record)
+        );
+      });
     },
   };
 }
@@ -186,4 +301,5 @@ module.exports = {
   merge,
   reserveFilename,
   trackCarriers,
+  trackLocations,
 };

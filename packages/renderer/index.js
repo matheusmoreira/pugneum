@@ -155,17 +155,12 @@ const svgHtmlIntegrationPoint = nameSet('foreignobject, desc, title');
 module.exports = compileToHTML;
 
 function compileToHTML(ast, options) {
-  const retained = ast && ast[Symbol.for('pugneum.sourceRegistry')];
-  let sources = options && options.sources;
-  if (retained && retained !== sources)
-    sources = sourceRegistry.merge(retained, sources);
-  return new Compiler(ast, options, sources).compile();
+  return new Compiler(ast, options).compile();
 }
 
 class Compiler {
-  constructor(node, options, sources) {
+  constructor(node, options) {
     this.options = options = options || {};
-    this.sources = sources;
     if (
       options.warnings !== undefined &&
       (!Array.isArray(options.warnings) ||
@@ -177,8 +172,14 @@ class Compiler {
     this.node = node;
     this.compilation = makeError.getCompilationContext(options);
     this.fields = new WeakMap();
+    this.locations = sourceRegistry.trackLocations(
+      node,
+      options,
+      (record, key) => readField(record, key, this.fields),
+    );
     this.typeOf = (node) => readField(node, 'type', this.fields);
     this.isCall = (node) => readField(node, 'call', this.fields);
+    this.currentCarrier = null;
     this.namespace = 'html';
     this.mixinIdentities = new WeakMap();
     this.mixinDeclarations = new Map();
@@ -190,16 +191,23 @@ class Compiler {
     );
     this.callStack = [];
     this.captureDepth = 0;
+    let failedCarrier;
     try {
       walk.validate(node, {
         compilationContext: this.compilation,
-        locate: (_, coordinates) => this.locate(coordinates),
+        locate: this.locations.preflight,
+        [Symbol.for('pugneum.collectValidatedObjects')]: {
+          add: this.locations.add,
+          invalid: (_, frame) => {
+            failedCarrier = this.locations.atFailure(frame);
+          },
+        },
         maxDepth: walk.MAX_AST_DEPTH,
         [collectCloneFields]: this.fields,
       });
     } catch (failure) {
       if (!failure || failure.code !== 'INVALID_AST') throw failure;
-      const location = this.locate(failure);
+      const location = this.locations.location(failure, failedCarrier);
       if (
         failure.kind === 'shape' &&
         ((failure.nodeType === 'Tag' && failure.field === 'name') ||
@@ -222,36 +230,30 @@ class Compiler {
     }
   }
 
-  // Build the location/source descriptor for a node's diagnostic. The source
-  // text is resolved per-file from options.sources, falling back to a single
-  // options.source for entry-file nodes, then to '' (no ±3-line context).
-  locate(node) {
-    const sources = this.sources;
-    const filename = node.filename;
-    const options = this.options;
-    return {
-      line: node.line,
-      column: node.column,
-      filename,
-      // Successful resource charges need only coordinates. Resolve source text
-      // when a diagnostic actually consumes this location.
-      get source() {
-        const mapped = sourceRegistry.lookup(sources, filename);
-        return mapped !== undefined
-          ? mapped
-          : !filename || filename === options.filename
-          ? options.source || ''
-          : '';
+  locate(
+    node,
+    carrier = node === this.currentNode
+      ? this.currentCarrier
+      : this.locations.owners.get(node),
+  ) {
+    return this.locations.location(
+      {
+        filename: readField(node, 'filename', this.fields),
+        line: readField(node, 'line', this.fields),
+        column: readField(node, 'column', this.fields),
       },
-    };
+      carrier,
+    );
   }
 
-  error(code, message, node) {
-    throw makeError(code, message, this.locate(node));
+  error(code, message, node, carrier) {
+    throw makeError(code, message, this.locate(node, carrier));
   }
 
-  warn(code, message, node) {
-    this.warnings.push(makeError.warning(code, message, this.locate(node)));
+  warn(code, message, node, carrier) {
+    this.warnings.push(
+      makeError.warning(code, message, this.locate(node, carrier)),
+    );
   }
 
   compile() {
@@ -268,16 +270,18 @@ class Compiler {
   // typically reusable library definitions that a given page may not call.
   warnUnusedMixins() {
     const entry = this.options.filename;
-    const sources = this.sources;
-    for (const [identity, mixin] of this.mixinDeclarations) {
+    for (const [identity, {mixin, carrier}] of this.mixinDeclarations) {
+      const filename = this.locate(mixin, carrier).filename;
+      const {sources} = this.locations.sources();
       if (
         !this.usedMixinDeclarations.has(identity) &&
-        sourceOrigin(sources, mixin.filename) === sourceOrigin(sources, entry)
+        sourceOrigin(sources, filename) === sourceOrigin(sources, entry)
       ) {
         this.warn(
           'UNUSED_MIXIN',
           "Mixin '" + mixin.name + "' is defined but never called",
           mixin,
+          carrier,
         );
       }
     }
@@ -293,7 +297,7 @@ class Compiler {
   }
 
   rejectVoidContent() {
-    const {name, tag} = this.voidParent;
+    const {name, tag, carrier} = this.voidParent;
     this.error(
       'VOID_ELEMENT_WITH_CONTENT',
       name +
@@ -301,6 +305,7 @@ class Compiler {
         name +
         '> but contains nested content',
       tag,
+      carrier,
     );
   }
 
@@ -346,19 +351,23 @@ class Compiler {
     const current = this.callStack.pop();
     const activeScope = this.mixinScope;
     this.mixinScope = current.callerScope;
+    const activeCarrier = this.currentCarrier;
+    this.currentCarrier = current.callerCarrier;
     try {
       return callback(current);
     } finally {
       this.mixinScope = activeScope;
+      this.currentCarrier = activeCarrier;
       this.callStack.push(current);
     }
   }
 
-  visit(node, parent) {
+  visit(node, parent, inheritedCarrier = this.currentCarrier) {
+    const carrier = this.locations.roots.get(node) || inheritedCarrier;
     this.compilation.charge(
       'astNodes',
       1,
-      node && typeof node === 'object' ? this.locate(node) : {},
+      node && typeof node === 'object' ? this.locate(node, carrier) : {},
       'rendering AST nodes',
     );
     if (!node) {
@@ -387,6 +396,7 @@ class Compiler {
           'UNRESOLVED_AST_NODE',
           `AST node type '${type}' requires ${stage} before render`,
           node,
+          carrier,
         );
       }
 
@@ -409,11 +419,14 @@ class Compiler {
     }
 
     const previousNode = this.currentNode;
+    const previousCarrier = this.currentCarrier;
     this.currentNode = node;
+    this.currentCarrier = carrier;
     try {
       return visitor.call(this, node);
     } finally {
       this.currentNode = previousNode;
+      this.currentCarrier = previousCarrier;
     }
   }
 
@@ -439,7 +452,11 @@ class Compiler {
           // preventing same-name content from recursively re-substituting.
           try {
             for (const callerBlock of callerBlocks) {
-              const fragment = {nodes: callerBlock.nodes, scope: 'caller'};
+              const fragment = {
+                nodes: callerBlock.nodes,
+                scope: 'caller',
+                carrier: this.locations.owners.get(callerBlock),
+              };
               switch (callerBlock.mode) {
                 case 'replace':
                   base = fragment;
@@ -464,7 +481,11 @@ class Compiler {
             const renderFragment = (fragment) => {
               const renderNodes = () => {
                 for (const node of fragment.nodes) {
-                  this.visit(node, namedBlock);
+                  this.visit(
+                    node,
+                    namedBlock,
+                    fragment.carrier || this.currentCarrier,
+                  );
                 }
               };
               if (fragment.scope === 'caller') {
@@ -575,7 +596,7 @@ class Compiler {
       // body is active, buffer discards formatting and rejects the first
       // substantive chunk without capturing or charging nonexistent output.
       if (nodes.length > 0) {
-        this.voidParent = {name, tag};
+        this.voidParent = {name, tag, carrier: this.currentCarrier};
         try {
           this.visit(tag.block, tag);
         } finally {
@@ -952,10 +973,11 @@ class Compiler {
         unnamedBlock,
         callerScope,
         calleeScope,
+        callerCarrier: this.currentCarrier,
       });
       this.mixinScope = calleeScope;
       try {
-        this.visit(declared.block);
+        this.visit(declared.block, declared, binding.carrier);
       } finally {
         this.mixinScope = callerScope;
         this.callStack.pop();
@@ -963,13 +985,17 @@ class Compiler {
     } else {
       const identity = mixinIdentity(this.mixinIdentities, mixin);
       if (!this.mixinDeclarations.has(identity)) {
-        this.mixinDeclarations.set(identity, mixin);
+        this.mixinDeclarations.set(identity, {
+          mixin,
+          carrier: this.currentCarrier,
+        });
       }
       // Parser flags describe the declaration when it was first parsed, but
       // includes and structured filters can replace its body before render.
       // Cache capabilities from the final declaration shape instead.
       this.mixinScope.bindings[mixin.name] = {
         declaration: mixin,
+        carrier: this.currentCarrier,
         identity,
         scope: this.mixinScope,
         slots: null,

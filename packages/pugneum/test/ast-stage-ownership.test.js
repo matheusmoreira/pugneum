@@ -1531,3 +1531,71 @@ test('a structured filter body retains its own source at the serialization bound
     }
   }
 });
+
+test('direct renderer diagnostics select the physical fragment during preflight and rendering', () => {
+  const render = require('pugneum-renderer');
+  const filename = 'same.pg';
+  const fragment = (source) =>
+    filter(parse(lex(':emit', {filename}), {filename}), {
+      emit: {type: 'pugneum', filter: () => source},
+    });
+  for (const malformed of [false, true]) {
+    for (const outer of ['plain', 'retained']) {
+      const first = fragment('p Other'),
+        second = fragment('br Wrong');
+      const original = second.nodes[0].filename;
+      if (malformed) second.nodes[0].nodes[0].name = '';
+      const joined = outer === 'plain' ? block(first, second) : first;
+      if (outer === 'retained') first.nodes.push(second);
+      for (const overlay of [undefined, 'explicit override', '']) {
+        const options =
+          overlay === undefined ? {} : {sources: {[original]: overlay}};
+        Object.defineProperty(filter.sources(second), 'unused', {
+          configurable: true,
+          get() {
+            assert.fail('unrelated source provider was evaluated');
+          },
+        });
+        assert.throws(
+          () => render(joined, options),
+          (e) => {
+            assert.equal(
+              e.code,
+              malformed
+                ? 'PUGNEUM:INVALID_TAG_NAME'
+                : 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+            );
+            assert.equal(e.source, overlay ?? 'br Wrong');
+            assert.equal(
+              e.filename,
+              overlay === undefined ? original + ' [fragment 2]' : original,
+            );
+            assert.equal(e.line, 1);
+            return true;
+          },
+        );
+        assert.equal(second.nodes[0].filename, original);
+      }
+    }
+  }
+});
+
+test('renderer output limits follow the active carrier of a shared syntax occurrence', () => {
+  const render = require('pugneum-renderer');
+  const fragment = (source) =>
+    filter(parse(lex(':emit')), {
+      emit: {type: 'pugneum', filter: () => source},
+    });
+  const one = fragment('| A'),
+    two = fragment('| B');
+  const filename = one.nodes[0].filename;
+  two.nodes[0].nodes[0] = one.nodes[0].nodes[0];
+  assert.throws(
+    () => render(block(one, two), {compilationLimits: {outputBytes: 1}}),
+    {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      filename: filename + ' [fragment 2]',
+      source: '| B',
+    },
+  );
+});

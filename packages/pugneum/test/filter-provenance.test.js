@@ -58,6 +58,52 @@ test('ordinary filtering and rendering leave unused origin metadata lazy', () =>
   }
 });
 
+test('entry-file mixin usage does not read irrelevant source origins', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const pg = require('../');
+  const filename = 'guide.pg';
+  for (const stage of ['facade', 'renderer', 'linker']) {
+    for (const used of [false, true]) {
+      for (const kind of ['table', 'entry', 'changing']) {
+        const source =
+          'mixin unused\n  span x\n' + (used ? '+unused\n' : '') + 'p Page';
+        const sources = {[filename]: source};
+        const key = Symbol.for('pugneum.generatedSourceOrigins');
+        let reads = 0;
+        const origin = () => {
+          reads++;
+          if (kind !== 'changing') throw Error('irrelevant source origin');
+          return 'origin-' + reads + '.pg';
+        };
+        if (kind === 'table')
+          Object.defineProperty(sources, key, {get: origin});
+        else sources[key] = Object.defineProperty({}, filename, {get: origin});
+        const options = {filename, sources, warnings: []};
+        const ast =
+          stage === 'facade' ? null : parse(lex(source, options), options);
+        const html =
+          stage === 'facade'
+            ? pg.render(source, options)
+            : render(
+                stage === 'linker' ? link.resolve(ast, options) : ast,
+                options,
+              );
+        assert.equal(html, (used ? '<span>x</span>' : '') + '<p>Page</p>');
+        assert.deepEqual(
+          options.warnings.map((warning) => warning.code),
+          used ? [] : ['PUGNEUM:UNUSED_MIXIN'],
+        );
+        if (!used) {
+          assert.equal(options.warnings[0].filename, filename);
+          assert.equal(options.warnings[0].source, source);
+        }
+        assert.equal(reads, 0);
+      }
+    }
+  }
+});
+
 test('generated names reserve authored filenames supplied through the scalar entry source', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

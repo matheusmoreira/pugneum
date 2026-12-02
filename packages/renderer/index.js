@@ -370,18 +370,18 @@ class Compiler {
   warnUnusedMixins() {
     const entry = this.options.filename;
     for (const [identity, {mixin, site}] of this.mixinDeclarations) {
+      if (this.usedMixinDeclarations.has(identity)) continue;
       const filename = this.locate(site).filename;
-      const {sources} = this.locations.sources();
-      if (
-        !this.usedMixinDeclarations.has(identity) &&
-        sourceOrigin(sources, filename) === sourceOrigin(sources, entry)
-      ) {
-        this.warn(
-          'UNUSED_MIXIN',
-          "Mixin '" + mixin.name + "' is defined but never called",
-          site,
-        );
+      if (filename !== entry) {
+        const {sources} = this.locations.sources();
+        if (sourceOrigin(sources, filename) !== sourceOrigin(sources, entry))
+          continue;
       }
+      this.warn(
+        'UNUSED_MIXIN',
+        "Mixin '" + mixin.name + "' is defined but never called",
+        site,
+      );
     }
   }
 

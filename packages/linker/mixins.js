@@ -117,16 +117,18 @@ class MixinExpander {
     const entry = this.options.filename;
     const sources = this.options.sources;
     for (const [identity, mixin] of this.mixinDeclarations) {
+      if (this.usedMixinDeclarations.has(identity)) continue;
+      const filename = mixin.filename;
       if (
-        !this.usedMixinDeclarations.has(identity) &&
-        sourceOrigin(sources, mixin.filename) === sourceOrigin(sources, entry)
-      ) {
-        this.warn(
-          'UNUSED_MIXIN',
-          "Mixin '" + mixin.name + "' is defined but never called",
-          mixin,
-        );
-      }
+        filename !== entry &&
+        sourceOrigin(sources, filename) !== sourceOrigin(sources, entry)
+      )
+        continue;
+      this.warn(
+        'UNUSED_MIXIN',
+        "Mixin '" + mixin.name + "' is defined but never called",
+        mixin,
+      );
     }
   }
 

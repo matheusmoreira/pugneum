@@ -668,6 +668,49 @@ test('an image cannot use an ordinary parenthesis inside the containing prose', 
   );
 });
 
+test('a recovered image cannot borrow a delimiter from a later independent inline group', () => {
+  const definitions = 'references\n  r /r\n';
+  const group = '*(![r \\@[x] *(open])';
+  const first = '<strong><img src="/r" alt="\\@[x] *(open"></strong>';
+  for (const [sibling, html] of [
+    ['`(])', '<code>]</code>'],
+    ['`(k)', '<code>k</code>'],
+    ['~(`(]))', '<del><code>]</code></del>'],
+    ['#(b(title="]") Text)', '<b title="]">Text</b>'],
+    ['!(/i)(title="]")', '<img src="/i" alt="" title="]">'],
+    ['@[r label](title="]")', '<a href="/r" title="]">label</a>'],
+  ]) {
+    const source = group + ' ' + sibling;
+    assert.equal(lex.scanInlineGroup(source, 0), group.length);
+    assert.equal(
+      pg.render(definitions + 'p ' + source),
+      '<p>' + first + ' ' + html + '</p>',
+    );
+    assert.equal(
+      pg.render(definitions + 'p #(i ' + source + ' after)'),
+      '<p><i>' + first + ' ' + html + ' after</i></p>',
+    );
+    assert.equal(
+      pg.render(definitions + 'p.\r\n  ' + group + '\r\n  ' + sibling),
+      '<p>' + first + '\n' + html + '</p>',
+    );
+    assert.equal(
+      pg.render(definitions + ':table\n  | ' + group + ' | ' + sibling + ' |'),
+      '<table><tbody><tr><td>' +
+        first +
+        '</td><td>' +
+        html +
+        '</td></tr></tbody></table>',
+    );
+  }
+  const genuine = group + ' *(k) after)';
+  assert.equal(lex.scanInlineGroup(genuine, 0), genuine.length);
+  assert.equal(
+    pg.render(definitions + 'p ' + genuine),
+    '<p><strong><img src="/r" alt="\\@[x"> <strong>open]</strong> <strong>k</strong> after</strong></p>',
+  );
+});
+
 test('recovering a literal image leaves genuine siblings and adjacent groups independent', () => {
   const definitions = 'references\n  r /r\n';
   const image = ['![r \\@[x] *(open]', '<img src="/r" alt="\\@[x] *(open">'];

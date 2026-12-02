@@ -755,9 +755,49 @@ function scanMixinArguments(str, start, frame, args, unquoted) {
 // An apparent sibling needs a closing parenthesis in addition to the closing
 // parentheses owed to its ancestors. All direct suffix scans end at the same
 // source position, so each successive bound can be found and cached once.
+function hasSiblingCloser(str, index, end, required, offsets) {
+  while (offsets.length <= required) {
+    const last = offsets.at(-1) ?? 0;
+    if (last === Infinity) return false;
+    const before = end - last - 1;
+    const previous = before >= 0 ? str.lastIndexOf(')', before) : -1;
+    offsets.push(previous === -1 ? Infinity : end - previous);
+    if (previous === -1) return false;
+  }
+  return end - index > offsets[required];
+}
+
+// Find a closing parenthesis in outside prose. Complete following elements
+// own their internal delimiters. Direct suffix scans share the result for
+// each position reached at the outer depth.
+function outsideClosingParen(str, state, start, required, referenceText) {
+  const cache = state.cache ?? state;
+  const key = referenceText ? 'referenceOutsideParens' : 'outsideParens';
+  const boundaries = (cache[key] ??= new Map());
+  while (required-- > 0) {
+    const frame = parenFrame('*', false, referenceText);
+    frame.stop = true;
+    frame.requiredParens = 1;
+    const probe = {
+      stack: [frame],
+      end: str.length,
+      literalProbe: true,
+      outside: {boundaries, visited: []},
+    };
+    const end = scanInlineContexts(str, probe, start);
+    const result = end === -1 ? -1 : str.length - end;
+    for (const position of probe.outside.visited)
+      boundaries.set(position, result);
+    if (end === -1) return -1;
+    start = end + 1;
+  }
+  return start - 1;
+}
+
 function possibleSiblingOpener(str, state, index, opener) {
   if (
     opener === undefined ||
+    state.literalProbe ||
     state.pairedOpeners?.has(opener) ||
     state.cache?.pairedOpeners?.has(opener)
   )
@@ -765,15 +805,48 @@ function possibleSiblingOpener(str, state, index, opener) {
   const cache = state.cache ?? state;
   const offsets = (cache.parenOffsets ??= []);
   const required = state.stack.at(-1).requiredParens;
-  while (offsets.length <= required) {
-    const last = offsets.at(-1) ?? 0;
-    if (last === Infinity) return;
-    const before = str.length - last - 1;
-    const previous = before >= 0 ? str.lastIndexOf(')', before) : -1;
-    offsets.push(previous === -1 ? Infinity : str.length - previous);
-    if (previous === -1) return;
+  if (!hasSiblingCloser(str, index, str.length, required, offsets)) return;
+  if (required === 0) return opener;
+
+  const enclosing = state.stack.findLastIndex(
+    (frame) => frame.kind === 'text-paren' || frame.kind === 'interpolation',
+  );
+  if (enclosing === -1) return opener;
+  const scope = state.stack[enclosing];
+  if (scope.literalEnd === undefined) {
+    // Find the boundary the enclosing element already has if the image keeps
+    // its literal alternative. Only spare parentheses can license a sibling.
+    const stack = state.stack.slice(enclosing).map((frame) => ({...frame}));
+    stack[0].stop = true;
+    stack[0].afterEscape = undefined;
+    const probe = {stack, end: state.end, literalProbe: true};
+    scope.literalEnd = scanInlineContexts(str, probe, index) + 1;
   }
-  if (str.length - index > offsets[required]) return opener;
+  if (index < scope.literalEnd) {
+    const outside = state.stack[enclosing - 1]?.requiredParens ?? 0;
+    if (
+      !hasSiblingCloser(
+        str,
+        index,
+        scope.literalEnd,
+        required - outside,
+        (scope.literalParens ??= []),
+      )
+    ) {
+      const end = outsideClosingParen(
+        str,
+        state,
+        scope.literalEnd,
+        outside + 1,
+        scope.referenceText,
+      );
+      if (end === -1) return;
+      // If the image remains open at this available enclosing closer, recover
+      // its own bracket before attempting to read the following element.
+      state.stack.at(-1).siblingLimit = end;
+    }
+  }
+  return opener;
 }
 
 function pushInlineFrame(state, frame, index) {
@@ -1034,6 +1107,15 @@ function scanInlineContexts(str, state, start) {
     const next = str[i + 1];
     const delimiter = str[i + 2];
     const frame = state.stack[state.stack.length - 1];
+
+    if (!state.literalProbe && i >= frame.siblingLimit) return -1;
+
+    if (state.outside && state.stack.length === 1 && frame.depth === 1) {
+      const position = state.end - i;
+      const result = state.outside.boundaries.get(position);
+      if (result !== undefined) return result === -1 ? -1 : state.end - result;
+      state.outside.visited.push(position);
+    }
 
     if (frame.imageClosingOffset !== undefined) {
       const end = state.end - frame.position + frame.imageClosingOffset;

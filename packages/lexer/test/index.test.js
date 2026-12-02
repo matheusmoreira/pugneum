@@ -1838,24 +1838,41 @@ describe('context-aware reference shorthand boundaries', () => {
     assertPhysicalTokenLocations(source, tokens, source);
   });
 
-  test('a row of literal image labels reserves its enclosing closer in linear work', () => {
+  test('literal images and their prospective siblings take linear boundary work', () => {
     const count = 512;
     const image = '![r \\@[x] *(open]';
-    const source = '*(' + Array(count).fill(image).join(' ') + ')';
-    const push = Array.prototype.push;
-    let frames = 0;
-    let end;
-    Array.prototype.push = function (...items) {
-      if (items[0]?.kind) frames++;
-      return Reflect.apply(push, this, items);
-    };
-    try {
-      end = lex.scanInlineGroup(source, 0);
-    } finally {
-      Array.prototype.push = push;
+    const outer = '*(' + image + ')';
+    const genuine = outer + ' *(k) after)';
+    const row = '*(' + Array(count).fill(image).join(' ') + ')';
+    for (const [source, expectedEnd, maxFrames] of [
+      [row, row.length, 3 * count],
+      [
+        Array(count)
+          .fill(outer + ' then `(])')
+          .join(' '),
+        outer.length,
+        5 * count,
+      ],
+      [Array(count).fill(genuine).join(' '), genuine.length, 16],
+    ]) {
+      const push = Array.prototype.push;
+      let frames = 0;
+      let end;
+      Array.prototype.push = function (...items) {
+        if (items[0]?.kind) frames++;
+        return Reflect.apply(push, this, items);
+      };
+      try {
+        end = lex.scanInlineGroup(source, 0);
+      } finally {
+        Array.prototype.push = push;
+      }
+      assert.equal(end, expectedEnd);
+      assert.ok(
+        frames <= maxFrames,
+        frames + ' frames for ' + count + ' images',
+      );
     }
-    assert.equal(end, source.length);
-    assert.ok(frames <= 3 * count, frames + ' frames for ' + count + ' images');
   });
 
   test('footnote references retain the shared bracket boundary for valid names', () => {

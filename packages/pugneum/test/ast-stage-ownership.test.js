@@ -1599,3 +1599,210 @@ test('renderer output limits follow the active carrier of a shared syntax occurr
     },
   );
 });
+
+test('returned filter fragments retain their source during generated preflight', () => {
+  const filename = 'part.pg';
+  for (const overlay of [undefined, 'override', '']) {
+    const fragment = filter(parse(lex(':seed', {filename}), {filename}), {
+      seed: {type: 'pugneum', filter: () => 'p retained'},
+    });
+    const generated = fragment.nodes[0].filename;
+    const source = filter.sources(fragment);
+    Object.defineProperty(source, 'unrelated', {
+      get() {
+        assert.fail('an unrelated source was read');
+      },
+    });
+    const host = {
+      filename: 'main.pg',
+      compilationLimits: {astNodes: 25},
+      sources: overlay === undefined ? undefined : {[generated]: overlay},
+    };
+    assert.throws(
+      () =>
+        filter(
+          parse(lex(':outer', host), host),
+          {
+            outer: {type: 'syntax', filter: () => [fragment]},
+          },
+          host,
+        ),
+      {
+        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+        filename: generated,
+        source: overlay ?? 'p retained',
+      },
+    );
+  }
+});
+
+test('pending filters in a returned fragment keep their invocation and body source', () => {
+  const filename = 'part.pg',
+    source = 'p Original\n:boom\n  body\n:seed';
+  for (const overlay of [undefined, 'override', '']) {
+    const part = {filename, sources: {[filename]: source}};
+    const fragment = parse(lex(source, part), part);
+    const [pending] = fragment.nodes.splice(1, 1);
+    filter(
+      fragment,
+      {seed: {type: 'pugneum', filter: () => 'p retained'}},
+      part,
+    );
+    fragment.nodes.splice(1, 0, pending);
+    const host = {
+      filename: 'main.pg',
+      sources: overlay === undefined ? undefined : {[filename]: overlay},
+    };
+    const seen = [];
+    const main = parse(lex(':outer', host), host);
+    assert.throws(
+      () =>
+        filter(
+          main,
+          {
+            outer: {type: 'syntax', filter: () => [fragment]},
+            boom: {
+              type: 'text',
+              filter(input, attrs, context) {
+                seen.push([input, attrs.filename, context]);
+                throw Error('stop');
+              },
+            },
+          },
+          host,
+        ),
+      {
+        code: 'PUGNEUM:FILTER_ERROR',
+        filename,
+        line: 2,
+        column: 1,
+        source: overlay ?? source,
+      },
+    );
+    assert.deepEqual(seen, [
+      [
+        'body',
+        filename,
+        {
+          invocation: {filename, line: 2, column: 1, source: overlay ?? source},
+          body: {
+            filename: '<filter boom input from part.pg:2:1>',
+            line: 1,
+            column: 1,
+            source: 'body',
+          },
+        },
+      ],
+    ]);
+    assert.equal(main.nodes[0].type, 'Filter');
+    assert.equal(pending.type, 'Filter');
+  }
+});
+
+test('independent returned fragments disambiguate pending filter callback locations', () => {
+  function pending(source) {
+    const filename = 'same.pg';
+    const part = filter(parse(lex(':seed', {filename}), {filename}), {
+      seed: {type: 'pugneum', filter: () => source},
+    });
+    const body = part.nodes[0];
+    const original = body.filename;
+    const options = {filename: original};
+    body.nodes = parse(lex(':probe', options), options).nodes;
+    return part;
+  }
+  for (const overlay of [undefined, '']) {
+    const fragments = [pending('p First'), pending('p Second')];
+    const original = fragments[0].nodes[0].filename;
+    const seen = [];
+    const entry = parse(lex(':outer'));
+    filter(
+      entry,
+      {
+        outer: {type: 'syntax', filter: () => fragments},
+        probe: {
+          type: 'text',
+          filter(input, attrs, context) {
+            seen.push([
+              attrs.filename,
+              context.invocation.filename,
+              context.invocation.source,
+            ]);
+            return input;
+          },
+        },
+      },
+      {sources: overlay === undefined ? undefined : {[original]: overlay}},
+    );
+    assert.deepEqual(seen, [
+      [original, original, overlay ?? 'p First'],
+      [
+        overlay === undefined ? original + ' [fragment 2]' : original,
+        overlay === undefined ? original + ' [fragment 2]' : original,
+        overlay ?? 'p Second',
+      ],
+    ]);
+    assert.equal(fragments[1].nodes[0].filename, original);
+  }
+});
+
+test('a filter generating source inside a returned carrier publishes its new physical source', () => {
+  const filename = 'part.pg';
+  const part = filter(parse(lex(':seed', {filename}), {filename}), {
+    seed: {type: 'pugneum', filter: () => 'p First'},
+  });
+  const source = part.nodes[0].filename;
+  const options = {filename: source};
+  part.nodes[0].nodes = parse(lex(':next', options), options).nodes;
+  const entry = parse(lex(':outer'));
+  filter(entry, {
+    outer: {type: 'syntax', filter: () => [part]},
+    next: {type: 'pugneum', filter: () => 'br bad'},
+  });
+  const sources = filter.sources(entry);
+  const [name] = Object.keys(sources);
+  assert.equal(sources[name], 'br bad');
+  assert.equal(
+    sources[Symbol.for('pugneum.generatedSourceOrigins')][name],
+    filename,
+  );
+  for (const ast of [entry, link.resolve(entry)]) {
+    assert.throws(() => require('pugneum-renderer')(ast), {
+      code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+      filename: name,
+      source: 'br bad',
+    });
+  }
+});
+
+test('taking ownership of frozen filter output keeps one identity for a receiver-backed source', () => {
+  const filename = 'part.pg';
+  const part = filter(parse(lex(':seed', {filename}), {filename}), {
+    seed: {type: 'pugneum', filter: () => 'p First'},
+  });
+  const source = part.nodes[0].filename;
+  const registry = filter.sources(part);
+  Object.defineProperty(registry, source, {
+    configurable: true,
+    get() {
+      assert.equal(this, registry);
+      return 'p First';
+    },
+  });
+  const options = {filename: source};
+  part.nodes[0].nodes = parse(lex(':pending', options), options).nodes;
+  Object.freeze(part);
+  const seen = [];
+  const entry = parse(lex(':outer'));
+  filter(entry, {
+    outer: {type: 'syntax', filter: () => [part]},
+    pending: {
+      type: 'text',
+      filter: (input, attrs, context) => {
+        seen.push([context.invocation.filename, context.invocation.source]);
+        return input;
+      },
+    },
+  });
+  assert.deepEqual(seen, [[source, 'p First']]);
+});

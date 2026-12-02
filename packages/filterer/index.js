@@ -10,6 +10,7 @@ module.exports = applyFilters;
 const packagePrefix = 'pugneum-filter-';
 const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const sourceRegistry = Symbol.for('pugneum.sourceRegistry');
+const filterLocations = Symbol('filterLocations');
 const readLazySource = Symbol.for('pugneum.readLazySource');
 const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
 const byteLength = Object.getOwnPropertyDescriptor(
@@ -154,8 +155,14 @@ function validateGeneratedAst(
       }
     : ast;
   const records = new Map();
-  const locate = (_, coordinates) =>
-    nodeLocation(coordinates, options, invocation);
+  const locations = options[filterLocations];
+  const locate = (record, coordinates, parent) =>
+    locations.preflight(
+      record,
+      nodeCoordinates(coordinates, invocation),
+      parent || invocation,
+      fields,
+    );
   let unsupported;
   try {
     const remainingDepth = walk.MAX_AST_DEPTH - invocationDepth;
@@ -173,7 +180,8 @@ function validateGeneratedAst(
       [Symbol.for('pugneum.collectCloneFields')]: fields,
       [Symbol.for('pugneum.collectSourceRegistries')]: registries,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
-        add(record, role) {
+        add(record, role, parent) {
+          locations.add(record, role, parent || invocation, fields);
           if (record !== root) records.set(record, role);
         },
       },
@@ -300,6 +308,10 @@ function acceptGeneratedOutput(
     ast = cloneGraph(ast, {
       copies,
       sourceRegistries: registries,
+      copied(original, copy) {
+        if (registries.has(original))
+          context.sourceState.registryOriginals.set(copy, original);
+      },
       compilationContext: context.compilation,
       location: invocation,
       detail: 'taking ownership of immutable syntax output',
@@ -353,10 +365,11 @@ function acceptGeneratedOutput(
   return ast;
 }
 
-function createSourceState(options, root) {
+function createSourceState(options, root, registryOriginals) {
   return {
     next: 1,
     root,
+    registryOriginals,
     options,
     optionsSourcesDescriptor: Object.getOwnPropertyDescriptor(
       options,
@@ -644,7 +657,11 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     });
   }
 
-  const origin = invocation.filename || '<anonymous>';
+  const locations = options[filterLocations];
+  const carrier = locations.owners.get(invocation);
+  const retained = locations.sources(invocation.filename, carrier).sources;
+  const filename = nodeLocation(invocation, options).filename;
+  const origin = filename || '<anonymous>';
   const line = invocation.line == null ? '?' : invocation.line;
   const column = invocation.column == null ? '?' : invocation.column;
   let identity;
@@ -652,23 +669,26 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     identity = `<filter ${name} output #${state.next++} from ${origin}:${line}:${column}>`;
   } while (
     Object.prototype.hasOwnProperty.call(sources, identity) ||
-    Object.prototype.hasOwnProperty.call(origins, identity)
+    Object.prototype.hasOwnProperty.call(origins, identity) ||
+    (retained && Object.hasOwn(retained, identity))
   );
   state.entries.push({sources, origins, identity});
   sources[identity] = result;
-  let authoredOrigin = invocation.filename;
+  let authoredOrigin = filename || invocation.filename;
+  const inputOrigins = retained?.[generatedSourceOrigins] || origins;
   const seen = new Set();
   while (
     typeof authoredOrigin === 'string' &&
-    Object.hasOwn(origins, authoredOrigin) &&
+    Object.hasOwn(inputOrigins, authoredOrigin) &&
     !seen.has(authoredOrigin)
   ) {
     seen.add(authoredOrigin);
-    authoredOrigin = origins[authoredOrigin];
+    authoredOrigin = inputOrigins[authoredOrigin];
   }
   // Identity retains the immediate invocation; warning ownership uses the
   // terminal authored source even through several generated filter levels.
   origins[identity] = authoredOrigin;
+  locations.invalidate();
   return identity;
 }
 
@@ -678,22 +698,25 @@ function registerGeneratedSource(result, name, invocation, options, state) {
 // emits the frame when `source` is a non-empty string containing the line
 // (see packages/error/index.js). `options.sources` is the loader-populated
 // filename→source map; `options.source` is the entry-file source.
-function nodeLocation(node, options, fallback) {
-  const sources = options && options.sources;
+function nodeCoordinates(node, fallback) {
   const filename = node?.filename || fallback?.filename;
   const origin = filename === fallback?.filename ? fallback : undefined;
   return {
     line: node ? node.line ?? origin?.line : 0,
     column: node ? node.column ?? origin?.column : 0,
     filename: filename || '',
-    get source() {
-      const mapped = sourceRegistries.lookup(sources, filename);
-      if (mapped !== undefined) return mapped;
-      return options && (!filename || filename === options.filename)
-        ? options.source || ''
-        : '';
-    },
   };
+}
+
+function nodeLocation(node, options, fallback) {
+  const coordinates = nodeCoordinates(node, fallback);
+  const locations = options?.[filterLocations];
+  return locations
+    ? locations.location(
+        coordinates,
+        locations.owners.get(node) || locations.owners.get(fallback),
+      )
+    : coordinates;
 }
 
 function firstBodyLocation(node) {
@@ -1004,6 +1027,14 @@ function applyFilterResult(
         mixinContext,
       );
       const ast = generated.ast;
+      const locations = options[filterLocations];
+      const enclosing = locations.owners.get(node);
+      const foreign = enclosing && enclosing !== options.sources;
+      if (foreign)
+        Object.defineProperty(ast, sourceRegistry, {
+          configurable: true,
+          value: options.sources,
+        });
       const generatedRecords = validateGeneratedAst(
         ast,
         name,
@@ -1032,7 +1063,38 @@ function applyFilterResult(
         context,
         false,
       );
-      rewriteFilter(node, type, ast.nodes, context, generatedLocation);
+      // A newly parsed source belongs to this pass's registry, even inside
+      // independently retained syntax. Keep the carrier on the rewritten
+      // Block, or on the parser's own Block if the invocation cannot hold it.
+      const descriptor =
+        foreign && Object.getOwnPropertyDescriptor(node, sourceRegistry);
+      const wrap =
+        foreign &&
+        (descriptor
+          ? !descriptor.configurable && !descriptor.writable
+          : !Object.isExtensible(node));
+      rewriteFilter(
+        node,
+        type,
+        wrap ? [ast] : ast.nodes,
+        context,
+        wrap ? undefined : generatedLocation,
+      );
+      if (foreign && !wrap) {
+        Object.defineProperty(
+          node,
+          sourceRegistry,
+          descriptor && !descriptor.configurable
+            ? {value: options.sources}
+            : {
+                configurable: true,
+                writable: true,
+                enumerable: descriptor?.enumerable ?? false,
+                value: options.sources,
+              },
+        );
+        locations.add(node, 'Block');
+      }
       break;
     }
     case 'syntax': {
@@ -1249,7 +1311,7 @@ function transformFilterTree(
   const validation = {
     allowAliases: false,
     compilationContext: compilation,
-    locate: (node) => nodeLocation(node, options),
+    locate: options[filterLocations].preflight,
     maxDepth: walk.MAX_AST_DEPTH,
   };
   if (!prevalidated) walk.validate(ast, validation);
@@ -1309,6 +1371,7 @@ function applyFilters(ast, filters, options, context) {
   if (!context) {
     options = Object.assign({}, options || {});
     if (options.filename === undefined && ast) options.filename = ast.filename;
+    const overlay = options.sources;
     const retained = ast && ast[sourceRegistry];
     if (retained && retained !== options.sources) {
       options.sources =
@@ -1324,13 +1387,30 @@ function applyFilters(ast, filters, options, context) {
     }
     const ownedNodes = new WeakSet();
     const files = [];
+    const registryOriginals = new WeakMap();
+    const locations = sourceRegistries.trackLocations(
+      ast,
+      options,
+      (record, key, fields) => {
+        const value =
+          record === ast && key === sourceRegistry
+            ? retained
+            : cloneGraph.readField(record, key, fields);
+        return key === sourceRegistry
+          ? registryOriginals.get(value) || value
+          : value;
+      },
+      overlay,
+    );
+    Object.defineProperty(options, filterLocations, {value: locations});
     walk.validate(ast, {
       allowAliases: false,
       compilationContext: compilation,
-      locate: (node) => nodeLocation(node, options),
+      locate: locations.preflight,
       maxDepth: walk.MAX_AST_DEPTH,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
-        add(record, role) {
+        add(record, role, parent) {
+          locations.add(record, role, parent);
           ownedNodes.add(record);
           if (role === 'FileReference') files.push(record);
         },
@@ -1347,7 +1427,7 @@ function applyFilters(ast, filters, options, context) {
         normalizeMixinContext(options.mixinContext),
       ),
       ownedNodes,
-      sourceState: createSourceState(options, ast),
+      sourceState: createSourceState(options, ast, registryOriginals),
       rollback: {
         nodes: [],
         seen: new WeakSet(),
@@ -1384,7 +1464,7 @@ function applyFilters(ast, filters, options, context) {
             mixinContext,
           );
           const attrs = getAttributes(node, options);
-          attrs.filename = node.filename;
+          attrs.filename = nodeLocation(node, options).filename;
           const resolved = resolveFilter(node.name, filters, node, options);
           validateFilterType(resolved, node.name, node, options);
           assertCanRewrite(node, resolved.type, options);
@@ -1441,6 +1521,8 @@ function applyFilters(ast, filters, options, context) {
             line: invocation.line ?? node.line,
             column: invocation.column ?? node.column,
           }));
+          for (const invocation of invocations)
+            options[filterLocations].add(invocation, 'IncludeFilter', node);
           const innermostIndex = invocations.length - 1;
           const descriptors = new Array(node.filters.length);
           for (let index = innermostIndex; index >= 0; index--) {
@@ -1642,8 +1724,8 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
       line: node.block.line ?? node.line,
       column: node.block.column ?? node.column,
     };
-    if (sourceRegistry in node.block)
-      body[sourceRegistry] = node.block[sourceRegistry];
+    const carrier = options[filterLocations].owners.get(node.block);
+    if (carrier) body[sourceRegistry] = carrier;
     return bodyNodeToTypedValue(body, node, options, context, mixinContext);
   }
   const segments = [];

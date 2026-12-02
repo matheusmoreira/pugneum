@@ -659,6 +659,46 @@ describe('entry selection and assets', () => {
     assert.equal(fs.existsSync(path.join(p.cwd, 'site/unmanaged.txt')), false);
   });
 
+  test('case-sensitive Windows output preserves distinct staged and manifest names', (t) => {
+    const p = project(t);
+    if (fs.existsSync(path.join(p.cwd, 'SRC')))
+      return t.skip('requires distinct native case spellings');
+    p.write('static/value', 'Asset');
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    const relative = path.relative;
+    // Model Win32 lexical comparison while the actual source and output entries
+    // have different identities on this test filesystem.
+    t.mock.method(path, 'relative', (from, to) =>
+      from !== to && from.toLowerCase() === to.toLowerCase()
+        ? ''
+        : relative(from, to),
+    );
+    try {
+      Object.defineProperty(process, 'platform', {...platform, value: 'win32'});
+      const config = {
+        outputDirectory: 'SRC',
+        assets: ['INDEX.HTML', '.PUGNEUM-MANIFEST.JSON'].map((to) => ({
+          from: 'static/value',
+          to,
+        })),
+      };
+      for (const check of [true, false]) {
+        const result = p.build(config, {check});
+        assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+      }
+      assert.equal(p.read('SRC/INDEX.HTML'), 'Asset');
+      assert.equal(p.read('SRC/index.html'), '<p>Hello</p>');
+      assert.equal(p.read('SRC/.PUGNEUM-MANIFEST.JSON'), 'Asset');
+      assert.deepEqual(JSON.parse(p.read('SRC/.pugneum-manifest.json')).files, [
+        '.PUGNEUM-MANIFEST.JSON',
+        'INDEX.HTML',
+        'index.html',
+      ]);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
   test('every staged owner rejects case and normalization aliases of another output', (t) => {
     const p = project(t);
     const feed = {
@@ -685,7 +725,7 @@ describe('entry selection and assets', () => {
     const normalizationSensitive = !fs.existsSync(
       path.join(p.cwd, 'static/cafe\u0301'),
     );
-    if (caseSensitive && process.platform !== 'win32') {
+    if (caseSensitive) {
       for (const config of cases.filter((_, i) => i !== 1))
         assert.equal(p.build(config, {check: true}).ok, true);
     }

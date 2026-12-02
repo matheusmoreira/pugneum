@@ -978,6 +978,39 @@ describe('rooted transactional publication', () => {
     assert.deepStrictEqual(fs.readdirSync(root), []);
   });
 
+  test('transaction preflight compares prospective aliases on their destination volume', (t) => {
+    const root = temporaryRoot(t);
+    const files = createRootedFilesystem(root);
+    const stat = fs.statSync;
+    // Simulate a case-insensitive volume only inside the private filename probe.
+    t.mock.method(fs, 'statSync', (name, ...args) => {
+      if (
+        typeof name === 'string' &&
+        name.includes('.names.pugneum-stage-') &&
+        path.basename(name) === 'FEED'
+      )
+        name = path.join(path.dirname(name), 'feed');
+      return stat(name, ...args);
+    });
+    let consumed = false;
+    const chunks = {
+      *[Symbol.iterator]() {
+        consumed = true;
+        yield 'data';
+      },
+    };
+    assert.throws(
+      () =>
+        files.writeFilesTransaction([
+          {path: 'FEED', chunks},
+          {path: 'feed', chunks},
+        ]),
+      /duplicate destination/,
+    );
+    assert.equal(consumed, false);
+    assert.deepEqual(fs.readdirSync(root), []);
+  });
+
   test('publishes a complete set and removes transaction artifacts', (t) => {
     const root = temporaryRoot(t);
     fs.writeFileSync(path.join(root, 'atom.xml'), 'old atom');

@@ -139,7 +139,7 @@ function matchesEntry(
   let output, probe;
   try {
     for (const name of candidates) {
-      if (path.relative(destination, name) === '') return true;
+      if (destination === name) return true;
       if (!possibleSpelling(path.basename(destination), path.basename(name)))
         continue;
       output ||= prospectiveEntry(destination, directories);

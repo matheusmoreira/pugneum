@@ -42,12 +42,8 @@ function validateFeedConfig(feeds = {}, sharedDirectory, makeError) {
     invalidOptions('feeds.selector must be one element tag name');
   validateFilename(atom, 'feeds.atom', invalidOptions);
   validateFilename(rss, 'feeds.rss', invalidOptions);
-  function key(name) {
-    const normalized = path.normalize(name);
-    return path.sep === '\\' ? normalized.toLowerCase() : normalized;
-  }
-  const atomKey = key(atom);
-  const rssKey = key(rss);
+  const atomKey = path.normalize(atom);
+  const rssKey = path.normalize(rss);
   if (atomKey === rssKey)
     invalidOptions(
       'feeds.atom and feeds.rss must resolve to different destinations',
@@ -60,7 +56,7 @@ function validateFeedConfig(feeds = {}, sharedDirectory, makeError) {
       'feeds.atom and feeds.rss must not contain one another as directories',
     );
   if (sharedDirectory) {
-    const indexKey = key(index);
+    const indexKey = path.normalize(index);
     if (atomKey === indexKey)
       invalidOptions('feeds.atom must not replace a feed input: ' + atom);
     if (rssKey === indexKey)

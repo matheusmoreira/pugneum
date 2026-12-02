@@ -34,7 +34,10 @@ function validatePathString(value, field) {
 }
 
 function directoryKey(directory) {
-  if (path.sep === '\\') return path.resolve(directory).toLowerCase();
+  if (path.sep === '\\')
+    return path
+      .resolve(directory)
+      .replace(/^[a-z]:/, (drive) => drive.toUpperCase());
   const cwd = process.cwd().split('/').filter(Boolean);
   const parts = path.isAbsolute(directory) ? [] : cwd.slice();
   let knownPrefix = true;
@@ -53,31 +56,37 @@ function directoryKey(directory) {
   return '/' + parts.join('/');
 }
 
-function canonicalDestination(writeDirectory, outputPath) {
-  const destination = path.resolve(writeDirectory, outputPath);
-  return process.platform === 'win32' ? destination.toLowerCase() : destination;
-}
-
-function assertDistinctInputs(outputFiles, feeds, inputs, earlierCandidates) {
+function assertFeedDestinations(outputFiles, feeds, inputs, earlierCandidates) {
+  const compare = {
+    verifyParent: (directory) =>
+      outputFiles.ensureDirectory(
+        path.relative(outputFiles.root, directory) || '.',
+      ),
+  };
+  function* pathAndParents(name) {
+    for (
+      let relative = name;
+      relative !== '.';
+      relative = path.dirname(relative)
+    )
+      yield path.join(outputFiles.root, relative);
+  }
   for (const role of ['atom', 'rss']) {
     const destination = path.resolve(outputFiles.root, feeds[role]);
+    const other = feeds[role === 'atom' ? 'rss' : 'atom'];
+    if (matchesEntry(destination, pathAndParents(other), compare))
+      invalidOptions(
+        'feeds.atom and feeds.rss must name separate files without containing one another',
+      );
     function collision() {
       invalidOptions(
         `feeds.${role} must not replace a feed input: ${feeds[role]}`,
       );
     }
-    if (inputs.has(canonicalDestination(outputFiles.root, feeds[role])))
-      collision();
+    if (inputs.has(destination)) collision();
     if (
-      earlierCandidates.has(
-        canonicalDestination(outputFiles.root, feeds[role]),
-      ) ||
-      matchesEntry(destination, earlierCandidates, {
-        verifyParent: (directory) =>
-          outputFiles.ensureDirectory(
-            path.relative(outputFiles.root, directory) || '.',
-          ),
-      })
+      earlierCandidates.has(destination) ||
+      matchesEntry(destination, earlierCandidates, compare)
     )
       invalidOptions(
         `feeds.${role} must not shadow a feed article URL: ${feeds[role]}`,
@@ -169,7 +178,7 @@ function validateOptions(options) {
 
 function cachedBoundedReader(inputFiles, compilation, cache) {
   return function readFile(requestedPath, options) {
-    const identity = canonicalDestination(inputFiles.root, requestedPath);
+    const identity = path.resolve(inputFiles.root, requestedPath);
     let entry = cache.get(identity);
     if (entry === undefined) {
       let raw;
@@ -489,9 +498,7 @@ module.exports = function generateFeeds(options) {
         )
           throw error;
         // Publishing this name would change which document the entry URL serves.
-        earlierCandidates.add(
-          canonicalDestination(inputFiles.root, resolved.path),
-        );
+        earlierCandidates.add(path.resolve(inputFiles.root, resolved.path));
         missing = error;
       }
     }
@@ -574,7 +581,7 @@ module.exports = function generateFeeds(options) {
     const outputFiles = openWriteDirectory(writeDir);
     // The cache contains the index and actual article candidates that supplied
     // content. A nested or symlinked write root may name the same entries.
-    assertDistinctInputs(outputFiles, feedsConfig, inputs, earlierCandidates);
+    assertFeedDestinations(outputFiles, feedsConfig, inputs, earlierCandidates);
 
     // Create each contained parent chain without following symlinks. The batch
     // writer then preflights both final names, stages and syncs both documents,

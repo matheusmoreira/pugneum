@@ -282,6 +282,12 @@ Invalid option types or lexical filenames raise `PUGNEUM:FEED_INVALID_OPTIONS`
 before filesystem access. An invalid `feeds.buildDate` raises
 `PUGNEUM:FEED_INVALID_BUILD_DATE` at the same point.
 
+Feed generation uses the directory's actual filename rules when comparing
+different spellings. A case-sensitive directory can supply distinct
+`post.html` and `POST.html` articles, including on Windows. If Atom and RSS
+names identify the same output entry, generation rejects the pair before
+publishing either feed.
+
 When the input and write directories overlap, neither feed may replace the
 index or an article file used to generate it. Once the actual roots and article
 files are known, a collision raises `PUGNEUM:FEED_INVALID_OPTIONS` before

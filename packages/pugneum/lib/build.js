@@ -297,10 +297,6 @@ function collectStagedFiles(root) {
   return files.sort();
 }
 
-function manifestKey(filename) {
-  return process.platform === 'win32' ? filename.toLowerCase() : filename;
-}
-
 function validateManifestFiles(files) {
   if (!Array.isArray(files) || files.length > MAX_MANIFEST_FILES) {
     throw outputError(
@@ -321,20 +317,19 @@ function validateManifestFiles(files) {
       normalized === '.' ||
       normalized === '..' ||
       normalized.startsWith('..' + path.sep) ||
-      manifestKey(normalized) === manifestKey(OUTPUT_MANIFEST)
+      normalized === OUTPUT_MANIFEST
     ) {
       throw outputError(
         `Invalid Pugneum output manifest '${OUTPUT_MANIFEST}': files[${index}] is not a canonical descendant path`,
       );
     }
 
-    const key = manifestKey(normalized);
-    if (destinations.has(key)) {
+    if (destinations.has(normalized)) {
       throw outputError(
         `Invalid Pugneum output manifest '${OUTPUT_MANIFEST}': files[${index}] duplicates another destination`,
       );
     }
-    destinations.add(key);
+    destinations.add(normalized);
     return normalized;
   });
 }
@@ -372,15 +367,14 @@ function prepareParents(files) {
 }
 
 function containsPath(directory, filename, includeRoot, existing, check) {
-  const relative = path.relative(directory, filename);
-  if (relative === '') return includeRoot;
+  if (directory === filename) return includeRoot;
   if (
-    !path.isAbsolute(relative) &&
-    relative !== '..' &&
-    !relative.startsWith('..' + path.sep)
+    filename.startsWith(
+      directory.endsWith(path.sep) ? directory : directory + path.sep,
+    )
   )
     return true;
-  // The volume may equate spellings that path.relative keeps distinct.
+  // Only the volume can decide which other spellings name this directory.
   // Compare the directory with the applicable ancestors, including missing
   // components that a first publication would create.
   const ancestors = [];
@@ -777,8 +771,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
         for (const filename of [feeds.atom, feeds.rss]) {
           if (
             typeof filename === 'string' &&
-            manifestKey(path.normalize(filename)) ===
-              manifestKey(OUTPUT_MANIFEST)
+            path.normalize(filename) === OUTPUT_MANIFEST
           ) {
             throw outputError(
               `Invalid feed output '${filename}': expected a canonical descendant path other than the output inventory manifest`,

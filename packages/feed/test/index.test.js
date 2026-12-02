@@ -1474,6 +1474,64 @@ describe('option validation', () => {
     }
   });
 
+  test('prospective Atom and RSS filenames cannot share a file or use it as a parent on the output volume', (t) => {
+    const fixture = boundaryFixture(t);
+    const stat = fs.statSync;
+    t.mock.method(fs, 'statSync', (name, ...args) => {
+      // Only the private filename probe simulates a case-insensitive volume.
+      if (typeof name === 'string' && name.includes('.names.pugneum-stage-'))
+        name = name.replace(/([/\\])FEED(?=$|[/\\])/, '$1feed');
+      return stat(name, ...args);
+    });
+    for (const rss of ['FEED', 'FEED/rss.xml']) {
+      assertInvalidOptions(
+        {
+          outputDirectory: fixture.input,
+          writeDirectory: fixture.output,
+          feeds: {atom: 'feed', rss},
+        },
+        'feeds.atom and feeds.rss',
+      );
+      assert.deepEqual(fs.readdirSync(fixture.output), []);
+    }
+  });
+
+  test('a case-sensitive Windows directory keeps its distinct article and feed entries', (t) => {
+    const fixture = boundaryFixture(t);
+    const upper = path.join(fixture.input, 'articles', 'POST.HTML');
+    if (fs.existsSync(upper))
+      return t.skip('requires distinct native case spellings');
+    fs.writeFileSync(upper, feedArticle('second article'));
+    const indexPath = path.join(fixture.input, 'index.html');
+    fs.writeFileSync(
+      indexPath,
+      feedIndex('articles/post.html').replace(
+        '</body>',
+        '<a data-published-at="2025-01-01" href="articles/POST.HTML">Second</a></body>',
+      ),
+    );
+    // Exercise Win32 platform branches on a case-sensitive test volume.
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    try {
+      Object.defineProperty(process, 'platform', {...platform, value: 'win32'});
+      fixture.generate();
+      for (const name of ['atom.xml', 'rss.xml']) {
+        const xml = fs.readFileSync(path.join(fixture.output, name), 'utf8');
+        assert.match(xml, /inside content/);
+        assert.match(xml, /second article/);
+      }
+      fixture.generate({atom: 'feed.xml', rss: 'FEED.XML'});
+      assertValidAtom(
+        fs.readFileSync(path.join(fixture.output, 'feed.xml'), 'utf8'),
+      );
+      assertValidRss(
+        fs.readFileSync(path.join(fixture.output, 'FEED.XML'), 'utf8'),
+      );
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
   test('differently cased hard-link entries remain independent on a case-sensitive volume', (t) => {
     const fixture = boundaryFixture(t);
     const articles = path.join(fixture.input, 'articles');

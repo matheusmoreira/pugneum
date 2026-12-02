@@ -126,10 +126,6 @@ function assetInventory(mappings, cwd, outputIdentity) {
   return files;
 }
 
-function destinationKey(name) {
-  return process.platform === 'win32' ? name.toLowerCase() : name;
-}
-
 function createClaims() {
   const claims = new Map();
   const directories = new Set();
@@ -143,14 +139,13 @@ function createClaims() {
       normalized === '..' ||
       normalized.startsWith('..' + path.sep) ||
       filename.includes('\0') ||
-      destinationKey(normalized) === '.pugneum-manifest.json'
+      normalized === '.pugneum-manifest.json'
     ) {
       throw inputError(`Invalid ${kind} output path: ${filename}`);
     }
-    const key = destinationKey(normalized);
-    if (claims.has(key) || directories.has(key))
+    if (claims.has(normalized) || directories.has(normalized))
       throw inputError(`Output collision at ${filename} (${kind})`);
-    let parent = path.dirname(key);
+    let parent = path.dirname(normalized);
     while (parent !== '.') {
       if (claims.has(parent))
         throw inputError(
@@ -162,7 +157,7 @@ function createClaims() {
         throw inputError(`Invalid ${kind} output path: ${filename}`);
       parent = ancestor;
     }
-    claims.set(key, kind);
+    claims.set(normalized, kind);
     return normalized;
   };
 }
@@ -171,6 +166,5 @@ module.exports = {
   isExcluded,
   assetInventory,
   createClaims,
-  destinationKey,
   isBuildArtifact,
 };

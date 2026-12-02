@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const {matchesEntry} = require('./path-identity');
 
 const ERROR_CODES = Object.freeze({
   PATH_ESCAPE: 'PUGNEUM:FILESYSTEM_PATH_ESCAPE',
@@ -739,16 +740,12 @@ module.exports = function createRootedFilesystem(root) {
         }
       }
       const resolved = resolveRequest(requestedPath);
-      const destinationKey =
-        process.platform === 'win32'
-          ? resolved.relative.toLowerCase()
-          : resolved.relative;
-      if (destinations.has(destinationKey)) {
+      if (destinations.has(resolved.relative)) {
         throw new TypeError(
           `files[${index}].path resolves to a duplicate destination`,
         );
       }
-      destinations.add(destinationKey);
+      destinations.add(resolved.relative);
 
       return {
         requestedPath,
@@ -825,6 +822,41 @@ module.exports = function createRootedFilesystem(root) {
         verifyParentByName(record.resolved, record.parent, record.rootHandle);
       }
     });
+  }
+
+  // Different spellings can still designate one destination. Use the checked
+  // parent handles for volume probes before consuming any chunk producers.
+  function checkTransactionNames(records) {
+    const groups = new Map();
+    // An absent removal has no parent handle and creates nothing. Compare its
+    // requested spelling with other operations using their verified parents.
+    const ordered = records
+      .filter((record) => record.absent)
+      .concat(records.filter((record) => !record.absent));
+    for (const record of ordered) {
+      const key = record.resolved.relative.normalize('NFD').toUpperCase();
+      if (!groups.has(key)) groups.set(key, []);
+      const previous = groups.get(key);
+      if (record.handle && previous.length) {
+        const duplicate = runTransactionOperation(record, () =>
+          matchesEntry(record.targetPath, previous, {
+            verifyParent() {
+              if (!record.handle.descriptorBacked)
+                verifyParentByName(
+                  record.resolved,
+                  record.parent,
+                  record.rootHandle,
+                );
+            },
+          }),
+        );
+        if (duplicate)
+          throw new TypeError(
+            `File transaction contains a duplicate destination: ${record.requestedPath}`,
+          );
+      }
+      previous.push(record.targetPath || record.resolved.physicalPath);
+    }
   }
 
   function stageTransactionFile(record) {
@@ -1075,6 +1107,7 @@ module.exports = function createRootedFilesystem(root) {
         for (let i = 0; i < records.length; i++) {
           prepareTransactionFile(records[i]);
         }
+        checkTransactionNames(records);
         for (let i = 0; i < records.length; i++) {
           stageTransactionFile(records[i]);
         }

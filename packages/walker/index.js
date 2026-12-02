@@ -1322,6 +1322,8 @@ function validateAST(ast, options) {
         continue;
       }
 
+      validationState.entry = entry;
+      validationState.record = undefined;
       if (!isNode(node)) {
         throw validationError(
           validationState,
@@ -1457,9 +1459,15 @@ function validateAST(ast, options) {
       const locations = [];
       let filename;
       for (let frame = entry; frame; frame = frame.parent) {
-        locations.push(errorLocation(frame.node, validationState));
+        locations.push(errorLocation(frame.node, validationState, frame));
         if (frame.definition)
-          locations.push(errorLocation(frame.definition, validationState));
+          locations.push(
+            errorLocation(
+              frame.definition,
+              validationState,
+              frame.definitionOccurrence,
+            ),
+          );
         if (frame.dependencyFile) {
           try {
             const path = readEdge(
@@ -1572,11 +1580,27 @@ function collectEffectiveCloneFields(pending, state) {
   }
 }
 
+function currentOccurrence(node, state) {
+  if (state?.record?.node === node) return state?.record;
+  if (state?.entry?.node === node) return state?.entry;
+}
+
+function readCoordinate(node, field, state, occurrence) {
+  if (!occurrence || state.cloneFields) return readEdge(node, field, state);
+  // A public validator can accept the same object in multiple schema roles.
+  // Keep each observation with its own occurrence while formatting failures.
+  const coordinates = (occurrence.coordinates ??= {});
+  if (!Object.hasOwn(coordinates, field))
+    coordinates[field] = readEdge(node, field, state);
+  return coordinates[field];
+}
+
 function validationLocation(node, state) {
+  const occurrence = currentOccurrence(node, state);
   return {
-    column: readEdge(node, 'column', state),
-    filename: readEdge(node, 'filename', state),
-    line: readEdge(node, 'line', state),
+    column: readCoordinate(node, 'column', state, occurrence),
+    filename: readCoordinate(node, 'filename', state, occurrence),
+    line: readCoordinate(node, 'line', state, occurrence),
   };
 }
 
@@ -2000,6 +2024,7 @@ function validateFootnoteDefinitions(node, path, children, state) {
       type: 'Block',
       path: definitionPath + '.block',
       definition,
+      definitionOccurrence: state.record,
     });
   }
 }
@@ -2054,6 +2079,7 @@ function validateReferenceDefinitions(node, path, state) {
 }
 
 function validateRecord(record, path, expected, state, locationNode, role) {
+  if (!state.cloneFields) state.record = {node: record};
   if (!isNode(record)) {
     throw validationError(
       state,
@@ -2093,7 +2119,8 @@ function validateRecord(record, path, expected, state, locationNode, role) {
 }
 
 function validateLocation(record, path, state) {
-  const filename = readEdge(record, 'filename', state);
+  const occurrence = currentOccurrence(record, state);
+  const filename = readCoordinate(record, 'filename', state, occurrence);
   if (filename !== undefined && typeof filename !== 'string') {
     throw validationError(
       state,
@@ -2104,7 +2131,7 @@ function validateLocation(record, path, state) {
     );
   }
   for (const field of ['line', 'column']) {
-    const value = readEdge(record, field, state);
+    const value = readCoordinate(record, field, state, occurrence);
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
       throw validationError(
         state,
@@ -2174,13 +2201,12 @@ function expectOptionalStringOrNull(node, field, path, state) {
 
 function invalidField(state, node, field, path, expected, location) {
   const type = state ? state.nodeType : node.type;
-  const failure = validationError(
-    state,
+  const failure = new ASTValidationError(
     'shape',
     path + '.' + field,
     'expected ' + expected + ' on ' + type,
     node,
-    location,
+    location || errorLocation(node, state, state?.entry),
   );
   // An object may also occur as an attribute or another schema record.
   // Preserve the node-field rule that failed, rather than infer it from the
@@ -2190,12 +2216,16 @@ function invalidField(state, node, field, path, expected, location) {
   return failure;
 }
 
-function errorLocation(node, state) {
+function errorLocation(
+  node,
+  state,
+  occurrence = currentOccurrence(node, state),
+) {
   if (!isNode(node) || !state) return node;
   const location = {};
   for (const field of ['filename', 'line', 'column']) {
     try {
-      location[field] = readEdge(node, field, state);
+      location[field] = readCoordinate(node, field, state, occurrence);
     } catch {
       // Diagnostic-only providers cannot replace the schema failure.
     }

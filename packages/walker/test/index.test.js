@@ -2045,3 +2045,56 @@ test('validation inherits a footnote definition location only within the same ph
     }
   }
 });
+
+test('public validator diagnostics use the coordinates accepted at each occurrence', () => {
+  function tag(name) {
+    return {type: 'Tag', name, attrs: [], block: {type: 'Block', nodes: []}};
+  }
+  for (const [field, value] of [
+    ['filename', 'bad.pg'],
+    ['line', 2],
+    ['column', 3],
+  ]) {
+    for (const target of ['node', 'ancestor', 'definition', 'attribute']) {
+      let reads = 0;
+      const bad = tag('3bad');
+      const root = {type: 'Block', nodes: [bad]};
+      let record = target === 'node' ? bad : root;
+      if (target === 'definition') {
+        record = {name: 'n', block: {type: 'Block', nodes: [bad]}};
+        root.nodes = [{type: 'Footnotes', definitions: [record]}];
+      } else if (target === 'attribute') {
+        bad.name = 'span';
+        record = {name: 'title', val: false};
+        bad.attrs = [record];
+      }
+      Object.defineProperty(record, field, {
+        get() {
+          if (++reads > 1) throw Error('location consumed twice');
+          return value;
+        },
+      });
+      assert.throws(() => walk.validate(root), {
+        code: 'INVALID_AST',
+        [field]: value,
+      });
+      assert.equal(reads, 1);
+    }
+  }
+  const shared = tag('span'),
+    later = tag('p');
+  let reads = 0;
+  Object.defineProperty(shared, 'filename', {
+    get() {
+      return ['structural.pg', 'attribute.pg'][reads++];
+    },
+  });
+  shared.val = false;
+  later.attrs = [shared];
+  assert.throws(() => walk.validate({type: 'Block', nodes: [shared, later]}), {
+    code: 'INVALID_AST',
+    filename: 'attribute.pg',
+    path: '$.nodes[1].attrs[0].val',
+  });
+  assert.equal(reads, 2);
+});

@@ -580,6 +580,59 @@ test('a literal image cannot spend its enclosing shorthand closer on a possible 
   assert.equal(lex.scanInlineGroup('*(![r \\@[x] *(open]', 0), -1);
 });
 
+test('an image cannot use an ordinary parenthesis inside the containing prose', () => {
+  const definitions = 'references\n  r /r\n';
+  const image = String.raw`![r \@[x] *(open]`;
+  const img = String.raw`<img src="/r" alt="\@[x] *(open">`;
+  for (const [left, right, opening, closing] of [
+    ['*(', ')', '<strong>', '</strong>'],
+    ['#(b ', ')', '<b>', '</b>'],
+    ['@(/go ', ')', '<a href="/go">', '</a>'],
+    ['*(#(em ', '))', '<strong><em>', '</em></strong>'],
+  ])
+    for (const depth of [1, 2]) {
+      const before = '('.repeat(depth) + 'A ';
+      const body = before + image + ')'.repeat(depth) + ' #(i B) after';
+      const group = left + body + right;
+      const html =
+        opening +
+        before +
+        img +
+        ')'.repeat(depth) +
+        ' <i>B</i> after' +
+        closing;
+      assert.equal(lex.scanInlineGroup(group + ' #(b Next)', 0), group.length);
+      assert.equal(
+        pg.render(definitions + 'p ' + group + ' #(b Next)'),
+        '<p>' + html + ' <b>Next</b></p>',
+      );
+      const folded =
+        '\ufeff' +
+        definitions +
+        'p.\r\n  🌱 ' +
+        group.replace('A ', 'A\r\n    ') +
+        '\r\n  next';
+      assert.equal(pg.render(folded), '<p>🌱 ' + html + '\nnext</p>');
+      assert.equal(
+        pg.render(definitions + ':table\n  | ' + group + ' | next |'),
+        '<table><tbody><tr><td>' +
+          html +
+          '</td><td>next</td></tr></tbody></table>',
+      );
+    }
+
+  // One additional closer completes a genuine sibling without taking the
+  // ordinary parenthesis; a nested shorthand can also contain the whole image.
+  assert.equal(
+    pg.render(definitions + 'p *((A ' + image + ')) after)'),
+    String.raw`<p><strong>(A <img src="/r" alt="\@[x"> <strong>open]</strong>) after</strong></p>`,
+  );
+  assert.equal(
+    pg.render(definitions + 'p *((A ~(' + image + ')) after)'),
+    '<p><strong>(A <del>' + img + '</del>) after</strong></p>',
+  );
+});
+
 test('recovering a literal image leaves genuine siblings and adjacent groups independent', () => {
   const definitions = 'references\n  r /r\n';
   const image = ['![r \\@[x] *(open]', '<img src="/r" alt="\\@[x] *(open">'];

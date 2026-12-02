@@ -617,6 +617,7 @@ function bracketFrame(sigil, escaped, stop, parent) {
   return {
     kind: 'bracket',
     identifier: !escaped && !nested && sigil !== '^',
+    image: !escaped && !nested && sigil === '!',
     // A reference inside another reference is literal bracketed text. Its
     // payload inherits the enclosing text grammar, not the nested sigil's.
     rich: nested ? parent.rich : escaped || sigil !== '!',
@@ -778,6 +779,10 @@ function possibleSiblingOpener(str, state, index, opener) {
 function pushInlineFrame(state, frame, index) {
   const parent = state.stack.at(-1);
   frame.position = state.end - index;
+  if (frame.image)
+    frame.imageClosingOffset = state.cache?.imageClosingOffset?.(
+      frame.position,
+    );
   frame.requiredParens =
     parent.requiredParens +
     (frame.kind !== 'bracket' && frame.afterEscape === undefined ? 1 : 0);
@@ -805,6 +810,15 @@ function popInlineFrame(state, frame) {
 }
 
 function finishInlineFrame(str, state, frame, index) {
+  if (
+    frame.image &&
+    frame.position !== undefined &&
+    frame.imageClosingOffset === undefined &&
+    state.cache?.imageClosingOffset
+  ) {
+    const opener = state.end - frame.position;
+    (state.images ??= []).push([frame.position, index - opener]);
+  }
   popInlineFrame(state, frame);
   const parent = state.stack.at(-1);
   if (parent) {
@@ -927,8 +941,14 @@ function scanCompleteInline(str, start, frame, cache) {
     state.stack = [
       {...frame, requiredParens: frame.kind === 'bracket' ? 0 : 1},
     ];
+    state.images = undefined;
     const end = scanInlineContexts(str, state, start);
-    if (end !== -1) return end;
+    if (end !== -1) {
+      if (state.images)
+        for (const [position, span] of state.images)
+          cache.imageClosingOffset(position, span);
+      return end;
+    }
   } while (recoverEscapedBrackets(state));
   return -1;
 }
@@ -1015,6 +1035,11 @@ function scanInlineContexts(str, state, start) {
     const delimiter = str[i + 2];
     const frame = state.stack[state.stack.length - 1];
 
+    if (frame.imageClosingOffset !== undefined) {
+      const end = state.end - frame.position + frame.imageClosingOffset;
+      i = finishInlineFrame(str, state, frame, end).next;
+      continue;
+    }
     if (frame.identifier) {
       frame.identifier = false;
       i = referenceIdentifierEnd(str, i, frame);
@@ -1098,6 +1123,7 @@ function scanInlineContexts(str, state, start) {
         i += 2;
       } else if (ch === '(') {
         frame.depth++;
+        frame.requiredParens++;
         i++;
       } else if (ch === ')') {
         frame.depth--;
@@ -1106,6 +1132,7 @@ function scanInlineContexts(str, state, start) {
           if (finished.end !== undefined) return finished.end;
           i = finished.next;
         } else {
+          frame.requiredParens--;
           i++;
         }
       } else {
@@ -1206,10 +1233,12 @@ function scanInlineContexts(str, state, start) {
 
       if (ch === '(') {
         frame.depth++;
+        frame.requiredParens++;
         i++;
       } else if (ch === ')') {
         if (frame.depth > 0) {
           frame.depth--;
+          frame.requiredParens--;
           i++;
         } else {
           const finished = finishInlineFrame(str, state, frame, i);
@@ -1279,12 +1308,14 @@ function scanInlineContexts(str, state, start) {
  * @returns {{end: number, src: string} | null}
  */
 function parseBracketContent(str, start, sigil, cache) {
-  const end = scanCompleteInline(
-    str,
-    start,
-    bracketFrame(sigil, false, true),
-    cache,
-  );
+  const span =
+    sigil === '!'
+      ? cache?.imageClosingOffset?.(str.length - start + 2)
+      : undefined;
+  const end =
+    span === undefined
+      ? scanCompleteInline(str, start, bracketFrame(sigil, false, true), cache)
+      : start + span - 2;
   return end === -1 ? null : {end, src: str.substring(start, end)};
 }
 
@@ -1583,6 +1614,7 @@ class Lexer {
     this.referenceText = childContext.referenceText || false;
     this.literalBindings = childContext.literalBindings || false;
     this.inlineMarkers = childContext.inlineMarkers;
+    this.imageClosingOffsets = childContext.imageClosingOffsets || new Map();
     this.depth = childContext.depth || 0;
     this.lineno = 1;
     this.colno = 1;
@@ -2084,7 +2116,19 @@ class Lexer {
   addText(type, value, prefix, escaped) {
     prefix = prefix || '';
     escaped = escaped || 0;
-    this.inlineBoundaryCache = {};
+    const line = this.lineno;
+    const endColumn = this.colno + value.length;
+    // Child lexers receive slices of the containing text. Reuse each accepted
+    // image boundary at its physical opener so reparsing cannot spend an
+    // ordinary parenthesis the enclosing scan has already assigned.
+    this.inlineBoundaryCache = {
+      imageClosingOffset: (distance, span) => {
+        const at = this.sourceLocation(line, endColumn - distance);
+        const key = at.line + ':' + at.column;
+        if (span !== undefined) this.imageClosingOffsets.set(key, span);
+        return this.imageClosingOffsets.get(key);
+      },
+    };
     // Candidate handlers consume their own syntax, but the surrounding text's
     // ordinary parenthesis depth must survive each dispatch.
     let parenDepth = 0;
@@ -2334,6 +2378,7 @@ class Lexer {
         boundedText: options.boundedText,
         literalBindings: options.literalBindings,
         inlineMarkers: this.inlineMarkers,
+        imageClosingOffsets: this.imageClosingOffsets,
         referenceText:
           options.referenceText === undefined
             ? this.referenceText

@@ -12,6 +12,72 @@ const pg = require('../');
 const block = (...nodes) => ({type: 'Block', nodes});
 const text = (val) => ({type: 'Text', val});
 
+test('resolved syntax fragments keep literal attribute values across later stages', () => {
+  const render = require('pugneum-renderer');
+  for (const name of ['title', 'class', 'id']) {
+    const part = link.resolve(parse(lex(`p(${name}="\\#{literal}")`)));
+    const expected = `<p ${name}="#{literal}"></p>`;
+    assert.equal(render(part), expected);
+    assert.equal(render(link.resolve(part)), expected);
+    const filters = {
+      reuse: {type: 'syntax', filter: () => [part]},
+      outer: {type: 'html', filter: (input) => input},
+    };
+    for (const source of [
+      ':reuse',
+      ':outer:reuse',
+      'mixin wrapper(literal)\n  :reuse\n+wrapper(BOUND)',
+      'mixin wrapper(literal)\n  :outer:reuse\n+wrapper(BOUND)',
+    ])
+      assert.equal(pg.render(source, {filters}), expected, source);
+    assert.equal(render(part), expected);
+  }
+
+  const filters = {
+    reuse: {
+      type: 'syntax',
+      filter: () => [parse(lex('p(title="#{literal}")'))],
+    },
+    outer: {type: 'html', filter: (input) => input},
+  };
+  assert.equal(
+    pg.render('mixin wrapper(literal)\n  :reuse\n+wrapper(BOUND)', {filters}),
+    '<p title="BOUND"></p>',
+  );
+  assert.throws(() => pg.render(':reuse', {filters}), {
+    code: 'PUGNEUM:VARIABLE_OUTSIDE_MIXIN',
+  });
+  assert.throws(() => pg.render(':outer:reuse', {filters}), {
+    code: 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT',
+  });
+});
+
+test('image alternatives keep resolved annotation encoding literal', () => {
+  const part = link.resolve(
+    parse(
+      lex(
+        'math\n  annotation-xml(encoding="\\#{literal}")\n    img(alt=WRONG) Body',
+      ),
+    ),
+  );
+  const filters = {
+    reuse: {
+      type: 'syntax',
+      filter: () => [
+        {type: 'ReferenceImage', name: 'pic', attrs: [], block: part},
+      ],
+    },
+  };
+  for (const source of [
+    ':reuse',
+    'mixin wrapper(literal)\n  :reuse\n+wrapper(text/html)',
+  ])
+    assert.equal(
+      pg.render('references\n  pic /p\n' + source, {filters}),
+      '<img src="/p" alt="Body">',
+    );
+});
+
 test('linker distinguishes an empty default from a missing or undefined default', () => {
   const source = 'mixin label(x)\n  p(title="#{x}") #{x}\n+label';
   for (const [parameter, expected] of [

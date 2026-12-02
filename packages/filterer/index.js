@@ -31,6 +31,9 @@ const attributeInterpolationSource = Symbol.for(
 const attributeInterpolationValue = Symbol.for(
   'pugneum.attributeInterpolationValue',
 );
+const attributeInterpolationResolved = Symbol.for(
+  'pugneum.attributeInterpolationResolved',
+);
 const filterAttributeSources = Symbol.for('pugneum.filterAttributeSources');
 const mixinArgumentInterpolation = Symbol.for(
   'pugneum.mixinArgumentInterpolation',
@@ -1805,6 +1808,7 @@ function bodyNodeToTypedValue(
           ? candidate.attrs
           : null;
         for (const attr of attrs || []) {
+          if (attr[attributeInterpolationResolved]) continue;
           const source =
             attr.val === attr[attributeInterpolationValue] &&
             typeof attr[attributeInterpolationSource] === 'string'

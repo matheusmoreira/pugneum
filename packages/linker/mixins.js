@@ -321,7 +321,7 @@ class MixinExpander {
     const resolved = [];
     for (const attr of attrs) {
       if (selected && asciiLowerCase(attr.name) !== selected) continue;
-      if (attr.val !== true) {
+      if (attr.val !== true && !attr[attributeInterpolationResolved]) {
         const value = this.resolveInterpolatedValue(String(attr.val), attr);
         Reflect.deleteProperty(attr, attributeInterpolationSource);
         Reflect.deleteProperty(attr, attributeInterpolationValue);
@@ -761,7 +761,9 @@ function projectedEncoding(attrs, resolve) {
   for (const attr of attrs) {
     if (asciiLowerCase(attr.name) !== 'encoding') continue;
     const val =
-      typeof attr.val === 'string' ? resolve(attr.val, attr) : attr.val;
+      typeof attr.val === 'string' && !attr[attributeInterpolationResolved]
+        ? resolve(attr.val, attr)
+        : attr.val;
     if (val !== null) return [{name: attr.name, val}];
   }
   return [];

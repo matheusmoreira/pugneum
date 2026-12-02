@@ -2046,6 +2046,51 @@ test('validation inherits a footnote definition location only within the same ph
   }
 });
 
+test('public validation uses one accepted call flag for an entire mixin occurrence', () => {
+  for (const call of [false, true]) {
+    for (const malformed of [false, true]) {
+      let reads = 0;
+      const args = call
+        ? ['first', 'second']
+        : [{name: 'first'}, {name: 'second'}];
+      if (malformed) args[1] = call ? {name: 'second'} : 'second';
+      const node = {
+        type: 'Mixin',
+        name: 'example',
+        args,
+        ...(call ? {} : {block: {type: 'Block', nodes: []}}),
+        get call() {
+          return ++reads <= 2 ? call : !call;
+        },
+      };
+      if (malformed) {
+        assert.throws(() => walk.validate(node), {
+          code: 'INVALID_AST',
+          path: '$.args[1]',
+        });
+      } else {
+        assert.strictEqual(walk.validate(node), node);
+      }
+      assert.equal(reads, 1);
+    }
+  }
+
+  let reads = 0;
+  assert.throws(
+    () =>
+      walk.validate({
+        type: 'Mixin',
+        name: 'missingBody',
+        args: [],
+        get call() {
+          return ++reads > 1;
+        },
+      }),
+    {code: 'INVALID_AST', path: '$.block'},
+  );
+  assert.equal(reads, 1);
+});
+
 test('public validator diagnostics use the coordinates accepted at each occurrence', () => {
   function tag(name) {
     return {type: 'Tag', name, attrs: [], block: {type: 'Block', nodes: []}};

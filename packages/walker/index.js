@@ -1677,14 +1677,15 @@ function validateNodeShape(node, type, path, state) {
       if (readEdge(node, 'block', state) != null)
         addTypedNode(node, 'block', 'Block', path, children, state);
       break;
-    case 'Mixin':
+    case 'Mixin': {
       expectString(node, 'name', path, state);
-      if (typeof readEdge(node, 'call', state) !== 'boolean') {
+      const call = readEdge(node, 'call', state);
+      if (typeof call !== 'boolean') {
         throw invalidField(state, node, 'call', path, 'a boolean');
       }
-      validateMixinArguments(node, path, state);
+      validateMixinArguments(node, call, path, state);
       if (readEdge(node, 'block', state) == null) {
-        if (!readEdge(node, 'call', state)) {
+        if (!call) {
           throw invalidField(state, node, 'block', path, 'a node object');
         }
       } else {
@@ -1695,6 +1696,7 @@ function validateNodeShape(node, type, path, state) {
       expectOptionalBoolean(node, 'usesNamedBlocks', path, state);
       expectOptionalBoolean(node, 'usesUnnamedBlock', path, state);
       break;
+    }
     case 'Tag':
       expectTagName(node, 'name', path, state);
       validateAttributes(node, 'attrs', path, state);
@@ -1927,7 +1929,7 @@ function validateOptionalAttributes(node, field, path, state) {
     validateAttributes(node, field, path, state);
 }
 
-function validateMixinArguments(node, path, state) {
+function validateMixinArguments(node, call, path, state) {
   const args = expectArray(node, 'args', path, state);
   for (
     let index = 0, length = readEdge(args, 'length', state);
@@ -1936,7 +1938,7 @@ function validateMixinArguments(node, path, state) {
   ) {
     const argument = readEdge(args, String(index), state);
     const argumentPath = path + '.args[' + index + ']';
-    if (readEdge(node, 'call', state)) {
+    if (call) {
       if (typeof argument !== 'string') {
         throw validationError(
           state,

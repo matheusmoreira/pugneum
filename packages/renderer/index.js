@@ -7,7 +7,7 @@ const {
   resolveMixinBinding,
   callerBlockNodes,
 } = require('pugneum-walker/mixin-slots');
-const collectValidatedTypes = Symbol.for('pugneum.collectValidatedTypes');
+const {readField} = require('pugneum-walker/clone-graph');
 const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
 const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const attributeInterpolationSource = Symbol.for(
@@ -176,7 +176,9 @@ class Compiler {
     }
     this.node = node;
     this.compilation = makeError.getCompilationContext(options);
-    this.validatedNodeTypes = new WeakMap();
+    this.fields = new WeakMap();
+    this.typeOf = (node) => readField(node, 'type', this.fields);
+    this.isCall = (node) => readField(node, 'call', this.fields);
     this.namespace = 'html';
     this.mixinIdentities = new WeakMap();
     this.mixinDeclarations = new Map();
@@ -193,8 +195,7 @@ class Compiler {
         compilationContext: this.compilation,
         locate: (_, coordinates) => this.locate(coordinates),
         maxDepth: walk.MAX_AST_DEPTH,
-        [collectValidatedTypes]: this.validatedNodeTypes,
-        [collectCloneFields]: new WeakMap(),
+        [collectCloneFields]: this.fields,
       });
     } catch (failure) {
       if (!failure || failure.code !== 'INVALID_AST') throw failure;
@@ -365,7 +366,7 @@ class Compiler {
       if (parent) {
         msg =
           'A child of ' +
-          parent.type +
+          this.typeOf(parent) +
           ' (' +
           (parent.filename ? parent.filename + ':' : '') +
           parent.line +
@@ -377,7 +378,7 @@ class Compiler {
       throw new TypeError(msg);
     }
 
-    const type = this.validatedNodeTypes.get(node) || node.type;
+    const type = this.typeOf(node);
     const visitor = this['visit' + type];
     if (!visitor) {
       const stage = requiredStage(node, type);
@@ -391,7 +392,7 @@ class Compiler {
 
       let msg;
       if (parent) {
-        msg = 'A child of ' + parent.type;
+        msg = 'A child of ' + this.typeOf(parent);
       } else {
         msg = 'A top-level node';
       }
@@ -493,10 +494,7 @@ class Compiler {
   }
 
   visitBlock(block) {
-    if (
-      this.validatedNodeTypes.get(block) === 'Block' &&
-      block.isFootnoteBody
-    ) {
+    if (this.typeOf(block) === 'Block' && block.isFootnoteBody) {
       this.renderFootnoteBody(block);
       return;
     }
@@ -513,7 +511,7 @@ class Compiler {
       const node = block.nodes[index];
       if (
         index < block.nodes.length &&
-        (node.type !== 'Text' || node.isFootnoteSeparator !== true)
+        (this.typeOf(node) !== 'Text' || node.isFootnoteSeparator !== true)
       ) {
         continue;
       }
@@ -564,7 +562,7 @@ class Compiler {
     const isHtmlVoid = namespace === 'html' && htmlVoid[normalizedName];
     const nodes = !tag.block
       ? []
-      : tag.block.type === 'Block'
+      : this.typeOf(tag.block) === 'Block'
       ? tag.block.nodes
       : [tag.block];
 
@@ -785,7 +783,7 @@ class Compiler {
   }
 
   visitMixin(mixin) {
-    if (mixin.call) {
+    if (this.isCall(mixin)) {
       const binding = resolveMixinBinding(this.mixinScope, mixin.name);
       if (!binding) {
         this.error('UNDEFINED_MIXIN', `Undefined mixin '${mixin.name}'`, mixin);
@@ -801,6 +799,8 @@ class Compiler {
           undefined,
           undefined,
           {
+            typeOf: this.typeOf,
+            isCall: this.isCall,
             maxDepth: MAX_MIXIN_DEPTH,
             scope: this.mixinScope,
             callStack: this.callStack,
@@ -908,13 +908,11 @@ class Compiler {
         namedBlocks = Object.create(null);
         const unnamedNodes = [];
         if (block) {
-          for (const node of callerBlockNodes(block)) {
-            if (
-              (node.type === 'Comment' || node.type === 'BlockComment') &&
-              !node.buffer
-            )
+          for (const node of callerBlockNodes(block, this.typeOf)) {
+            const type = this.typeOf(node);
+            if ((type === 'Comment' || type === 'BlockComment') && !node.buffer)
               continue;
-            if (node.type === 'NamedBlock') {
+            if (type === 'NamedBlock') {
               if (!(node.name in namedBlocks)) {
                 namedBlocks[node.name] = [];
               }

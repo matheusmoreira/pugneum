@@ -13,24 +13,23 @@ function resolveMixinBinding(scope, name, noteBindings) {
 }
 
 // Includes and structured filters introduce transparent Block wrappers.
-function* callerBlockNodes(block) {
+const nodeType = (node) => node.type;
+
+function* callerBlockNodes(block, typeOf = nodeType) {
   if (!block) return;
-  if (block.type !== 'Block') {
+  if (typeOf(block) !== 'Block') {
     yield block;
     return;
   }
-  for (const node of block.nodes) {
-    if (node.type === 'Block') yield* callerBlockNodes(node);
-    else yield node;
-  }
+  for (const node of block.nodes) yield* callerBlockNodes(node, typeOf);
 }
 
-function slotFrame(scope, args, caller, plan, block, named, supplied) {
-  const incoming = named ? undefined : [...callerBlockNodes(block)];
+function slotFrame(typeOf, scope, args, caller, plan, block, named, supplied) {
+  const incoming = named ? undefined : [...callerBlockNodes(block, typeOf)];
   if (!named) {
     named = new Map();
     for (const child of incoming) {
-      if (child.type !== 'NamedBlock') continue;
+      if (typeOf(child) !== 'NamedBlock') continue;
       if (!named.has(child.name)) named.set(child.name, []);
       named.get(child.name).push(child);
     }
@@ -61,6 +60,8 @@ function inspectMixinSlots(
   environment,
   options,
 ) {
+  const typeOf = options.typeOf || nodeType;
+  const isCall = options.isCall || ((node) => node.call);
   const plan = {};
   const callers = options.callStack || [];
   const outsidePlan = {};
@@ -93,6 +94,7 @@ function inspectMixinSlots(
       return scope;
     }
     let outside = slotFrame(
+      typeOf,
       scopeFor(callers[0]?.callerScope || options.scope || binding.scope),
       undefined,
       undefined,
@@ -100,6 +102,7 @@ function inspectMixinSlots(
     );
     for (const [index, call] of callers.entries()) {
       outside = slotFrame(
+        typeOf,
         scopeFor(call.calleeScope),
         call.environment,
         outside,
@@ -111,6 +114,7 @@ function inspectMixinSlots(
     }
     outside.scope = scopeFor(options.scope || binding.scope);
     root = slotFrame(
+      typeOf,
       localScope(binding.scope),
       environment,
       outside,
@@ -132,7 +136,7 @@ function inspectMixinSlots(
     function children(nodes, owner, context, parent, skipNamed) {
       for (let index = 0; index < nodes.length; index++) {
         const node = nodes[index];
-        if (skipNamed && node.type === 'NamedBlock') continue;
+        if (skipNamed && typeOf(node) === 'NamedBlock') continue;
         route.push(index);
         visit(node, owner, context, parent);
         route.pop();
@@ -165,13 +169,13 @@ function inspectMixinSlots(
     }
     function visit(node, owner, context, parent) {
       if (owner !== root || replay) options.charge(node);
-      switch (node.type) {
+      switch (typeOf(node)) {
         case 'MixinBlock': {
           owner.usesUnnamedBlock = true;
           const named = owner.plan?.usesNamed || owner.namedBlockNames.size > 0;
           if (!named && owner.named.size) owner.guessedUnnamed = true;
           const incoming = (owner.incoming ??= [
-            ...callerBlockNodes(owner.block),
+            ...callerBlockNodes(owner.block, typeOf),
           ]);
           yieldToCaller(incoming, owner, context, parent, named);
           break;
@@ -205,7 +209,7 @@ function inspectMixinSlots(
             visit(node.block, owner, context, parent);
           break;
         case 'Mixin': {
-          if (!node.call) {
+          if (!isCall(node)) {
             if (noteWrites && !noteWrites.has(owner.scope)) {
               noteWrites.set(owner.scope, owner.scope.bindings);
               owner.scope.bindings = Object.create(owner.scope.bindings);
@@ -234,6 +238,7 @@ function inspectMixinSlots(
           run(
             callee,
             slotFrame(
+              typeOf,
               localScope(callee.scope),
               args,
               owner,

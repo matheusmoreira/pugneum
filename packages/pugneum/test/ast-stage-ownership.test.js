@@ -1495,3 +1495,39 @@ test('generated source mappings follow deferred include and extends edges withou
     }
   }
 });
+
+test('a structured filter body retains its own source at the serialization boundary', () => {
+  const filename = 'foreign.pg';
+  for (const [source, code] of [
+    ['br child', 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT'],
+    ['p @[missing]', 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT'],
+  ]) {
+    for (const wrapped of [false, true]) {
+      const foreign = filter(parse(lex(':seed', {filename}), {filename}), {
+        seed: {type: 'pugneum', filter: () => source},
+      });
+      const original = foreign.nodes[0].filename;
+      assert.throws(
+        () =>
+          pg.render(':emit', {
+            filename: 'main.pg',
+            filters: {
+              emit: {
+                type: 'syntax',
+                filter: () => [
+                  {
+                    type: 'Filter',
+                    name: 'outer',
+                    attrs: [],
+                    block: wrapped ? block(foreign) : foreign,
+                  },
+                ],
+              },
+              outer: {type: 'html', filter: (input) => input},
+            },
+          }),
+        {code, filename: original, source},
+      );
+    }
+  }
+});

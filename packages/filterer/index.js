@@ -1635,19 +1635,16 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
         column: child.column,
       };
     });
-    return bodyNodeToTypedValue(
-      {
-        type: 'Block',
-        nodes,
-        filename: node.filename,
-        line: node.line,
-        column: node.column,
-      },
-      node,
-      options,
-      context,
-      mixinContext,
-    );
+    const body = {
+      type: 'Block',
+      nodes,
+      filename: node.block.filename ?? node.filename,
+      line: node.block.line ?? node.line,
+      column: node.block.column ?? node.column,
+    };
+    if (sourceRegistry in node.block)
+      body[sourceRegistry] = node.block[sourceRegistry];
+    return bodyNodeToTypedValue(body, node, options, context, mixinContext);
   }
   const segments = [];
   for (const child of node.block.nodes) {

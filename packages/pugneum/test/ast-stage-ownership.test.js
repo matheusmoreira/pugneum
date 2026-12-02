@@ -1466,6 +1466,12 @@ test('generated source mappings follow deferred include and extends edges withou
     }
     const valid = fragment('p FIRST'),
       invalid = fragment('p @[missing]');
+    // Undefined is also the public result for a Block without a registry.
+    Object.defineProperty(
+      invalid.nodes[0].file.ast,
+      Symbol.for('pugneum.sourceRegistry'),
+      {value: undefined},
+    );
     for (const [first, second] of [
       [valid, invalid],
       [invalid, valid],

@@ -515,11 +515,12 @@ function cloneAst(
         nodeTypes.get(source) === 'Block' &&
         retainedSources in source
       ) {
-        const names = carrierNames.get(
-          cloneGraph.readField(source, retainedSources, fields),
-        );
-        carriers.set(copy, names);
-        if (names) remap = true;
+        const carrier = cloneGraph.readField(source, retainedSources, fields);
+        if (carrier) {
+          const names = carrierNames.get(carrier);
+          carriers.set(copy, names);
+          if (names) remap = true;
+        }
       }
       if (deferDependencies && ownership.structuredFiles.has(source))
         ownership.dependencies.set(copy, {

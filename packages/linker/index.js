@@ -388,10 +388,9 @@ function prepareLink(ast, options) {
         registry || options.sources,
       );
     reserve(options.filename, carriers.owners.get(ast));
+    for (const [record, registry] of carriers.owners)
+      reserve(readField(record, 'filename', fields), registry);
     if (failed) reserve(failed.filename, carrier);
-    else
-      for (const [record, registry] of carriers.owners)
-        reserve(readField(record, 'filename', fields), registry);
     const composed = sourceRegistry.compose(
       carriers.registries,
       options.sources,

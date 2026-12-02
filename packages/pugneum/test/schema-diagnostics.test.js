@@ -4,6 +4,59 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const walk = require('pugneum-walker');
 const render = require('pugneum-renderer');
+const lex = require('pugneum-lexer');
+const parse = require('pugneum-parser');
+const filter = require('pugneum-filterer');
+const link = require('pugneum-linker');
+
+test('failed linker preflight retains physical filenames accepted before the failure', () => {
+  function generated(source) {
+    const options = {filename: 'foreign.pg'};
+    return filter(parse(lex(':seed', options), options), {
+      seed: {type: 'pugneum', filter: () => source},
+    });
+  }
+  for (const malformed of [false, true]) {
+    for (const failingFirst of [false, true]) {
+      const first = generated('p First');
+      const second = generated('p @[missing]');
+      const filename = first.nodes[0].filename;
+      assert.equal(second.nodes[0].filename, filename);
+      const physical = parse(lex('p Physical', {filename}), {filename});
+      if (malformed) {
+        let paragraph;
+        walk(second, (node) => {
+          if (node.type === 'Tag' && node.name === 'p') paragraph = node;
+        });
+        paragraph.attrs = [{name: 'title', val: false}];
+      }
+      const ast = {
+        type: 'Block',
+        nodes: [
+          physical,
+          ...(failingFirst ? [second, first] : [first, second]),
+        ],
+      };
+      assert.throws(
+        () => link.resolve(ast, {sources: {[filename]: 'p Physical'}}),
+        (failure) => {
+          assert.equal(
+            failure.code,
+            malformed ? 'PUGNEUM:INVALID_AST' : 'PUGNEUM:UNDEFINED_REFERENCE',
+          );
+          assert.equal(failure.source, 'p @[missing]');
+          assert.equal(
+            failure.filename,
+            filename + (failingFirst ? ' [fragment 2]' : ' [fragment 3]'),
+          );
+          return true;
+        },
+      );
+      assert.equal(first.nodes[0].filename, filename);
+      assert.equal(second.nodes[0].filename, filename);
+    }
+  }
+});
 
 test('shared records report the location accepted for their failing schema role', () => {
   for (const consume of [walk.validate, render]) {

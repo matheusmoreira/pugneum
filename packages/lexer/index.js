@@ -727,6 +727,30 @@ function scanMixinArguments(str, start, frame, args, unquoted) {
   return -1;
 }
 
+// An apparent sibling needs a closing parenthesis somewhere in the remaining
+// source. Cache that bound for direct suffix scans and across pipeless lines.
+function possibleSiblingOpener(str, state, index, opener) {
+  if (
+    opener === undefined ||
+    state.pairedOpeners?.has(opener) ||
+    state.cache?.pairedOpeners?.has(opener)
+  )
+    return;
+  if (state.lines) {
+    state.lastParenLine ??= state.lines.findLastIndex((line) =>
+      line.includes(')'),
+    );
+    if (state.line !== state.lastParenLine)
+      return state.line < state.lastParenLine ? opener : undefined;
+    state.lastParenColumn ??= state.lines[state.line].lastIndexOf(')');
+    if (index < state.lastParenColumn) return opener;
+  } else {
+    const cache = state.cache ?? state;
+    cache.lastParenOffset ??= str.length - str.lastIndexOf(')');
+    if (str.length - index > cache.lastParenOffset) return opener;
+  }
+}
+
 function finishInlineFrame(str, state, frame, index) {
   state.stack.pop();
   const parent = state.stack.at(-1);
@@ -747,12 +771,15 @@ function finishInlineFrame(str, state, frame, index) {
     if (hiddenParen !== undefined) parent.innerParen ??= hiddenParen;
   }
   if (frame.stop) return {end: index};
-  if (
-    (frame.trailingAttributes ||
-      (parent?.attributes && frame.escapedOpener !== undefined)) &&
-    str[index + 1] === '('
-  ) {
-    state.stack.push(expressionFrame());
+  if (str[index + 1] === '(') {
+    const possibleSibling = parent?.attributes
+      ? possibleSiblingOpener(str, state, index + 1, frame.escapedOpener)
+      : undefined;
+    if (!frame.trailingAttributes && possibleSibling === undefined)
+      return {next: index + 1};
+    const attributes = expressionFrame();
+    attributes.afterEscape = possibleSibling;
+    state.stack.push(attributes);
     return {next: index + 2};
   }
   return {next: index + 1};
@@ -767,7 +794,16 @@ function recoverEscapedBrackets(state) {
   let openers = [];
   const borrowed = [];
   let disputed;
+  let possibleSibling;
   for (const frame of state.stack) {
+    if (frame.afterEscape !== undefined) {
+      // This provisional sibling can protect its delimiters only if it
+      // closes. First recover anything unfinished inside the sibling itself.
+      possibleSibling = frame.afterEscape;
+      openers = [];
+      borrowed.length = 0;
+      disputed = undefined;
+    }
     if (frame.escapedOpener !== undefined) {
       // Preserve this pair if its own child can give back a closing bracket.
       // A pair hidden inside a complete sibling cannot supply that closer.
@@ -794,7 +830,16 @@ function recoverEscapedBrackets(state) {
     cacheable = borrowed.at(-1) === disputed;
     openers = cacheable ? borrowed : [disputed];
   } else if (!openers.length) {
-    return false;
+    if (possibleSibling === undefined) return false;
+    // Its opening delimiter belongs to the original reference's literal
+    // payload. Keep this escaped pair on replay and use the parent grammar.
+    state.pairedOpeners ??= new Set();
+    state.pairedOpeners.add(possibleSibling);
+    if (state.cache && !state.literalOpeners) {
+      state.cache.pairedOpeners ??= new Set();
+      state.cache.pairedOpeners.add(possibleSibling);
+    }
+    return true;
   }
   if (cacheable && state.cache && !state.literalOpeners) {
     // These escaped frames failed to close in the original source suffix.
@@ -1077,14 +1122,21 @@ function scanInlineContexts(str, state, start) {
     // Following constructs and appended attributes then belong to its outside
     // text, so their payloads cannot lend the reference another delimiter.
     // This boundary check does not change the literal image's rendered text.
-    if (
-      (frame.rich || frame.directEscape !== undefined) &&
-      next === '(' &&
-      parenShorthandBySigil[ch] !== undefined
-    ) {
-      state.stack.push(parenFrame(ch, false, frame.referenceText));
-      i += 2;
-      continue;
+    if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
+      const possibleSibling = frame.rich
+        ? undefined
+        : possibleSiblingOpener(str, state, i, frame.directEscape);
+      if (frame.rich || possibleSibling !== undefined) {
+        const referenceText =
+          possibleSibling === undefined
+            ? frame.referenceText
+            : state.stack.at(-2)?.referenceText;
+        const child = parenFrame(ch, false, referenceText);
+        child.afterEscape = possibleSibling;
+        state.stack.push(child);
+        i += 2;
+        continue;
+      }
     }
 
     if (next === '[' && bracketShorthandBySigil[ch] !== undefined) {
@@ -1344,7 +1396,7 @@ function mergeMultiLineInterpolations(
   let pendingLines = 0;
   let pendingIndentIdx = 0;
   let pendingSegments = [];
-  const state = {stack: []};
+  const state = {stack: [], lines: tokens};
 
   for (let j = 0; j < tokens.length; j++) {
     state.line = j;

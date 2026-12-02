@@ -206,6 +206,53 @@ test('an escaped image label cannot borrow its closer from sibling code or attri
   }
 });
 
+test('a complete escaped reference pair keeps the remaining image alternative literal', () => {
+  const references = 'references\n  r /image\n';
+  for (const sigil of ['@', '!', '^']) {
+    const pair = '\\' + sigil + '[example]';
+    for (const tail of [' then *(open', ' then #(open', "(don't) now"]) {
+      const alt = 'Use ' + pair + tail;
+      const item = '![r ' + alt + ']';
+      const image = '<img src="/image" alt="' + alt + '">';
+      assert.equal(lex.scanInlineGroup(item + ' tail', 0), item.length);
+      assert.equal(pg.render(references + 'p ' + item), '<p>' + image + '</p>');
+      assert.equal(
+        pg.render(references + 'p.\r\n  ' + item + '\r\n  Next'),
+        '<p>' + image + '\nNext</p>',
+      );
+      const folded = item.replace('Use ', 'Use\r\n    ');
+      assert.equal(
+        pg.render(references + 'p.\r\n  ' + folded + '\r\n  Next'),
+        '<p>' + image + '\nNext</p>',
+      );
+      assert.equal(
+        pg.render(references + ':table\n  | ' + item + ' | next |'),
+        '<table><tbody><tr><td>' +
+          image +
+          '</td><td>next</td></tr></tbody></table>',
+      );
+    }
+    const link = '@[r ' + pair + "(don't) now]";
+    assert.equal(
+      pg.render(references + 'p ' + link),
+      '<p><a href="/image">' + sigil + "[example](don't) now</a></p>",
+    );
+  }
+});
+
+test('prospective siblings retain their own nested image grammar', () => {
+  const first = '![r Use \\@[ here]';
+  const sibling = '*(See ![r literal *(open] `(]))';
+  const source = first + ' ' + sibling;
+  const expected =
+    '<img src="/r" alt="Use \\@[ here"> <strong>See <img src="/r" alt="literal *(open"> <code>]</code></strong>';
+  assert.equal(lex.scanInlineGroup(source, 0), first.length);
+  assert.equal(
+    pg.render('references\n  r /r\np ' + source),
+    '<p>' + expected + '</p>',
+  );
+});
+
 test('an escaped reference opener can stand alone in a rich inline element', () => {
   for (const sigil of ['@', '!', '^']) {
     for (const rest of [' here', 'name']) {

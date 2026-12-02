@@ -13,6 +13,40 @@ function text(val) {
   return {type: 'Text', val};
 }
 
+test('deferred dependency clones preserve opaque parameter coordinates without reading them', () => {
+  for (const includeDependencies of [false, true]) {
+    const parameter = {name: 'value'};
+    for (const field of ['filename', 'line', 'column']) {
+      Object.defineProperty(parameter, field, {
+        configurable: true,
+        get() {
+          assert.fail('opaque parameter ' + field + ' was read');
+        },
+      });
+    }
+    const file = {
+      type: 'FileReference',
+      path: 'child.pg',
+      ast: block({
+        type: 'Mixin',
+        name: 'm',
+        call: false,
+        args: [parameter],
+        block: block(),
+      }),
+    };
+    const copy = walk(file, null, {clone: true, includeDependencies});
+    const cloned = copy.ast.nodes[0].args[0];
+    assert.notEqual(cloned, parameter);
+    for (const field of ['filename', 'line', 'column']) {
+      assert.deepEqual(
+        Object.getOwnPropertyDescriptor(cloned, field),
+        Object.getOwnPropertyDescriptor(parameter, field),
+      );
+    }
+  }
+});
+
 test('phase-owned fields use snapshot values while other clone descriptors remain lazy', () => {
   const lazy = {
     get() {

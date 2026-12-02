@@ -1529,13 +1529,19 @@ const deferredScalars = {
   ReferenceDefinition: ['name', 'url', 'defaultText'],
 };
 
+function hasLocationSchema(role) {
+  return role !== 'MixinParameter';
+}
+
 // Unvisited dependency syntax still belongs to the clone. Follow its effective
 // edges without requiring it to pass the selected walk's shape/depth checks.
 function collectEffectiveCloneFields(pending, state) {
   const seen = new WeakSet();
   function captureScalars(record, role) {
-    for (const key of ['filename', 'line', 'column'])
-      readEdge(record, key, state);
+    if (hasLocationSchema(role)) {
+      for (const key of ['filename', 'line', 'column'])
+        readEdge(record, key, state);
+    }
     for (const key of deferredScalars[role] || []) readEdge(record, key, state);
   }
   while (pending.length) {
@@ -2085,7 +2091,7 @@ function validateReferenceDefinitions(node, path, state) {
 }
 
 function validateRecord(record, path, expected, state, locationNode, role) {
-  if (!state.cloneFields) state.record = {node: record};
+  state.record = {node: record, role};
   if (!isNode(record)) {
     throw validationError(
       state,
@@ -2228,6 +2234,7 @@ function errorLocation(
   occurrence = currentOccurrence(node, state),
 ) {
   if (!isNode(node) || !state) return node;
+  if (!hasLocationSchema(occurrence?.role)) return {};
   const location = {};
   for (const field of ['filename', 'line', 'column']) {
     try {

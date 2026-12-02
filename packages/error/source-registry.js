@@ -280,24 +280,30 @@ function reserveFilename(authored, filename, registry) {
   if (!origins || !Object.hasOwn(origins, filename)) authored.add(filename);
 }
 
-// A copied reader still refers to the same physical provider and receiver.
-// Compare that known provenance without invoking either lazy source getter.
-function sameSourceEntry(left, right, key) {
-  const a = Object.getOwnPropertyDescriptor(left, key);
-  const b = Object.getOwnPropertyDescriptor(right, key);
-  if (!a || !b) return false;
-  if (Object.hasOwn(a, 'value') || Object.hasOwn(b, 'value'))
-    return (
-      Object.hasOwn(a, 'value') &&
-      Object.hasOwn(b, 'value') &&
-      a.value === b.value
-    );
-  if (!a.get || !b.get) return false;
-  const aReader = copiedReaders.get(a.get) || {getter: a.get, receiver: left};
-  const bReader = copiedReaders.get(b.get) || {getter: b.get, receiver: right};
-  return (
-    aReader.getter === bReader.getter && aReader.receiver === bReader.receiver
-  );
+// Index physical providers without reading them or comparing every pair of
+// fragments. Copies retain the original getter and receiver as their identity.
+function sourceEntryIdentities() {
+  const values = new Map();
+  const readers = new WeakMap();
+  return (registry, key) => {
+    const descriptor = Object.getOwnPropertyDescriptor(registry, key);
+    if (!descriptor) return {};
+    if (Object.hasOwn(descriptor, 'value')) {
+      const value = descriptor.value;
+      if (Number.isNaN(value)) return {};
+      if (!values.has(value)) values.set(value, {});
+      return values.get(value);
+    }
+    if (!descriptor.get) return {};
+    const {getter, receiver} = copiedReaders.get(descriptor.get) || {
+      getter: descriptor.get,
+      receiver: registry,
+    };
+    if (!readers.has(getter)) readers.set(getter, new WeakMap());
+    const receivers = readers.get(getter);
+    if (!receivers.has(receiver)) receivers.set(receiver, {});
+    return receivers.get(receiver);
+  };
 }
 
 function compose(registries, overlay, authoredNames) {
@@ -308,6 +314,7 @@ function compose(registries, overlay, authoredNames) {
   ]);
   const carrierNames = new Map();
   const generated = new Map();
+  const identify = sourceEntryIdentities();
   const overlayOrigins = overlay && overlay[originsKey];
   const authored = new Set(authoredNames);
   const reserved = new Set(authored);
@@ -324,18 +331,16 @@ function compose(registries, overlay, authoredNames) {
     for (const key of Object.getOwnPropertyNames(origins || {})) {
       if (!Object.hasOwn(registry, key)) continue;
       let group = generated.get(key);
-      if (!group) generated.set(key, (group = {first: undefined, next: 2}));
-      const first = group.first;
+      if (!group) generated.set(key, (group = {providers: new Map(), next: 2}));
+      const source = identify(registry, key);
+      const origin = identify(origins, key);
+      let provider = group.providers.get(source);
+      const existing = provider?.get(origin);
       let name;
-      if (
-        first &&
-        sameSourceEntry(first.registry, registry, key) &&
-        sameSourceEntry(first.origins, origins, key)
-      )
-        name = first.name;
+      if (existing !== undefined) name = existing;
       else if (
         !authored.has(key) &&
-        (!first ||
+        (!group.providers.size ||
           (overlay &&
             Object.hasOwn(overlay, key) &&
             (!registries.has(overlay) ||
@@ -349,7 +354,8 @@ function compose(registries, overlay, authoredNames) {
         } while (reserved.has(name));
         reserved.add(name);
       }
-      if (!first) group.first = {registry, origins, name};
+      if (!provider) group.providers.set(source, (provider = new Map()));
+      provider.set(origin, name);
       if (name !== key) names.set(key, name);
     }
     if (names.size) carrierNames.set(registry, names);

@@ -1235,13 +1235,29 @@ test('source copies retain provider identity without merging distinct receivers'
     two = registry('Second');
   const copy = merge(one, {});
   const again = merge(copy, {'other.pg': 'Other'});
-  const {sources, carrierNames} = compose(new Set([again, copy, one, two]));
-  assert.equal(reads, 0);
-  for (const item of [one, copy, again])
-    assert.equal(carrierNames.get(item)?.get(key) ?? key, key);
-  const second = carrierNames.get(two).get(key);
-  assert.equal(second, key + ' [fragment 2]');
-  assert.equal(sources[key], 'First');
-  assert.equal(sources[second], 'Second');
-  assert.equal(reads, 2);
+  const otherCopy = merge(two);
+  const otherOrigin = merge(one, {[origins]: {[key]: 'other.pg'}});
+  for (const order of [
+    [again, copy, one, two, otherCopy],
+    [two, again, copy, one, otherCopy],
+    [copy, two, one, otherCopy, again],
+  ]) {
+    reads = 0;
+    const {sources, carrierNames} = compose(new Set([...order, otherOrigin]));
+    assert.equal(reads, 0);
+    const first = carrierNames.get(one)?.get(key) ?? key;
+    const second = carrierNames.get(two)?.get(key) ?? key;
+    assert.notEqual(first, second);
+    assert.equal(order[0] === two ? second : first, key);
+    for (const item of [one, copy, again])
+      assert.equal(carrierNames.get(item)?.get(key) ?? key, first);
+    assert.equal(carrierNames.get(otherCopy)?.get(key) ?? key, second);
+    const third = carrierNames.get(otherOrigin).get(key);
+    assert.notEqual(third, first);
+    assert.notEqual(third, second);
+    assert.equal(sources[origins][third], 'other.pg');
+    assert.equal(sources[first], 'First');
+    assert.equal(sources[second], 'Second');
+    assert.equal(reads, 2);
+  }
 });

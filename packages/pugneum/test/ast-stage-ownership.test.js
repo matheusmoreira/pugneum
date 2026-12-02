@@ -192,6 +192,55 @@ test('source overlays do not duplicate a retained receiver-backed filter source'
   }
 });
 
+test('retained source copies share their filename after unrelated fragments', () => {
+  const filename = 'host.pg';
+  const fragment = (value) =>
+    filter(parse(lex(':make', {filename}), {filename}), {
+      make: {type: 'pugneum', filter: () => value},
+    });
+  for (const order of [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+  ]) {
+    for (const override of [undefined, 'Override', '']) {
+      const first = fragment('p First');
+      const second = fragment('img(src=two)');
+      const key = second.nodes[0].filename;
+      const registry = filter.sources(second);
+      let reads = 0;
+      Object.defineProperty(registry, key, {
+        configurable: true,
+        get() {
+          assert.equal(this, registry);
+          reads++;
+          return 'img(src=two)';
+        },
+      });
+      Object.freeze(registry);
+      const copy = link.assemble(second);
+      assert.equal(reads, 0);
+      const expected = key + (order[0] === 0 ? ' [fragment 2]' : '');
+      const parts = [first, second, copy];
+      const warnings = [];
+      link.resolve(block(...order.map((index) => parts[index])), {
+        warnings,
+        sources: override === undefined ? undefined : {[expected]: override},
+      });
+      assert.equal(warnings.length, 2);
+      for (const warning of warnings) {
+        assert.equal(warning.code, 'PUGNEUM:IMG_WITHOUT_ALT');
+        assert.equal(warning.filename, expected);
+        assert.equal(warning.source, override ?? 'img(src=two)');
+      }
+      assert.equal(reads, override === undefined ? 2 : 0);
+      assert.equal(second.nodes[0].filename, key);
+      assert.equal(copy.nodes[0].filename, key);
+    }
+  }
+});
+
 test('shared dependencies reserve every inherited physical source context', () => {
   const parsed = (source, filename) =>
     parse(lex(source, {filename}), {filename});

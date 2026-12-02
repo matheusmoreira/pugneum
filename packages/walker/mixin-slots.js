@@ -15,15 +15,27 @@ function resolveMixinBinding(scope, name, noteBindings) {
 // Includes and structured filters introduce transparent Block wrappers.
 const nodeType = (node) => node.type;
 
-function* callerBlockOccurrences(block, typeOf = nodeType, roots, carrier) {
+function* callerBlockOccurrences(
+  block,
+  typeOf = nodeType,
+  roots,
+  carrier,
+  childSource,
+) {
   if (!block) return;
   if (typeOf(block) !== 'Block') {
     yield {node: block, carrier};
     return;
   }
   const source = roots?.get(block) || carrier;
-  for (const node of block.nodes)
-    yield* callerBlockOccurrences(node, typeOf, roots, source);
+  for (const [index, node] of block.nodes.entries())
+    yield* callerBlockOccurrences(
+      node,
+      typeOf,
+      roots,
+      childSource ? childSource(node, source, 'nodes', index) : source,
+      childSource,
+    );
 }
 
 function* callerBlockNodes(block, typeOf) {

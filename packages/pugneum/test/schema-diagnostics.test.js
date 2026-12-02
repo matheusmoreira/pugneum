@@ -197,6 +197,107 @@ test('shared records report the location accepted for their failing schema role'
   }
 });
 
+test('runtime diagnostics use the accepted coordinates of each attachment and replay', () => {
+  const sources = {'one.pg': 'ONE', 'two.pg': 'TWO'};
+  function coordinates(record) {
+    const reads = {};
+    for (const [field, values] of Object.entries({
+      filename: ['one.pg', 'two.pg'],
+      line: [2, 5],
+      column: [3, 7],
+    })) {
+      reads[field] = 0;
+      Object.defineProperty(record, field, {
+        get() {
+          assert.ok(
+            reads[field] < values.length,
+            'unexpected runtime read of ' + field,
+          );
+          return values[reads[field]++];
+        },
+      });
+    }
+    return reads;
+  }
+  const at = [
+    {filename: 'one.pg', line: 2, column: 3, source: 'ONE'},
+    {filename: 'two.pg', line: 5, column: 7, source: 'TWO'},
+  ];
+  const block = (...nodes) => ({type: 'Block', nodes});
+  for (const shape of ['siblings', 'memoized block', 'mixin replay']) {
+    for (const budget of [0, 1, 2, 3]) {
+      const text = {type: 'Text', val: 'X'};
+      const reads = coordinates(text);
+      const body = block(text);
+      const call = {type: 'Mixin', call: true, name: 'm', args: []};
+      const ast =
+        shape === 'siblings'
+          ? block(text, text)
+          : shape === 'memoized block'
+          ? block(body, block(body), body)
+          : block(text, {...call, call: false, block: body}, call, call);
+      const length = shape === 'siblings' ? 2 : 3;
+      const run = () =>
+        render(ast, {sources, compilationLimits: {outputBytes: budget}});
+      if (budget < length)
+        assert.throws(run, {
+          code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+          ...at[budget === 0 ? 0 : 1],
+        });
+      else assert.equal(run(), 'X'.repeat(length));
+      assert.deepEqual(reads, {filename: 2, line: 2, column: 2});
+    }
+  }
+
+  for (const name of ['class', 'title']) {
+    const shared = {
+      type: 'Tag',
+      name,
+      block: block(),
+      attrs: [],
+      val: '#{missing}',
+    };
+    const reads = coordinates(shared);
+    const ast = block(shared, {
+      type: 'Tag',
+      name: 'p',
+      block: block(),
+      attrs: [shared],
+    });
+    assert.throws(() => render(ast, {sources}), {
+      code: 'PUGNEUM:VARIABLE_OUTSIDE_MIXIN',
+      ...at[1],
+    });
+    assert.deepEqual(reads, {filename: 2, line: 2, column: 2});
+  }
+});
+
+test('a Block reused as an attribute inherits the active tag source', () => {
+  const fragment = (source) =>
+    filter(parse(lex(':emit')), {
+      emit: {type: 'pugneum', filter: () => source},
+    });
+  const first = fragment('p First');
+  const second = fragment('p(title="#{missing}") Second');
+  const attr = second.nodes[0].nodes[0].attrs[0];
+  const filename = second.nodes[0].filename;
+  Object.assign(first, {
+    name: attr.name,
+    val: attr.val,
+    filename,
+    line: attr.line,
+    column: attr.column,
+  });
+  second.nodes[0].nodes[0].attrs[0] = first;
+  assert.throws(() => render({type: 'Block', nodes: [first, second]}), {
+    code: 'PUGNEUM:VARIABLE_OUTSIDE_MIXIN',
+    filename: filename + ' [fragment 2]',
+    line: attr.line,
+    column: attr.column,
+    source: 'p(title="#{missing}") Second',
+  });
+});
+
 test('mixin parameter coordinates are optional diagnostic hints, not validated metadata', () => {
   for (const mode of ['data', 'getter', 'throwing', 'absent']) {
     for (const consume of [walk.validate, render]) {

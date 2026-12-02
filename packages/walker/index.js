@@ -1862,7 +1862,12 @@ function addNode(node, field, path, children, state, expectedType) {
   if (expectedType && readEdge(child, 'type', state) !== expectedType) {
     throw invalidField(state, node, field, path, 'a ' + expectedType + ' node');
   }
-  children.push({node: child, type: expectedType, path: path + '.' + field});
+  children.push({
+    node: child,
+    type: expectedType,
+    field,
+    path: path + '.' + field,
+  });
 }
 
 function addTypedNode(node, field, type, path, children, state) {
@@ -1900,6 +1905,8 @@ function addNodeArray(node, field, path, children, state, expectedType) {
     children.push({
       node: child,
       type: expectedType,
+      field,
+      index,
       path: path + '.' + field + '[' + index + ']',
     });
   }
@@ -1921,6 +1928,8 @@ function validateAttributes(node, field, path, state) {
       state,
       node,
       'Attribute',
+      field,
+      index,
     );
     validateLocation(attr, attrPath, state);
     if (typeof readEdge(attr, 'name', state) !== 'string') {
@@ -2101,8 +2110,17 @@ function validateReferenceDefinitions(node, path, state) {
   }
 }
 
-function validateRecord(record, path, expected, state, locationNode, role) {
-  state.record = {node: record, role, parent: state.entry, path};
+function validateRecord(
+  record,
+  path,
+  expected,
+  state,
+  locationNode,
+  role,
+  field,
+  index,
+) {
+  state.record = {node: record, role, parent: state.entry, path, field, index};
   if (!isNode(record)) {
     throw validationError(
       state,

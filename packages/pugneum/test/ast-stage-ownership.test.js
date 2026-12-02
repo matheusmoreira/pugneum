@@ -78,6 +78,66 @@ test('image alternatives keep resolved annotation encoding literal', () => {
     );
 });
 
+test('early filter serialization retains enclosing fragment names and source overrides', () => {
+  const filename = 'part.pg';
+  const options = {filename};
+  const fragment = (source) =>
+    filter(parse(lex(':make', options), options), {
+      make: {type: 'pugneum', filter: () => source},
+      probe: {type: 'text', filter: (input) => input},
+    });
+  for (const [tail, code] of [
+    ['br bad', 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT'],
+    ['p @[missing]', 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT'],
+    ['p(title="#{missing}")', 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT'],
+  ]) {
+    for (const inside of [false, true]) {
+      const first = fragment('p First');
+      const second = fragment(':probe\n' + tail);
+      const key = second.nodes[0].filename;
+      const expected = key + ' [fragment 2]';
+      second.nodes[0].nodes[0] = parse(lex(':probe', {filename: key}), {
+        filename: key,
+      }).nodes[0];
+      const outer = {
+        type: 'Filter',
+        name: 'outer',
+        attrs: [],
+        block: block(...(inside ? [first, second] : [second])),
+      };
+      const seen = [];
+      assert.throws(
+        () =>
+          pg.render(':host', {
+            sources: {[expected]: 'Second override'},
+            filters: {
+              host: {
+                type: 'syntax',
+                filter: () => (inside ? [outer] : [first, outer]),
+              },
+              outer: {type: 'html', filter: (input) => input},
+              probe: {
+                type: 'text',
+                filter: (input, attrs, context) => {
+                  seen.push([
+                    attrs.filename,
+                    context.invocation.filename,
+                    context.invocation.source,
+                  ]);
+                  return input;
+                },
+              },
+            },
+          }),
+        {code, filename: expected, source: 'Second override'},
+      );
+      assert.deepEqual(seen, [[expected, expected, 'Second override']]);
+      assert.equal(second.nodes[0].filename, key);
+      assert.equal(second.nodes[0].nodes[0].type, 'Filter');
+    }
+  }
+});
+
 test('linker distinguishes an empty default from a missing or undefined default', () => {
   const source = 'mixin label(x)\n  p(title="#{x}") #{x}\n+label';
   for (const [parameter, expected] of [

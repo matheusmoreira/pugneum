@@ -1766,7 +1766,9 @@ function bodyNodeToTypedValue(
   // than letting the renderer fail on an unresolved implementation detail.
   let unresolved = null;
   let externalContext = null;
-  const locations = sourceRegistries.trackLocations(node, options);
+  // A temporary body keeps names allocated by the enclosing pass, including
+  // collisions with physical fragments outside this serialization boundary.
+  const locations = options[filterLocations];
   const enclosingDefinition = mixinContext.insideDefinition;
   const mixins = trackMixinContext();
   walk(
@@ -1854,6 +1856,7 @@ function bodyNodeToTypedValue(
       // No enclosing bindings are needed at this point, but escaped call
       // arguments still follow their eventual mixin evaluation context.
       [Symbol.for('pugneum.enclosingMixinCall')]: enclosingDefinition,
+      [Symbol.for('pugneum.sourceLocations')]: locations,
       compilationContext: options && options.compilationContext,
       warnings: options && options.warnings,
       filename: (options && options.filename) || node.filename,

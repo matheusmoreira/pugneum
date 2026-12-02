@@ -172,11 +172,11 @@ class Compiler {
     this.node = node;
     this.compilation = makeError.getCompilationContext(options);
     this.fields = new WeakMap();
-    this.locations = sourceRegistry.trackLocations(
-      node,
-      options,
-      (record, key) => readField(record, key, this.fields),
-    );
+    this.locations =
+      options[Symbol.for('pugneum.sourceLocations')] ||
+      sourceRegistry.trackLocations(node, options, (record, key) =>
+        readField(record, key, this.fields),
+      );
     this.typeOf = (node) => readField(node, 'type', this.fields);
     this.isCall = (node) => readField(node, 'call', this.fields);
     this.currentCarrier = null;

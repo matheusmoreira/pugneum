@@ -180,7 +180,26 @@ function prepareOutputDirectory(directory, observer) {
       }
       if (observer) observer.createdDirectory(filename);
     }
-    return fs.realpathSync.native(directory);
+    const canonical = fs.realpathSync.native(directory);
+    // A newly created component can acquire a different stored spelling.
+    // Check each differing ancestor so a redirected symlink cannot pass
+    // just because its descendant still resolves to the same directory.
+    let requested = directory;
+    let stored = canonical;
+    while (requested !== stored) {
+      const entry = fs.lstatSync(requested, {bigint: true});
+      if (
+        !entry.isDirectory() ||
+        !sameIdentity(entry, fs.lstatSync(stored, {bigint: true}))
+      )
+        throw outputError('Output parent changed while preparing publication');
+      const requestedParent = path.dirname(requested);
+      const storedParent = path.dirname(stored);
+      if (requestedParent === requested && storedParent === stored) break;
+      requested = requestedParent;
+      stored = storedParent;
+    }
+    return canonical;
   } catch (error) {
     if (error && ['EEXIST', 'ELOOP', 'ENOTDIR'].includes(error.code)) {
       const directoryError = new Error(`Expected directory: '${directory}'`, {
@@ -596,7 +615,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   pgOptions.basedir = canonicalPath(baseDirectory || inputDirectory);
   const inputFiles = createRootedFilesystem(resolvedInputDir);
   const resolvedOutputDir = outputDirectory;
-  const realOutputDir = resolveOutputDirectory(resolvedOutputDir);
+  let realOutputDir = resolveOutputDirectory(resolvedOutputDir);
   const assertOutside = assertOutsideOutput.bind(
     null,
     realOutputDir,
@@ -660,8 +679,8 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       path.dirname(realOutputDir),
       state.observer,
     );
-    if (parent !== path.dirname(realOutputDir))
-      throw outputError('Output parent changed while preparing publication');
+    realOutputDir = path.join(parent, path.basename(realOutputDir));
+    state.outputDirectory = realOutputDir;
     publish = createRootedFilesystem(parent).prepareDirectoryReplacement(
       path.basename(realOutputDir),
     );

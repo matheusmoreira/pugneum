@@ -791,6 +791,62 @@ test('a new output accepts current-directory components without check mode creat
   }
 });
 
+test('first publication uses the stored spelling of a newly created output parent', (t) => {
+  const p = project(t);
+  const requested = 'café';
+  const stored = requested.normalize('NFD');
+  // Model a volume that stores the new parent in NFD and returns the
+  // stored spelling from realpath. Only this fixture component is aliased.
+  const physical = (name) =>
+    typeof name === 'string'
+      ? name
+          .split(path.sep)
+          .map((part) => (part === requested ? stored : part))
+          .join(path.sep)
+      : name;
+  for (const [owner, key] of [
+    [fs, 'lstatSync'],
+    [fs, 'statSync'],
+    [fs, 'mkdirSync'],
+    [fs, 'existsSync'],
+    [fs.realpathSync, 'native'],
+  ]) {
+    const original = owner[key];
+    t.mock.method(owner, key, (name, ...args) =>
+      original(physical(name), ...args),
+    );
+  }
+  const config = {outputDirectory: requested + '/sub/site'};
+  success(p.build(config, {check: true}));
+  assert.equal(fs.existsSync(path.join(p.cwd, stored)), false);
+  const first = p.build(config);
+  success(first);
+  const destination = fs.realpathSync.native(
+    path.join(p.cwd, stored, 'sub/site'),
+  );
+  assert.equal(first.outputDirectory, destination);
+  assert.equal(
+    fs.readFileSync(path.join(destination, 'index.html'), 'utf8'),
+    '<p>Hello</p>',
+  );
+});
+
+test('new output parents cannot change to a symlink during preparation', (t) => {
+  const p = project(t);
+  p.write('elsewhere/sub/site/old', 'Keep');
+  const candidate = path.join(p.cwd, 'generated');
+  const mkdir = fs.mkdirSync;
+  t.mock.method(fs, 'mkdirSync', (filename, ...args) => {
+    if (filename === candidate)
+      fs.symlinkSync(path.join(p.cwd, 'elsewhere'), candidate, 'junction');
+    return mkdir(filename, ...args);
+  });
+  const result = p.build({outputDirectory: 'generated/sub/site'});
+  assert.equal(result.published, false);
+  assert.match(result.diagnostics[0].message, /Output parent changed/);
+  assert.equal(p.read('elsewhere/sub/site/old'), 'Keep');
+});
+
 test('check uses the volume of a prospective output for local link lookup', (t) => {
   const p = project(t);
   p.write('volume/keep', 'Previous contents');

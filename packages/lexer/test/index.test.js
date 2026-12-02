@@ -1919,6 +1919,31 @@ describe('context-aware reference shorthand boundaries', () => {
     );
   });
 
+  test('repeated references bound their own paired and unpaired escapes after opaque keys', () => {
+    const count = 256;
+    const source =
+      'p ' +
+      Array.from({length: count}, (_, i) =>
+        i % 2 ? '@[doc@[draft] @[r \\@[x]]' : '@[doc@[draft] @[r \\@[open]',
+      ).join(' ');
+    const push = Array.prototype.push;
+    let frames = 0;
+    let tokens;
+    Array.prototype.push = function (...items) {
+      if (items[0]?.kind) frames++;
+      return Reflect.apply(push, this, items);
+    };
+    try {
+      tokens = lex(source);
+    } finally {
+      Array.prototype.push = push;
+    }
+    const refs = tokens.filter((token) => token.type === 'start-ref-link');
+    assert.equal(refs.length, 2 * count);
+    assert.ok(refs.every((ref, i) => ref.val === (i % 2 ? 'r' : 'doc@[draft')));
+    assert.ok(frames <= 16 * count, frames + ' frames for ' + count + ' pairs');
+  });
+
   test('footnote references retain the shared bracket boundary for valid names', () => {
     const source = 'p ^[note-1] tail';
     const tokens = lex(source, {filename: 'boundary.pg'});

@@ -365,6 +365,44 @@ test('opaque reference keys keep the closers of independent elements separate', 
   }
 });
 
+test('later references own the paired escapes in their labels after an opaque key', () => {
+  const definitions = 'references\n  doc@[draft /docs\n  r /r\n';
+  for (const [sigil, firstHtml] of [
+    ['@', '<a href="/docs">doc@[draft</a>'],
+    ['!', '<img src="/docs" alt="">'],
+  ]) {
+    const first = sigil + '[doc@[draft]';
+    for (const [second, secondHtml] of [
+      ['@[r \\@[x]]', '<a href="/r">@[x]</a>'],
+      ['![r \\@[x] ok]', '<img src="/r" alt="\\@[x] ok">'],
+      ['@[r \\@[open]', '<a href="/r">@[open</a>'],
+      ['![r \\@[open]', '<img src="/r" alt="\\@[open">'],
+      ['@[r \\@[x]](title="]")', '<a href="/r" title="]">@[x]</a>'],
+    ]) {
+      for (const gap of ['', ' ']) {
+        const items = first + gap + second;
+        assert.equal(lex.scanInlineGroup('🌱' + items, 2), 2 + first.length);
+        assert.equal(
+          pg.render(definitions + 'p ' + items),
+          '<p>' + firstHtml + gap + secondHtml + '</p>',
+        );
+      }
+      assert.equal(
+        pg.render(definitions + 'p.\r\n  ' + first + '\r\n  ' + second),
+        '<p>' + firstHtml + '\n' + secondHtml + '</p>',
+      );
+      assert.equal(
+        pg.render(definitions + ':table\n  | ' + first + ' | ' + second + ' |'),
+        '<table><tbody><tr><td>' +
+          firstHtml +
+          '</td><td>' +
+          secondHtml +
+          '</td></tr></tbody></table>',
+      );
+    }
+  }
+});
+
 test('table calls retain backslashes before already-literal malformed markers', () => {
   const declaration = 'mixin echo(value other)\n  span #{value}|#{other}\n';
   for (const marker of ['#{oops1}', '#{}', '#{']) {

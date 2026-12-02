@@ -851,6 +851,11 @@ function possibleSiblingOpener(str, state, index, opener) {
 
 function pushInlineFrame(state, frame, index) {
   const parent = state.stack.at(-1);
+  // This subtree may already be outside a reference whose escaped opener
+  // claimed its closing bracket. Its completed children keep their own pairs.
+  frame.followsBracketEscape =
+    parent.followsBracketEscape ||
+    (parent.kind === 'bracket' && parent.directEscape !== undefined);
   frame.position = state.end - index;
   if (frame.image)
     frame.imageClosingOffset = state.cache?.imageClosingOffset?.(
@@ -892,22 +897,29 @@ function finishInlineFrame(str, state, frame, index) {
     const opener = state.end - frame.position;
     (state.images ??= []).push([frame.position, index - opener]);
   }
-  if (state.keyProbe && frame.keySuffixes)
+  if (state.keyProbe && !frame.keyEscape && frame.keySuffixes)
     for (const position of frame.keySuffixes)
       state.keyProbe.results.set(position, true);
   popInlineFrame(state, frame);
   const parent = state.stack.at(-1);
-  if (parent) {
-    if (
-      state.keyProbe &&
-      parent.kind === 'bracket' &&
-      parent.rich === state.keyProbe.rich &&
-      (str[index + 1] === undefined ||
-        whitespaceRe.test(str[index + 1]) ||
-        str[index + 1] === ']')
-    ) {
-      (parent.keySuffixes ??= []).push(state.end - index - 1);
-    }
+  if (
+    state.keyProbe &&
+    parent?.kind === 'bracket' &&
+    parent.rich === state.keyProbe.rich &&
+    (str[index + 1] === undefined ||
+      whitespaceRe.test(str[index + 1]) ||
+      str[index + 1] === ']')
+  ) {
+    (parent.keySuffixes ??= []).push(state.end - index - 1);
+  }
+  // A complete following reference owns its paired escapes. A speculative
+  // outer key cannot shorten that reference to obtain one more bracket.
+  const ownsEscapes =
+    (state.keyProbe || frame.followsBracketEscape) &&
+    frame.kind === 'bracket' &&
+    frame.escapedOpener === undefined;
+  if (parent && !ownsEscapes) {
+    if (frame.keyEscape) parent.keyEscape = true;
     if (frame.recoveredImage) parent.recoveredImage = true;
     // An escaped child can claim its parent's ']', or hide its ')'. If that
     // parent remains open, try its own closer before disturbing a sibling.
@@ -967,16 +979,13 @@ function recoverEscapedBrackets(state) {
         frame.directEscape ?? frame.innerBracket ?? frame.innerParen;
       if (closer !== undefined) disputed = closer;
     }
-    // Consecutive mandatory reference frames with the same payload grammar
-    // each lent their own ']' to an escape. Reclaim them together so a row of
-    // independent labels does not replay its entire tail for each closer.
-    if (
-      frame.kind === 'bracket' &&
-      frame.escapedOpener === undefined &&
-      frame.directEscape !== undefined
-    )
+    // Reclaim the closers lent by unfinished mandatory brackets together.
+    // An intervening mandatory bracket without an escape is another required
+    // closer, so it cannot satisfy an earlier pair by itself.
+    if (frame.kind !== 'bracket' || frame.escapedOpener !== undefined)
+      borrowed.length = 0;
+    else if (frame.directEscape !== undefined)
       borrowed.push(frame.directEscape);
-    else borrowed.length = 0;
   }
   let cacheable = true;
   if (disputed !== undefined) {
@@ -1024,6 +1033,7 @@ function recoverEscapedBrackets(state) {
 function scanCompleteInline(str, start, frame, cache, keyProbe) {
   const state = {cache, end: str.length, keyProbe};
   do {
+    keyProbe?.results.clear();
     state.stack = [
       {...frame, requiredParens: frame.kind === 'bracket' ? 0 : 1},
     ];
@@ -1038,6 +1048,7 @@ function scanCompleteInline(str, start, frame, cache, keyProbe) {
   } while (recoverEscapedBrackets(state));
   if (keyProbe) {
     for (const remaining of state.stack) {
+      if (remaining.keyEscape) continue;
       // Starting at this mandatory, unfinished bracket cannot reach a
       // subsequent closer. This also covers immediately adjacent references.
       if (
@@ -1098,11 +1109,9 @@ function hasReferenceCloser(str, start, wordEnd, parent, state) {
   label.identifier = false;
   const probe = {rich: parent.rich, start, wordEnd, results: new Map()};
   const found = scanCompleteInline(str, start, label, undefined, probe) !== -1;
-  // A row of ambiguous names visits these suffixes in nested bracket frames.
-  // Reuse their results when no escaped opener made them depend on an earlier
-  // choice in the surrounding label.
-  if (!probe.escaped)
-    for (const [suffix, result] of probe.results) closers.set(suffix, result);
+  // Completed references keep their own escape decisions. Only publish probe
+  // results from frames whose own suffixes were independent of those choices.
+  for (const [suffix, result] of probe.results) closers.set(suffix, result);
   closers.set(position, found);
   return found;
 }
@@ -1228,7 +1237,7 @@ function scanInlineContexts(str, state, start) {
         continue;
       }
       if (delimiter === '[' && bracketShorthandBySigil[next] !== undefined) {
-        if (state.keyProbe) state.keyProbe.escaped = true;
+        if (state.keyProbe) frame.keyEscape = true;
         const child = bracketFrame(next, true, false, frame);
         const opener = escapedBracketOpener(str, state, i, frame);
         if (opener === undefined || state.literalOpeners?.has(opener)) {

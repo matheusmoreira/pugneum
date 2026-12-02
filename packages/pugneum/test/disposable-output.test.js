@@ -861,6 +861,37 @@ test('check can stage in system temporary storage when the output parent is read
   assert.equal(p.read('site/previous'), 'Keep');
 });
 
+test('check also uses temporary storage for a read-only prospective name probe', (t) => {
+  const p = project(t);
+  const parent = path.join(p.cwd, 'locked');
+  fs.mkdirSync(parent);
+  const config = {
+    outputDirectory: 'locked/café',
+    watchTargets: ['locked/notes/file'],
+  };
+  const stages = [];
+  const mkdtemp = fs.mkdtempSync;
+  t.mock.method(fs, 'mkdtempSync', (prefix, ...args) => {
+    if (path.dirname(prefix) === parent)
+      throw Object.assign(new Error('read-only publication volume'), {
+        code: 'EROFS',
+      });
+    const value = mkdtemp(prefix, ...args);
+    stages.push(value);
+    return value;
+  });
+  success(p.build(config, {check: true}));
+  assert.ok(stages.length >= 2);
+  for (const stage of stages) {
+    assert.equal(path.dirname(stage), os.tmpdir());
+    assert.equal(fs.existsSync(stage), false);
+  }
+  const beforePublish = stages.length;
+  assert.equal(p.build(config).ok, false);
+  assert.equal(stages.length, beforePublish);
+  assert.deepEqual(fs.readdirSync(parent), []);
+});
+
 test('a configured symlinked output root keeps the link and replaces its target tree', (t) => {
   const p = project(t);
   p.write('site/old', 'old');

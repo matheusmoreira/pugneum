@@ -130,7 +130,11 @@ function possibleSpelling(a, b) {
   return a.toLowerCase() === b.toLowerCase() || /[^\x00-\x7f]/.test(a + b);
 }
 
-function matchesEntry(destination, candidates, verifyParent) {
+function matchesEntry(
+  destination,
+  candidates,
+  {verifyParent, mkdtemp = fs.mkdtempSync} = {},
+) {
   const directories = new Map();
   let output, probe;
   try {
@@ -170,9 +174,7 @@ function matchesEntry(destination, candidates, verifyParent) {
       // directory on the volume whose naming rules apply to the new entry.
       if (!probe) {
         verifyParent?.(output.directory);
-        probe = fs.mkdtempSync(
-          path.join(output.directory, '.names.pugneum-stage-'),
-        );
+        probe = mkdtemp(path.join(output.directory, '.names.pugneum-stage-'));
         const spelling = path.join(probe, output.tail);
         fs.mkdirSync(path.dirname(spelling), {recursive: true});
         fs.writeFileSync(spelling, '', {flag: 'wx'});

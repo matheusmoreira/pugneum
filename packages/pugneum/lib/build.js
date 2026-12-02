@@ -219,13 +219,25 @@ function rethrowFeedError(error) {
   throw wrapped;
 }
 
+// Prospective-name probes and check staging follow the same volume policy.
+function makeCheckDirectory(prefix) {
+  try {
+    return fs.mkdtempSync(prefix);
+  } catch (error) {
+    if (['EACCES', 'EPERM', 'EROFS'].includes(error.code))
+      return fs.mkdtempSync(path.join(os.tmpdir(), 'pugneum-check-'));
+    throw error;
+  }
+}
+
 function createStagingDirectory(outputDirectory, check) {
   let parent = path.dirname(outputDirectory);
   const basename = path.basename(outputDirectory).slice(0, 64) || 'root';
   const prefix = `.${basename}.pugneum-stage-`;
   for (;;) {
     try {
-      return fs.mkdtempSync(path.join(parent, prefix));
+      const name = path.join(parent, prefix);
+      return check ? makeCheckDirectory(name) : fs.mkdtempSync(name);
     } catch (error) {
       if (!check) throw error;
       // Inherit the publication's naming rules without creating a missing
@@ -235,8 +247,6 @@ function createStagingDirectory(outputDirectory, check) {
         parent = ancestor;
         continue;
       }
-      if (['EACCES', 'EPERM', 'EROFS'].includes(error.code))
-        return fs.mkdtempSync(path.join(os.tmpdir(), 'pugneum-check-'));
       throw error;
     }
   }
@@ -361,7 +371,7 @@ function prepareParents(files) {
   };
 }
 
-function containsPath(directory, filename, includeRoot, existing) {
+function containsPath(directory, filename, includeRoot, existing, check) {
   const relative = path.relative(directory, filename);
   if (relative === '') return includeRoot;
   if (
@@ -389,11 +399,17 @@ function containsPath(directory, filename, includeRoot, existing) {
     if (parent === candidate) break;
     candidate = parent;
   }
-  return !existing && matchesEntry(directory, ancestors);
+  return (
+    !existing &&
+    matchesEntry(directory, ancestors, {
+      mkdtemp: check ? makeCheckDirectory : fs.mkdtempSync,
+    })
+  );
 }
 
 function assertOutsideOutput(
   outputDirectory,
+  checkOnly,
   filename,
   kind,
   allowRoot = false,
@@ -410,6 +426,7 @@ function assertOutsideOutput(
         candidate,
         !allowRoot && !intermediate,
         existing,
+        checkOnly,
       )
     )
       throw outputError(
@@ -499,7 +516,7 @@ function resolveOutputDirectory(directory) {
   }
 }
 
-function validateOutputDependencies(state, dependencyCache) {
+function validateOutputDependencies(state, dependencyCache, check) {
   for (const filename of dependencyCache.keys()) {
     state.dependencies.add(filename);
     state.lookupProbes.delete(filename);
@@ -509,6 +526,7 @@ function validateOutputDependencies(state, dependencyCache) {
     for (const filename of state.dependencies)
       assertOutsideOutput(
         state.outputDirectory,
+        check,
         filename,
         'a loaded source dependency',
         false,
@@ -585,29 +603,21 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   const inputFiles = createRootedFilesystem(resolvedInputDir);
   const resolvedOutputDir = outputDirectory;
   const realOutputDir = resolveOutputDirectory(resolvedOutputDir);
-  assertOutsideOutput(
+  const assertOutside = assertOutsideOutput.bind(
+    null,
     realOutputDir,
-    resolvedOutputDir,
-    'a required output path component',
-    true,
+    options.check,
   );
-  assertOutsideOutput(realOutputDir, cwd, 'the working directory');
-  assertOutsideOutput(realOutputDir, inputDirectory, 'the input directory');
-  assertOutsideOutput(
-    realOutputDir,
-    baseDirectory,
-    'the include base directory',
-  );
+  assertOutside(resolvedOutputDir, 'a required output path component', true);
+  assertOutside(cwd, 'the working directory');
+  assertOutside(inputDirectory, 'the input directory');
+  assertOutside(baseDirectory, 'the include base directory');
   for (const filename of state.dependencies)
-    assertOutsideOutput(realOutputDir, filename, 'the configuration file');
+    assertOutside(filename, 'the configuration file');
   for (const mapping of assets)
-    assertOutsideOutput(
-      realOutputDir,
-      absolutePath(cwd, mapping.from),
-      'an asset source',
-    );
+    assertOutside(absolutePath(cwd, mapping.from), 'an asset source');
   for (const target of config.watchTargets)
-    assertOutsideOutput(realOutputDir, target, 'a watch input');
+    assertOutside(target, 'a watch input');
   // An initial compilation failure may preview a previous publication here,
   // but only after this directory is known to be an eligible output root.
   state.outputDirectory = realOutputDir;
@@ -805,7 +815,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     }
 
     state.files = collectStagedFiles(stagingDirectory);
-    validateOutputDependencies(state, pgOptions.dependencyCache);
+    validateOutputDependencies(state, pgOptions.dependencyCache, options.check);
     const manifest = serializeOutputManifest(
       state.files,
       pgOptions.compilationContext,
@@ -916,7 +926,11 @@ module.exports = function build(configuration, options = {}, observer) {
   }
   if (!state.published) {
     try {
-      validateOutputDependencies(state, pgOptions.dependencyCache);
+      validateOutputDependencies(
+        state,
+        pgOptions.dependencyCache,
+        options.check,
+      );
     } catch (error) {
       state.failures.push(error);
     }

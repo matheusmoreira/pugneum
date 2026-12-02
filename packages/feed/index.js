@@ -72,11 +72,12 @@ function assertDistinctInputs(outputFiles, feeds, inputs, earlierCandidates) {
       earlierCandidates.has(
         canonicalDestination(outputFiles.root, feeds[role]),
       ) ||
-      matchesEntry(destination, earlierCandidates, (directory) =>
-        outputFiles.ensureDirectory(
-          path.relative(outputFiles.root, directory) || '.',
-        ),
-      )
+      matchesEntry(destination, earlierCandidates, {
+        verifyParent: (directory) =>
+          outputFiles.ensureDirectory(
+            path.relative(outputFiles.root, directory) || '.',
+          ),
+      })
     )
       invalidOptions(
         `feeds.${role} must not shadow a feed article URL: ${feeds[role]}`,

@@ -5,7 +5,7 @@ const {
   inspectMixinSlots,
   createMixinScope,
   resolveMixinBinding,
-  callerBlockNodes,
+  callerBlockOccurrences,
 } = require('pugneum-walker/mixin-slots');
 const {readField} = require('pugneum-walker/clone-graph');
 const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
@@ -180,6 +180,7 @@ class Compiler {
     this.typeOf = (node) => readField(node, 'type', this.fields);
     this.isCall = (node) => readField(node, 'call', this.fields);
     this.currentCarrier = null;
+    this.callerSources = new WeakMap();
     this.namespace = 'html';
     this.mixinIdentities = new WeakMap();
     this.mixinDeclarations = new Map();
@@ -451,11 +452,11 @@ class Compiler {
           // The named-block entry stays deleted while every fragment renders,
           // preventing same-name content from recursively re-substituting.
           try {
-            for (const callerBlock of callerBlocks) {
+            for (const [index, callerBlock] of callerBlocks.entries()) {
               const fragment = {
                 nodes: callerBlock.nodes,
                 scope: 'caller',
-                carrier: this.locations.owners.get(callerBlock),
+                carrier: this.callerSources.get(callerBlocks)[index],
               };
               switch (callerBlock.mode) {
                 case 'replace':
@@ -484,7 +485,7 @@ class Compiler {
                   this.visit(
                     node,
                     namedBlock,
-                    fragment.carrier || this.currentCarrier,
+                    fragment.carrier ?? this.currentCarrier,
                   );
                 }
               };
@@ -519,8 +520,9 @@ class Compiler {
       this.renderFootnoteBody(block);
       return;
     }
+    const sources = this.callerSources.get(block.nodes);
     for (let i = 0; i < block.nodes.length; ++i) {
-      this.visit(block.nodes[i], block);
+      this.visit(block.nodes[i], block, sources?.[i]);
     }
   }
 
@@ -929,24 +931,32 @@ class Compiler {
         namedBlocks = Object.create(null);
         const unnamedNodes = [];
         if (block) {
-          for (const node of callerBlockNodes(block, this.typeOf)) {
+          for (const {node, carrier} of callerBlockOccurrences(
+            block,
+            this.typeOf,
+            this.locations.roots,
+            this.currentCarrier,
+          )) {
             const type = this.typeOf(node);
             if ((type === 'Comment' || type === 'BlockComment') && !node.buffer)
               continue;
+            let nodes;
             if (type === 'NamedBlock') {
-              if (!(node.name in namedBlocks)) {
-                namedBlocks[node.name] = [];
-              }
-              namedBlocks[node.name].push(node);
+              nodes = namedBlocks[node.name] ??= [];
             } else if (slots.usesUnnamedBlock) {
-              unnamedNodes.push(node);
+              nodes = unnamedNodes;
             } else {
               this.error(
                 'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
                 `Content outside named blocks in call to mixin '${mixin.name}' which uses named blocks`,
                 node,
+                carrier,
               );
             }
+            if (!this.callerSources.has(nodes))
+              this.callerSources.set(nodes, []);
+            this.callerSources.get(nodes).push(carrier);
+            nodes.push(node);
           }
         }
         if (unnamedNodes.length > 0) {
@@ -1047,6 +1057,7 @@ class Compiler {
           'UNEXPECTED_NAMED_BLOCK',
           `Mixin '${declared.name}' does not define named block '${name}'`,
           callerBlocks[name][0],
+          this.callerSources.get(callerBlocks[name])[0],
         );
       }
     }

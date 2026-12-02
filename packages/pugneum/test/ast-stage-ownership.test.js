@@ -1806,3 +1806,37 @@ test('taking ownership of frozen filter output keeps one identity for a receiver
   });
   assert.deepEqual(seen, [[source, 'p First']]);
 });
+
+test('flattening mixin caller blocks keeps each supplied fragment source', () => {
+  function fragment(source) {
+    return filter(parse(lex(':emit')), {
+      emit: {type: 'pugneum', filter: () => source},
+    });
+  }
+  const render = require('pugneum-renderer');
+  const source =
+    'mixin shell\n  block foo\n  block\n+shell\n  block foo\n    p valid';
+  const document = parse(lex(source));
+  const part = fragment('br bad');
+  const original = part.nodes[0].filename;
+  document.nodes[1].block.nodes.push(part);
+  assert.throws(() => render(document), {
+    code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+    filename: original,
+    source: 'br bad',
+  });
+
+  const first = fragment('p First'),
+    second = fragment('p Second');
+  const options = {filename: original};
+  const named = parse(lex('+shell\n  block foo\n    br bad', options), options)
+    .nodes[0].block.nodes[0];
+  first.nodes[0].nodes = [named];
+  second.nodes[0].nodes = [named];
+  document.nodes[1].block.nodes = [first, second];
+  assert.throws(() => render(document), {
+    code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+    filename: original + ' [fragment 2]',
+    source: 'p Second',
+  });
+});

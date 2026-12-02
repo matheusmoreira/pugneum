@@ -15,13 +15,19 @@ function resolveMixinBinding(scope, name, noteBindings) {
 // Includes and structured filters introduce transparent Block wrappers.
 const nodeType = (node) => node.type;
 
-function* callerBlockNodes(block, typeOf = nodeType) {
+function* callerBlockOccurrences(block, typeOf = nodeType, roots, carrier) {
   if (!block) return;
   if (typeOf(block) !== 'Block') {
-    yield block;
+    yield {node: block, carrier};
     return;
   }
-  for (const node of block.nodes) yield* callerBlockNodes(node, typeOf);
+  const source = roots?.get(block) || carrier;
+  for (const node of block.nodes)
+    yield* callerBlockOccurrences(node, typeOf, roots, source);
+}
+
+function* callerBlockNodes(block, typeOf) {
+  for (const {node} of callerBlockOccurrences(block, typeOf)) yield node;
 }
 
 function slotFrame(typeOf, scope, args, caller, plan, block, named, supplied) {
@@ -328,6 +334,7 @@ function selectedParts(declaration, contributions) {
 module.exports = {
   inspectMixinSlots,
   callerBlockNodes,
+  callerBlockOccurrences,
   createMixinScope,
   resolveMixinBinding,
   selectedParts,

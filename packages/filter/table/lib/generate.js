@@ -192,8 +192,14 @@ function renderCol(seg, indent) {
 // Returns null when there is no style attribute (the caller emits a separate
 // style token). A boolean style is replaced by the alignment declaration rather
 // than duplicated; duplicate style attributes remain an explicit error.
-function mergeAlignmentIntoStyle(attrs, alignStyle, location, what) {
-  const styles = scanRawAttributes(attrs).filter(
+function mergeAlignmentIntoStyle(
+  attrs,
+  alignStyle,
+  location,
+  what,
+  attributes = scanRawAttributes(attrs),
+) {
+  const styles = attributes.filter(
     (attr) => attr.name.toLowerCase() === 'style',
   );
   if (styles.length === 0) return null;
@@ -231,17 +237,29 @@ function addAlignmentToCellHead(head, align, location) {
   const tag = head.slice(0, 2);
   const attrs = head.length === 2 ? '' : head.slice(3, -1);
   const alignStyle = 'text-align:' + align;
+  const attributes = scanRawAttributes(attrs);
   const merged = mergeAlignmentIntoStyle(
     attrs,
     alignStyle,
     location,
     'table cell head',
+    attributes,
   );
-  const result =
-    merged === null
-      ? (attrs ? attrs + ' ' : '') + 'style="' + alignStyle + '"'
-      : merged;
-  return tag + '(' + result + ')';
+  if (merged !== null) return tag + '(' + merged + ')';
+
+  // An unquoted value can end at the closing parenthesis. Preserve that
+  // value when the inserted style makes a space its new terminator.
+  let separator = attrs ? ' ' : '';
+  const last = attributes.at(-1);
+  if (last?.hasValue && last.valueEnd === attrs.length) {
+    if (last.valueStart === last.valueEnd) separator = '"" ';
+    else {
+      let end = attrs.length;
+      while (attrs[end - 1] === '\\') end--;
+      if ((attrs.length - end) % 2) separator = '\\ ';
+    }
+  }
+  return tag + '(' + attrs + separator + 'style="' + alignStyle + '")';
 }
 
 // HTML table placement uses parsed non-negative integers, with defaults and

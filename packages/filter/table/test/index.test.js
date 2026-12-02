@@ -383,6 +383,37 @@ describe('alignment', () => {
     );
   });
 
+  test('appended alignment preserves values terminated by the end of a cell head', () => {
+    for (const raw of [
+      '',
+      '\t ',
+      '""',
+      'plain',
+      'escaped\\ space',
+      ...Array.from({length: 6}, (_, n) => 'C:' + '\\'.repeat(n)),
+    ]) {
+      const attrs = 'data-id=first data-path=' + raw;
+      const expected = parse(lex('td(' + attrs + ')')).nodes[0].attrs.map(
+        ({name, val}) => [name, val],
+      );
+      const table = roundTrip(
+        '| th(' + attrs + ') Heading |\n| :--- |\n| td(' + attrs + ') Body |',
+      );
+      for (const tag of collectNodes(table.ast, 'Tag')) {
+        if (tag.name !== 'th' && tag.name !== 'td') continue;
+        assert.deepEqual(
+          tag.attrs.map(({name, val}) => [name, val]),
+          [
+            ...(tag.name === 'th' ? [['scope', 'col']] : []),
+            ...expected,
+            ['style', 'text-align:left'],
+          ],
+          raw,
+        );
+      }
+    }
+  });
+
   test('a colspan advances alignment to the next represented column', () => {
     var input =
       '| a | b | c |\n' +

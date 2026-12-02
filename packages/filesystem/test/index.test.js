@@ -1141,6 +1141,24 @@ describe('rooted transactional publication', () => {
     assert.deepEqual(fs.readdirSync(root), []);
   });
 
+  test('provably distinct absent removals do not need a writable ancestor', (t) => {
+    const root = temporaryRoot(t);
+    const files = createRootedFilesystem(root);
+    const probe = t.mock.method(fs, 'mkdtempSync', () => {
+      throw Object.assign(new Error('read-only ancestor'), {code: 'EACCES'});
+    });
+    for (const paths of [
+      ['.gone-a', '.gone-b'],
+      ['missing/file', 'other/file'],
+      ['missing/café', 'other/cafe\u0301'],
+      ['LongFolderName/one', 'LONGFO~1/two'],
+    ]) {
+      files.writeFilesTransaction(paths.map((path) => ({path, remove: true})));
+    }
+    assert.equal(probe.mock.callCount(), 0);
+    assert.deepEqual(fs.readdirSync(root), []);
+  });
+
   test('independent hard-link destinations can be replaced separately', (t) => {
     const root = temporaryRoot(t);
     const files = createRootedFilesystem(root);

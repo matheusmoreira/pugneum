@@ -130,6 +130,44 @@ function possibleSpelling(a, b) {
   return a.toLowerCase() === b.toLowerCase() || /[^\x00-\x7f]/.test(a + b);
 }
 
+// Distinct ordinary ASCII components cannot be case, normalization or DOS
+// short-name aliases. Other spellings must be compared by the destination FS.
+function spellingKey(name) {
+  if (/^\.?[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(name))
+    return name.toLowerCase();
+}
+
+function mayShareProspectiveTail(tails) {
+  // Each row has the same depth and the same checked physical ancestor.
+  // Index known components so ordinary paths only follow their own prefix.
+  // An unknown component can match any spelling at its position.
+  const index = new Map();
+  for (const tail of tails) {
+    const keys = tail.split(path.sep).map(spellingKey);
+    let matches = [index];
+    for (const key of keys) {
+      const next = [];
+      for (const parent of matches) {
+        if (key === undefined) {
+          for (const child of parent.values()) next.push(child);
+        } else {
+          if (parent.has(key)) next.push(parent.get(key));
+          if (parent.has(undefined)) next.push(parent.get(undefined));
+        }
+      }
+      matches = next;
+      if (!matches.length) break;
+    }
+    if (matches.length) return true;
+    let parent = index;
+    for (const key of keys) {
+      if (!parent.has(key)) parent.set(key, new Map());
+      parent = parent.get(key);
+    }
+  }
+  return false;
+}
+
 // The caller has verified the ancestor directory. Equal-depth missing tails
 // can all be represented as files in one private directory on its volume.
 function duplicateProspectiveTail(directory, tails) {
@@ -223,6 +261,7 @@ function matchesEntry(
 module.exports = {
   duplicateProspectiveTail,
   matchesEntry,
+  mayShareProspectiveTail,
   prospectiveEntry,
   sameFileEntry,
   sameIdentity,

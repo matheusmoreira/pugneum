@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   duplicateProspectiveTail,
+  mayShareProspectiveTail,
   prospectiveEntry,
   sameFileEntry,
 } = require('./path-identity');
@@ -862,17 +863,11 @@ module.exports = function createRootedFilesystem(root) {
   function checkMissingNames(names) {
     if (names.length === 1) return;
     const tails = new Map();
-    const simpleNames = new Set();
     for (const {record, entry} of names) {
       if (tails.has(entry.tail)) throw duplicateDestination(record);
       tails.set(entry.tail, record);
-      // Different plain ASCII basenames cannot be case/normalization aliases
-      // or DOS short-name aliases. This keeps ordinary absent removals read-only.
-      const basename = path.basename(entry.tail);
-      if (/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(basename))
-        simpleNames.add(basename.toLowerCase());
     }
-    if (simpleNames.size === names.length) return;
+    if (!mayShareProspectiveTail(tails.keys())) return;
 
     // A write already has its checked parent handle. An absent removal may
     // have several missing components; hold its nearest extant parent instead.

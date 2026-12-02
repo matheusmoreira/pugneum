@@ -126,6 +126,14 @@ function hasLiveInterpolation(source) {
   }
 }
 
+function hasVariableMarker(source) {
+  for (let start = source.indexOf('#{'); start !== -1; ) {
+    if (validVariableAt(source, start)) return true;
+    start = source.indexOf('#{', start + 2);
+  }
+  return false;
+}
+
 function escapeInterpolationOpeners(source, select) {
   assertInterpolationSource(source);
   const pieces = [];
@@ -205,12 +213,13 @@ lex.escapeInlineInterpolations = function escapeInlineInterpolations(source) {
     const unquoted = [];
     const start = line.indexOf('(', token.loc.start.column - 1) + 1;
     scanMixinArguments(line, start, mixinArgumentsFrame(), undefined, unquoted);
-    if (!unquoted.some(({value}) => value.includes('#{'))) continue;
+    if (!unquoted.some(({value}) => hasVariableMarker(value))) continue;
     // Parentheses may balance across two unquoted arguments. Quote the whole
     // unquoted portion of the list to preserve these argument boundaries.
     for (const {start, value} of unquoted) {
-      const literal = value.replace(/\\+(?:#\{)?|"/g, (match) => {
-        if (match.endsWith('#{')) return match;
+      const literal = value.replace(/\\+|"/g, (match, offset) => {
+        if (match !== '"' && validVariableAt(value, offset + match.length))
+          return match;
         return match === '"' ? '\\"' : match + match;
       });
       replacements.push({

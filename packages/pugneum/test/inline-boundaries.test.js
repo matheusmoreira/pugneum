@@ -154,6 +154,51 @@ test('table calls preserve mixed arguments and leave code examples literal', () 
   );
 });
 
+test('table calls retain backslashes before already-literal malformed markers', () => {
+  const declaration = 'mixin echo(value other)\n  span #{value}|#{other}\n';
+  for (const marker of ['#{oops1}', '#{}', '#{']) {
+    for (let count = 0; count <= 4; count++) {
+      const value = '\\'.repeat(count) + marker;
+      for (const mixed of [false, true]) {
+        const call = '#(+echo(' + value + (mixed ? ' #{valid}' : '') + '))';
+        const expected =
+          '<span>' + value + '|' + (mixed ? '#{valid}' : '') + '</span>';
+        const row = '| ' + call + ' | td(class="cell") ' + call + ' |';
+        const table = ':table\n  caption ' + call + '\n  ' + row;
+        const html =
+          '<table><caption>' +
+          expected +
+          '</caption><tbody><tr><td>' +
+          expected +
+          '</td><td class="cell">' +
+          expected +
+          '</td></tr></tbody></table>';
+        assert.equal(pg.render(declaration + table), html, call);
+        assert.equal(
+          pg.render(
+            declaration +
+              'mixin outer(valid)\n  ' +
+              table.replaceAll('\n', '\n  ') +
+              '\n+outer(bound)',
+          ),
+          html,
+          call,
+        );
+        if (!mixed) {
+          assert.equal(
+            pg.render(declaration + 'p ' + call),
+            '<p>' + expected + '</p>',
+          );
+          assert.equal(
+            pg.render(declaration + 'mixin outer\n  p ' + call + '\n+outer'),
+            '<p>' + expected + '</p>',
+          );
+        }
+      }
+    }
+  }
+});
+
 test('mixed table prose and mixin calls keep malformed and valid markers literal', () => {
   const declarations =
     'references\n  r /r\nmixin show(a b)\n  span #{a}|#{b}\n';

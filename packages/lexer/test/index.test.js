@@ -128,7 +128,7 @@ describe('generated-source interpolation helpers', () => {
         resource +
         newline +
         attr +
-        '\\#{no1}) #(+show("#{no1}")) \\#{';
+        '\\#{no1}) #(+show(#{no1})) \\#{';
       assert.equal(lex.escapeInlineInterpolations(source), expected);
       assert.equal(lex.escapeInlineInterpolations(expected), expected);
     }

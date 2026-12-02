@@ -11,11 +11,44 @@ const copiedReaders = globalThis[readersKey];
 
 // Both source composition and AST graph copies keep a reader bound to the
 // original registry. A subsequent copy can reuse that same bound function.
-function bindReader(getter, receiver) {
-  if (copiedReaders.has(getter)) return getter;
-  const bound = () => Reflect.apply(getter, receiver, []);
-  copiedReaders.set(bound, {getter, receiver});
+function bindReader(getter, receiver, project) {
+  const previous = copiedReaders.get(getter);
+  if (previous && !project) return getter;
+  const projection = project?.(previous?.projection);
+  if (previous) ({getter, receiver} = previous);
+  const bound = () => {
+    const value = Reflect.apply(getter, receiver, []);
+    return projection?.names.get(value) ?? value;
+  };
+  copiedReaders.set(bound, {getter, receiver, projection});
   return bound;
+}
+
+// Compose exact filename substitutions in their application order. The key
+// identifies equivalent maps even when independent copies inserted keys in a
+// different order. All readers with the same preceding map share the result.
+function projectOrigins(names) {
+  const projections = new Map();
+  return (previous) => {
+    if (!projections.has(previous)) {
+      const composed = new Map(names);
+      for (const [from, to] of previous?.names || []) {
+        const value = names.get(to) ?? to;
+        if (from === value) composed.delete(from);
+        else composed.set(from, value);
+      }
+      const sorted = [...composed].sort(([a], [b]) =>
+        a < b ? -1 : a > b ? 1 : 0,
+      );
+      projections.set(
+        previous,
+        composed.size
+          ? {names: composed, key: JSON.stringify(sorted)}
+          : undefined,
+      );
+    }
+    return projections.get(previous);
+  };
 }
 
 function lookup(registry, filename) {
@@ -53,19 +86,21 @@ function copyEntries(
   remapValues = false,
 ) {
   if (registry == null) return target;
+  const project =
+    remapValues && names?.size ? projectOrigins(names) : undefined;
   for (const key of Object.getOwnPropertyNames(registry)) {
     const name = names?.get(key) ?? key;
     if (fallback && Object.hasOwn(target, name)) continue;
     const descriptor = Object.getOwnPropertyDescriptor(registry, key);
-    const map = (value) => (remapValues ? names?.get(value) ?? value : value);
     const entry = {configurable: true, enumerable: descriptor.enumerable};
     if (Object.hasOwn(descriptor, 'value')) {
-      entry.value = map(descriptor.value);
+      entry.value = remapValues
+        ? names?.get(descriptor.value) ?? descriptor.value
+        : descriptor.value;
       entry.writable = true;
     } else {
-      const reader = descriptor.get && bindReader(descriptor.get, registry);
       entry.get =
-        reader && remapValues && names?.size ? () => map(reader()) : reader;
+        descriptor.get && bindReader(descriptor.get, registry, project);
     }
     Object.defineProperty(target, name, entry);
   }
@@ -320,14 +355,18 @@ function sourceEntryIdentities() {
       return values.get(value);
     }
     if (!descriptor.get) return {};
-    const {getter, receiver} = copiedReaders.get(descriptor.get) || {
+    const {getter, receiver, projection} = copiedReaders.get(
+      descriptor.get,
+    ) || {
       getter: descriptor.get,
       receiver: registry,
     };
     if (!readers.has(getter)) readers.set(getter, new WeakMap());
     const receivers = readers.get(getter);
-    if (!receivers.has(receiver)) receivers.set(receiver, {});
-    return receivers.get(receiver);
+    if (!receivers.has(receiver)) receivers.set(receiver, new Map());
+    const variants = receivers.get(receiver);
+    if (!variants.has(projection?.key)) variants.set(projection?.key, {});
+    return variants.get(projection?.key);
   };
 }
 

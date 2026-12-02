@@ -1261,3 +1261,31 @@ test('source copies retain provider identity without merging distinct receivers'
     assert.equal(reads, 2);
   }
 });
+
+test('lazy origin projections preserve exact composed substitution identity', () => {
+  const {compose, copyEntries} = require('../source-registry');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  let reads = 0;
+  const original = {
+    get key() {
+      assert.equal(this, original);
+      reads++;
+      return 'A';
+    },
+  };
+  const project = (source, ...pairs) =>
+    copyEntries({}, source, new Map(pairs), false, true);
+  const carrier = (table) => ({key: 'same source', [origins]: table});
+  const chained = carrier(project(project(original, ['A', 'B']), ['B', 'C']));
+  const equivalent = carrier(project(original, ['B', 'C'], ['A', 'C']));
+  const distinct = carrier(project(original, ['A', 'D'], ['B', 'C']));
+  const {sources, carrierNames} = compose(
+    new Set([chained, equivalent, distinct]),
+  );
+  assert.equal(reads, 0);
+  assert.equal(carrierNames.has(equivalent), false);
+  const name = carrierNames.get(distinct).get('key');
+  assert.equal(sources[origins].key, 'C');
+  assert.equal(sources[origins][name], 'D');
+  assert.equal(reads, 2);
+});

@@ -288,6 +288,41 @@ test('source copies leave provider function metadata unread', () => {
   }
 });
 
+test('independent assemblies retain equivalent lazy generated origins', () => {
+  const filename = 'host.pg';
+  const make = (source) =>
+    filter(parse(lex(':make', {filename}), {filename}), {
+      make: {type: 'pugneum', filter: () => source},
+    });
+  const first = make('p first');
+  const second = make('img(src=two)');
+  const key = second.nodes[0].filename;
+  const name = key + ' [fragment 2]';
+  const origins =
+    filter.sources(second)[Symbol.for('pugneum.generatedSourceOrigins')];
+  let reads = 0;
+  Object.defineProperty(origins, key, {
+    get() {
+      assert.equal(this, origins);
+      reads++;
+      return filename;
+    },
+  });
+  const one = link.assemble(block(first, second));
+  const two = link.assemble(block(first, second));
+  const warnings = pg.createWarningCollector();
+  const result = link.resolve(block(one, two), {warnings});
+  assert.deepEqual(Object.getOwnPropertyNames(filter.sources(result)), [
+    key,
+    name,
+  ]);
+  assert.deepEqual(
+    warnings.map((w) => [w.filename, w.source]),
+    [[name, 'img(src=two)']],
+  );
+  assert.equal(reads, 0);
+});
+
 test('an independently installed walker preserves physical reader identity', (t) => {
   const fs = require('node:fs');
   const os = require('node:os');

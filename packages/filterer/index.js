@@ -23,6 +23,7 @@ const byteOffset = Object.getOwnPropertyDescriptor(
 const backingStore = Object.getOwnPropertyDescriptor(typedArray, 'buffer').get;
 applyFilters.sources = (ast) => ast && ast[sourceRegistry];
 const filterOutputType = Symbol('pugneum.filterOutputType');
+const literalText = Symbol.for('pugneum.literalText');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
@@ -1204,7 +1205,14 @@ function finalizeTypedFilterOutput(node, context) {
   if (type === undefined) return;
   if (node.type !== 'Text')
     throw new Error('Internal typed filter output is not a Text node');
-  if (type === 'text') node.val = escapeFilterText(node.val);
+  if (type === 'text') {
+    const text = node.val;
+    node.val = escapeFilterText(text);
+    Object.defineProperty(node, literalText, {
+      configurable: true,
+      value: {html: node.val, text},
+    });
+  }
   Reflect.deleteProperty(node, filterOutputType);
   context.typedOutputs.delete(node);
 }

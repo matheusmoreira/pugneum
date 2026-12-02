@@ -11,6 +11,7 @@ const resolveRetainedInterpolation =
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
 const retainedSources = Symbol.for('pugneum.sourceRegistry');
+const literalText = Symbol.for('pugneum.literalText');
 
 const diagnosticSources = diagnostics.sources;
 const error = diagnostics.error;
@@ -1129,7 +1130,11 @@ function extractText(nodes, html = false, inheritedContext = htmlContext) {
     if (html && !context.live) continue;
     if (node.type === 'BlockComment' || node.type === 'FootnoteRef') continue;
     if (node.type === 'Text') {
-      text += node.val;
+      // Generated literal text retains its display value across an HTML-to-
+      // attribute projection. Ordinary authored text stays literal here. A
+      // later edit to Text.val supersedes the retained display value.
+      const literal = !html && node[literalText];
+      text += literal && literal.html === node.val ? literal.text : node.val;
       continue;
     }
     if (

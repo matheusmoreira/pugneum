@@ -1,4 +1,5 @@
 const error = require('pugneum-error');
+const literalText = Symbol.for('pugneum.literalText');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
@@ -2379,6 +2380,10 @@ class Lexer {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
     const tok = this.tok('text', literal);
+    Object.defineProperty(tok, literalText, {
+      configurable: true,
+      value: {html: literal, text: value},
+    });
     this.advanceLocation(rawSource);
     this.tokens.push(this.tokEnd(tok));
   }

@@ -26,6 +26,51 @@ function tocEntries(document) {
   );
 }
 
+test('literal display text retains its value when projected into an image alternative', () => {
+  function imageAlternative(body) {
+    return compile('references\n  pic /p\n:emit', {
+      filters: {
+        emit: {
+          type: 'syntax',
+          filter: () => [
+            {
+              type: 'ReferenceImage',
+              name: 'pic',
+              attrs: [],
+              block: body,
+            },
+          ],
+        },
+      },
+    });
+  }
+  for (const value of ['/a&b', '/a<b>', '/a"b', '/a&amp;b', '/&#x3c;', '/章']) {
+    const source = 'p @(' + JSON.stringify(value) + ')';
+    const link = tags(compile(source).document, 'a')[0];
+    assert.equal(DomUtils.textContent(link), value);
+    const heading = compile('toc\nh2#label @(' + JSON.stringify(value) + ')');
+    assert.deepEqual(tocEntries(heading.document), [['#label', value]]);
+    for (const body of [parse(lex(source)), parse(lex(':text\n  ' + value))]) {
+      const result = imageAlternative(body);
+      assert.equal(tags(result.document, 'img')[0].attribs.alt, value);
+    }
+  }
+
+  // Authored alternatives are literal already; their entity-looking spelling
+  // must not be decoded as if it had been escaped by a previous compiler stage.
+  const authored = imageAlternative(parse(lex('| &amp;')));
+  assert.equal(tags(authored.document, 'img')[0].attribs.alt, '&amp;');
+
+  const edited = parse(lex('p @(/a&b)'));
+  walk(edited, (node) => {
+    if (node.type === 'Text') node.val = 'Edited &amp;';
+  });
+  assert.equal(
+    tags(imageAlternative(edited).document, 'img')[0].attribs.alt,
+    'Edited &amp;',
+  );
+});
+
 test('discarded footnote-marker and image-label children create no document facts', () => {
   for (const image of [true, false]) {
     const source = [

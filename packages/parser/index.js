@@ -1,4 +1,5 @@
 const error = require('pugneum-error');
+const literalText = Symbol.for('pugneum.literalText');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
@@ -347,13 +348,16 @@ class Parser {
   }
 
   textNode(tok, val) {
-    return {
+    const node = {
       type: 'Text',
       line: tok.loc.start.line,
       column: tok.loc.start.column,
       filename: this.filename,
       val: val !== undefined ? val : tok.val,
     };
+    const literal = Object.getOwnPropertyDescriptor(tok, literalText);
+    if (literal) Object.defineProperty(node, literalText, literal);
+    return node;
   }
 
   withLocation(tok, value) {

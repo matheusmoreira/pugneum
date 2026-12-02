@@ -154,6 +154,54 @@ test('table calls preserve mixed arguments and leave code examples literal', () 
   );
 });
 
+test('tables preserve literal names while protecting adjacent values and labels', () => {
+  for (const slashes of ['', '\\', '\\\\']) {
+    const reference = 'ref' + slashes + '#{x}';
+    const attr = 'data-' + slashes + '#{x}';
+    const content = [
+      '@[' + reference + ']',
+      '@[' + reference + ' #{x}]',
+      '![' + reference + ' #{x}](' + attr + '=#{x})',
+      '!(/#{x} icon)(' + attr + '="#{x}")',
+      '#(b("' + attr + '"="#{x}") #{x})',
+    ].join(' ');
+    const html = [
+      '<a href="/ok">' + reference + '</a>',
+      '<a href="/ok">#{x}</a>',
+      '<img src="/ok" alt="#{x}" ' + attr + '="#{x}">',
+      '<img src="/#{x}" alt="icon" ' + attr + '="#{x}">',
+      '<b ' + attr + '="#{x}">#{x}</b>',
+    ].join(' ');
+    const definitions = 'references\n  ' + reference + ' /ok\n';
+    const table =
+      ':table\n  caption ' +
+      content +
+      '\n  | ' +
+      content +
+      ' | td(class="cell") ' +
+      content +
+      ' |';
+    const expected =
+      '<table><caption>' +
+      html +
+      '</caption><tbody><tr><td>' +
+      html +
+      '</td><td class="cell">' +
+      html +
+      '</td></tr></tbody></table>';
+    assert.equal(pg.render(definitions + table), expected);
+    assert.equal(
+      pg.render(
+        definitions +
+          'mixin outer(x)\n  ' +
+          table.replaceAll('\n', '\n  ') +
+          '\n+outer(bound)',
+      ),
+      expected,
+    );
+  }
+});
+
 test('table calls retain backslashes before already-literal malformed markers', () => {
   const declaration = 'mixin echo(value other)\n  span #{value}|#{other}\n';
   for (const marker of ['#{oops1}', '#{}', '#{']) {

@@ -110,6 +110,22 @@ describe('generated-source interpolation helpers', () => {
     assert.strictEqual(content.val, 'price #{n}');
   });
 
+  test('inline literalization preserves reference and attribute names at their raw offsets', () => {
+    for (const newline of [' ', '\n', '\r', '\r\n']) {
+      const prefix = '🪴 @[ref#{v} ';
+      const inner = '#(b("data-#{v}"="#{v}") #{v})';
+      const image = '![ref#{v} #{v}](data-#{v}=#{v})';
+      const source = prefix + inner + ']' + newline + image;
+      const expected =
+        prefix +
+        '#(b("data-#{v}"="\\#{v}") \\#{v})]' +
+        newline +
+        '![ref#{v} \\#{v}](data-#{v}=\\#{v})';
+      assert.equal(lex.escapeInlineInterpolations(source), expected);
+      assert.equal(lex.escapeInlineInterpolations(expected), expected);
+    }
+  });
+
   test('inline literalization distinguishes malformed rich markers, resources and call arguments', () => {
     const resource = '!(/#{no1} alt #{})';
     const attr = '#(b(title="#{no1}") ';

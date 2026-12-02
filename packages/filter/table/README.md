@@ -127,6 +127,8 @@ pugneum inline content**:
   escapes it, while an even-length run leaves it live and is neutralized by the
   filter. Resource and attribute values already treat malformed markers as
   literal. For example, `@(/p#{x1} go)` links to the exact URL `/p#{x1}`.
+  Reference identifiers and inline attribute names retain their spelling, so
+  `@[ref#{x} go]` uses the reference named `ref#{x}`.
   Inline mixin arguments also preserve literal markers in cells and captions.
   For example, `#(+label(#{name}))` passes the literal text `#{name}` to `label`,
   including when the surrounding table appears inside another mixin.

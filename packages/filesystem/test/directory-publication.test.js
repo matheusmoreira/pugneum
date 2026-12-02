@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
 const rooted = require('../');
+const modelStoredAliases = require('./fixtures/stored-aliases');
 
 function fixture(t, existing = true) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-publish-dir-'));
@@ -79,6 +80,62 @@ test('reporting a published path permits traversal through a non-listable ancest
     fs.chmodSync(path.dirname(parent), 0o700);
   }
 });
+
+for (const fail of [false, true]) {
+  test(`directory publication keeps the stored output and staging names through aliases (rollback: ${fail})`, (t) => {
+    const p = fixture(t);
+    const stage = path.join(p.root, 'LongStagingTree');
+    const site = path.join(p.root, 'LongPublishedTree');
+    fs.renameSync(p.stage, stage);
+    fs.renameSync(p.site, site);
+    modelStoredAliases(
+      t,
+      new Map([
+        ['LONGST~1', 'LongStagingTree'],
+        ['LONGPU~1', 'LongPublishedTree'],
+      ]),
+    );
+    const publish = p.files.prepareDirectoryReplacement('LONGPU~1');
+    if (fail) {
+      const realpath = fs.realpathSync.native;
+      let injected = false;
+      t.mock.method(fs.realpathSync, 'native', (name, ...args) => {
+        if (
+          !injected &&
+          ['LONGPU~1', 'LongPublishedTree'].includes(path.basename(name)) &&
+          !fs.existsSync(stage)
+        ) {
+          injected = true;
+          throw ioFailure('post-promotion');
+        }
+        return realpath(name, ...args);
+      });
+      assert.throws(() => publish('LONGST~1'), {
+        code: rooted.ERROR_CODES.WRITE_FAILED,
+      });
+      assert.equal(injected, true);
+      assert.deepEqual(fs.readdirSync(p.root).sort(), [
+        'LongPublishedTree',
+        'LongStagingTree',
+      ]);
+      assert.equal(
+        fs.readFileSync(path.join(site, 'old.html'), 'utf8'),
+        'old site',
+      );
+      assert.equal(
+        fs.readFileSync(path.join(stage, 'new.html'), 'utf8'),
+        'new site',
+      );
+    } else {
+      assert.equal(publish('LONGST~1').directory, fs.realpathSync.native(site));
+      assert.deepEqual(fs.readdirSync(p.root), ['LongPublishedTree']);
+      assert.equal(
+        fs.readFileSync(path.join(site, 'new.html'), 'utf8'),
+        'new site',
+      );
+    }
+  });
+}
 
 for (const phase of ['backup', 'promote', 'realpath', 'sync']) {
   test(`a ${phase} failure restores the previous directory and staged tree`, (t) => {

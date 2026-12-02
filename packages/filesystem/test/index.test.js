@@ -1209,6 +1209,41 @@ describe('rooted transactional publication', () => {
     );
   });
 
+  test('rollback restores a removed short alias to the original file entry', (t) => {
+    const root = temporaryRoot(t);
+    const file = path.join(root, 'LongArticleName.html');
+    fs.writeFileSync(file, 'previous');
+    fs.mkdirSync(path.join(root, 'archive'));
+    fs.linkSync(file, path.join(root, 'archive', 'copy'));
+    require('./fixtures/stored-aliases')(
+      t,
+      new Map([['LONGAR~1.HTM', 'LongArticleName.html']]),
+    );
+    const rename = fs.renameSync;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      if (path.basename(to) === 'second')
+        throw Object.assign(new Error('publish second'), {code: 'EIO'});
+      return rename(from, to);
+    });
+    assert.throws(
+      () =>
+        createRootedFilesystem(root).writeFilesTransaction([
+          {path: 'LONGAR~1.HTM', remove: true},
+          {path: 'second', data: 'new'},
+        ]),
+      {code: createRootedFilesystem.ERROR_CODES.WRITE_FAILED},
+    );
+    assert.deepEqual(fs.readdirSync(root).sort(), [
+      'LongArticleName.html',
+      'archive',
+    ]);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'previous');
+    assert.equal(
+      fs.statSync(file).ino,
+      fs.statSync(path.join(root, 'archive', 'copy')).ino,
+    );
+  });
+
   test('independent hard-link destinations can be replaced separately', (t) => {
     const root = temporaryRoot(t);
     const files = createRootedFilesystem(root);

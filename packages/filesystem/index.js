@@ -9,6 +9,7 @@ const {
   prospectiveEntry,
   sameFileEntry,
   storedDirectoryPath,
+  storedEntryName,
 } = require('./path-identity');
 
 const ERROR_CODES = Object.freeze({
@@ -830,7 +831,7 @@ module.exports = function createRootedFilesystem(root) {
     }
   }
 
-  function prepareTransactionFile(record) {
+  function prepareTransactionFile(record, storedNames) {
     runTransactionOperation(record, () => {
       record.rootHandle = openRoot(record.requestedPath);
       if (record.remove && removalIsAbsent(record)) {
@@ -849,6 +850,18 @@ module.exports = function createRootedFilesystem(root) {
         path.basename(record.resolved.relative),
       );
       record.existing = destinationStat(record.resolved, record.targetPath);
+      // An unlink can remove the short alias itself. Roll back to the entry
+      // that existed before removal, even when the requested alias disappears.
+      if (record.remove && record.existing) {
+        record.targetPath = path.join(
+          record.handle.basePath,
+          storedEntryName(
+            record.targetPath,
+            storedNames,
+            record.parent.expectedRealpath,
+          ),
+        );
+      }
       if (!record.handle.descriptorBacked) {
         verifyParentByName(record.resolved, record.parent, record.rootHandle);
       }
@@ -1189,8 +1202,9 @@ module.exports = function createRootedFilesystem(root) {
 
     try {
       try {
+        const storedNames = new Map();
         for (let i = 0; i < records.length; i++) {
-          prepareTransactionFile(records[i]);
+          prepareTransactionFile(records[i], storedNames);
         }
         checkTransactionNames(records);
         for (let i = 0; i < records.length; i++) {
@@ -1404,6 +1418,22 @@ module.exports = function createRootedFilesystem(root) {
       verifyDirectory(targetPath, existing);
       if (existing && sameIdentity(sourceStat, existing))
         throw new TypeError('staging and output must be distinct directories');
+      // A rename can release a short alias or change case-preserved spelling.
+      // Subsequent promotion and rollback need the actual source and target
+      // entries after those aliases no longer exist.
+      const siblings = new Map();
+      sourcePath = path.join(
+        handle.basePath,
+        storedEntryName(sourcePath, siblings),
+      );
+      verifyDirectory(sourcePath, sourceStat);
+      if (existing) {
+        targetPath = path.join(
+          handle.basePath,
+          storedEntryName(targetPath, siblings),
+        );
+        verifyDirectory(targetPath, existing);
+      }
       // Staging roots are private while being populated. Publish with the
       // destination's basic permissions, or normal mkdir permissions initially.
       fs.chmodSync(
@@ -1490,7 +1520,7 @@ module.exports = function createRootedFilesystem(root) {
         const retainedPath = existing
           ? oldMoved
             ? recoveryPath
-            : destination.physicalPath
+            : path.join(parent.expectedRealpath, path.basename(targetPath))
           : undefined;
         failure = writeFailed(
           destination.requestedPath,

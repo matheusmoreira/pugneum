@@ -37,20 +37,26 @@ function storedName(filename, parent, stat, entries) {
   }
   const matched = findIdentity(entries.spellings.get(fold(name)) || []);
   if (matched !== undefined) return matched;
-  // A volume may have naming rules beyond Unicode case and normalization.
-  // A directory or singly linked file can still be identified unambiguously.
-  if (stat.isDirectory() || stat.nlink === 1n)
-    return findIdentity(entries.names);
+  // Other aliases can still be identified when this parent contains exactly
+  // one entry for the inode. Hard links in a different parent do not interfere.
+  return findIdentity(entries.names);
 }
 
 function storedEntryName(
   filename,
-  entries = directoryEntries(path.dirname(filename)),
+  directories,
+  parentKey = path.dirname(filename),
 ) {
+  const parent = path.dirname(filename);
+  let entries = directories?.get(parentKey);
+  if (!entries) {
+    entries = directoryEntries(parent);
+    directories?.set(parentKey, entries);
+  }
   const requested = path.basename(filename);
   if (entries.names.has(requested)) return requested;
   const stat = fs.lstatSync(filename, {bigint: true});
-  const name = storedName(filename, path.dirname(filename), stat, entries);
+  const name = storedName(filename, parent, stat, entries);
   if (name !== undefined) return name;
   throw Object.assign(
     new Error('Could not identify directory entry: ' + filename),
@@ -68,18 +74,15 @@ function storedDirectoryPath(filename) {
   const parts = resolved.slice(parent.length).split(path.sep).filter(Boolean);
   for (let i = 0; i < parts.length; i++) {
     const child = path.join(parent, parts[i]);
-    let entries;
     try {
-      entries = directoryEntries(parent);
+      parent = path.join(parent, storedEntryName(child));
     } catch (error) {
       // A traversable ancestor need not grant permission to list its children.
       // Its native realpath spelling is the available spelling for that step.
       if (i === parts.length - 1 || !['EACCES', 'EPERM'].includes(error.code))
         throw error;
       parent = child;
-      continue;
     }
-    parent = path.join(parent, storedEntryName(child, entries));
   }
   return parent;
 }
@@ -484,5 +487,6 @@ module.exports = {
   sameFileEntry,
   sameIdentity,
   storedDirectoryPath,
+  storedEntryName,
   storedRelativeFile,
 };

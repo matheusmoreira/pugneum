@@ -320,6 +320,67 @@ test('outer stored element IDs remain live while foreign elements keep their nam
   assert.match(anchors.html, /<li id="footnote-a" role="doc-endnote">/);
 });
 
+test('TOC labels project raw HTML without duplicating heading markup', () => {
+  const markup = '<a id="learn" href="/more">More &amp; less</a>';
+  for (const body of [
+    ':verbatim\n    ' + markup,
+    '| ' + markup,
+    ':html',
+    ':syntax',
+  ]) {
+    const result = compile('toc\nh2#topic\n  ' + body, {
+      filters: {
+        html: {type: 'html', filter: () => markup},
+        syntax: {
+          type: 'syntax',
+          filter: () => [{type: 'Text', val: markup}],
+        },
+      },
+    });
+    assert.deepEqual(tocEntries(result.document), [['#topic', 'More & less']]);
+    assert.equal(tags(result.document, 'a').length, 2);
+    assert.equal(
+      tags(result.document, 'h2')[0].children[0].attribs.id,
+      'learn',
+    );
+    assert.ok(result.html.endsWith('<h2 id="topic">' + markup + '</h2>'));
+  }
+  const literal = compile('toc\nh2#topic\n  :text\n    ' + markup);
+  assert.deepEqual(tocEntries(literal.document), [['#topic', markup]]);
+  assert.equal(tags(literal.document, 'a').length, 1);
+});
+
+test('TOC raw HTML projection preserves split markup, entities and stored content', () => {
+  const result = compile('toc\nh2#topic\n  :split', {
+    filters: {
+      split: {
+        type: 'syntax',
+        filter: () => [
+          {type: 'Text', val: '<a id="learn" href="/more">Mo'},
+          ...parse(lex('span re')).nodes,
+          {type: 'Text', val: ' &am'},
+          {type: 'Text', val: 'p; less</a>'},
+        ],
+      },
+    },
+  });
+  assert.deepEqual(tocEntries(result.document), [['#topic', 'More & less']]);
+  assert.equal(tags(result.document, 'a').length, 2);
+  for (const body of [
+    ':verbatim\n    One<br><img alt="&lt;picture&gt; &amp;amp;">' +
+      '<script>Hidden</script><style>Hidden</style>' +
+      '<template>Hidden</template><textarea>Hidden</textarea><title>Hidden</title>Two',
+    '| One\n  br\n  img(alt="<picture> &amp;")\n  script.\n    Hidden\n  | Two',
+  ]) {
+    const projected = compile('toc\nh2#topic\n  ' + body);
+    assert.deepEqual(tocEntries(projected.document), [
+      ['#topic', 'One <picture> &amp;Two'],
+    ]);
+  }
+  const boundary = compile('toc\nh2#topic &copy#(span ;)');
+  assert.deepEqual(tocEntries(boundary.document), [['#topic', '©;']]);
+});
+
 test('TOC line breaks preserve HTML text boundaries without spacing adjacent inline elements', () => {
   for (const name of ['br', 'BR', 'Br']) {
     const result = compile(`toc\nh2#heading First#(${name})Second`);

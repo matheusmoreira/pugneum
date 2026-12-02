@@ -152,7 +152,10 @@ The linker also resolves:
 - **Table of contents** — `toc` nodes are replaced with a
   `<nav role="doc-toc">` containing nested `<ol>` lists. Any structured heading
   tag with an explicit non-empty string `id` containing no ASCII whitespace can
-  participate; the ID need not use shorthand syntax.
+  participate; the ID need not use shorthand syntax. Labels flatten structured
+  and raw HTML content into text, including image alternatives and line breaks,
+  while omitting stored content and footnote markers. This label projection
+  preserves the heading body and does not discover headings or IDs in opaque HTML.
 
 ### Scope of references and footnotes
 

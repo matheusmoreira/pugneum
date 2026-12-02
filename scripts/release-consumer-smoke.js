@@ -453,7 +453,7 @@ function smokeLinker() {
     'p See @[site the site]',
     'references',
     '  site https://example.test/',
-    'h2#heading Heading',
+    'h2#heading <a id="body-link" href="/more">Heading &amp; detail</a>',
     'toc',
     'p Note^[note]',
     'footnotes',
@@ -475,6 +475,16 @@ function smokeLinker() {
   assert.ok(!types.includes('FootnoteRef'));
   assert.ok(!types.includes('Toc'));
   assert.ok(types.includes('Tag'));
+  const labels = [];
+  require('pugneum-walker')(resolved, (node) => {
+    if (
+      node.type === 'Tag' &&
+      node.name === 'a' &&
+      node.attrs.some((attr) => attr.name === 'href' && attr.val === '#heading')
+    )
+      labels.push(node.block.nodes.map((child) => child.val).join(''));
+  });
+  assert.deepEqual(labels, ['Heading &amp; detail']);
   assert.ok(
     options.warnings.some(
       (warning) => warning.code === 'PUGNEUM:IMG_WITHOUT_ALT',

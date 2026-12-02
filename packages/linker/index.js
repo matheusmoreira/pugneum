@@ -1,4 +1,5 @@
 const sourceRegistry = require('pugneum-error/source-registry');
+const {Parser: HtmlParser} = require('htmlparser2');
 const {readField} = require('pugneum-walker/clone-graph');
 const walk = require('pugneum-walker');
 const makeError = require('pugneum-error');
@@ -1134,8 +1135,7 @@ function resolveToc(ast, sources, warnings, reachableFootnotes, pendingLabels) {
   for (const heading of headings) {
     const body = heading.node.block?.nodes;
     heading.text =
-      (body && extractText(body, true, heading.context)) ||
-      escapeText(heading.id);
+      (body && extractTocText(body, heading.context)) || escapeText(heading.id);
   }
 
   const replacements = new Map();
@@ -1172,7 +1172,7 @@ function escapeText(value) {
     .replace(/>/g, '&gt;');
 }
 
-function extractText(nodes, html = false, inheritedContext = htmlContext) {
+function extractText(nodes, inheritedContext = htmlContext) {
   let text = '';
   const pending = nodes
     .map((node) => ({node, parent: inheritedContext}))
@@ -1180,22 +1180,13 @@ function extractText(nodes, html = false, inheritedContext = htmlContext) {
   while (pending.length > 0) {
     const {node, parent} = pending.pop();
     const context = elementContext(node, parent);
-    if (html && !context.live) continue;
     if (node.type === 'BlockComment' || node.type === 'FootnoteRef') continue;
     if (node.type === 'Text') {
       // Generated literal text retains its display value across an HTML-to-
       // attribute projection. Ordinary authored text stays literal here. A
       // later edit to Text.val supersedes the retained display value.
-      const literal = !html && node[literalText];
+      const literal = node[literalText];
       text += literal && literal.html === node.val ? literal.text : node.val;
-      continue;
-    }
-    if (
-      html &&
-      context.namespace === 'html' &&
-      staticElementName(node) === 'br'
-    ) {
-      text += ' ';
       continue;
     }
     if (isHtmlImage(node, context)) {
@@ -1203,7 +1194,7 @@ function extractText(nodes, html = false, inheritedContext = htmlContext) {
         return asciiLowerCase(attr.name) === 'alt';
       });
       if (alt && typeof alt.val === 'string') {
-        text += html ? escapeText(alt.val) : alt.val;
+        text += alt.val;
       }
       continue;
     }
@@ -1221,6 +1212,95 @@ function extractText(nodes, html = false, inheritedContext = htmlContext) {
     }
   }
   return text;
+}
+
+function extractTocText(children, inheritedContext) {
+  let text = '';
+  const contexts = [inheritedContext];
+  const parser = new HtmlParser({
+    onopentag(name, attributes) {
+      const node = {
+        type: 'Tag',
+        name,
+        attrs: Object.entries(attributes).map(([name, val]) => ({name, val})),
+      };
+      const context = elementContext(node, contexts.at(-1));
+      contexts.push(context);
+      if (!context.live || context.namespace !== 'html') return;
+      if (name === 'br') text += ' ';
+      else if (name === 'img') text += attributes.alt || '';
+    },
+    ontext(value) {
+      if (contexts.at(-1).childrenLive) text += value;
+    },
+    onclosetag() {
+      contexts.pop();
+    },
+  });
+
+  // Preserve element and entity boundaries while projecting the heading.
+  // Only label-relevant attributes are needed; raw Text remains a continuous
+  // HTML stream even when a filter split it across several AST nodes.
+  const pending = children
+    .map((node) => ({node, parent: inheritedContext}))
+    .reverse();
+  while (pending.length) {
+    const entry = pending.pop();
+    if (entry.close) {
+      parser.write(entry.close);
+      continue;
+    }
+    const {node, parent} = entry;
+    const context = elementContext(node, parent);
+    if (!context.live) continue;
+    if (node.type === 'Text') {
+      parser.write(node.val);
+      continue;
+    }
+    if (node.type === 'Block' || node.type === 'NamedBlock') {
+      for (let index = node.nodes.length - 1; index >= 0; index--)
+        pending.push({node: node.nodes[index], parent: context});
+      continue;
+    }
+    const name = staticElementName(node);
+    if (name !== null) {
+      let opening = '<' + name;
+      for (const attr of node.attrs || []) {
+        const attrName = asciiLowerCase(attr.name);
+        if (
+          ['alt', 'encoding'].includes(attrName) &&
+          typeof attr.val === 'string'
+        )
+          opening +=
+            ' ' +
+            attrName +
+            '="' +
+            escapeText(attr.val).replace(/"/g, '&quot;') +
+            '"';
+      }
+      parser.write(opening + '>');
+      if (
+        context.namespace === 'html' &&
+        /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(
+          name,
+        )
+      )
+        continue;
+      pending.push({close: '</' + name + '>'});
+      if (node.block && context.childrenLive)
+        pending.push({node: node.block, parent: context});
+    } else if (
+      node.type === 'ReferenceLink' ||
+      node.type === 'ReferenceImage'
+    ) {
+      pending.push({node: node.block, parent: context});
+    } else {
+      // Omitted comments and footnote markers still separate text tokens.
+      parser.write('<!---->');
+    }
+  }
+  parser.end();
+  return escapeText(text);
 }
 
 function buildTocNav(headings, tocNode) {

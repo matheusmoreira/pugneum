@@ -870,3 +870,40 @@ test('given retains caller presence throughout named-slot composition', () => {
     }
   }
 });
+
+test('a declaration in selected caller content is visible to a helper that captured its scope', () => {
+  const source = [
+    'mixin outer',
+    '  mixin layer',
+    '    block def',
+    '    +relay',
+    '      block payload',
+    '        | Lost',
+    '  +layer',
+    '    block def',
+    '      mixin relay',
+    '        block',
+    '    block payload',
+    '      block inside',
+    '        | Default',
+    '+outer',
+  ].join('\n');
+  assertBoth(source, 'Default');
+  assertBoth(source + '\n  block inside\n    | Supplied', 'Supplied');
+});
+
+test('caller-supplied helpers can yield before their first named site', () => {
+  const source = [
+    'mixin relay',
+    '  block',
+    '  block kept',
+    'mixin owner',
+    '  block named',
+    '+owner',
+    '  block named',
+    '    +relay',
+    '      block kept',
+    '        | Kept',
+  ].join('\n');
+  assertBoth(source, 'Kept');
+});

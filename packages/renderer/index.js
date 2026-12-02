@@ -802,6 +802,8 @@ class Compiler {
           undefined,
           {
             maxDepth: MAX_MIXIN_DEPTH,
+            scope: this.mixinScope,
+            callStack: this.callStack,
             charge: (node) =>
               this.compilation.charge(
                 'astNodes',

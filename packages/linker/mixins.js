@@ -484,6 +484,8 @@ class MixinExpander {
         environment,
         {
           document: true,
+          scope: this.mixinScope,
+          callStack: this.callStack,
           html: htmlContext,
           maxDepth: MAX_MIXIN_DEPTH,
           noteBindings: this.noteBindings,
@@ -498,7 +500,7 @@ class MixinExpander {
             bindMixinParameters(
               declaration,
               args,
-              (name) => outer[name] ?? null,
+              (name) => outer?.[name] ?? null,
             ),
           element: (node, parent, bindings) => {
             const element = elementContext(node, parent);
@@ -508,7 +510,7 @@ class MixinExpander {
                 resolveRetainedInterpolation(
                   value,
                   attr,
-                  (name) => bindings[name] ?? null,
+                  (name) => bindings?.[name] ?? null,
                 ),
               ),
             );

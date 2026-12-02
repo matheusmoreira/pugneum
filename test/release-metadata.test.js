@@ -117,6 +117,7 @@ const expectedReleaseManifests = Object.freeze({
       'mixin-slots.js',
       'native-error-stack.js',
     ],
+    dependencies: {'pugneum-error': '^3.0.0'},
     devDependencies: {
       'pugneum-lexer': '^2.0.0',
       'pugneum-parser': '^2.0.0',

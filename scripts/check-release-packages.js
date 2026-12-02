@@ -337,6 +337,7 @@ function allCohortDependencies(tarballs) {
 
 function cohortResolutions() {
   return [
+    localResolution('pugneum-walker', 'pugneum-error'),
     localResolution('pugneum-lexer', 'pugneum-error'),
     localResolution('pugneum-parser', 'pugneum-error'),
     localResolution('pugneum-loader', 'pugneum-error'),
@@ -403,6 +404,7 @@ function scenarios(tarballs) {
         'pugneum-filesystem',
         'pugneum-walker',
       ]),
+      resolutions: [localResolution('pugneum-walker', 'pugneum-error')],
     },
     {
       name: 'lexer-minimum',

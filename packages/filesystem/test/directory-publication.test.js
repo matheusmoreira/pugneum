@@ -62,6 +62,24 @@ test('directory publication supports first and empty builds', (t) => {
   assert.deepEqual(fs.readdirSync(p.root), ['site']);
 });
 
+test('reporting a published path permits traversal through a non-listable ancestor', (t) => {
+  if (process.platform === 'win32' || process.getuid() === 0)
+    return t.skip('requires unprivileged POSIX directory permissions');
+  const p = fixture(t, false);
+  const parent = path.join(p.root, 'traverse', 'parent');
+  fs.mkdirSync(path.join(parent, 'stage'), {recursive: true});
+  fs.chmodSync(path.dirname(parent), 0o111);
+  try {
+    const publish = rooted(parent).prepareDirectoryReplacement('site');
+    assert.equal(
+      publish('stage').directory,
+      fs.realpathSync.native(path.join(parent, 'site')),
+    );
+  } finally {
+    fs.chmodSync(path.dirname(parent), 0o700);
+  }
+});
+
 for (const phase of ['backup', 'promote', 'realpath', 'sync']) {
   test(`a ${phase} failure restores the previous directory and staged tree`, (t) => {
     if (phase === 'sync' && process.platform === 'win32') {

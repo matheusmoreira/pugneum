@@ -43,6 +43,47 @@ function storedName(filename, parent, stat, entries) {
     return findIdentity(entries.names);
 }
 
+function storedEntryName(
+  filename,
+  entries = directoryEntries(path.dirname(filename)),
+) {
+  const requested = path.basename(filename);
+  if (entries.names.has(requested)) return requested;
+  const stat = fs.lstatSync(filename, {bigint: true});
+  const name = storedName(filename, path.dirname(filename), stat, entries);
+  if (name !== undefined) return name;
+  throw Object.assign(
+    new Error('Could not identify directory entry: ' + filename),
+    {
+      code: 'EBUSY',
+    },
+  );
+}
+
+// realpath follows the native route, but can preserve a lookup spelling in any
+// of its components. Return the spelling exposed by the actual directories.
+function storedDirectoryPath(filename) {
+  const resolved = fs.realpathSync.native(filename);
+  let parent = path.parse(resolved).root;
+  const parts = resolved.slice(parent.length).split(path.sep).filter(Boolean);
+  for (let i = 0; i < parts.length; i++) {
+    const child = path.join(parent, parts[i]);
+    let entries;
+    try {
+      entries = directoryEntries(parent);
+    } catch (error) {
+      // A traversable ancestor need not grant permission to list its children.
+      // Its native realpath spelling is the available spelling for that step.
+      if (i === parts.length - 1 || !['EACCES', 'EPERM'].includes(error.code))
+        throw error;
+      parent = child;
+      continue;
+    }
+    parent = path.join(parent, storedEntryName(child, entries));
+  }
+  return parent;
+}
+
 function sameFileEntry(input, destination, stat) {
   // One link to this inode can only be one entry. Multiple links may be
   // replaced independently, including when they are in the same directory.
@@ -442,5 +483,6 @@ module.exports = {
   prospectiveEntry,
   sameFileEntry,
   sameIdentity,
+  storedDirectoryPath,
   storedRelativeFile,
 };

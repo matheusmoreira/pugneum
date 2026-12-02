@@ -116,6 +116,8 @@ ordinary directory creation permissions when first created. Symlink entries cann
 serve as the staging or destination directory; a configured symlinked root follows
 the ordinary root policy above. The returned `directory` is the canonical path
 of the published tree, including the volume's spelling of a newly created name.
+For an ancestor that grants traversal permission but denies listing, its native
+realpath spelling is retained.
 
 Failure before commit restores the previous tree and staging where possible.
 An unrecoverable rollback throws `WRITE_FAILED`, names the retained previous tree

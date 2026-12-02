@@ -8,6 +8,7 @@ const {
   mayShareProspectiveTail,
   prospectiveEntry,
   sameFileEntry,
+  storedDirectoryPath,
 } = require('./path-identity');
 
 const ERROR_CODES = Object.freeze({
@@ -1445,7 +1446,7 @@ module.exports = function createRootedFilesystem(root) {
       newMoved = true;
       // The destination's stored spelling only exists after the rename. Resolve
       // it while rollback is available and verify it names the staged tree.
-      publishedDirectory = fs.realpathSync.native(targetPath);
+      publishedDirectory = storedDirectoryPath(targetPath);
       verifyDirectory(publishedDirectory, sourceStat);
       syncDirectory(backupFd);
       syncDirectory(handle.fd === undefined ? rootHandle.fd : handle.fd);

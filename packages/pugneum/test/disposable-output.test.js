@@ -791,52 +791,65 @@ test('a new output accepts current-directory components without check mode creat
   }
 });
 
-test('first publication reports stored spellings for both a new parent and its output leaf', (t) => {
-  const p = project(t);
-  const requested = 'café';
-  const stored = requested.normalize('NFD');
-  // Model a volume that stores new names in NFD and returns the
-  // stored spelling from realpath. Only this fixture component is aliased.
-  const physical = (name) =>
-    typeof name === 'string'
-      ? name
-          .split(path.sep)
-          .map((part) => (part === requested ? stored : part))
-          .join(path.sep)
-      : name;
-  for (const [owner, key] of [
-    [fs, 'lstatSync'],
-    [fs, 'statSync'],
-    [fs, 'mkdirSync'],
-    [fs, 'existsSync'],
-    [fs.realpathSync, 'native'],
-  ]) {
-    const original = owner[key];
-    t.mock.method(owner, key, (name, ...args) =>
-      original(physical(name), ...args),
+for (const preserveRealpathSpelling of [false, true])
+  test(`first publication reports stored parent and output spellings (lookup-preserving realpath: ${preserveRealpathSpelling})`, (t) => {
+    const p = project(t);
+    const requested = 'café';
+    const stored = requested.normalize('NFD');
+    // Model a normalizing volume. Some realpath implementations return the
+    // stored name while others preserve the caller's valid lookup spelling.
+    const physical = (name) =>
+      typeof name === 'string'
+        ? name
+            .split(path.sep)
+            .map((part) => (part === requested ? stored : part))
+            .join(path.sep)
+        : name;
+    for (const [owner, key] of [
+      [fs, 'lstatSync'],
+      [fs, 'statSync'],
+      [fs, 'mkdirSync'],
+      [fs, 'existsSync'],
+      [fs, 'openSync'],
+      [fs, 'mkdtempSync'],
+      [fs, 'readdirSync'],
+    ]) {
+      const original = owner[key];
+      t.mock.method(owner, key, (name, ...args) =>
+        original(physical(name), ...args),
+      );
+    }
+    const realpath = fs.realpathSync.native;
+    t.mock.method(fs.realpathSync, 'native', (name, ...args) => {
+      const resolved = realpath(physical(name), ...args);
+      return preserveRealpathSpelling && physical(name) !== name
+        ? resolved
+            .split(path.sep)
+            .map((part) => (part === stored ? requested : part))
+            .join(path.sep)
+        : resolved;
+    });
+    const rename = fs.renameSync;
+    t.mock.method(fs, 'renameSync', (from, to) =>
+      rename(physical(from), physical(to)),
     );
-  }
-  const rename = fs.renameSync;
-  t.mock.method(fs, 'renameSync', (from, to) =>
-    rename(physical(from), physical(to)),
-  );
-  const config = {outputDirectory: requested + '/sub/' + requested};
-  success(p.build(config, {check: true}));
-  assert.equal(fs.existsSync(path.join(p.cwd, stored)), false);
-  const first = p.build(config);
-  success(first);
-  const destination = fs.realpathSync.native(
-    path.join(p.cwd, stored, 'sub', stored),
-  );
-  assert.equal(first.outputDirectory, destination);
-  const second = p.build(config);
-  success(second);
-  assert.equal(second.outputDirectory, destination);
-  assert.equal(
-    fs.readFileSync(path.join(destination, 'index.html'), 'utf8'),
-    '<p>Hello</p>',
-  );
-});
+    const config = {outputDirectory: requested + '/sub/' + requested};
+    success(p.build(config, {check: true}));
+    assert.equal(fs.existsSync(path.join(p.cwd, stored)), false);
+    const first = p.build(config);
+    success(first);
+    const destination = fs.realpathSync.native(
+      path.join(p.cwd, stored, 'sub', stored),
+    );
+    assert.equal(first.outputDirectory, destination);
+    const second = p.build(config);
+    success(second);
+    assert.equal(second.outputDirectory, destination);
+    assert.equal(
+      fs.readFileSync(path.join(destination, 'index.html'), 'utf8'),
+      '<p>Hello</p>',
+    );
+  });
 
 test('new output parents cannot change to a symlink during preparation', (t) => {
   const p = project(t);

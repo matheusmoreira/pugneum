@@ -195,9 +195,12 @@ function fingerprint(
           ].join(':'),
         });
     } catch (error) {
-      // Renames and directory-to-file edits can race any inventory probe.
-      // Keep the failed observation so the handoff or next poll retries it.
-      if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
+      // Edits and access changes can affect any inventory probe. Keep the
+      // failed observation so the handoff or next poll can detect recovery.
+      if (
+        !['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'].includes(error.code)
+      )
+        throw error;
       rememberFailure(filename, error);
     }
   }

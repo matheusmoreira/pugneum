@@ -238,6 +238,69 @@ describe('watch and preview', () => {
       });
   });
 
+  test('directory access failures keep watch and preview available for recovery', async (t) => {
+    for (const [code, excluded] of [
+      ['EACCES', true],
+      ['EACCES', false],
+      ['EPERM', true],
+      ['ELOOP', true],
+    ])
+      for (const initiallyDenied of [false, true])
+        await t.test(
+          `${code}, initial=${initiallyDenied}, excluded=${excluded}`,
+          async (t) => {
+            const cwd = fs.mkdtempSync(
+              path.join(os.tmpdir(), 'pg-watch-access-'),
+            );
+            const notes = path.join(cwd, 'src/notes');
+            const input = path.join(cwd, 'src/index.pg');
+            fs.mkdirSync(notes, {recursive: true});
+            fs.writeFileSync(input, 'p Initial');
+            let denied = initiallyDenied;
+            const readdir = fs.readdirSync;
+            t.mock.method(fs, 'readdirSync', function (filename) {
+              if (denied && filename === notes)
+                throw Object.assign(new Error('directory unavailable'), {code});
+              return Reflect.apply(readdir, this, arguments);
+            });
+            const watcher = pg.watch(
+              {
+                inputDirectory: 'src',
+                outputDirectory: 'site',
+                exclude: excluded ? ['notes/'] : [],
+              },
+              {cwd, serve: true, port: 0, pollInterval: 50, debounce: 0},
+            );
+            const errors = [];
+            watcher.on('watchError', (error) => errors.push(error));
+            t.after(async () => {
+              denied = false;
+              await watcher.close();
+              fs.rmSync(cwd, {recursive: true, force: true});
+            });
+            await watcher.ready;
+            assert.equal(watcher.result.ok, !initiallyDenied || excluded);
+            if (!initiallyDenied) {
+              const changed = once(watcher, 'build', {
+                signal: AbortSignal.timeout(2500),
+              });
+              denied = true;
+              assert.equal((await changed)[0].ok, excluded);
+            }
+            if (!initiallyDenied || excluded)
+              assert.match(await (await fetch(watcher.url)).text(), /Initial/);
+            const recovered = once(watcher, 'build', {
+              signal: AbortSignal.timeout(2500),
+            });
+            denied = false;
+            fs.writeFileSync(input, 'p Recovered');
+            assert.equal((await recovered)[0].ok, true);
+            assert.match(await (await fetch(watcher.url)).text(), /Recovered/);
+            assert.deepEqual(errors, []);
+          },
+        );
+  });
+
   test('directory edits between stat and enumeration keep watch available', async (t) => {
     for (const phase of ['realpath', 'readdir'])
       await t.test(phase, async (t) => {

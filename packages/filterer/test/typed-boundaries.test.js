@@ -2100,3 +2100,47 @@ test('an inaccessible raw descriptor during recovery preserves the filter failur
     (e) => e.cause === original,
   );
 });
+
+test('indexed proxy byte reads retain their first outcome until the raw property changes', () => {
+  for (const virtual of [false, true]) {
+    for (const mode of ['value', 'failure', 'replace']) {
+      const ast = parseSource('include:bytes a.bin\ninclude:bytes b.bin');
+      const [a, b] = ast.nodes.map((node) => node.file);
+      a.raw = Buffer.from('A');
+      const initial = Buffer.from('B');
+      if (!virtual) b.raw = initial;
+      const failure = Error('first byte read');
+      let reads = 0;
+      ast.nodes[1].file = new Proxy(b, {
+        get(target, key, receiver) {
+          if (key !== 'raw') return Reflect.get(target, key, receiver);
+          if (++reads === 1 && mode !== 'value') throw failure;
+          return target.raw ?? initial;
+        },
+      });
+      const seen = [];
+      const run = () =>
+        applyFilters(ast, {
+          bytes: {
+            type: 'text',
+            binary: true,
+            filter(input) {
+              const value = input.toString();
+              seen.push(value);
+              if (value === 'A' && mode === 'replace')
+                b.raw = Buffer.from('new');
+              return value;
+            },
+          },
+        });
+      if (mode === 'failure') {
+        assert.throws(run, (cause) => cause === failure);
+        assert.deepEqual(seen, ['A']);
+      } else {
+        run();
+        assert.deepEqual(seen, ['A', mode === 'replace' ? 'new' : 'B']);
+      }
+      assert.equal(reads, mode === 'replace' ? 2 : 1);
+    }
+  }
+});

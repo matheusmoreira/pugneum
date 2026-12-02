@@ -474,9 +474,20 @@ function rawDescriptor(file) {
 
 function readBinaryInput(file, rollback) {
   const indexed = rollback.reads.get(file);
-  if (indexed && indexed.get === rawDescriptor(file)?.get) {
-    if (Object.hasOwn(indexed, 'failure')) throw indexed.failure;
-    return indexed.value;
+  if (indexed) {
+    const current = rawDescriptor(file);
+    const previous = indexed.descriptor;
+    if (
+      (!current && !previous) ||
+      (current &&
+        previous &&
+        Object.hasOwn(current, 'value') === Object.hasOwn(previous, 'value') &&
+        current.get === previous.get &&
+        Object.is(current.value, previous.value))
+    ) {
+      if (Object.hasOwn(indexed, 'failure')) throw indexed.failure;
+      return indexed.value;
+    }
   }
   return file.raw;
 }
@@ -488,19 +499,23 @@ function rememberBinaryInput(input, file, node, options, context) {
     // A transfer detaches every view of the backing store, including files
     // whose callbacks have not run. Index attachments on first binary use.
     for (const owner of rollback.files) {
-      let view, get;
-      try {
-        if (owner === file) view = input;
-        else {
-          get = rawDescriptor(owner)?.get;
-          view = owner.raw;
-          if (get) rollback.reads.set(owner, {get, value: view});
+      let view = input;
+      if (owner !== file) {
+        let descriptor;
+        try {
+          descriptor = rawDescriptor(owner);
+        } catch {
+          continue;
         }
-      } catch (failure) {
-        // Deliver this first outcome only if its consumer still uses the same
-        // accessor. An earlier failure or a text consumer never observes it.
-        if (get) rollback.reads.set(owner, {get, failure});
-        continue;
+        try {
+          view = owner.raw;
+          rollback.reads.set(owner, {descriptor, value: view});
+        } catch (failure) {
+          // A proxy can intercept ordinary data properties and virtual reads
+          // too. Defer the first outcome until this attachment is consumed.
+          rollback.reads.set(owner, {descriptor, failure});
+          continue;
+        }
       }
       if (!Buffer.isBuffer(view)) continue;
       const store = backingStore.call(view);

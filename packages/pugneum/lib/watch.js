@@ -3,18 +3,58 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {EventEmitter} = require('node:events');
+const {sameIdentity} = require('pugneum-filesystem/path-identity');
 const build = require('./build');
 const {inputError, absolutePath, pathComponents} = require('./config');
 const {isBuildArtifact} = require('./inventory');
 
-function within(root, candidate, includeRoot = true) {
-  const relative = path.relative(root, candidate);
-  if (relative === '') return includeRoot;
-  return (
-    !path.isAbsolute(relative) &&
-    relative !== '..' &&
-    !relative.startsWith('..' + path.sep)
-  );
+// Physical paths can keep their lookup spelling even when directory enumeration
+// uses another one. Resolve ancestry once per observed path in this snapshot.
+function directoryBoundary(
+  directory,
+  lstat = (name) => fs.lstatSync(name, {bigint: true}),
+) {
+  function stat(name) {
+    try {
+      return lstat(name);
+    } catch (error) {
+      if (
+        !['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'].includes(error.code)
+      )
+        throw error;
+    }
+  }
+  const identity = stat(directory);
+  const prefix = directory.endsWith(path.sep)
+    ? directory
+    : directory + path.sep;
+  const membership = new Map();
+  return {
+    identity,
+    includes(filename, includeRoot = true) {
+      if (filename === directory) return includeRoot;
+      if (filename.startsWith(prefix)) return true;
+      if (!identity) return false;
+      let current = includeRoot ? filename : path.dirname(filename);
+      const pending = [];
+      while (!membership.has(current)) {
+        pending.push(current);
+        if (sameIdentity(identity, stat(current))) {
+          membership.set(current, true);
+          break;
+        }
+        const parent = path.dirname(current);
+        if (parent === current) {
+          membership.set(current, false);
+          break;
+        }
+        current = parent;
+      }
+      const inside = membership.get(current);
+      for (const name of pending) membership.set(name, inside);
+      return inside;
+    },
+  };
 }
 
 function fingerprint(
@@ -90,16 +130,21 @@ function fingerprint(
     });
   }
   const visited = new Set();
+  const boundary = (directory) =>
+    directoryBoundary(directory, (name) =>
+      sample('lstatSync', name, {bigint: true}),
+    );
   const physicalOutput =
     !shallow && outputDirectory && physicalLocation(outputDirectory);
+  const output = physicalOutput && boundary(physicalOutput);
   const overlap =
-    physicalOutput &&
+    output &&
     watchDirectories.some((directory) => {
       const resolved = physicalLocation(directory);
-      return resolved && within(physicalOutput, resolved);
+      return resolved && output.includes(resolved);
     });
   const excluded = (filename, explicit) =>
-    !explicit && physicalOutput && !overlap && within(physicalOutput, filename);
+    !explicit && output && !overlap && output.includes(filename);
   function visit(filename, explicit) {
     if (excluded(filename, explicit)) return;
     const name = path.basename(filename);
@@ -198,17 +243,18 @@ function fingerprint(
         if (
           !stat?.isDirectory() ||
           !(
-            (published && path.relative(published, blocked) === '') ||
+            sameIdentity(published?.identity, stat) ||
             stat.dev + ':' + stat.ino === createdDirectories.get(blocked)
           )
         )
           continue;
         const value = records.get(name);
         const physical = value?.directory || value?.file;
+        const created = boundary(blocked);
         if (
           physical &&
-          within(blocked, physical) &&
-          !(published && within(published, physical))
+          created.includes(physical) &&
+          !published?.includes(physical)
         ) {
           // A build-created parent has no prior contents. Keep its recursive
           // observations, including authored siblings of the output itself.
@@ -221,10 +267,7 @@ function fingerprint(
           // A new symlink can lead outside the created parent. Its physical
           // target alone cannot tell us who made the route usable.
           const authored = afterRoute.parts.some((part) => {
-            if (
-              !within(blocked, part, false) ||
-              (published && within(published, part))
-            )
+            if (!created.includes(part, false) || published?.includes(part))
               return false;
             const entry = observations.get('lstatSync\0' + part)?.value;
             return (
@@ -245,7 +288,7 @@ function fingerprint(
             directory &&
             routes
               .get(name)
-              ?.parts.some((part) => within(directory, part, false))
+              ?.parts.some((part) => directory.includes(part, false))
           ),
       );
       if (remaining.length === ordered.length) return records;
@@ -285,7 +328,7 @@ function signature(
         if (
           publishedDirectory &&
           physical &&
-          within(publishedDirectory, physical)
+          publishedDirectory.includes(physical)
         )
           return false;
         if (createdParents?.has(name)) return false;
@@ -454,6 +497,9 @@ module.exports = function watch(configuration, options = {}) {
       ignored = new Set([...previous, ...generation.paths]);
     }
     const observations = new Map();
+    const published = result.published
+      ? directoryBoundary(result.outputDirectory)
+      : undefined;
     const changedDuringBuild = snapshots.some(
       ({targets, output, directories, shallow, shallowTargets, before}) => {
         const after = fingerprint(
@@ -465,7 +511,6 @@ module.exports = function watch(configuration, options = {}) {
           shallowTargets,
           result.published || createdDirectories.size > 0,
         );
-        const published = result.published ? result.outputDirectory : undefined;
         const createdParents = new Set();
         const opened = after.openedByBuild?.(
           before,

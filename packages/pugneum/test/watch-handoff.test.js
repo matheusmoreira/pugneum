@@ -72,6 +72,54 @@ test('physical watch roots outside a nested output do not disable its exclusion'
     });
 });
 
+test('watch excludes a nested output when enumeration normalizes its spelling', async (t) => {
+  if (path.sep !== '/') return t.skip('POSIX volume naming simulation');
+  const p = project(t);
+  const src = path.join(p.cwd, 'src');
+  const name = 'café';
+  const stored = name.normalize('NFD');
+  const listed = path.join(src, stored);
+  const output = path.join(src, name);
+  const physical = (filename) =>
+    typeof filename === 'string' &&
+    (filename === listed || filename.startsWith(listed + path.sep))
+      ? output + filename.slice(listed.length)
+      : filename;
+  // Model a volume that enumerates NFD while realpath preserves lookup spelling.
+  for (const method of ['statSync', 'lstatSync']) {
+    const original = fs[method];
+    t.mock.method(fs, method, (filename, ...args) =>
+      original(physical(filename), ...args),
+    );
+  }
+  const real = fs.realpathSync.native;
+  t.mock.method(fs.realpathSync, 'native', (filename, ...args) => {
+    const native = physical(filename);
+    const resolved = real(native, ...args);
+    return native === filename ? resolved : filename;
+  });
+  const readdir = fs.readdirSync;
+  t.mock.method(fs, 'readdirSync', (filename, ...args) => {
+    const entries = readdir(physical(filename), ...args);
+    if (filename !== src) return entries;
+    return entries.map((entry) => {
+      if (entry === name) return stored;
+      if (entry.name === name) entry.name = stored;
+      return entry;
+    });
+  });
+  p.configure({inputDirectory: 'src', outputDirectory: 'src/' + name});
+  const watcher = await p.start();
+  assert.equal(watcher.result.published, true);
+  await delay(180);
+  assert.equal(p.builds.length, 1);
+  const changed = nextBuild(watcher);
+  p.write('src/new.pg', 'p New');
+  assert.equal((await changed).published, true);
+  await delay(180);
+  assert.equal(p.builds.length, 2);
+});
+
 test('pre-existing dangling aliases to build-created parents do not trigger a follow-up', async (t) => {
   if (process.platform === 'win32')
     return t.skip('POSIX dangling symlink layout');

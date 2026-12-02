@@ -558,6 +558,7 @@ test('private staging and backup leftovers are excluded from page and asset inve
   const p = project(t);
   for (const name of [
     '.site.pugneum-stage-leftover',
+    ...(path.sep === '/' ? ['.my\nsite.pugneum-stage-leftover'] : []),
     '.pugneum.7.aaaa-bbbb.directory-rollback',
   ]) {
     p.write(`src/${name}/bad.pg`, 'p(');

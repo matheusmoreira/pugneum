@@ -57,7 +57,7 @@ function isExcluded(filename, patterns) {
 
 function isBuildArtifact(name) {
   return (
-    /^\..+\.pugneum-stage-/.test(name) ||
+    /^\..+\.pugneum-stage-/s.test(name) ||
     /^\.pugneum\.\d+\.[0-9a-f-]+\.directory-rollback$/.test(name)
   );
 }

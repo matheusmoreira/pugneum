@@ -7,6 +7,46 @@ const parse = require('pugneum-parser');
 const render = require('pugneum-renderer');
 const pg = require('../');
 
+test('table attribute spans follow unquoted value boundaries', () => {
+  function table(source) {
+    return pg.render(':table\n  ' + source.replace(/\n/g, '\n  '));
+  }
+  const head = 'th(data-open=( scope=row data-close=)) Header';
+  const header = '<th data-open="(" scope="row" data-close=")">Header</th>';
+  assert.equal(pg.render(head), header);
+  assert.ok(table('| ' + head + ' |\n| --- |\n| Data |').includes(header));
+
+  assert.ok(
+    table(
+      '| :--- |\n| td(data-open=( style=color:red data-close=)) Cell |',
+    ).includes(
+      '<td data-open="(" style="text-align:left;color:red" data-close=")">Cell</td>',
+    ),
+  );
+  assert.ok(
+    table(
+      '| :---(data-open=( style=color:red data-close=)) |\n| Cell |',
+    ).includes(
+      '<col data-open="(" style="text-align:left;color:red" data-close=")">',
+    ),
+  );
+  assert.ok(
+    table(
+      '| ---: | :---: | :--- |\n| td(data-open=( colspan=2 data-close=)) Span | Next |',
+    ).includes('<td style="text-align:left">Next</td>'),
+  );
+  assert.ok(
+    table(
+      '| :--- | ---: |\n| td(data-open=( rowspan=2 data-close=)) Tall | Right1 |\n| Right2 |',
+    ).includes('<td style="text-align:right">Right2</td>'),
+  );
+  assert.ok(
+    table(
+      '| th(data-note=mentions\\ scope=row) Header |\n| --- |\n| Data |',
+    ).includes('<th scope="col" data-note="mentions scope=row">Header</th>'),
+  );
+});
+
 test('invalid mixin parameter characters retain their physical UTF-16 column', () => {
   for (const [parameter, invalid] of [
     ['$bad', '$'],

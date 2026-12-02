@@ -66,10 +66,10 @@ function generatedAttributeName(name) {
   return name.match(/\\*$/)[0].length % 2 === 0 ? '"' + name + '"' : null;
 }
 
-// Scan the raw contents of one Pugneum (...) attribute group. Attribute values
-// are opaque across quotes, escapes, and balanced parentheses, so text such as
-// `title="mentions scope=x"` cannot masquerade as another attribute. Offsets
-// point into the original source, allowing style merging without reserializing
+// Scan the raw contents of one Pugneum (...) attribute group. Quoted values and
+// escaped whitespace stay within one attribute. Unquoted values end at the
+// next unescaped ASCII whitespace, including when they contain parentheses.
+// Offsets point into the original source for style merging without rewriting
 // unrelated author bytes.
 function scanRawAttributes(source) {
   const attributes = [];
@@ -117,28 +117,17 @@ function scanRawAttributes(source) {
         if (source[i] === quote) i++;
       } else {
         valueStart = i;
-        let depth = 0;
-        let quote = null;
         while (i < source.length) {
           const char = source[i];
-          if (char === '\\' && i + 1 < source.length) {
+          if (
+            char === '\\' &&
+            i + 1 < source.length &&
+            (source[i + 1] === '\\' || /[ \t\r\n]/.test(source[i + 1]))
+          ) {
             i += 2;
             continue;
           }
-          if (quote) {
-            if (char === quote) quote = null;
-            i++;
-            continue;
-          }
-          if (char === '"' || char === "'") {
-            quote = char;
-          } else if (char === '(') {
-            depth++;
-          } else if (char === ')' && depth > 0) {
-            depth--;
-          } else if (/\s/.test(char) && depth === 0) {
-            break;
-          }
+          if (/[ \t\r\n]/.test(char)) break;
           i++;
         }
         valueEnd = i;

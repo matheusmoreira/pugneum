@@ -7,7 +7,10 @@ const pg = require('../');
 const compileEntry = require('./compile');
 const readInput = require('./read-input');
 const createRootedFilesystem = require('pugneum-filesystem');
-const {matchesEntry} = require('pugneum-filesystem/path-identity');
+const {
+  matchesEntry,
+  sameIdentity,
+} = require('pugneum-filesystem/path-identity');
 const {
   readConfiguration,
   validateWarningPolicy,
@@ -341,7 +344,7 @@ function prepareParents(files) {
   };
 }
 
-function containsPath(directory, filename, includeRoot) {
+function containsPath(directory, filename, includeRoot, existing) {
   const relative = path.relative(directory, filename);
   if (relative === '') return includeRoot;
   if (
@@ -357,11 +360,19 @@ function containsPath(directory, filename, includeRoot) {
   let candidate = includeRoot ? filename : path.dirname(filename);
   for (;;) {
     ancestors.push(candidate);
+    if (
+      existing &&
+      sameIdentity(
+        existing,
+        fs.statSync(candidate, {bigint: true, throwIfNoEntry: false}),
+      )
+    )
+      return true;
     const parent = path.dirname(candidate);
     if (parent === candidate) break;
     candidate = parent;
   }
-  return matchesEntry(directory, ancestors);
+  return !existing && matchesEntry(directory, ancestors);
 }
 
 function assertOutsideOutput(
@@ -372,7 +383,18 @@ function assertOutsideOutput(
   lookupProbe = false,
 ) {
   function check(candidate, intermediate = false) {
-    if (containsPath(outputDirectory, candidate, !allowRoot && !intermediate))
+  const existing = fs.statSync(outputDirectory, {
+    bigint: true,
+    throwIfNoEntry: false,
+  });
+    if (
+      containsPath(
+        outputDirectory,
+        candidate,
+        !allowRoot && !intermediate,
+        existing,
+      )
+    )
       throw outputError(
         `The disposable output directory must not contain ${kind}: ${filename}`,
       );

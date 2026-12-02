@@ -265,6 +265,33 @@ test('native-equivalent output spellings allow the root and reject source descen
   assert.equal(p.read('site/index.html'), '<p>Hello</p>');
 });
 
+test('the physical output identity cannot also be an input or its ancestor', (t) => {
+  if (path.sep !== '/') return t.skip('POSIX spelling-preserving volume');
+  const p = project(t);
+  p.write('src/nested/second.pg', 'p Second');
+  const stored = path.join(p.cwd, 'src');
+  const spelling = path.join(p.cwd, 'SRC');
+  // Simulate a volume whose realpath preserves both lookup spellings.
+  const real = fs.realpathSync.native;
+  const stat = fs.statSync;
+  t.mock.method(fs.realpathSync, 'native', (name, ...args) =>
+    name === spelling ? spelling : real(name, ...args),
+  );
+  t.mock.method(fs, 'statSync', (name, ...args) =>
+    stat(name === spelling ? stored : name, ...args),
+  );
+  for (const inputDirectory of ['src', 'src/nested']) {
+    const result = p.build(
+      {outputDirectory: 'SRC', inputDirectory},
+      {check: true},
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.diagnostics[0].code, 'PUGNEUM:CLI_OUTPUT_ERROR');
+    assert.match(result.diagnostics[0].message, /input directory/);
+    assert.equal(p.read('src/index.pg'), 'p Hello');
+  }
+});
+
 test('a prospective output uses the volume spelling of a watched descendant', async (t) => {
   if (path.sep !== '/') return t.skip('POSIX volume equivalence');
   for (const [actual, alternate] of [

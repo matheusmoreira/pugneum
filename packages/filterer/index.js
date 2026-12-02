@@ -671,6 +671,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   do {
     identity = `<filter ${name} output #${state.next++} from ${origin}:${line}:${column}>`;
   } while (
+    locations.hasAuthoredFilename(identity) ||
     Object.prototype.hasOwnProperty.call(sources, identity) ||
     Object.prototype.hasOwnProperty.call(origins, identity) ||
     (retained && Object.hasOwn(retained, identity))

@@ -161,8 +161,7 @@ function trackLocations(
     if (!seen || previous !== carrier) pending.push({record, carrier, fields});
   }
 
-  function sources(filename, carrier) {
-    if (!carriers.registries.size) return {sources: options.sources};
+  function reserveAuthoredNames() {
     for (const {record, carrier, fields} of pending)
       reserveFilename(
         authored,
@@ -175,6 +174,11 @@ function trackLocations(
       options.filename,
       carriers.owners.get(root) || options.sources,
     );
+  }
+
+  function sources(filename, carrier) {
+    reserveAuthoredNames();
+    if (!carriers.registries.size) return {sources: options.sources};
     reserveFilename(authored, filename, carrier || options.sources);
     if (
       !view ||
@@ -229,6 +233,10 @@ function trackLocations(
     roots: carriers.roots,
     atFailure: carriers.atFailure,
     sources,
+    hasAuthoredFilename(filename) {
+      reserveAuthoredNames();
+      return authored.has(filename);
+    },
     invalidate() {
       view = undefined;
     },

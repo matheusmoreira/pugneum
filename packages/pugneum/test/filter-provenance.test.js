@@ -5,6 +5,46 @@ const parse = require('pugneum-parser');
 const load = require('pugneum-loader');
 const filter = require('pugneum-filterer');
 
+test('generated names reserve authored filenames supplied through the scalar entry source', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const filename = '<filter emit output #1 from main.pg:1:1>';
+  const generated = '<filter emit output #2 from main.pg:1:1>';
+  const source = 'br Authored';
+  for (const mapped of [false, true]) {
+    const ast = parse(lex(source, {filename}), {filename});
+    ast.nodes.push(
+      parse(lex(':emit', {filename: 'main.pg'}), {filename: 'main.pg'}),
+    );
+    let reads = 0;
+    const sources = mapped
+      ? Object.defineProperty({}, filename, {
+          get() {
+            reads++;
+            return source;
+          },
+        })
+      : undefined;
+    const options = {filename, source, sources};
+    filter(
+      ast,
+      {emit: {type: 'pugneum', filter: () => 'p Generated'}},
+      options,
+    );
+    assert.equal(filter.sources(ast)[generated], 'p Generated');
+    assert.equal(Object.hasOwn(filter.sources(ast), filename), mapped);
+    const resolved = link.resolve(ast, options);
+    assert.equal(reads, 0);
+    for (const input of [ast, resolved])
+      assert.throws(() => render(input, options), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        filename,
+        source,
+      });
+    assert.equal(reads, mapped ? 2 : 0);
+  }
+});
+
 test('each include filter uses its own token location throughout execution', () => {
   const filename = '/virtual/entry.pg';
   const source = 'include:outer:inner data.txt';

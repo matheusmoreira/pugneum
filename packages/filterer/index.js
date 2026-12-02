@@ -680,7 +680,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   state.entries.push({sources, origins, identity});
   writeFilterField(sources, identity, result);
   let authoredOrigin = filename || invocation.filename;
-  const inputOrigins = retained?.[generatedSourceOrigins] || origins;
+  const inputOrigins = sourceRegistries.originsOf(retained) || origins;
   const seen = new Set();
   while (
     typeof authoredOrigin === 'string' &&

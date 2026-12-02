@@ -9,7 +9,6 @@ const {
 } = require('pugneum-walker/mixin-slots');
 const {readField} = require('pugneum-walker/clone-graph');
 const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
-const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
@@ -111,15 +110,6 @@ function attributeVariableAt(str, start) {
   if (end === start + 2 || str[end] !== '}') return null;
 
   return {end: end + 1, name: str.substring(start + 2, end)};
-}
-
-function sourceOrigin(sources, filename) {
-  const origins = sources && sources[generatedSourceOrigins];
-  return typeof filename === 'string' &&
-    origins &&
-    Object.hasOwn(origins, filename)
-    ? origins[filename]
-    : filename;
 }
 
 function mixinIdentity(identities, mixin) {
@@ -374,7 +364,10 @@ class Compiler {
       const filename = this.locate(site).filename;
       if (filename !== entry) {
         const {sources} = this.locations.sources();
-        if (sourceOrigin(sources, filename) !== sourceOrigin(sources, entry))
+        if (
+          sourceRegistry.sourceOrigin(sources, filename) !==
+          sourceRegistry.sourceOrigin(sources, entry)
+        )
           continue;
       }
       this.warn(

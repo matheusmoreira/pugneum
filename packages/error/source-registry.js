@@ -25,6 +25,19 @@ function lookup(registry, filename) {
   return typeof source === 'string' ? source : undefined;
 }
 
+function originsOf(registry) {
+  return registry && Object.hasOwn(registry, originsKey)
+    ? registry[originsKey]
+    : undefined;
+}
+
+function sourceOrigin(registry, filename) {
+  const origins = typeof filename === 'string' && originsOf(registry);
+  return origins && Object.hasOwn(origins, filename)
+    ? origins[filename]
+    : filename;
+}
+
 // Filename lookup includes every own string key. Keep accessors lazy and bound
 // to their original registry while giving the owned map writable data entries.
 function copyEntries(
@@ -59,7 +72,7 @@ function merge(...registries) {
   const origins = Object.create(null);
   for (const registry of registries) {
     copyEntries(sources, registry);
-    copyEntries(origins, registry && registry[originsKey]);
+    copyEntries(origins, originsOf(registry));
   }
   Object.defineProperty(sources, originsKey, {
     configurable: true,
@@ -194,7 +207,7 @@ function trackLocations(
       authoredCount !== authored.size ||
       outputRegistry !== options.sources
     ) {
-      const registries = options.sources?.[originsKey]
+      const registries = originsOf(options.sources)
         ? new Set([options.sources, ...carriers.registries])
         : carriers.registries;
       view = compose(registries, overlay || options.sources, authored);
@@ -246,8 +259,8 @@ function trackLocations(
     },
     mayExposeAuthoredName(previous, current) {
       reserveAuthoredNames();
-      const origins = (previous || options.sources)?.[originsKey];
-      const other = (current || options.sources)?.[originsKey];
+      const origins = originsOf(previous || options.sources);
+      const other = originsOf(current || options.sources);
       return (
         origins !== other &&
         origins &&
@@ -283,7 +296,7 @@ function trackLocations(
 // the caller supplies its text through the scalar entry source.
 function reserveFilename(authored, filename, registry) {
   if (!filename) return;
-  const origins = registry && registry[originsKey];
+  const origins = originsOf(registry);
   if (!origins || !Object.hasOwn(origins, filename)) authored.add(filename);
 }
 
@@ -322,18 +335,18 @@ function compose(registries, overlay, authoredNames) {
   const carrierNames = new Map();
   const generated = new Map();
   const identify = sourceEntryIdentities();
-  const overlayOrigins = overlay && overlay[originsKey];
+  const overlayOrigins = originsOf(overlay);
   const authored = new Set(authoredNames);
   const reserved = new Set(authored);
   for (const registry of registries) {
-    const origins = registry[originsKey];
+    const origins = originsOf(registry);
     for (const key of Object.getOwnPropertyNames(registry)) {
       reserved.add(key);
       if (!origins || !Object.hasOwn(origins, key)) authored.add(key);
     }
   }
   for (const registry of registries) {
-    const origins = registry[originsKey];
+    const origins = originsOf(registry);
     const names = new Map();
     for (const key of Object.getOwnPropertyNames(origins || {})) {
       if (!Object.hasOwn(registry, key)) continue;
@@ -374,10 +387,9 @@ function compose(registries, overlay, authoredNames) {
   if (overlay) {
     const names = carrierNames.get(overlay);
     copyEntries(sources, overlay, names);
-    copyEntries(sources[originsKey], overlay[originsKey], names, false, true);
+    copyEntries(sources[originsKey], overlayOrigins, names, false, true);
     registryCopies.set(overlay, sources);
-    if (overlay[originsKey])
-      registryCopies.set(overlay[originsKey], sources[originsKey]);
+    if (overlayOrigins) registryCopies.set(overlayOrigins, sources[originsKey]);
   }
   return {sources, registryCopies, carrierNames};
 }
@@ -388,7 +400,9 @@ module.exports = {
   copyEntries,
   lookup,
   merge,
+  originsOf,
   reserveFilename,
+  sourceOrigin,
   trackCarriers,
   trackLocations,
 };

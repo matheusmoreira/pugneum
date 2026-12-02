@@ -1850,6 +1850,7 @@ function captureSourceRegistry(node, state) {
   const registry = readEdge(node, retainedSources, state);
   if (!isNode(registry) || state.sourceRegistries.has(registry)) return;
   state.sourceRegistries.add(registry);
+  if (!Object.hasOwn(registry, generatedOrigins)) return;
   const origins = readEdge(registry, generatedOrigins, state);
   if (isNode(origins)) state.sourceRegistries.add(origins);
 }

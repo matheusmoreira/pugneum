@@ -58,6 +58,43 @@ test('ordinary filtering and rendering leave unused origin metadata lazy', () =>
   }
 });
 
+test('source-map copies and mixin warnings use only the child map’s origin table', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  const originKey = Symbol.for('pugneum.generatedSourceOrigins');
+  const parseAt = (source, filename) =>
+    parse(lex(source, {filename}), {filename});
+  const emit = (filename, source, sources) =>
+    filter(
+      parseAt(':emit', filename),
+      {
+        emit: {type: 'pugneum', filter: () => source},
+      },
+      {filename, sources},
+    );
+  const parent = {};
+  const key = emit('host.pg', 'p first', parent).nodes[0].filename;
+  const declaration = 'mixin helper\n  p unused';
+  for (const frozen of [false, true]) {
+    const child = Object.create(parent);
+    Object.defineProperty(child, key, {value: ':emit'});
+    if (frozen) Object.freeze(child);
+    const fragment = emit(key, declaration, child);
+    const retained = filter.sources(fragment);
+    const generated = fragment.nodes[0].filename;
+    assert.deepEqual({...retained[originKey]}, {[generated]: key});
+    for (const [stage, ast] of [
+      [link.resolve, fragment],
+      [render, parseAt(declaration, key)],
+    ]) {
+      const warnings = [];
+      stage(ast, {filename: 'host.pg', sources: child, warnings});
+      assert.deepEqual(warnings, []);
+    }
+    assert.deepEqual({...parent[originKey]}, {[key]: 'host.pg'});
+  }
+});
+
 test('entry-file mixin usage does not read irrelevant source origins', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

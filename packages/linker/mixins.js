@@ -1,6 +1,7 @@
 'use strict';
 
 const makeError = require('pugneum-error');
+const {sourceOrigin} = require('pugneum-error/source-registry');
 const walk = require('pugneum-walker');
 const cloneGraph = require('pugneum-walker/clone-graph');
 const diagnostics = require('./diagnostics');
@@ -30,7 +31,6 @@ const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
 const attributeInterpolationResolved = Symbol.for(
   'pugneum.attributeInterpolationResolved',
 );
-const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const mixinCallStack = Symbol.for('pugneum.mixinCallStack');
 const mixinBindingScope = Symbol.for('pugneum.mixinBindingScope');
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
@@ -963,15 +963,6 @@ function resolveRetainedInterpolation(value, record, resolveVariable, source) {
   }
 
   return hasNull ? null : pieces.join('');
-}
-
-function sourceOrigin(sources, filename) {
-  const origins = sources && sources[generatedSourceOrigins];
-  return typeof filename === 'string' &&
-    origins &&
-    Object.hasOwn(origins, filename)
-    ? origins[filename]
-    : filename;
 }
 
 function cloneAst(

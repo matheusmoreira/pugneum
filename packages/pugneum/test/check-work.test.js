@@ -138,13 +138,14 @@ test('volume-equivalent links and fragments use the inventoried directory entry'
     ['GUIDE', 'guide'],
     ['CAFE\u0301.html', guide],
   ]);
+  const root = fs.realpathSync.native(p.root);
   function physical(name) {
-    if (typeof name !== 'string' || !name.startsWith(p.root + path.sep))
+    if (typeof name !== 'string' || !name.startsWith(root + path.sep))
       return name;
     return path.join(
-      p.root,
+      root,
       ...path
-        .relative(p.root, name)
+        .relative(root, name)
         .split(path.sep)
         .map((part) => spellings.get(part) ?? part),
     );

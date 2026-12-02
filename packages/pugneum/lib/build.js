@@ -219,10 +219,27 @@ function rethrowFeedError(error) {
   throw wrapped;
 }
 
-function createStagingDirectory(outputDirectory) {
-  const parent = path.dirname(outputDirectory);
+function createStagingDirectory(outputDirectory, check) {
+  let parent = path.dirname(outputDirectory);
   const basename = path.basename(outputDirectory).slice(0, 64) || 'root';
-  return fs.mkdtempSync(path.join(parent, `.${basename}.pugneum-stage-`));
+  const prefix = `.${basename}.pugneum-stage-`;
+  for (;;) {
+    try {
+      return fs.mkdtempSync(path.join(parent, prefix));
+    } catch (error) {
+      if (!check) throw error;
+      // Inherit the publication's naming rules without creating a missing
+      // output parent. A read-only destination can still be checked in temp.
+      const ancestor = path.dirname(parent);
+      if (error.code === 'ENOENT' && ancestor !== parent) {
+        parent = ancestor;
+        continue;
+      }
+      if (['EACCES', 'EPERM', 'EROFS'].includes(error.code))
+        return fs.mkdtempSync(path.join(os.tmpdir(), 'pugneum-check-'));
+      throw error;
+    }
+  }
 }
 
 function removeStagingDirectory(directory, warnings) {
@@ -648,9 +665,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
 
   let stagingDirectory;
   try {
-    stagingDirectory = options.check
-      ? fs.mkdtempSync(path.join(os.tmpdir(), 'pugneum-check-'))
-      : createStagingDirectory(realOutputDir);
+    stagingDirectory = createStagingDirectory(realOutputDir, options.check);
     const stagingFiles = createRootedFilesystem(stagingDirectory);
     const prepare = prepareParents(stagingFiles);
     function requireUnused(filename, kind) {

@@ -692,15 +692,17 @@ describe('entry selection and assets', () => {
     if (normalizationSensitive)
       assert.equal(p.build(cases[1], {check: true}).ok, true);
     if (caseSensitive || normalizationSensitive) {
-      // Model equivalent entries only in private staging directories.
+      // Model equivalent entries only on the destination side. The system
+      // temporary directory keeps its native spelling rules.
+      const projectRoot = fs.realpathSync.native(p.cwd);
       const folded = (name) => name.normalize('NFD').toUpperCase();
       for (const method of ['statSync', 'lstatSync']) {
         const original = fs[method];
         t.mock.method(fs, method, (name, ...args) => {
           if (
             typeof name === 'string' &&
-            (name.includes('.pugneum-stage-') ||
-              name.includes('pugneum-check-'))
+            name.startsWith(projectRoot + path.sep) &&
+            name.includes('.pugneum-stage-')
           ) {
             const parent = path.dirname(name);
             const leaf = path.basename(name);
@@ -726,6 +728,12 @@ describe('entry selection and assets', () => {
           /collision|invalid .*output/i,
         );
         assert.equal(p.read('site/prior.txt'), 'Published');
+        assert.deepEqual(
+          fs
+            .readdirSync(p.cwd)
+            .filter((name) => name.includes('.pugneum-stage-')),
+          [],
+        );
       }
     }
   });

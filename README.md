@@ -343,9 +343,12 @@ Asset mappings do not provide ordered overlays or overwrite other current output
 
 `pugneum --check` compiles every selected page and configured feed into temporary
 storage, checks the resulting HTML, and leaves the publication directory and
-manifest unchanged. It also works before the output directory exists. Independent
-page failures are collected in deterministic path order; feed and document checks
-run after all pages compile successfully.
+manifest unchanged. The checker stages beside the output so file lookups follow
+the publication volume's case and Unicode normalization rules. If the output
+parent is missing, it stages in the nearest existing ancestor. If that location
+denies writes, the checker uses the system temporary directory and its filename
+rules. It collects independent page failures in deterministic path order. Feed
+and document checks run after all pages compile successfully.
 
 Document checks cover local `href`, `src`, `poster`, and image/source `srcset`
 URLs, HTML fragment targets, explicit form labels, `aria-labelledby`, and

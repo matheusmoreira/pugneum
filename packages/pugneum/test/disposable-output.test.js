@@ -790,6 +790,76 @@ test('a new output accepts current-directory components without check mode creat
   }
 });
 
+test('check uses the volume of a prospective output for local link lookup', (t) => {
+  const p = project(t);
+  p.write('volume/keep', 'Previous contents');
+  p.write('src/about.pg', 'h1#here About');
+  p.write('src/index.pg', 'a(href="ABOUT.HTML#here") About');
+  const volume = fs.realpathSync.native(path.join(p.cwd, 'volume'));
+  const stages = [];
+  const mkdtemp = fs.mkdtempSync;
+  t.mock.method(fs, 'mkdtempSync', (prefix, ...args) => {
+    const stage = mkdtemp(prefix, ...args);
+    stages.push(stage);
+    return stage;
+  });
+  // Only the prospective output's volume folds this spelling. System
+  // temporary storage retains the host's native rules.
+  function physical(name) {
+    if (
+      typeof name === 'string' &&
+      name.startsWith(volume + path.sep) &&
+      path.basename(name) === 'ABOUT.HTML'
+    )
+      return path.join(path.dirname(name), 'about.html');
+    return name;
+  }
+  const lstat = fs.lstatSync;
+  const realpath = fs.realpathSync.native;
+  t.mock.method(fs, 'lstatSync', (name, ...args) =>
+    lstat(physical(name), ...args),
+  );
+  t.mock.method(fs.realpathSync, 'native', (name, ...args) =>
+    realpath(physical(name), ...args),
+  );
+  const result = p.build(
+    {outputDirectory: 'volume/missing/nested/site'},
+    {check: true},
+  );
+  success(result);
+  assert.equal(result.published, false);
+  assert.deepEqual(result.files, ['about.html', 'index.html']);
+  assert.equal(stages.length, 1);
+  assert.equal(path.dirname(stages[0]), volume);
+  assert.equal(fs.existsSync(stages[0]), false);
+  assert.deepEqual(fs.readdirSync(volume), ['keep']);
+});
+
+test('check can stage in system temporary storage when the output parent is read-only', (t) => {
+  const p = project(t);
+  p.write('site/previous', 'Keep');
+  const parent = fs.realpathSync.native(p.cwd);
+  const mkdtemp = fs.mkdtempSync;
+  const stages = [];
+  t.mock.method(fs, 'mkdtempSync', (prefix, ...args) => {
+    if (path.dirname(prefix) === parent)
+      throw Object.assign(new Error('read-only output parent'), {
+        code: 'EROFS',
+      });
+    const stage = mkdtemp(prefix, ...args);
+    stages.push(stage);
+    return stage;
+  });
+  const result = p.build({}, {check: true});
+  success(result);
+  assert.equal(result.published, false);
+  assert.equal(stages.length, 1);
+  assert.equal(path.dirname(stages[0]), os.tmpdir());
+  assert.equal(fs.existsSync(stages[0]), false);
+  assert.deepEqual(fs.readdirSync(p.site), ['previous']);
+  assert.equal(p.read('site/previous'), 'Keep');
+});
+
 test('a configured symlinked output root keeps the link and replaces its target tree', (t) => {
   const p = project(t);
   p.write('site/old', 'old');

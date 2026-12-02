@@ -205,26 +205,31 @@ function fingerprint(
   const ordered = [...targets].sort();
   for (const target of ordered) {
     visit(target, true);
-    if (!captureRoutes) continue;
     const value = records.get(target);
     const physical = value?.directory || value?.file || value?.expectedPath;
     if (target === physical) continue;
     // A noncanonical root may reach external files through a link that the
-    // next publication removes. Capture that route before the build changes it.
+    // next publication removes. Its authored links also affect eligibility
+    // when an edit leads back to exactly the same referent.
     const parts = [];
+    const links = [];
     let missing;
     try {
       for (const component of pathComponents(target, (name) => {
-        if (sample('lstatSync', name, {bigint: true}).isSymbolicLink())
-          return sample('readlinkSync', name);
+        if (sample('lstatSync', name, {bigint: true}).isSymbolicLink()) {
+          const target = sample('readlinkSync', name);
+          links.push([name, target]);
+          return target;
+        }
       }))
-        parts.push(component);
+        if (captureRoutes) parts.push(component);
     } catch (error) {
       // The yielded prefix includes the entry at which traversal stopped.
       if (!error.code) throw error;
       if (error.code === 'ENOENT') missing = parts.at(-1);
     }
-    routes.set(target, {parts, missing});
+    if (links.length && value) value.links = links;
+    if (captureRoutes) routes.set(target, {parts, missing});
   }
   // Only an alias handoff needs to retain the filesystem samples for replay.
   if (!routes.size) return {records};

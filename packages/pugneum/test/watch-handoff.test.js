@@ -470,6 +470,75 @@ test('a recursive alias observes authored siblings inside a build-created parent
   }
 });
 
+test('a changed watch route with the same referent triggers failure and recovery', async (t) => {
+  if (path.sep !== '/')
+    return t.skip('POSIX symlink route before parent traversal');
+  const p = project(t);
+  p.write('outside/item', 'Unchanged input');
+  p.write('site/nested/previous', 'Previous site');
+  p.write('src/nested/index.pg', 'p New');
+  const route = path.join(p.cwd, 'route');
+  const blocked = 'site/nested/../../outside';
+  fs.symlinkSync(blocked, route);
+  p.configure({
+    inputDirectory: 'src',
+    outputDirectory: 'site',
+    watchTargets: ['route/item'],
+  });
+  const watcher = await p.start();
+  assert.equal(watcher.result.ok, false);
+  assert.match(watcher.result.diagnostics[0].message, /a watch input/);
+  const original = fs.realpathSync.native(path.join(route, 'item'));
+  for (const [target, expected] of [
+    ['outside', true],
+    [blocked, false],
+  ]) {
+    const next = nextBuild(watcher);
+    const replacement = path.join(p.cwd, 'new-route');
+    fs.symlinkSync(target, replacement);
+    fs.renameSync(replacement, route);
+    assert.equal(fs.realpathSync.native(path.join(route, 'item')), original);
+    assert.equal((await next).published, expected);
+  }
+  assert.equal(p.read('site/nested/index.html'), '<p>New</p>');
+  await delay(150);
+  assert.equal(p.builds.length, 3);
+});
+
+test('publication retains an authored watch-route change with the same final file', async (t) => {
+  if (path.sep !== '/')
+    return t.skip('POSIX symlink route before parent traversal');
+  const p = project(t);
+  p.write('src/nested/page.pg', 'p New');
+  p.write('outside', 'Unchanged');
+  const route = path.join(p.cwd, 'route');
+  fs.symlinkSync('outside', route);
+  p.configure({
+    inputDirectory: 'src',
+    outputDirectory: 'site',
+    watchTargets: ['route'],
+  });
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    rename(from, to);
+    if (
+      path.basename(to) === 'site' &&
+      path.basename(from).startsWith('.site.pugneum-stage-')
+    ) {
+      const replacement = path.join(p.cwd, 'new-route');
+      fs.symlinkSync('site/nested/../../outside', replacement);
+      rename(replacement, route);
+    }
+  });
+  const watcher = await p.start();
+  assert.equal(watcher.result.published, true);
+  const followup = await nextBuild(watcher);
+  assert.equal(followup.published, false);
+  assert.match(followup.diagnostics[0].message, /a watch input/);
+  await delay(150);
+  assert.equal(p.builds.length, 2);
+});
+
 test('a watched symlink created inside a new output parent triggers a follow-up', async (t) => {
   if (path.sep !== '/') return t.skip('POSIX dangling symlink layout');
   for (const target of ['../external', 'child'])

@@ -96,8 +96,14 @@ function wrapLoadFailure(failure, options, node) {
 }
 
 function registerSource(sources, filename, source) {
+  const restoreOrigin = sourceRegistry.markPhysicalSource(sources, filename);
+  try {
+    writeOwn(sources, filename, source);
+  } catch (failure) {
+    restoreOrigin();
+    throw failure;
+  }
   lazySourceRevisions.get(sources)?.delete(filename);
-  writeOwn(sources, filename, source);
 }
 
 function writeOwn(record, key, value) {
@@ -667,6 +673,9 @@ function originalText(entry, filePath) {
 }
 
 function attachLazyText(file, filePath, sources, entry, loadRevision) {
+  // The caller may prevent extensions after loading while leaving existing
+  // source slots writable. Prepare metadata before that delayed publication.
+  sourceRegistry.preparePhysicalSources(sources);
   let revisions = lazySourceRevisions.get(sources);
   if (!revisions) {
     revisions = new Map();
@@ -690,6 +699,7 @@ function attachLazyText(file, filePath, sources, entry, loadRevision) {
     const current = revisions.get(filePath) === revision;
     const previousWriter = revision.writer;
     const writer = {};
+    let restoreOrigin;
     if (undo) {
       const view = Object.getOwnPropertyDescriptor(file, 'str');
       const previous =
@@ -704,6 +714,7 @@ function attachLazyText(file, filePath, sources, entry, loadRevision) {
         ) {
           if (previous) Object.defineProperty(sources, filePath, previous);
           else Reflect.deleteProperty(sources, filePath);
+          restoreOrigin?.();
           revision.writer = previousWriter;
         }
       });
@@ -719,8 +730,15 @@ function attachLazyText(file, filePath, sources, entry, loadRevision) {
         )
           throw failure;
       }
-      if (original !== undefined) writeOwn(sources, filePath, original);
-      else Reflect.deleteProperty(sources, filePath);
+      restoreOrigin = sourceRegistry.markPhysicalSource(sources, filePath);
+      try {
+        if (original !== undefined) writeOwn(sources, filePath, original);
+        else if (!Reflect.deleteProperty(sources, filePath))
+          throw new TypeError('Cannot refresh diagnostic source ' + filePath);
+      } catch (failure) {
+        restoreOrigin();
+        throw failure;
+      }
       revision.writer = writer;
     }
     Object.defineProperty(file, 'str', {

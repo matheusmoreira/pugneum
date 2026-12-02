@@ -95,6 +95,300 @@ test('source-map copies and mixin warnings use only the child map’s origin tab
   }
 });
 
+test('a physical load supersedes a previous generated origin without reading providers', () => {
+  const link = require('pugneum-linker');
+  const registries = require('pugneum-error/source-registry');
+  const originKey = Symbol.for('pugneum.generatedSourceOrigins');
+  const parseAt = (source, filename) =>
+    parse(lex(source, {filename}), {filename});
+  for (const kind of ['mutable', 'frozen', 'table-reader', 'entry-reader']) {
+    const sources = {};
+    const generated = filter(
+      parseAt(':make', 'host.pg'),
+      {make: {type: 'pugneum', filter: () => 'p Generated'}},
+      {sources},
+    );
+    const filename = generated.nodes[0].filename;
+    const origins = sources[originKey];
+    origins['other.pg'] = 'other-origin.pg';
+    let reads = 0;
+    if (kind === 'frozen') Object.freeze(origins);
+    if (kind === 'table-reader')
+      Object.defineProperty(sources, originKey, {
+        configurable: true,
+        get() {
+          reads++;
+          return origins;
+        },
+      });
+    if (kind === 'entry-reader')
+      Object.defineProperty(origins, filename, {
+        configurable: true,
+        get() {
+          reads++;
+          throw Error('superseded origin');
+        },
+      });
+    const source = 'mixin helper\n  p unused';
+    const loaded = load(parseAt(source, filename), {
+      lex,
+      parse,
+      filename,
+      source,
+      sources,
+      canonicalize: (name) => name,
+    });
+    assert.equal(reads, 0);
+    assert.equal(registries.sourceOrigin(sources, filename), filename);
+    assert.equal(reads, 0);
+    const warnings = [];
+    link.resolve(
+      {type: 'Block', nodes: [parseAt('p Page', 'host.pg'), loaded]},
+      {filename: 'host.pg', sources, warnings},
+    );
+    assert.deepEqual(warnings, []);
+    const next = filter(
+      parseAt(':make', filename),
+      {make: {type: 'pugneum', filter: () => 'p Next'}},
+      {filename, sources},
+    );
+    const nextSources = filter.sources(next);
+    assert.equal(
+      registries.sourceOrigin(nextSources, next.nodes[0].filename),
+      filename,
+    );
+    for (const copy of [
+      registries.merge(sources),
+      registries.compose(new Set([sources])).sources,
+      registries.compose(new Set(), sources).sources,
+      filter.sources(require('pugneum-walker')(next, null, {clone: true})),
+    ]) {
+      assert.equal(registries.sourceOrigin(copy, filename), filename);
+      assert.equal(
+        registries.sourceOrigin(copy, 'other.pg'),
+        'other-origin.pg',
+      );
+    }
+  }
+});
+
+test('physical provenance survives registry copies reused as source overlays', () => {
+  const link = require('pugneum-linker');
+  const registries = require('pugneum-error/source-registry');
+  const parseAt = (source, filename) =>
+    parse(lex(source, {filename}), {filename});
+  const emit = (source, sources = {}) =>
+    filter(
+      parseAt(':make', 'host.pg'),
+      {
+        make: {type: 'pugneum', filter: () => source},
+      },
+      {sources},
+    );
+  const sources = {};
+  const original = emit('p old', sources);
+  const filename = original.nodes[0].filename;
+  load(parseAt('p physical', filename), {
+    lex,
+    parse,
+    filename,
+    source: 'p physical',
+    sources,
+    canonicalize: (name) => name,
+  });
+  for (const overlay of [
+    sources,
+    registries.merge(sources),
+    filter.sources(link.assemble(original)),
+  ]) {
+    const warnings = [];
+    link.resolve(emit('mixin helper\n  p ignored'), {
+      filename: 'host.pg',
+      sources: overlay,
+      warnings,
+    });
+    assert.deepEqual(warnings, []);
+  }
+  for (const frozen of [false, true]) {
+    const map = {};
+    const key = emit('p old', map).nodes[0].filename;
+    const file = load(parse(lex('include:text data.txt')), {
+      lex,
+      parse,
+      sources: map,
+      resolve: () => key,
+      read: () => Buffer.from([0xff]),
+    }).nodes[0].file;
+    file.raw[0] = 65;
+    assert.equal(file.str, 'A');
+    assert.equal(Object.hasOwn(map, key), false);
+    if (frozen) Object.freeze(map);
+    const fresh = emit('p fresh', map);
+    assert.notEqual(fresh.nodes[0].filename, key);
+  }
+});
+
+test('filter rollback preserves a nested physical source committed at its generated name', () => {
+  const registries = require('pugneum-error/source-registry');
+  for (const lazy of [false, true]) {
+    const sources = {};
+    let filename;
+    const options = {filename: 'host.pg', sources};
+    assert.throws(
+      () =>
+        filter(
+          parse(lex(':make\n:after', options), options),
+          {
+            make: {type: 'pugneum', filter: () => 'p generated'},
+            after: {
+              type: 'text',
+              filter() {
+                filename = Object.getOwnPropertyNames(sources)[0];
+                if (lazy) {
+                  const file = load(parse(lex('include:text data.txt')), {
+                    lex,
+                    parse,
+                    sources,
+                    resolve: () => filename,
+                    read: () => 'p physical',
+                  }).nodes[0].file;
+                  assert.equal(file.str, 'p physical');
+                } else
+                  load(parse(lex('p physical', {filename}), {filename}), {
+                    lex,
+                    parse,
+                    filename,
+                    source: 'p physical',
+                    sources,
+                    canonicalize: (name) => name,
+                  });
+                assert.equal(sources[filename], 'p physical');
+                throw Error('outer failure');
+              },
+            },
+          },
+          options,
+        ),
+      {code: 'PUGNEUM:FILTER_ERROR'},
+    );
+    assert.equal(sources[filename], 'p physical');
+    assert.equal(registries.sourceOrigin(sources, filename), filename);
+  }
+});
+
+test('refiltering preserves a retained generated source against a physical name without text', () => {
+  const link = require('pugneum-linker');
+  const {sourceOrigin} = require('pugneum-error/source-registry');
+  const filename = 'host.pg';
+  const parseAt = (source, filename) =>
+    parse(lex(source, {filename}), {filename});
+  const generate = (source, sources) =>
+    filter(
+      parseAt(':make', filename),
+      {
+        make: {type: 'pugneum', filter: () => source},
+      },
+      {sources},
+    );
+  const physical = {};
+  const key = generate('p old', physical).nodes[0].filename;
+  const selected = key + ' [fragment 2]';
+  const file = load(parse(lex('include:text data.txt')), {
+    lex,
+    parse,
+    sources: physical,
+    resolve: () => key,
+    read: () => Buffer.from([0xff]),
+  }).nodes[0].file;
+  file.raw[0] = 65;
+  assert.equal(file.str, 'A');
+  const refilter = (tree) =>
+    filter(
+      tree,
+      {add: {type: 'pugneum', filter: () => 'p extra'}},
+      {sources: physical},
+    );
+  const source = 'mixin helper\n  p unused';
+  for (const override of [undefined, '', 'override']) {
+    if (override !== undefined)
+      Object.defineProperty(physical, selected, {
+        value: override,
+        configurable: true,
+      });
+    const fragment = generate(source);
+    fragment.nodes.push(...parseAt(':add', 'extra.pg').nodes);
+    const output = refilter(fragment);
+    const registry = filter.sources(output);
+    assert.equal(Object.hasOwn(registry, key), false);
+    assert.equal(registry[selected], override ?? source);
+    assert.equal(sourceOrigin(registry, selected), filename);
+    const warnings = [];
+    link.resolve(output, {filename, warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.filename, w.source]),
+      [['PUGNEUM:UNUSED_MIXIN', selected, override ?? source]],
+    );
+    assert.equal(Object.hasOwn(physical, key), false);
+  }
+  delete physical[selected];
+
+  // An independent nested carrier keeps its local name. An authored filename
+  // can reserve the provisional suffix when the complete tree is inspected.
+  const primary = generate('img(src=owned)');
+  const foreign = generate('img(src=foreign)');
+  const ownAttr = primary.nodes[0].nodes[0].attrs[0];
+  const attributeDescriptor = Object.getOwnPropertyDescriptor(
+    ownAttr,
+    'filename',
+  );
+  Object.defineProperty(ownAttr, 'filename', {
+    configurable: true,
+    enumerable: attributeDescriptor.enumerable,
+    get() {
+      assert.equal(this, ownAttr);
+      return key;
+    },
+  });
+  primary.nodes.push(
+    foreign,
+    ...parseAt('p authored', selected).nodes,
+    ...parseAt(':add', 'extra.pg').nodes,
+  );
+  const updated = refilter(primary);
+  const collected = [];
+  link.resolve(updated, {filename, warnings: collected});
+  const frames = new Map(collected.map((w) => [w.source, w.filename]));
+  assert.equal(frames.size, 2);
+  assert.notEqual(frames.get('img(src=owned)'), selected);
+  assert.notEqual(frames.get('img(src=owned)'), frames.get('img(src=foreign)'));
+  assert.equal(ownAttr.filename, frames.get('img(src=owned)'));
+  assert.equal(foreign.nodes[0].filename, key);
+
+  // A nonconfigurable coordinate can prevent in-place publication. Revert
+  // prior remaps, the completed invocation, and the original registry.
+  const locked = generate('img(src=locked)');
+  const originalSources = filter.sources(locked);
+  const child = locked.nodes[0];
+  const tag = child.nodes[0];
+  const attr = tag.attrs[0];
+  Object.defineProperty(attr, 'filename', {
+    value: key,
+    writable: false,
+    configurable: false,
+  });
+  const invocation = parseAt(':add', 'extra.pg').nodes[0];
+  locked.nodes.push(invocation);
+  assert.throws(() => refilter(locked), {code: 'PUGNEUM:INVALID_AST'});
+  assert.equal(locked.nodes[0], child);
+  assert.equal(child.filename, key);
+  assert.equal(tag.filename, key);
+  assert.equal(attr.filename, key);
+  assert.equal(locked.nodes[1], invocation);
+  assert.equal(invocation.type, 'Filter');
+  assert.equal(filter.sources(locked), originalSources);
+  assert.deepEqual(Object.getOwnPropertyNames(originalSources), [key]);
+});
+
 test('entry-file mixin usage does not read irrelevant source origins', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

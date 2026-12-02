@@ -3,6 +3,7 @@
 const registryKey = Symbol.for('pugneum.sourceRegistry');
 const originsKey = Symbol.for('pugneum.generatedSourceOrigins');
 const allocationsKey = Symbol.for('pugneum.generatedSourceAllocations');
+const physicalNamesKey = Symbol.for('pugneum.physicalSourceNames');
 // An AST can cross several installations of the same packages. Share reader
 // identity within the realm without inspecting any caller-supplied function.
 const readersKey = Symbol.for('pugneum.sourceRegistry.copiedReaders');
@@ -71,10 +72,58 @@ function originsOf(registry) {
 }
 
 function sourceOrigin(registry, filename) {
+  if (hasPhysicalSource(registry, filename)) return filename;
   const origins = typeof filename === 'string' && originsOf(registry);
   return origins && Object.hasOwn(origins, filename)
     ? origins[filename]
     : filename;
+}
+
+function physicalNames(registry) {
+  return (
+    registry &&
+    Object.getOwnPropertyDescriptor(registry, physicalNamesKey)?.value
+  );
+}
+
+function hasPhysicalSource(registry, filename) {
+  return physicalNames(registry)?.has(filename) || false;
+}
+
+function preparePhysicalSources(registry) {
+  let names = physicalNames(registry);
+  if (!names) {
+    names = new Set();
+    Object.defineProperty(registry, physicalNamesKey, {
+      configurable: true,
+      value: names,
+    });
+  }
+  return names;
+}
+
+function retainPhysicalSources(target, registry) {
+  const names = physicalNames(registry);
+  if (!names?.size) return;
+  const retained = preparePhysicalSources(target);
+  for (const name of names) retained.add(name);
+}
+
+// Loading a physical file supersedes any former generated origin at that name.
+// Record this without reading an origin-table provider. Copies materialize the
+// exclusion; direct lookups can avoid the provider entirely for that filename.
+// The table itself may also belong to another registry, so leave it unchanged.
+function markPhysicalSource(registry, filename) {
+  const previous = Object.getOwnPropertyDescriptor(registry, physicalNamesKey);
+  const names = preparePhysicalSources(registry);
+  const had = names.has(filename);
+  names.add(filename);
+  return () => {
+    if (physicalNames(registry) !== names) return;
+    if (!had) names.delete(filename);
+    if (!previous && !names.size)
+      Reflect.deleteProperty(registry, physicalNamesKey);
+  };
 }
 
 // Filename lookup includes every own string key. Keep accessors lazy and bound
@@ -85,11 +134,13 @@ function copyEntries(
   names,
   fallback = false,
   remapValues = false,
+  excluded,
 ) {
   if (registry == null) return target;
   const project =
     remapValues && names?.size ? projectOrigins(names) : undefined;
   for (const key of Object.getOwnPropertyNames(registry)) {
+    if (excluded?.has(key)) continue;
     const name = names?.get(key) ?? key;
     if (fallback && Object.hasOwn(target, name)) continue;
     const descriptor = Object.getOwnPropertyDescriptor(registry, key);
@@ -114,9 +165,16 @@ function merge(...registries) {
   const allocations = new Map();
   for (const registry of registries) {
     copyEntries(sources, registry);
+    retainPhysicalSources(sources, registry);
     const incoming = originsOf(registry);
-    copyEntries(origins, incoming);
+    const excluded = physicalNames(registry);
+    copyEntries(origins, incoming, undefined, false, false, excluded);
+    for (const key of excluded || []) Reflect.deleteProperty(origins, key);
     mergeAllocations(allocations, registry, incoming);
+  }
+  for (const key of physicalNames(sources) || []) {
+    Reflect.deleteProperty(origins, key);
+    allocations.delete(key);
   }
   Object.defineProperty(sources, originsKey, {
     configurable: true,
@@ -135,8 +193,11 @@ function allocationRecords(registry) {
 
 function mergeAllocations(allocations, registry, origins) {
   const retained = allocationRecords(registry);
+  const excluded = physicalNames(registry);
+  for (const key of excluded || []) allocations.delete(key);
   if (!origins || (!allocations.size && !retained?.size)) return;
   for (const key of Object.getOwnPropertyNames(origins)) {
+    if (excluded?.has(key)) continue;
     if (retained?.has(key)) allocations.set(key, retained.get(key));
     else allocations.delete(key);
   }
@@ -320,14 +381,21 @@ function trackLocations(
     },
     mayExposeAuthoredName(previous, current) {
       reserveAuthoredNames();
-      const origins = originsOf(previous || options.sources);
-      const other = originsOf(current || options.sources);
+      previous ||= options.sources;
+      current ||= options.sources;
+      const origins = originsOf(previous);
+      const other = originsOf(current);
       return (
-        origins !== other &&
+        (origins !== other ||
+          physicalNames(previous) !== physicalNames(current)) &&
         origins &&
         Object.getOwnPropertyNames(origins).some(
           (name) =>
-            !authored.has(name) && (!other || !Object.hasOwn(other, name)),
+            !hasPhysicalSource(previous, name) &&
+            !authored.has(name) &&
+            (!other ||
+              hasPhysicalSource(current, name) ||
+              !Object.hasOwn(other, name)),
         )
       );
     },
@@ -357,6 +425,10 @@ function trackLocations(
 // the caller supplies its text through the scalar entry source.
 function reserveFilename(authored, filename, registry) {
   if (!filename) return;
+  if (hasPhysicalSource(registry, filename)) {
+    authored.add(filename);
+    return;
+  }
   const origins = originsOf(registry);
   if (!origins || !Object.hasOwn(origins, filename)) authored.add(filename);
 }
@@ -403,6 +475,12 @@ function allocateNames(
 ) {
   const generated = new Map();
   const authored = new Set(authoredNames);
+  for (const registry of registries)
+    for (const name of physicalNames(registry) || []) authored.add(name);
+  // An overlay with text deliberately overrides its selected filename. A
+  // marker without text instead reserves the physical name for diagnostics.
+  for (const name of physicalNames(overlay) || [])
+    if (!Object.hasOwn(overlay, name)) authored.add(name);
   const reserved = new Set(authored);
   const occupied = new Set();
   const carriers = [];
@@ -413,7 +491,11 @@ function allocateNames(
     carriers.push({registry, origins, entries, names: new Map()});
     for (const key of Object.getOwnPropertyNames(registry)) {
       reserved.add(key);
-      if (!origins || !Object.hasOwn(origins, key)) {
+      if (
+        !origins ||
+        hasPhysicalSource(registry, key) ||
+        !Object.hasOwn(origins, key)
+      ) {
         authored.add(key);
         continue;
       }
@@ -425,6 +507,7 @@ function allocateNames(
           overlay &&
           Object.hasOwn(overlay, base) &&
           (!registries.has(overlay) ||
+            hasPhysicalSource(overlay, base) ||
             !overlayOrigins ||
             !Object.hasOwn(overlayOrigins, base));
         group = {
@@ -535,9 +618,17 @@ function compose(registries, overlay, authoredNames) {
     identify,
   );
   for (const {registry, origins, entries, names} of carriers) {
+    retainPhysicalSources(sources, registry);
     if (names.size) carrierNames.set(registry, names);
     copyEntries(sources, registry, names, true);
-    copyEntries(originsOut, origins, names, true, true);
+    copyEntries(
+      originsOut,
+      origins,
+      names,
+      true,
+      true,
+      physicalNames(registry),
+    );
     for (const {key, group, prior} of entries) {
       const name = names.get(key) ?? key;
       if (seen.has(name)) continue;
@@ -561,13 +652,21 @@ function compose(registries, overlay, authoredNames) {
     if (origins) registryCopies.set(origins, originsOut);
   }
   if (overlay) {
+    retainPhysicalSources(sources, overlay);
     const names = carrierNames.get(overlay);
     copyEntries(sources, overlay, names);
-    copyEntries(originsOut, overlayOrigins, names, false, true);
+    const excluded = physicalNames(overlay);
+    copyEntries(originsOut, overlayOrigins, names, false, true, excluded);
+    for (const key of excluded || [])
+      Reflect.deleteProperty(originsOut, names?.get(key) ?? key);
     if (!registries.has(overlay))
       mergeAllocations(allocations, overlay, overlayOrigins);
     registryCopies.set(overlay, sources);
     if (overlayOrigins) registryCopies.set(overlayOrigins, originsOut);
+  }
+  for (const key of physicalNames(sources) || []) {
+    Reflect.deleteProperty(originsOut, key);
+    allocations.delete(key);
   }
   if (allocations.size)
     Object.defineProperty(sources, allocationsKey, {value: allocations});
@@ -578,9 +677,12 @@ module.exports = {
   bindReader,
   compose,
   copyEntries,
+  hasPhysicalSource,
   lookup,
+  markPhysicalSource,
   merge,
   originsOf,
+  preparePhysicalSources,
   reserveFilename,
   sourceOrigin,
   trackCarriers,

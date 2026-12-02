@@ -296,8 +296,116 @@ test('mutating one lazy raw attachment cannot alter cached source for later load
   assert.equal(warm.str, 'First');
 });
 
+test('physical dependency text supersedes only its matching generated origin', () => {
+  const {sourceOrigin, merge} = require('pugneum-error/source-registry');
+  const originKey = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const [name, source] of [
+    ['child.pg', 'p Child'],
+    ['child.txt', 'Child'],
+  ]) {
+    const origins = {[name]: 'old.pg', 'kept.pg': 'kept-origin.pg'};
+    const sources = {[name]: 'old', [originKey]: origins};
+    const peer = {[name]: 'independent generated text', [originKey]: origins};
+    load(parse(lex('include ' + name)), {
+      lex,
+      parse,
+      sources,
+      resolve: (name) => name,
+      read: () => source,
+    });
+    assert.equal(sources[name], source);
+    assert.equal(sourceOrigin(sources, name), name);
+    assert.equal(sourceOrigin(merge(sources), name), name);
+    assert.equal(sourceOrigin(sources, 'kept.pg'), 'kept-origin.pg');
+    assert.equal(sourceOrigin(peer, name), 'old.pg');
+  }
+});
+
+test('lazy physical source origins roll back with their guarded writer', () => {
+  const {sourceOrigin} = require('pugneum-error/source-registry');
+  const originKey = Symbol.for('pugneum.generatedSourceOrigins');
+  const readLazy = Symbol.for('pugneum.readLazySource');
+  for (const [kind, nested] of ['mutable', 'frozen', 'reader'].flatMap((kind) =>
+    ['none', 'rollback', 'commit'].map((nested) => [kind, nested]),
+  )) {
+    const name = 'data.txt';
+    const origins = {[name]: 'generator.pg'};
+    const sources = {[name]: 'old', [originKey]: origins};
+    if (kind === 'frozen') Object.freeze(origins);
+    if (kind === 'reader')
+      Object.defineProperty(sources, originKey, {get: () => origins});
+    const options = {
+      lex,
+      parse,
+      sources,
+      resolve: (name) => name,
+      read: () => 'fresh',
+    };
+    const loaded = load(
+      parse(lex('include:text data.txt\ninclude:text data.txt')),
+      options,
+    );
+    const [outer, inner] = loaded.nodes.map((node) => node.file);
+    const undo = [];
+    const read = (file, undo) =>
+      Object.getOwnPropertyDescriptor(file, 'str').get[readLazy](file, undo);
+    assert.equal(sourceOrigin(sources, name), 'generator.pg');
+    assert.equal(read(outer, undo), 'fresh');
+    assert.equal(sourceOrigin(sources, name), name);
+    if (nested !== 'none') {
+      const innerUndo = [];
+      assert.equal(read(inner, innerUndo), 'fresh');
+      if (nested === 'rollback') innerUndo.pop()();
+    }
+    undo.pop()();
+    assert.equal(
+      sourceOrigin(sources, name),
+      nested === 'commit' ? name : 'generator.pg',
+    );
+    assert.equal(sources[name], nested === 'commit' ? 'fresh' : 'old');
+    assert.equal(read(outer), 'fresh');
+    assert.equal(sourceOrigin(sources, name), name);
+  }
+});
+
+test('delayed physical source publication commits text and provenance together', () => {
+  const {sourceOrigin} = require('pugneum-error/source-registry');
+  const originKey = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const locked of [false, true]) {
+    const name = 'data.txt';
+    const sources = {[name]: 'old', [originKey]: {[name]: 'generator.pg'}};
+    const file = load(parse(lex('include:text data.txt')), {
+      lex,
+      parse,
+      sources,
+      resolve: (name) => name,
+      read: () => 'physical',
+    }).nodes[0].file;
+    if (locked)
+      Object.defineProperty(sources, name, {
+        writable: false,
+        configurable: false,
+      });
+    Object.preventExtensions(sources);
+    if (locked) {
+      assert.throws(() => file.str, TypeError);
+      assert.equal(sources[name], 'old');
+      assert.equal(sourceOrigin(sources, name), 'generator.pg');
+    } else {
+      assert.equal(file.str, 'physical');
+      assert.equal(sources[name], 'physical');
+      assert.equal(sourceOrigin(sources, name), name);
+    }
+  }
+});
+
 test('current lazy revisions refresh shared diagnostics and older views cannot overwrite them', () => {
-  const sources = {};
+  const {sourceOrigin} = require('pugneum-error/source-registry');
+  const sources = {
+    [Symbol.for('pugneum.generatedSourceOrigins')]: {
+      'data.txt': 'generator.pg',
+    },
+  };
   let bytes = Buffer.from('old');
   const options = {
     lex,
@@ -311,6 +419,7 @@ test('current lazy revisions refresh shared diagnostics and older views cannot o
   const old = run('include:text');
   run('include');
   assert.equal(sources['data.txt'], 'old');
+  assert.equal(sourceOrigin(sources, 'data.txt'), 'data.txt');
   bytes = Buffer.from('new');
   const fresh = run('include:text');
   fresh.raw[0] = 88;
@@ -323,11 +432,13 @@ test('current lazy revisions refresh shared diagnostics and older views cannot o
   run('include');
   assert.equal(stale.str, 'next');
   assert.equal(sources['data.txt'], 'latest');
+  assert.equal(sourceOrigin(sources, 'data.txt'), 'data.txt');
   bytes = Buffer.from([0xff]);
   const binary = run('include:text');
   binary.raw[0] = 65;
   assert.equal(binary.str, 'A');
   assert.equal(Object.hasOwn(sources, 'data.txt'), false);
+  assert.equal(sourceOrigin(sources, 'data.txt'), 'data.txt');
 });
 
 test('reloading binary dependencies preserves lazy input and reconstructs fresh attachments', () => {

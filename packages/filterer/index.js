@@ -383,6 +383,54 @@ function createSourceState(options, root, registryOriginals) {
   };
 }
 
+// When the new root registry moves a retained source, coordinates inherited
+// from the old root must move with it. Nested Blocks with their own registry
+// keep their local filenames. The final schema validation supplies the exact
+// coordinates it accepted, including those on attributes and definitions.
+function rootSourceProjection(root, retained, options) {
+  const locations = options[filterLocations];
+  const inherited = new WeakSet();
+  const occurrences = [];
+  return {
+    // The validator captures coordinates on occurrences after reporting each
+    // record and its schema; only those occurrence frames are needed here.
+    add() {},
+    occurrence(entry, role) {
+      if (role === 'MixinParameter') return;
+      if (
+        entry.node !== root &&
+        (!inherited.has(entry.parent) ||
+          (role === 'Block' && locations.roots.get(entry.node)))
+      )
+        return;
+      inherited.add(entry);
+      occurrences.push(entry);
+    },
+    publish(context) {
+      const view = locations.sources(undefined, retained);
+      const names = view.carrierNames?.get(retained);
+      for (const {node, coordinates} of occurrences) {
+        const filename = names?.get(coordinates?.filename);
+        if (filename === undefined) continue;
+        const descriptor = Object.getOwnPropertyDescriptor(node, 'filename');
+        if (
+          descriptor
+            ? !descriptor.configurable && !descriptor.writable
+            : !Object.isExtensible(node)
+        )
+          throw error(
+            'INVALID_AST',
+            'Cannot remap the retained source filename in place',
+            nodeLocation(node, options),
+          );
+        rememberNode(node, context);
+        writeFilterField(node, 'filename', filename);
+      }
+      return view.sources;
+    },
+  };
+}
+
 function assertCanRetainSources(root, node, options) {
   const carrier = Object.getOwnPropertyDescriptor(root, sourceRegistry);
   if (
@@ -403,7 +451,8 @@ function assertCanRetainSources(root, node, options) {
 function restoreSourceState(state) {
   for (let index = state.entries.length - 1; index >= 0; index--) {
     const entry = state.entries[index];
-    Reflect.deleteProperty(entry.sources, entry.identity);
+    if (!sourceRegistries.hasPhysicalSource(entry.sources, entry.identity))
+      Reflect.deleteProperty(entry.sources, entry.identity);
     Reflect.deleteProperty(entry.origins, entry.identity);
   }
   for (let index = state.originDescriptors.length - 1; index >= 0; index--) {
@@ -673,6 +722,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     identity = `<filter ${name} output #${state.next++} from ${origin}:${line}:${column}>`;
   } while (
     locations.hasAuthoredFilename(identity) ||
+    sourceRegistries.hasPhysicalSource(retained, identity) ||
     Object.prototype.hasOwnProperty.call(sources, identity) ||
     Object.prototype.hasOwnProperty.call(origins, identity) ||
     (retained && Object.hasOwn(retained, identity))
@@ -680,10 +730,13 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   state.entries.push({sources, origins, identity});
   writeFilterField(sources, identity, result);
   let authoredOrigin = filename || invocation.filename;
-  const inputOrigins = sourceRegistries.originsOf(retained) || origins;
+  const retainedOrigins = sourceRegistries.originsOf(retained);
+  const inputOrigins = retainedOrigins || origins;
+  const inputRegistry = retainedOrigins ? retained : sources;
   const seen = new Set();
   while (
     typeof authoredOrigin === 'string' &&
+    !sourceRegistries.hasPhysicalSource(inputRegistry, authoredOrigin) &&
     Object.hasOwn(inputOrigins, authoredOrigin) &&
     !seen.has(authoredOrigin)
   ) {
@@ -1312,6 +1365,7 @@ function transformFilterTree(
   compilation,
   options,
   prevalidated,
+  projection,
 ) {
   const validation = {
     allowAliases: false,
@@ -1368,6 +1422,8 @@ function transformFilterTree(
   }
 
   visit(ast);
+  if (projection)
+    validation[Symbol.for('pugneum.collectValidatedObjects')] = projection;
   walk.validate(ast, validation);
 }
 
@@ -1378,11 +1434,22 @@ function applyFilters(ast, filters, options, context) {
     if (options.filename === undefined && ast) options.filename = ast.filename;
     const overlay = options.sources;
     const retained = ast && ast[sourceRegistry];
-    if (retained && retained !== options.sources) {
-      options.sources =
-        options.sources == null
-          ? retained
-          : sourceRegistries.merge(retained, options.sources);
+    let remapRoot = false;
+    if (retained && retained !== overlay) {
+      if (overlay == null) options.sources = retained;
+      else {
+        remapRoot = Object.getOwnPropertyNames(retained).some(
+          (name) =>
+            sourceRegistries.hasPhysicalSource(overlay, name) &&
+            !Object.hasOwn(overlay, name),
+        );
+        // Keep generated entries from this pass separate until composition.
+        // Copying a retained value into a reserved physical slot would give
+        // that slot a diagnostic frame that the overlay deliberately lacks.
+        options.sources = remapRoot
+          ? sourceRegistries.merge()
+          : sourceRegistries.merge(retained, overlay);
+      }
     }
     const compilation = error.getCompilationContext(options);
     delete options.compilationLimits;
@@ -1415,7 +1482,11 @@ function applyFilters(ast, filters, options, context) {
       maxDepth: walk.MAX_AST_DEPTH,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         add(record, role, parent) {
-          locations.add(record, role, parent);
+          locations.add(
+            record,
+            remapRoot && record === ast ? 'Block' : role,
+            parent,
+          );
           ownedNodes.add(record);
           if (role === 'FileReference') files.push(record);
         },
@@ -1433,6 +1504,7 @@ function applyFilters(ast, filters, options, context) {
       ),
       ownedNodes,
       sourceState: createSourceState(options, ast, registryOriginals),
+      rootProjection: remapRoot && rootSourceProjection(ast, retained, options),
       rollback: {
         nodes: [],
         seen: new WeakSet(),
@@ -1585,6 +1657,7 @@ function applyFilters(ast, filters, options, context) {
       context.compilation,
       options,
       rootCall,
+      rootCall && context.rootProjection,
     );
     if (rootCall) {
       for (const node of context.typedOutputs)
@@ -1593,12 +1666,15 @@ function applyFilters(ast, filters, options, context) {
         context.sourceState.entries.length &&
         ast[sourceRegistry] !== options.sources
       ) {
+        const sources = context.rootProjection
+          ? context.rootProjection.publish(context)
+          : options.sources;
         rememberNode(ast, context);
         const carrier = Object.getOwnPropertyDescriptor(ast, sourceRegistry);
         Object.defineProperty(ast, sourceRegistry, {
           configurable: carrier?.configurable ?? true,
           writable: true,
-          value: options.sources,
+          value: sources,
         });
       }
       // Deleting and re-adding an input field changes its enumeration order.

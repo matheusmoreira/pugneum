@@ -1214,6 +1214,45 @@ test('source composition reserves authored suffixes and preserves lazy receivers
   assert.equal(reads, 1);
 });
 
+test('physical source refresh reserves a formerly allocated generated filename', () => {
+  const {
+    compose,
+    merge,
+    markPhysicalSource,
+    sourceOrigin,
+  } = require('../source-registry');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const key = '<generated>';
+  const first = {[key]: 'First', [origins]: {[key]: 'input.pg'}};
+  const second = {[key]: 'Second', [origins]: {[key]: 'input.pg'}};
+  const assembled = compose(new Set([first, second]));
+  const physical = assembled.carrierNames.get(second).get(key);
+  assembled.sources[physical] = 'Physical';
+  markPhysicalSource(assembled.sources, physical);
+  const other = {
+    [physical]: 'Other generated',
+    [origins]: {[physical]: 'other.pg'},
+  };
+  for (const sources of [
+    assembled.sources,
+    merge(assembled.sources),
+    compose(new Set(), assembled.sources).sources,
+  ]) {
+    for (const order of [
+      [sources, other],
+      [other, sources],
+    ]) {
+      const result = compose(new Set(order));
+      const renamed = result.carrierNames.get(other).get(physical);
+      assert.notEqual(renamed, physical);
+      assert.equal(result.sources[physical], 'Physical');
+      assert.equal(sourceOrigin(result.sources, physical), physical);
+      assert.equal(result.sources[renamed], 'Other generated');
+      assert.equal(sourceOrigin(result.sources, renamed), 'other.pg');
+    }
+  }
+});
+
 test('source copies retain provider identity without merging distinct receivers', () => {
   const {compose, merge} = require('../source-registry');
   const origins = Symbol.for('pugneum.generatedSourceOrigins');

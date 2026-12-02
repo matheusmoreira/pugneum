@@ -2487,10 +2487,7 @@ class Lexer {
       text = trimmed || null;
       textStart = text === null ? null : content.length - trimmed.length;
     } else {
-      if (
-        field.afterStart === content.length ||
-        !content.substring(field.afterStart + 1)
-      ) {
+      if (!trimAsciiWhitespaceStart(content.substring(field.afterStart + 1))) {
         text = null;
         textStart = null;
       } else {

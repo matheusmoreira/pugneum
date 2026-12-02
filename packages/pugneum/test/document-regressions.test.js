@@ -26,6 +26,39 @@ function tocEntries(document) {
   );
 }
 
+test('resource padding alone does not become an explicit link label', () => {
+  for (const resource of ['/report', '"/report"', "'/report'"]) {
+    for (const padding of ['', ' ', '  ', '\t', '\t\t', ' \t ']) {
+      const result = compile('p @(' + resource + padding + ')');
+      const anchor = tags(result.document, 'a')[0];
+      assert.equal(anchor.attribs.href, '/report');
+      assert.equal(DomUtils.textContent(anchor), '/report');
+      const image = compile('p !(' + resource + padding + ')');
+      assert.equal(tags(image.document, 'img')[0].attribs.alt, '');
+    }
+  }
+  for (const newline of ['\n', '\r\n', '\r']) {
+    const source = ['p.', '  @(/report ', '    ) tail'].join(newline);
+    const result = compile(source);
+    assert.equal(
+      DomUtils.textContent(tags(result.document, 'a')[0]),
+      '/report',
+    );
+    assert.equal(
+      DomUtils.textContent(tags(result.document, 'p')[0]),
+      '/report tail',
+    );
+  }
+  const rich = compile('p @(/report  *(Label)  )');
+  assert.equal(DomUtils.textContent(tags(rich.document, 'a')[0]), ' Label  ');
+  assert.equal(tags(rich.document, 'strong').length, 1);
+  const nonSeparator = compile('p @(/report \u00a0)');
+  assert.equal(
+    DomUtils.textContent(tags(nonSeparator.document, 'a')[0]),
+    '\u00a0',
+  );
+});
+
 test('literal display text retains its value when projected into an image alternative', () => {
   function imageAlternative(body) {
     return compile('references\n  pic /p\n:emit', {

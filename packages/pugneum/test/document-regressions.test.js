@@ -26,6 +26,55 @@ function tocEntries(document) {
   );
 }
 
+test('invariant annotation child namespaces do not resolve unused encoding', () => {
+  function project(name, encoding, forwarding) {
+    const body = [
+      ...(forwarding ? ['mixin relay', '  block'] : []),
+      'math',
+      '  annotation-xml(encoding="' + encoding + '")',
+      ...(forwarding ? ['    +relay'] : []),
+      (forwarding ? '      ' : '    ') + name,
+      (forwarding ? '        ' : '      ') + 'img(alt=Available) Child',
+    ].join('\n');
+    return compile('references\n  pic /p\n:emit', {
+      filters: {
+        emit: {
+          type: 'syntax',
+          filter: () => [
+            {
+              type: 'ReferenceImage',
+              name: 'pic',
+              attrs: [],
+              block: parse(lex(body)),
+            },
+          ],
+        },
+      },
+    });
+  }
+  for (const forwarding of [false, true]) {
+    for (const name of ['svg', 'SVG', 'math', 'MATH']) {
+      for (const encoding of ['#{unknown}', 'text/html', 'application/xml']) {
+        const result = project(name, encoding, forwarding);
+        assert.equal(tags(result.document, 'img')[0].attribs.alt, 'Child');
+      }
+    }
+    assert.equal(
+      tags(project('span', 'text/html', forwarding).document, 'img')[0].attribs
+        .alt,
+      'Available',
+    );
+    assert.equal(
+      tags(project('span', 'application/xml', forwarding).document, 'img')[0]
+        .attribs.alt,
+      'Child',
+    );
+    assert.throws(() => project('span', '#{unknown}', forwarding), {
+      code: 'PUGNEUM:VARIABLE_OUTSIDE_MIXIN',
+    });
+  }
+});
+
 test('resource padding alone does not become an explicit link label', () => {
   for (const resource of ['/report', '"/report"', "'/report'"]) {
     for (const padding of ['', ' ', '  ', '\t', '\t\t', ' \t ']) {

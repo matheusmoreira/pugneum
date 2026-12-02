@@ -65,7 +65,14 @@ function elementContext(node, parent, resolveEncoding) {
   const name = staticElementName(node);
   const live = parent.childrenLive;
   if (name === null) return parent.live === live ? parent : {...parent, live};
-  let namespace = childNamespaceMode(parent, resolveEncoding);
+  // These child roots have the same final namespace on either side of the
+  // annotation integration boundary, so its encoding cannot affect them.
+  let namespace =
+    parent.namespace === 'math' &&
+    parent.name === 'annotation-xml' &&
+    ['svg', 'math'].includes(name)
+      ? name
+      : childNamespaceMode(parent, resolveEncoding);
   if (namespace === 'math-text')
     namespace = ['mglyph', 'malignmark'].includes(name) ? 'math' : 'html';
   else if (namespace === 'math-annotation')

@@ -138,6 +138,60 @@ test('early filter serialization retains enclosing fragment names and source ove
   }
 });
 
+test('source overlays do not duplicate a retained receiver-backed filter source', () => {
+  for (const kind of ['none', 'empty', 'unrelated', 'override', 'retained']) {
+    const filename = 'part.pg';
+    const part = filter(parse(lex(':make', {filename}), {filename}), {
+      make: {type: 'pugneum', filter: () => ':probe'},
+      probe: {type: 'text', filter: (input) => input},
+    });
+    const key = part.nodes[0].filename;
+    const registry = filter.sources(part);
+    const overlay = {
+      none: undefined,
+      empty: {},
+      unrelated: {'unrelated.pg': 'Other'},
+      override: {[key]: 'Override'},
+      retained: registry,
+    }[kind];
+    let reads = 0;
+    Object.defineProperty(registry, key, {
+      configurable: true,
+      get() {
+        assert.equal(this, registry);
+        reads++;
+        return ':probe';
+      },
+    });
+    part.nodes[0].nodes = parse(lex(':probe', {filename: key}), {
+      filename: key,
+    }).nodes;
+    const seen = [];
+    filter(
+      part,
+      {
+        probe: {
+          type: 'text',
+          filter: (input, attrs, context) => {
+            seen.push([
+              attrs.filename,
+              context.invocation.filename,
+              context.invocation.source,
+            ]);
+            return input;
+          },
+        },
+      },
+      {sources: overlay},
+    );
+    assert.deepEqual(seen, [
+      [key, key, kind === 'override' ? 'Override' : ':probe'],
+    ]);
+    assert.ok(Object.hasOwn(filter.sources(part), key));
+    assert.equal(reads > 0, kind !== 'override');
+  }
+});
+
 test('linker distinguishes an empty default from a missing or undefined default', () => {
   const source = 'mixin label(x)\n  p(title="#{x}") #{x}\n+label';
   for (const [parameter, expected] of [

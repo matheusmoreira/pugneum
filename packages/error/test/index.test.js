@@ -1213,3 +1213,35 @@ test('source composition reserves authored suffixes and preserves lazy receivers
   assert.equal(sources[selected], 'generated');
   assert.equal(reads, 1);
 });
+
+test('source copies retain provider identity without merging distinct receivers', () => {
+  const {compose, merge} = require('../source-registry');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const key = '<generated>';
+  const values = new WeakMap();
+  let reads = 0;
+  function source() {
+    reads++;
+    assert.ok(values.has(this));
+    return values.get(this);
+  }
+  function registry(text) {
+    const result = {[origins]: {[key]: 'input.pg'}};
+    Object.defineProperty(result, key, {get: source});
+    values.set(result, text);
+    return Object.freeze(result);
+  }
+  const one = registry('First'),
+    two = registry('Second');
+  const copy = merge(one, {});
+  const again = merge(copy, {'other.pg': 'Other'});
+  const {sources, carrierNames} = compose(new Set([again, copy, one, two]));
+  assert.equal(reads, 0);
+  for (const item of [one, copy, again])
+    assert.equal(carrierNames.get(item)?.get(key) ?? key, key);
+  const second = carrierNames.get(two).get(key);
+  assert.equal(second, key + ' [fragment 2]');
+  assert.equal(sources[key], 'First');
+  assert.equal(sources[second], 'Second');
+  assert.equal(reads, 2);
+});

@@ -2,6 +2,7 @@
 
 const registryKey = Symbol.for('pugneum.sourceRegistry');
 const originsKey = Symbol.for('pugneum.generatedSourceOrigins');
+const copiedReaders = new WeakMap();
 
 function lookup(registry, filename) {
   if (
@@ -36,6 +37,14 @@ function copyEntries(
       entry.writable = true;
     } else {
       entry.get = descriptor.get && (() => map(descriptor.get.call(registry)));
+      if (entry.get && (!remapValues || !names?.size))
+        copiedReaders.set(
+          entry.get,
+          copiedReaders.get(descriptor.get) || {
+            getter: descriptor.get,
+            receiver: registry,
+          },
+        );
     }
     Object.defineProperty(target, name, entry);
   }
@@ -212,16 +221,23 @@ function reserveFilename(authored, filename, registry) {
     authored.add(filename);
 }
 
-// Only data entries can prove equal without invoking a source provider.
-function sameDataEntry(left, right, key) {
+// A copied reader still refers to the same physical provider and receiver.
+// Compare that known provenance without invoking either lazy source getter.
+function sameSourceEntry(left, right, key) {
   const a = Object.getOwnPropertyDescriptor(left, key);
   const b = Object.getOwnPropertyDescriptor(right, key);
+  if (!a || !b) return false;
+  if (Object.hasOwn(a, 'value') || Object.hasOwn(b, 'value'))
+    return (
+      Object.hasOwn(a, 'value') &&
+      Object.hasOwn(b, 'value') &&
+      a.value === b.value
+    );
+  if (!a.get || !b.get) return false;
+  const aReader = copiedReaders.get(a.get) || {getter: a.get, receiver: left};
+  const bReader = copiedReaders.get(b.get) || {getter: b.get, receiver: right};
   return (
-    a &&
-    b &&
-    Object.hasOwn(a, 'value') &&
-    Object.hasOwn(b, 'value') &&
-    a.value === b.value
+    aReader.getter === bReader.getter && aReader.receiver === bReader.receiver
   );
 }
 
@@ -254,8 +270,8 @@ function compose(registries, overlay, authoredNames) {
       let name;
       if (
         first &&
-        sameDataEntry(first.registry, registry, key) &&
-        sameDataEntry(first.origins, origins, key)
+        sameSourceEntry(first.registry, registry, key) &&
+        sameSourceEntry(first.origins, origins, key)
       )
         name = first.name;
       else if (

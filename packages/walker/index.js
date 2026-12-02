@@ -1426,8 +1426,13 @@ function validateAST(ast, options) {
       if (
         completedDepth !== undefined &&
         (maxDepth === Infinity || entry.depth <= completedDepth)
-      )
+      ) {
+        // A resource charge can observe fresh coordinates at this attachment
+        // even when the rest of its schema is already known.
+        if (entry.coordinates)
+          validateLocation(node, entry.path, validationState);
         continue;
+      }
 
       if (compilationContext) {
         const fanout = validationArrayWork(node, type, validationState);

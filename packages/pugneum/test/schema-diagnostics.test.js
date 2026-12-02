@@ -272,6 +272,34 @@ test('runtime diagnostics use the accepted coordinates of each attachment and re
   }
 });
 
+test('memoized syntax validates fresh coordinate readings before rendering', () => {
+  for (const [field, readings] of [
+    ['filename', ['one.pg', 42]],
+    ['line', [1, 'wrong']],
+    ['column', [1, -1]],
+  ]) {
+    let reads = 0;
+    const shared = {
+      type: 'Text',
+      val: 'X',
+      get [field]() {
+        assert.ok(reads < readings.length);
+        return readings[reads++];
+      },
+    };
+    const ast = {type: 'Block', nodes: [shared, shared]};
+    assert.throws(
+      () => render(ast),
+      (error) => {
+        assert.equal(error.code, 'PUGNEUM:INVALID_AST');
+        assert.ok(error.message.includes('$.nodes[1].' + field));
+        return true;
+      },
+    );
+    assert.equal(reads, 2);
+  }
+});
+
 test('a Block reused as an attribute inherits the active tag source', () => {
   const fragment = (source) =>
     filter(parse(lex(':emit')), {

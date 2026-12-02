@@ -1278,8 +1278,7 @@ function validateAST(ast, options) {
   }
 
   const active = new WeakSet();
-  const completed = new WeakSet();
-  const completedDepth = new WeakMap();
+  const completed = new WeakMap();
   const recordObjects = new WeakSet();
   const validationState = {
     active,
@@ -1317,8 +1316,8 @@ function validateAST(ast, options) {
       const node = entry.node;
       if (entry.exit) {
         active.delete(node);
-        completed.add(node);
-        completedDepth.set(node, entry.depth);
+        if (!completed.has(node)) completed.set(node, new Map());
+        completed.get(node).set(entry.type, entry.depth);
         continue;
       }
 
@@ -1395,10 +1394,6 @@ function validateAST(ast, options) {
             node,
           );
         }
-        // A completed subtree may be reached at a greater depth through another
-        // incoming edge. Recheck that path before callbacks can observe it.
-        if (maxDepth === Infinity || entry.depth <= completedDepth.get(node))
-          continue;
       }
       const type = entry.type ?? readEdge(node, 'type', validationState);
       if (typeof type !== 'string' || !knownNodeTypes.has(type)) {
@@ -1422,6 +1417,15 @@ function validateAST(ast, options) {
         throw err;
       }
 
+      // Reuse a completed subtree only for the same accepted schema and an
+      // already-checked depth. A typed alias may require a different schema.
+      const completedDepth = completed.get(node)?.get(type);
+      if (
+        completedDepth !== undefined &&
+        (maxDepth === Infinity || entry.depth <= completedDepth)
+      )
+        continue;
+
       if (compilationContext) {
         const fanout = validationArrayWork(node, type, validationState);
         if (fanout > 0) {
@@ -1444,7 +1448,7 @@ function validateAST(ast, options) {
         entry.path,
         validationState,
       );
-      stack.push({exit: true, node, depth: entry.depth});
+      stack.push({exit: true, node, type, depth: entry.depth});
       for (let index = children.length - 1; index >= 0; index--) {
         const child = children[index];
         stack.push({

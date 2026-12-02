@@ -2046,6 +2046,32 @@ test('validation inherits a footnote definition location only within the same ph
   }
 });
 
+test('public validation checks each accepted type of an aliased node', () => {
+  for (const restricted of [false, true]) {
+    let reads = 0;
+    const shared = {
+      nodes: [],
+      get type() {
+        return ++reads === 1 ? 'Block' : 'FileReference';
+      },
+    };
+    const root = {type: 'Include', block: shared, file: shared};
+    assert.throws(
+      () =>
+        walk.validate(
+          root,
+          restricted ? {allowedTypes: new Set(['Include', 'Block'])} : {},
+        ),
+      {
+        code: 'INVALID_AST',
+        path: restricted ? '$.file' : '$.file.path',
+        kind: restricted ? 'disallowed-type' : 'shape',
+      },
+    );
+    assert.equal(reads, 2);
+  }
+});
+
 test('public validation uses one accepted call flag for an entire mixin occurrence', () => {
   for (const call of [false, true]) {
     for (const malformed of [false, true]) {

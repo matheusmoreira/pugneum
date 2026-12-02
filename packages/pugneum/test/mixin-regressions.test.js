@@ -1080,6 +1080,10 @@ test('aliased named contributions keep distinct discovery replay decisions', () 
       for (const part of parts) part.mode = mode;
       assert.equal(require('pugneum-walker').validate(ast), ast);
       assert.equal(render(ast, {warnings: []}), 'DXI');
+      assert.equal(
+        render(link.resolve(ast, {warnings: []}), {warnings: []}),
+        'DXI',
+      );
     }
   }
 });

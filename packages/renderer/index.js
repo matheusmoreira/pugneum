@@ -260,28 +260,16 @@ class Compiler {
     }
   }
 
-  locate(
-    node,
-    site = node === this.currentNode ? this.currentSite : undefined,
-  ) {
-    return this.locations.location(
-      site?.occurrence?.coordinates || {
-        filename: readField(node, 'filename', this.fields),
-        line: readField(node, 'line', this.fields),
-        column: readField(node, 'column', this.fields),
-      },
-      site ? site.carrier : this.locations.owners.get(node),
-    );
+  locate(site = this.currentSite) {
+    return this.locations.location(site.occurrence.coordinates, site.carrier);
   }
 
-  error(code, message, node, site) {
-    throw makeError(code, message, this.locate(node, site));
+  error(code, message, site) {
+    throw makeError(code, message, this.locate(site));
   }
 
-  warn(code, message, node, site) {
-    this.warnings.push(
-      makeError.warning(code, message, this.locate(node, site)),
-    );
+  warn(code, message, site) {
+    this.warnings.push(makeError.warning(code, message, this.locate(site)));
   }
 
   compile() {
@@ -302,7 +290,7 @@ class Compiler {
   warnUnusedMixins() {
     const entry = this.options.filename;
     for (const [identity, {mixin, site}] of this.mixinDeclarations) {
-      const filename = this.locate(mixin, site).filename;
+      const filename = this.locate(site).filename;
       const {sources} = this.locations.sources();
       if (
         !this.usedMixinDeclarations.has(identity) &&
@@ -311,7 +299,6 @@ class Compiler {
         this.warn(
           'UNUSED_MIXIN',
           "Mixin '" + mixin.name + "' is defined but never called",
-          mixin,
           site,
         );
       }
@@ -328,14 +315,13 @@ class Compiler {
   }
 
   rejectVoidContent() {
-    const {name, tag, site} = this.voidParent;
+    const {name, site} = this.voidParent;
     this.error(
       'VOID_ELEMENT_WITH_CONTENT',
       name +
         ' is a self closing element: <' +
         name +
         '> but contains nested content',
-      tag,
       site,
     );
   }
@@ -346,7 +332,7 @@ class Compiler {
       return;
     }
     if (this.captureDepth === 0 && str.length) {
-      const location = this.currentNode ? this.locate(this.currentNode) : {};
+      const location = this.locate();
       let bytes = Buffer.byteLength(str, 'utf8');
       if (this.pendingSurrogateLocation) {
         // The leading low surrogate was counted as a three-byte replacement
@@ -394,18 +380,19 @@ class Compiler {
     this.compilation.charge(
       'astNodes',
       1,
-      node && typeof node === 'object' ? this.locate(node, site) : {},
+      node && typeof node === 'object' ? this.locate(site) : {},
       'rendering AST nodes',
     );
     if (!node) {
       let msg;
       if (parent) {
+        const {filename, line} = this.locate();
         msg =
           'A child of ' +
           this.typeOf(parent) +
           ' (' +
-          (parent.filename ? parent.filename + ':' : '') +
-          parent.line +
+          (filename ? filename + ':' : '') +
+          line +
           ')';
       } else {
         msg = 'A top-level node';
@@ -422,7 +409,6 @@ class Compiler {
         this.error(
           'UNRESOLVED_AST_NODE',
           `AST node type '${type}' requires ${stage} before render`,
-          node,
           site,
         );
       }
@@ -433,10 +419,11 @@ class Compiler {
       } else {
         msg = 'A top-level node';
       }
+      const {filename, line} = this.locate(site);
       msg +=
         ' (' +
-        (node.filename ? node.filename + ':' : '') +
-        node.line +
+        (filename ? filename + ':' : '') +
+        line +
         ')' +
         ' is of type ' +
         type +
@@ -445,14 +432,11 @@ class Compiler {
       throw new TypeError(msg);
     }
 
-    const previousNode = this.currentNode;
     const previousSite = this.currentSite;
-    this.currentNode = node;
     this.currentSite = site;
     try {
       return visitor.call(this, node);
     } finally {
-      this.currentNode = previousNode;
       this.currentSite = previousSite;
     }
   }
@@ -504,7 +488,6 @@ class Compiler {
                   this.error(
                     'UNKNOWN_BLOCK_MODE',
                     `Unknown block mode '${callerBlock.mode}'`,
-                    callerBlock,
                     fragment.site,
                   );
               }
@@ -604,7 +587,6 @@ class Compiler {
       this.error(
         'INVALID_TAG_NAME',
         'Tag names must start with an ASCII letter',
-        tag,
       );
     }
     const normalizedName = asciiLowerCase(name);
@@ -639,7 +621,7 @@ class Compiler {
       // body is active, buffer discards formatting and rejects the first
       // substantive chunk without capturing or charging nonexistent output.
       if (nodes.length > 0) {
-        this.voidParent = {name, tag, site: this.currentSite};
+        this.voidParent = {name, site: this.currentSite};
         try {
           this.visit(tag.block, tag);
         } finally {
@@ -772,23 +754,17 @@ class Compiler {
     }
   }
 
-  resolveVariable(name, node, site = this.currentSite) {
+  resolveVariable(name, site) {
     if (this.callStack.length === 0) {
       this.error(
         'VARIABLE_OUTSIDE_MIXIN',
         `Variable '${name}' used outside mixin`,
-        node,
         site,
       );
     }
     const frame = this.callStack.at(-1);
     if (!Object.prototype.hasOwnProperty.call(frame.environment, name)) {
-      this.error(
-        'UNDEFINED_VARIABLE',
-        `Variable '${name}' is undefined`,
-        node,
-        site,
-      );
+      this.error('UNDEFINED_VARIABLE', `Variable '${name}' is undefined`, site);
     }
     return frame.environment[name];
   }
@@ -830,7 +806,7 @@ class Compiler {
         if (backslashes % 2 !== 0) {
           pieces.push(source.slice(marker, variable.end));
         } else {
-          const value = this.resolveVariable(variable.name, record, site);
+          const value = this.resolveVariable(variable.name, site);
           if (value === null) {
             hasNull = true;
           } else {
@@ -865,10 +841,13 @@ class Compiler {
     if (this.isCall(mixin)) {
       const binding = resolveMixinBinding(this.mixinScope, mixin.name);
       if (!binding) {
-        this.error('UNDEFINED_MIXIN', `Undefined mixin '${mixin.name}'`, mixin);
+        this.error('UNDEFINED_MIXIN', `Undefined mixin '${mixin.name}'`);
       }
       const declared = binding.declaration;
       this.usedMixinDeclarations.add(binding.identity);
+      const block = mixin.block;
+      const blockSite =
+        block && this.childSite(block, this.currentSite, 'block');
       let slots = binding.slots;
       if (!slots) {
         slots = inspectMixinSlots(
@@ -883,11 +862,14 @@ class Compiler {
             maxDepth: MAX_MIXIN_DEPTH,
             scope: this.mixinScope,
             callStack: this.callStack,
-            charge: (node) =>
+            childSite: this.childSite,
+            blockSite,
+            callerSources: this.callerSources,
+            charge: (_, site) =>
               this.compilation.charge(
                 'astNodes',
                 1,
-                this.locate(node),
+                this.locate(site),
                 'inspecting forwarded mixin slots',
               ),
           },
@@ -912,7 +894,6 @@ class Compiler {
           'UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
           `Attributes on a call to mixin '${mixin.name}' are not supported; ` +
             'apply classes, ids and attributes to an element inside the mixin instead',
-          mixin,
         );
       }
 
@@ -923,7 +904,6 @@ class Compiler {
         this.error(
           'MIXIN_ARGUMENT_COUNT_MISMATCH',
           `Too many arguments: mixin '${mixin.name}' declared ${len} called ${rawArgs.length}`,
-          mixin,
         );
       }
 
@@ -932,7 +912,6 @@ class Compiler {
           this.error(
             'RECURSIVE_MIXIN',
             `Recursive call to mixin '${mixin.name}' detected`,
-            mixin,
           );
         }
       }
@@ -941,13 +920,12 @@ class Compiler {
         this.error(
           'MIXIN_STACK_OVERFLOW',
           `Mixin call stack depth exceeded ${MAX_MIXIN_DEPTH}`,
-          mixin,
         );
       }
       this.compilation.charge(
         'mixinInvocations',
         1,
-        this.locate(mixin),
+        this.locate(),
         "rendering mixin '" + mixin.name + "'",
       );
 
@@ -979,10 +957,6 @@ class Compiler {
         }
       }
 
-      const block = mixin.block;
-      const blockSite =
-        block && this.childSite(block, this.currentSite, 'block');
-
       let namedBlocks = null;
       let unnamedBlock = null;
       let unnamedSite;
@@ -1009,7 +983,6 @@ class Compiler {
               this.error(
                 'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
                 `Content outside named blocks in call to mixin '${mixin.name}' which uses named blocks`,
-                node,
                 site,
               );
             }
@@ -1077,18 +1050,14 @@ class Compiler {
   }
 
   visitVariable(variable) {
-    const value = this.resolveVariable(variable.name, variable);
+    const value = this.resolveVariable(variable.name);
     if (value === null) return;
     this.buffer(value);
   }
 
-  visitMixinBlock(mixinBlock) {
+  visitMixinBlock() {
     if (this.callStack.length === 0) {
-      this.error(
-        'CALL_STACK_UNDERFLOW',
-        'MixinBlock used outside mixin call',
-        mixinBlock,
-      );
+      this.error('CALL_STACK_UNDERFLOW', 'MixinBlock used outside mixin call');
     }
     // Pop so the caller's yielded content renders in the caller's scope (one
     // frame up), restored in finally. namedBlocks !== null means this mixin
@@ -1111,7 +1080,7 @@ class Compiler {
 
   visitGiven(given) {
     if (this.callStack.length === 0) {
-      this.error('GIVEN_OUTSIDE_CALL', 'Given used outside mixin call', given);
+      this.error('GIVEN_OUTSIDE_CALL', 'Given used outside mixin call');
     }
     const frame = this.callStack.at(-1);
     if (frame.suppliedBlockNames.has(given.name)) {
@@ -1125,7 +1094,6 @@ class Compiler {
         this.error(
           'UNEXPECTED_NAMED_BLOCK',
           `Mixin '${declared.name}' does not define named block '${name}'`,
-          callerBlocks[name][0],
           this.callerSources.get(callerBlocks[name])[0],
         );
       }

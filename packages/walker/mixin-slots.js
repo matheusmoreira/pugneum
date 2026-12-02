@@ -42,32 +42,6 @@ function* callerBlockNodes(block, typeOf) {
   for (const {node} of callerBlockOccurrences(block, typeOf)) yield node;
 }
 
-function slotFrame(typeOf, scope, args, caller, plan, block, named, supplied) {
-  const incoming = named ? undefined : [...callerBlockNodes(block, typeOf)];
-  if (!named) {
-    named = new Map();
-    for (const child of incoming) {
-      if (typeOf(child) !== 'NamedBlock') continue;
-      if (!named.has(child.name)) named.set(child.name, []);
-      named.get(child.name).push(child);
-    }
-  }
-  return {
-    scope,
-    block,
-    args,
-    caller,
-    plan,
-    named,
-    incoming,
-    supplied: supplied || new Set(named.keys()),
-    activeSlots: new Set(),
-    namedBlockNames: new Set(),
-    usesUnnamedBlock: false,
-    cacheable: true,
-  };
-}
-
 // Follow selected fragments at their actual yield. Caller declarations can
 // affect a later lookup by a helper that captured that caller's lexical scope.
 function inspectMixinSlots(
@@ -80,6 +54,46 @@ function inspectMixinSlots(
 ) {
   const typeOf = options.typeOf || nodeType;
   const isCall = options.isCall || ((node) => node.call);
+  const childSite = options.childSite;
+  const incomingNodes = (block, site) => [
+    ...callerBlockOccurrences(block, typeOf, undefined, site, childSite),
+  ];
+  function slotFrame(
+    scope,
+    args,
+    caller,
+    plan,
+    block,
+    blockSite,
+    named,
+    supplied,
+  ) {
+    const incoming = named ? undefined : incomingNodes(block, blockSite);
+    if (!named) {
+      named = new Map();
+      for (const part of incoming) {
+        if (typeOf(part.node) !== 'NamedBlock') continue;
+        const name = part.node.name;
+        if (!named.has(name)) named.set(name, []);
+        named.get(name).push(part);
+      }
+    }
+    return {
+      scope,
+      block,
+      blockSite,
+      args,
+      caller,
+      plan,
+      named,
+      incoming,
+      supplied: supplied || new Set(named.keys()),
+      activeSlots: new Set(),
+      namedBlockNames: new Set(),
+      usesUnnamedBlock: false,
+      cacheable: true,
+    };
+  }
   const plan = {};
   const callers = options.callStack || [];
   const outsidePlan = {};
@@ -112,32 +126,39 @@ function inspectMixinSlots(
       return scope;
     }
     let outside = slotFrame(
-      typeOf,
       scopeFor(callers[0]?.callerScope || options.scope || binding.scope),
       undefined,
       undefined,
       outsidePlan,
     );
     for (const [index, call] of callers.entries()) {
+      const named = new Map();
+      for (const [name, nodes] of Object.entries(call.namedBlocks || {})) {
+        const sites = options.callerSources?.get(nodes);
+        named.set(
+          name,
+          nodes.map((node, index) => ({node, carrier: sites?.[index]})),
+        );
+      }
       outside = slotFrame(
-        typeOf,
         scopeFor(call.calleeScope),
         call.environment,
         outside,
         callerPlans[index],
         call.block,
-        new Map(Object.entries(call.namedBlocks || {})),
+        call.blockSite,
+        named,
         call.suppliedBlockNames,
       );
     }
     outside.scope = scopeFor(options.scope || binding.scope);
     root = slotFrame(
-      typeOf,
       localScope(binding.scope),
       environment,
       outside,
       plan,
       call.block,
+      options.blockSite,
     );
     // Persist decisions only for actual call occurrences. A yielded caller
     // block can execute at multiple sites, with different bindings or namespaces.
@@ -151,12 +172,17 @@ function inspectMixinSlots(
       }
       return current;
     }
-    function children(nodes, owner, context, parent, skipNamed) {
-      for (let index = 0; index < nodes.length; index++) {
-        const node = nodes[index];
+    function* childrenOf(node, site) {
+      for (const [index, child] of node.nodes.entries())
+        yield {node: child, carrier: childSite?.(child, site, 'nodes', index)};
+    }
+    function children(occurrences, owner, context, parent, skipNamed) {
+      let index = 0;
+      for (const {node, carrier} of occurrences) {
+        const step = index++;
         if (skipNamed && typeOf(node) === 'NamedBlock') continue;
-        route.push(index);
-        visit(node, owner, context, parent);
+        route.push(step);
+        visit(node, owner, context, parent, carrier);
         route.pop();
       }
     }
@@ -172,7 +198,7 @@ function inspectMixinSlots(
     function run(binding, owner, context, parent) {
       owner.declaration = binding.declaration;
       active.add(binding.declaration);
-      visit(binding.declaration.block, owner, context, parent);
+      visitBody(binding.declaration, owner, context, parent, binding.site);
       active.delete(binding.declaration);
       if (
         owner.guessedUnnamed &&
@@ -185,21 +211,31 @@ function inspectMixinSlots(
         repeat = true;
       }
     }
-    function visit(node, owner, context, parent) {
-      if (owner !== root || replay) options.charge(node);
+    function visitBody(node, owner, context, parent, site) {
+      visit(
+        node.block,
+        owner,
+        context,
+        parent,
+        childSite?.(node.block, site, 'block'),
+      );
+    }
+    function visit(node, owner, context, parent, site) {
+      if (owner !== root || replay) options.charge(node, site);
       switch (typeOf(node)) {
         case 'MixinBlock': {
           owner.usesUnnamedBlock = true;
           const named = owner.plan?.usesNamed || owner.namedBlockNames.size > 0;
           if (!named && owner.named.size) owner.guessedUnnamed = true;
-          const incoming = (owner.incoming ??= [
-            ...callerBlockNodes(owner.block, typeOf),
-          ]);
+          const incoming = (owner.incoming ??= incomingNodes(
+            owner.block,
+            owner.blockSite,
+          ));
           yieldToCaller(incoming, owner, context, parent, named);
           break;
         }
         case 'Block':
-          children(node.nodes, owner, context, parent);
+          children(childrenOf(node, site), owner, context, parent);
           break;
         case 'NamedBlock': {
           owner.namedBlockNames.add(node.name);
@@ -207,17 +243,20 @@ function inspectMixinSlots(
           const contributions =
             !owner.activeSlots.has(node.name) && owner.named.get(node.name);
           if (!contributions) {
-            children(node.nodes, owner, context, parent);
+            children(childrenOf(node, site), owner, context, parent);
             break;
           }
           owner.activeSlots.add(node.name);
+          const fallback = {node, carrier: site};
           for (const [index, part] of selectedParts(
-            node,
+            fallback,
             contributions,
+            (part) => part.node.mode,
           ).entries()) {
             route.push(index);
-            if (part === node) children(node.nodes, owner, context, parent);
-            else yieldToCaller(part.nodes, owner, context, parent);
+            const selected = childrenOf(part.node, part.carrier);
+            if (part === fallback) children(selected, owner, context, parent);
+            else yieldToCaller(selected, owner, context, parent);
             route.pop();
           }
           owner.activeSlots.delete(node.name);
@@ -227,7 +266,7 @@ function inspectMixinSlots(
           owner.namedBlockNames.add(node.name);
           owner.cacheable = false;
           if (owner.supplied.has(node.name))
-            visit(node.block, owner, context, parent);
+            visitBody(node, owner, context, parent, site);
           break;
         case 'Mixin': {
           if (!isCall(node)) {
@@ -237,6 +276,7 @@ function inspectMixinSlots(
             }
             owner.scope.bindings[node.name] = {
               declaration: node,
+              site,
               scope: owner.scope,
             };
             break;
@@ -259,12 +299,12 @@ function inspectMixinSlots(
           run(
             callee,
             slotFrame(
-              typeOf,
               localScope(callee.scope),
               args,
               owner,
               invocationPlan(),
               node.block,
+              childSite?.(node.block, site, 'block'),
             ),
             context,
             parent,
@@ -274,14 +314,20 @@ function inspectMixinSlots(
         }
         case 'Footnotes':
           if (options.document && context === 'document')
-            for (const definition of node.definitions) {
+            for (const [index, definition] of node.definitions.entries()) {
               // A deferred note sees the same captured scopes as its helpers
               // and caller yields. Isolate declarations in each scope it writes.
               const previous = noteWrites;
               noteWrites = new Map();
               route.push(definition);
               try {
-                visit(definition.block, owner, context, parent);
+                visitBody(
+                  definition,
+                  owner,
+                  context,
+                  parent,
+                  childSite?.(definition, site, 'definitions', index),
+                );
               } finally {
                 for (const [scope, bindings] of noteWrites)
                   scope.bindings = bindings;
@@ -292,15 +338,16 @@ function inspectMixinSlots(
           break;
         case 'BlockComment':
           if (node.buffer && context !== 'image')
-            visit(node.block, owner, 'comment', options.html);
+            visitBody(node, owner, 'comment', options.html, site);
           break;
         case 'ReferenceImage':
           if (options.document)
-            visit(
-              node.block,
+            visitBody(
+              node,
               owner,
               context === 'comment' ? 'comment' : 'image',
               context === 'image' ? parent : options.html,
+              site,
             );
           break;
         case 'Tag':
@@ -308,14 +355,14 @@ function inspectMixinSlots(
           if (context === 'image') {
             owner.cacheable = false;
             const child = options.element(node, parent, owner.args);
-            if (child) visit(node.block, owner, context, child);
-          } else visit(node.block, owner, context, parent);
+            if (child) visitBody(node, owner, context, child, site);
+          } else visitBody(node, owner, context, parent, site);
           break;
         case 'Filter':
         case 'ReferenceLink':
         case 'Include':
           if (options.document && node.block)
-            visit(node.block, owner, context, parent);
+            visitBody(node, owner, context, parent, site);
           break;
       }
     }
@@ -332,15 +379,20 @@ function inspectMixinSlots(
 
 // A replacement discards all preceding additions. Later prepends render in
 // reverse order, then the selected base, then appends in authored order.
-function selectedParts(declaration, contributions) {
+function selectedParts(
+  declaration,
+  contributions,
+  modeOf = (part) => part.mode,
+) {
   let base = declaration;
   const prepends = [],
     appends = [];
   for (const part of contributions) {
-    if (part.mode === 'replace') {
+    const mode = modeOf(part);
+    if (mode === 'replace') {
       base = part;
       prepends.length = appends.length = 0;
-    } else if (part.mode === 'prepend') prepends.push(part);
+    } else if (mode === 'prepend') prepends.push(part);
     else appends.push(part);
   }
   return [...prepends.reverse(), base, ...appends];

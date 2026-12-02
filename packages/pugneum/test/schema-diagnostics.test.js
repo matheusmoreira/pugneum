@@ -9,6 +9,103 @@ const parse = require('pugneum-parser');
 const filter = require('pugneum-filterer');
 const link = require('pugneum-linker');
 
+function generatedFragment(source) {
+  const options = {filename: 'host.pg'};
+  return filter(parse(lex(':gen', options), options), {
+    gen: {type: 'pugneum', filter: () => source},
+  });
+}
+
+test('slot discovery charges the active shared declaration body and helper child', () => {
+  for (const body of [true, false])
+    for (const shared of [true, false])
+      for (const retained of [true, false]) {
+        const source = (word) =>
+          body
+            ? 'mixin relay\n  block\nmixin outer\n  +relay\n    block\n+outer\n  p ' +
+              word
+            : 'mixin helper\n  | ' +
+              word +
+              '\n  block\nmixin outer\n  +helper\n    | Y\n+outer';
+        const first = generatedFragment(source('First'));
+        const second = generatedFragment(source('Second'));
+        const filename = first.nodes[0].filename;
+        const a = first.nodes[0].nodes[0],
+          b = second.nodes[0].nodes[0];
+        if (shared) {
+          if (body) b.block = a.block;
+          else b.block.nodes[0] = a.block.nodes[0];
+        }
+        if (!retained) delete second[Symbol.for('pugneum.sourceRegistry')];
+        const ast = {type: 'Block', nodes: [first, second]};
+        assert.equal(
+          render(ast),
+          body
+            ? '<p>First</p><p>Second</p>'
+            : shared
+            ? 'FirstYFirstY'
+            : 'FirstYSecondY',
+        );
+        const limit = body ? (shared ? 79 : 81) : 66;
+        const options = {
+          compilationLimits: {astNodes: limit},
+          ...(retained ? {} : {sources: {[filename]: 'Physical source'}}),
+        };
+        assert.throws(() => render(ast, options), {
+          code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+          resource: 'astNodes',
+          attempted: limit + 1,
+          filename: retained ? filename + ' [fragment 2]' : filename,
+          source: retained ? source('Second') : 'Physical source',
+          line: 2,
+          column: body ? 1 : 5,
+          msg: /inspecting forwarded mixin slots/,
+        });
+      }
+});
+
+test('slot discovery preserves caller sources across transparent blocks and repeated yields', () => {
+  for (const named of [false, true]) {
+    const source = named
+      ? 'mixin relay\n  block inner\nmixin outer\n  +relay\n    block inner\n      block inner\n+outer'
+      : 'mixin relay\n  block\nmixin outer\n  +relay\n    block\n+outer';
+    const ast = parse(lex(source));
+    const first = generatedFragment('| First'),
+      second = generatedFragment('| Second');
+    const filename = first.nodes[0].filename;
+    const text = first.nodes[0].nodes[0];
+    const part = named
+      ? {type: 'NamedBlock', mode: 'append', name: 'inner', nodes: [text]}
+      : text;
+    first.nodes[0].nodes[0] = second.nodes[0].nodes[0] = part;
+    ast.nodes.at(-1).block = {type: 'Block', nodes: [first, second]};
+    assert.equal(render(ast), 'FirstFirst');
+    for (const limit of named ? [40, 45] : [36, 41]) {
+      // The shared named contribution is memoized with its child. A directly
+      // repeated Text has its own accepted coordinates at the second edge.
+      const columns = named ? [3] : [3, 9];
+      let reads = 0;
+      Object.defineProperty(text, 'column', {
+        configurable: true,
+        get() {
+          assert.ok(reads < columns.length);
+          return columns[reads++];
+        },
+      });
+      assert.throws(() => render(ast, {compilationLimits: {astNodes: limit}}), {
+        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+        attempted: limit + 1,
+        filename: filename + ' [fragment 2]',
+        source: '| Second',
+        line: 1,
+        column: columns.at(-1),
+        msg: /inspecting forwarded mixin slots/,
+      });
+      assert.equal(reads, columns.length);
+    }
+  }
+});
+
 test('preflight resource diagnostics use the current shared-node source context', () => {
   const sourceRegistry = Symbol.for('pugneum.sourceRegistry');
   function fragment(source) {

@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
@@ -638,6 +639,40 @@ describe('rooted atomic publication', () => {
 
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'new');
     assert.deepStrictEqual(fs.readdirSync(root), ['atom.xml']);
+  });
+
+  test('an exclusive-open collision preserves the unrelated temporary sibling', (t) => {
+    const root = temporaryRoot(t);
+    fs.mkdirSync(path.join(root, 'nested'));
+    const files = createRootedFilesystem(root);
+    const uuid = '00000000-0000-4000-8000-000000000001';
+    const sibling = path.join(
+      root,
+      'nested',
+      `.pugneum.${process.pid}.${uuid}.temporary`,
+    );
+    fs.writeFileSync(sibling, 'unrelated');
+    fs.writeFileSync(path.join(root, 'nested/existing'), 'old');
+    t.mock.method(crypto, 'randomUUID', () => uuid);
+    for (const name of ['fresh', 'existing']) {
+      assert.throws(() => files.writeFileAtomic('nested/' + name, 'new'), {
+        code: 'EEXIST',
+      });
+      assert.equal(fs.readFileSync(sibling, 'utf8'), 'unrelated');
+      assert.equal(
+        fs.readFileSync(path.join(root, 'nested/existing'), 'utf8'),
+        'old',
+      );
+      assert.equal(fs.existsSync(path.join(root, 'nested/fresh')), false);
+    }
+    t.mock.restoreAll();
+    files.writeFileAtomic('nested/existing', 'new');
+    assert.equal(
+      fs.readFileSync(path.join(root, 'nested/existing'), 'utf8'),
+      'new',
+    );
+    assert.equal(fs.readFileSync(sibling, 'utf8'), 'unrelated');
+    assert.equal(fs.readdirSync(path.join(root, 'nested')).length, 2);
   });
 
   test('syncs each published file and its containing directory', (t) => {

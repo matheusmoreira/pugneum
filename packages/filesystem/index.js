@@ -653,9 +653,9 @@ module.exports = function createRootedFilesystem(root) {
       const existing = destinationStat(resolved, targetPath);
       const mode = existing ? existing.mode & 0o777 : 0o666;
       const tempName = privateSiblingName('temporary');
-      tempPath = path.join(handle.basePath, tempName);
+      const candidatePath = path.join(handle.basePath, tempName);
       tempFd = fs.openSync(
-        tempPath,
+        candidatePath,
         openFlags(fs.constants.O_WRONLY, [
           fs.constants.O_CREAT,
           fs.constants.O_EXCL,
@@ -663,6 +663,7 @@ module.exports = function createRootedFilesystem(root) {
         ]),
         mode,
       );
+      tempPath = candidatePath;
       if (!fs.fstatSync(tempFd).isFile()) {
         throw notRegularFile(requestedPath);
       }

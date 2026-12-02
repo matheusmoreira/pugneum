@@ -323,6 +323,69 @@ test('independent assemblies retain equivalent lazy generated origins', () => {
   assert.equal(reads, 0);
 });
 
+test('an allocated source and its original keep one diagnostic filename', () => {
+  const walk = require('pugneum-walker');
+  const filename = 'host.pg';
+  const originsKey = Symbol.for('pugneum.generatedSourceOrigins');
+  const image = 'img(src=two)';
+  const make = (source) =>
+    filter(parse(lex(':make', {filename}), {filename}), {
+      make: {type: 'pugneum', filter: () => source},
+    });
+  for (const lazy of [false, true]) {
+    for (const selfOrigin of [false, true]) {
+      const first = make('p first');
+      const second = make(image);
+      const key = second.nodes[0].filename;
+      const name = key + ' [fragment 2]';
+      const origins = filter.sources(second)[originsKey];
+      const origin = selfOrigin ? key : filename;
+      let reads = 0;
+      if (lazy)
+        Object.defineProperty(origins, key, {
+          get() {
+            assert.equal(this, origins);
+            reads++;
+            return origin;
+          },
+        });
+      else origins[key] = origin;
+      const allocated = link.assemble(block(first, second));
+      const cloned = walk(allocated, null, {clone: true});
+      for (const part of [allocated, cloned]) {
+        for (const order of [
+          [part, second],
+          [second, part],
+        ]) {
+          for (const override of [undefined, '', 'override']) {
+            const warnings = pg.createWarningCollector();
+            const before = reads;
+            const result = link.resolve(block(...order), {
+              warnings,
+              sources: override === undefined ? undefined : {[name]: override},
+            });
+            const retained = filter.sources(result);
+            assert.deepEqual(Object.getOwnPropertyNames(retained).sort(), [
+              key,
+              name,
+            ]);
+            assert.deepEqual(
+              warnings.map((w) => [w.filename, w.source]),
+              [[name, override ?? image]],
+            );
+            assert.equal(reads, before);
+            assert.equal(
+              retained[originsKey][name],
+              selfOrigin ? name : filename,
+            );
+          }
+        }
+      }
+      assert.equal(second.nodes[0].filename, key);
+    }
+  }
+});
+
 test('an independently installed walker preserves physical reader identity', (t) => {
   const fs = require('node:fs');
   const os = require('node:os');

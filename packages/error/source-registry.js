@@ -2,6 +2,7 @@
 
 const registryKey = Symbol.for('pugneum.sourceRegistry');
 const originsKey = Symbol.for('pugneum.generatedSourceOrigins');
+const allocationsKey = Symbol.for('pugneum.generatedSourceAllocations');
 // An AST can cross several installations of the same packages. Share reader
 // identity within the realm without inspecting any caller-supplied function.
 const readersKey = Symbol.for('pugneum.sourceRegistry.copiedReaders');
@@ -110,15 +111,35 @@ function copyEntries(
 function merge(...registries) {
   const sources = Object.create(null);
   const origins = Object.create(null);
+  const allocations = new Map();
   for (const registry of registries) {
     copyEntries(sources, registry);
-    copyEntries(origins, originsOf(registry));
+    const incoming = originsOf(registry);
+    copyEntries(origins, incoming);
+    mergeAllocations(allocations, registry, incoming);
   }
   Object.defineProperty(sources, originsKey, {
     configurable: true,
     value: origins,
   });
+  if (allocations.size)
+    Object.defineProperty(sources, allocationsKey, {value: allocations});
   return sources;
+}
+
+function allocationRecords(registry) {
+  return (
+    registry && Object.getOwnPropertyDescriptor(registry, allocationsKey)?.value
+  );
+}
+
+function mergeAllocations(allocations, registry, origins) {
+  const retained = allocationRecords(registry);
+  if (!origins || (!allocations.size && !retained?.size)) return;
+  for (const key of Object.getOwnPropertyNames(origins)) {
+    if (retained?.has(key)) allocations.set(key, retained.get(key));
+    else allocations.delete(key);
+  }
 }
 
 // A composed stage owns one registry. A Block carrying a registry starts a
@@ -370,71 +391,186 @@ function sourceEntryIdentities() {
   };
 }
 
-function compose(registries, overlay, authoredNames) {
-  const sources = merge();
-  const registryCopies = new Map([
-    [sources, sources],
-    [sources[originsKey], sources[originsKey]],
-  ]);
-  const carrierNames = new Map();
+// A prior allocation gets first choice of its existing spelling, regardless of
+// whether a later composition sees the original or the allocated copy first.
+// Index by the original synthetic key as well as both physical providers.
+function allocateNames(
+  registries,
+  overlay,
+  overlayOrigins,
+  authoredNames,
+  identify,
+) {
   const generated = new Map();
-  const identify = sourceEntryIdentities();
-  const overlayOrigins = originsOf(overlay);
   const authored = new Set(authoredNames);
   const reserved = new Set(authored);
+  const occupied = new Set();
+  const carriers = [];
   for (const registry of registries) {
     const origins = originsOf(registry);
+    const records = allocationRecords(registry);
+    const entries = [];
+    carriers.push({registry, origins, entries, names: new Map()});
     for (const key of Object.getOwnPropertyNames(registry)) {
       reserved.add(key);
-      if (!origins || !Object.hasOwn(origins, key)) authored.add(key);
-    }
-  }
-  for (const registry of registries) {
-    const origins = originsOf(registry);
-    const names = new Map();
-    for (const key of Object.getOwnPropertyNames(origins || {})) {
-      if (!Object.hasOwn(registry, key)) continue;
-      let group = generated.get(key);
-      if (!group) generated.set(key, (group = {providers: new Map(), next: 2}));
+      if (!origins || !Object.hasOwn(origins, key)) {
+        authored.add(key);
+        continue;
+      }
+      const record = records?.get(key);
+      const base = record?.base ?? key;
+      let group = generated.get(base);
+      if (!group) {
+        const overridden =
+          overlay &&
+          Object.hasOwn(overlay, base) &&
+          (!registries.has(overlay) ||
+            !overlayOrigins ||
+            !Object.hasOwn(overlayOrigins, base));
+        group = {
+          base,
+          overridden,
+          providers: new Map(),
+          next: 2,
+          disambiguated: false,
+        };
+        generated.set(base, group);
+      }
       const source = identify(registry, key);
       const origin = identify(origins, key);
-      let provider = group.providers.get(source);
-      const existing = provider?.get(origin);
-      let name;
-      if (existing !== undefined) name = existing;
-      else if (
-        !authored.has(key) &&
-        (!group.providers.size ||
-          (overlay &&
-            Object.hasOwn(overlay, key) &&
-            (!registries.has(overlay) ||
-              !overlayOrigins ||
-              !Object.hasOwn(overlayOrigins, key))))
-      )
-        name = key;
-      else {
-        do {
-          name = key + ' [fragment ' + group.next++ + ']';
-        } while (reserved.has(name));
-        reserved.add(name);
-      }
-      if (!provider) group.providers.set(source, (provider = new Map()));
-      provider.set(origin, name);
-      if (name !== key) names.set(key, name);
+      if (!group.providers.has(source))
+        group.providers.set(source, {current: new Map(), original: new Map()});
+      const providers = group.providers.get(source);
+      const prior =
+        record &&
+        Object.hasOwn(record, 'retained') &&
+        identify(record, 'retained') === origin
+          ? record
+          : undefined;
+      entries.push({key, group, providers, origin, record, prior});
     }
+  }
+  for (const {entries} of carriers) {
+    for (const entry of entries) {
+      const {key, group, providers, origin, record, prior} = entry;
+      if (!record) continue;
+      group.disambiguated = true;
+      if (!providers.current.has(origin))
+        providers.current.set(origin, {wasSuffix: key !== group.base});
+      const provider = providers.current.get(origin);
+      if (
+        provider.name === undefined &&
+        !authored.has(key) &&
+        (key === group.base || !generated.has(key)) &&
+        !occupied.has(key)
+      ) {
+        provider.name = key;
+        occupied.add(key);
+      }
+      if (prior) {
+        const original = identify(prior, 'original');
+        if (!providers.original.has(original))
+          providers.original.set(original, provider);
+      }
+    }
+  }
+  for (const {entries, names} of carriers) {
+    for (const {key, group, providers, origin} of entries) {
+      let provider = providers.current.get(origin);
+      if (!provider) {
+        provider = providers.original.get(origin) || {};
+        providers.current.set(origin, provider);
+      }
+      if (provider.name === undefined) {
+        const base = group.base;
+        let name = base;
+        if (
+          provider.wasSuffix ||
+          authored.has(base) ||
+          (occupied.has(base) && !group.overridden)
+        ) {
+          do {
+            name = base + ' [fragment ' + group.next++ + ']';
+          } while (reserved.has(name) || generated.has(name));
+        }
+        reserved.add(name);
+        occupied.add(name);
+        provider.name = name;
+      }
+      if (provider.name !== group.base) group.disambiguated = true;
+      if (provider.name !== key) names.set(key, provider.name);
+    }
+  }
+  return carriers;
+}
+
+function rememberOrigin(record, field, origins, key) {
+  const descriptor = Object.getOwnPropertyDescriptor(origins, key);
+  Object.defineProperty(
+    record,
+    field,
+    Object.hasOwn(descriptor, 'value')
+      ? {value: descriptor.value}
+      : {get: descriptor.get && bindReader(descriptor.get, origins)},
+  );
+}
+
+function compose(registries, overlay, authoredNames) {
+  const sources = merge();
+  const originsOut = sources[originsKey];
+  const registryCopies = new Map([
+    [sources, sources],
+    [originsOut, originsOut],
+  ]);
+  const carrierNames = new Map();
+  const allocations = new Map();
+  const seen = new Set();
+  const overlayOrigins = originsOf(overlay);
+  const identify = sourceEntryIdentities();
+  const carriers = allocateNames(
+    registries,
+    overlay,
+    overlayOrigins,
+    authoredNames,
+    identify,
+  );
+  for (const {registry, origins, entries, names} of carriers) {
     if (names.size) carrierNames.set(registry, names);
     copyEntries(sources, registry, names, true);
-    copyEntries(sources[originsKey], origins, names, true, true);
+    copyEntries(originsOut, origins, names, true, true);
+    for (const {key, group, prior} of entries) {
+      const name = names.get(key) ?? key;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      // If this allocation changed the origin provider, its unprojected
+      // original can still join this copy. Editing the retained origin revokes
+      // the association without evaluating either provider.
+      const original = prior || origins;
+      const originalKey = prior ? 'original' : key;
+      const projected =
+        identify(original, originalKey) !== identify(originsOut, name);
+      if (!group.disambiguated && !projected) continue;
+      const record = {base: group.base};
+      if (projected) {
+        rememberOrigin(record, 'original', original, originalKey);
+        rememberOrigin(record, 'retained', originsOut, name);
+      }
+      allocations.set(name, record);
+    }
     registryCopies.set(registry, sources);
-    if (origins) registryCopies.set(origins, sources[originsKey]);
+    if (origins) registryCopies.set(origins, originsOut);
   }
   if (overlay) {
     const names = carrierNames.get(overlay);
     copyEntries(sources, overlay, names);
-    copyEntries(sources[originsKey], overlayOrigins, names, false, true);
+    copyEntries(originsOut, overlayOrigins, names, false, true);
+    if (!registries.has(overlay))
+      mergeAllocations(allocations, overlay, overlayOrigins);
     registryCopies.set(overlay, sources);
-    if (overlayOrigins) registryCopies.set(overlayOrigins, sources[originsKey]);
+    if (overlayOrigins) registryCopies.set(overlayOrigins, originsOut);
   }
+  if (allocations.size)
+    Object.defineProperty(sources, allocationsKey, {value: allocations});
   return {sources, registryCopies, carrierNames};
 }
 

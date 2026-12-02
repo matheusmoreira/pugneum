@@ -1289,3 +1289,77 @@ test('lazy origin projections preserve exact composed substitution identity', ()
   assert.equal(sources[origins][name], 'D');
   assert.equal(reads, 2);
 });
+
+test('preexisting allocations respect authored and unrelated generated names', () => {
+  const {compose, merge} = require('../source-registry');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const base = '<generated>';
+  const second = base + ' [fragment 2]';
+  const third = base + ' [fragment 3]';
+  const carrier = (name, text) => ({
+    [name]: text,
+    [origins]: {[name]: 'host.pg'},
+  });
+  const first = carrier(base, 'first');
+  const original = carrier(base, 'second');
+  const allocated = merge(compose(new Set([first, original])).sources, {
+    extra: 'physical',
+  });
+  for (const other of [{[second]: 'physical'}, carrier(second, 'second')]) {
+    for (const order of [
+      [allocated, original, other],
+      [original, other, allocated],
+    ]) {
+      const {sources, carrierNames} = compose(new Set(order));
+      assert.equal(carrierNames.get(original).get(base), third);
+      assert.equal(carrierNames.get(allocated).get(second), third);
+      assert.equal(sources[base], 'first');
+      assert.equal(sources[second], other[second]);
+      assert.equal(sources[third], 'second');
+    }
+  }
+  const fresh = carrier(base, 'additional');
+  const {sources} = compose(new Set([fresh, original, allocated]));
+  assert.equal(sources[base], 'first');
+  assert.equal(sources[second], 'second');
+  assert.equal(sources[third], 'additional');
+
+  // An output reused only through the explicit overlay retains its allocations.
+  const overlayCopy = compose(new Set(), allocated).sources;
+  const viaOverlay = compose(new Set([original, overlayCopy]));
+  assert.deepEqual(Object.keys(viaOverlay.sources).sort(), [
+    base,
+    second,
+    'extra',
+  ]);
+});
+
+test('independent allocated origin mappings and user edits keep separate identities', () => {
+  const {compose} = require('../source-registry');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const first = {key: 'one', [origins]: {key: 'host.pg'}};
+  const third = {key: 'three', [origins]: {key: 'host.pg'}};
+  let reads = 0;
+  const table = {
+    get key() {
+      assert.equal(this, table);
+      reads++;
+      return 'key';
+    },
+  };
+  const original = {key: 'same source', [origins]: table};
+  const one = compose(new Set([first, original])).sources;
+  const two = compose(new Set([first, third, original])).sources;
+  const secondName = 'key [fragment 2]';
+  const thirdName = 'key [fragment 3]';
+  const combined = compose(new Set([one, two])).sources;
+  assert.equal(reads, 0);
+  assert.equal(combined[secondName], 'same source');
+  assert.equal(combined[thirdName], 'same source');
+  assert.equal(combined[origins][secondName], secondName);
+  assert.equal(combined[origins][thirdName], thirdName);
+  Object.defineProperty(one[origins], secondName, {value: 'edited.pg'});
+  const edited = compose(new Set([original, one])).sources;
+  assert.equal(edited[origins][secondName], 'edited.pg');
+  assert.equal(edited[origins][thirdName], thirdName);
+});

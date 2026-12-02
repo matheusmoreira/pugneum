@@ -113,24 +113,27 @@ test('shared records report the location accepted for their failing schema role'
   }
 });
 
-test('invalid mixin parameters inherit their declaration location, leaving metadata opaque', () => {
-  for (const accessors of [false, true]) {
+test('mixin parameter coordinates are optional diagnostic hints, not validated metadata', () => {
+  for (const mode of ['data', 'getter', 'throwing', 'absent']) {
     for (const consume of [walk.validate, render]) {
-      const parameter = {name: 42};
+      const parameter = {name: 'value'};
       let metadataReads = 0;
       for (const [field, value] of [
         ['filename', 'foreign.pg'],
         ['line', 83],
         ['column', 12],
       ]) {
+        if (mode === 'absent') continue;
         Object.defineProperty(
           parameter,
           field,
-          accessors
+          mode !== 'data'
             ? {
                 get() {
                   metadataReads++;
-                  throw new Error('opaque parameter ' + field + ' was read');
+                  if (mode === 'throwing')
+                    throw new Error('parameter ' + field + ' unavailable');
+                  return value;
                 },
               }
             : {value},
@@ -146,18 +149,34 @@ test('invalid mixin parameters inherit their declaration location, leaving metad
         line: 3,
         column: 2,
       };
+      const sources = {
+        'foreign.pg': 'Parameter source',
+        'main.pg': 'Declaration source',
+      };
+      consume(declaration, {sources});
+      assert.equal(metadataReads, 0);
+      parameter.name = 42;
+      const ownLocation = mode === 'data' || mode === 'getter';
       assert.throws(
-        () => consume(declaration),
+        () => consume(declaration, {sources}),
         (failure) => {
           assert.match(failure.code, /(?:^|:)INVALID_AST$/);
-          assert.equal(failure.filename, 'main.pg');
-          assert.equal(failure.line, 3);
-          assert.equal(failure.column, 2);
+          assert.equal(
+            failure.filename,
+            ownLocation ? 'foreign.pg' : 'main.pg',
+          );
+          assert.equal(failure.line, ownLocation ? 83 : 3);
+          assert.equal(failure.column, ownLocation ? 12 : 2);
+          if (consume === render)
+            assert.equal(failure.source, sources[failure.filename]);
           assert.match(failure.message, /\.args\[0\]\.name/);
           return true;
         },
       );
-      assert.equal(metadataReads, 0);
+      assert.equal(
+        metadataReads,
+        mode === 'getter' || mode === 'throwing' ? 3 : 0,
+      );
     }
   }
 });

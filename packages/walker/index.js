@@ -2242,7 +2242,6 @@ function errorLocation(
   occurrence = currentOccurrence(node, state),
 ) {
   if (!isNode(node) || !state) return node;
-  if (!hasLocationSchema(occurrence?.role)) return {};
   const location = {};
   for (const field of ['filename', 'line', 'column']) {
     try {

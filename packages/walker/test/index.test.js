@@ -1962,3 +1962,86 @@ describe('explicit replacement lifecycle', function () {
     assert.deepStrictEqual(events, ['before', 'after']);
   });
 });
+
+test('public validation keeps each accepted structural discriminator for its schema error', () => {
+  for (const constrained of [false, true]) {
+    let reads = 0;
+    const type = constrained ? 'Block' : 'Tag';
+    const child = {
+      get type() {
+        if (++reads > 1) throw Error('discriminator consumed twice');
+        return type;
+      },
+      name: '9bad',
+      attrs: [],
+      nodes: false,
+      filename: 'bad.pg',
+      line: 2,
+      block: {type: 'Block', nodes: []},
+    };
+    const root = constrained
+      ? {type: 'Given', name: 'slot', block: child}
+      : {type: 'Block', nodes: [child]};
+    assert.throws(() => walk.validate(root), {
+      code: 'INVALID_AST',
+      nodeType: type,
+      field: constrained ? 'nodes' : 'name',
+      filename: 'bad.pg',
+      line: 2,
+    });
+    assert.equal(reads, 1);
+  }
+});
+
+test('validation inherits a footnote definition location only within the same physical file', () => {
+  for (const effective of ['entry.pg', 'dependency.pg']) {
+    for (const filename of [undefined, effective, 'other.pg']) {
+      const child = {
+        type: 'Tag',
+        name: '3bad',
+        attrs: [],
+        block: {type: 'Block', nodes: []},
+        filename,
+      };
+      const definition = {
+        name: 'n',
+        line: 14,
+        column: 5,
+        block: {type: 'Block', nodes: [child]},
+      };
+      const body = {
+        type: 'Block',
+        nodes: [{type: 'Footnotes', definitions: [definition]}],
+      };
+      const root =
+        effective === 'entry.pg'
+          ? {...body, filename: effective}
+          : {
+              type: 'Block',
+              filename: 'entry.pg',
+              nodes: [
+                {
+                  type: 'Include',
+                  block: {type: 'Block', nodes: []},
+                  file: {
+                    type: 'FileReference',
+                    path: effective,
+                    fullPath: effective,
+                    ast: body,
+                  },
+                },
+              ],
+            };
+      assert.throws(
+        () => walk.validate(root),
+        (problem) => {
+          assert.equal(problem.code, 'INVALID_AST');
+          assert.equal(problem.filename, filename || effective);
+          assert.equal(problem.line, filename === 'other.pg' ? undefined : 14);
+          assert.equal(problem.column, filename === 'other.pg' ? undefined : 5);
+          return true;
+        },
+      );
+    }
+  }
+});

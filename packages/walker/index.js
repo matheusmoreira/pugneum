@@ -1398,7 +1398,7 @@ function validateAST(ast, options) {
         if (maxDepth === Infinity || entry.depth <= completedDepth.get(node))
           continue;
       }
-      const type = readEdge(node, 'type', validationState);
+      const type = entry.type ?? readEdge(node, 'type', validationState);
       if (typeof type !== 'string' || !knownNodeTypes.has(type)) {
         throw validationError(
           validationState,
@@ -1454,30 +1454,35 @@ function validateAST(ast, options) {
     }
   } catch (failure) {
     if (failure instanceof ASTValidationError && !failure[locatedDependency]) {
+      const locations = [];
+      let filename;
       for (let frame = entry; frame; frame = frame.parent) {
-        failure.inheritLocation(errorLocation(frame.node, validationState));
+        locations.push(errorLocation(frame.node, validationState));
         if (frame.definition)
-          failure.inheritLocation(
-            errorLocation(frame.definition, validationState),
-          );
+          locations.push(errorLocation(frame.definition, validationState));
         if (frame.dependencyFile) {
-          // The including occurrence has its own coordinates in another file.
-          if (!failure.filename) {
-            try {
-              const path = readEdge(
-                frame.dependencyFile,
-                'fullPath',
-                validationState,
-              );
-              if (typeof path === 'string')
-                failure.inheritLocation({filename: path});
-            } catch {
-              // A location provider cannot supersede the original schema error.
-            }
+          try {
+            const path = readEdge(
+              frame.dependencyFile,
+              'fullPath',
+              validationState,
+            );
+            if (typeof path === 'string') filename = path;
+          } catch {
+            // A location provider cannot supersede the original schema error.
           }
           break;
         }
       }
+      // First establish the physical file of each occurrence. Only then can
+      // the nearest same-file ancestor lend a missing line or column.
+      for (let i = locations.length - 1; i >= 0; i--) {
+        const location = locations[i];
+        if (!isNode(location)) continue;
+        if (location.filename) filename = location.filename;
+        else if (filename) location.filename = filename;
+      }
+      for (const location of locations) failure.inheritLocation(location);
     }
     objectCollector?.invalid?.(failure, entry);
     throw failure;
@@ -1616,6 +1621,7 @@ function validationArrayWork(node, type, state) {
 }
 
 function validateNodeShape(node, type, path, state) {
+  state.nodeType = type;
   const children = [];
   captureSourceRegistry(node, state);
   validateLocation(node, path, state);
@@ -1770,6 +1776,7 @@ function validateNodeShape(node, type, path, state) {
         if (state.validateDependencyASTs) {
           children.push({
             node: dependency,
+            type: 'Block',
             path: path + '.ast',
             dependencyFile: node,
           });
@@ -1808,7 +1815,7 @@ function addNode(node, field, path, children, state, expectedType) {
   if (expectedType && readEdge(child, 'type', state) !== expectedType) {
     throw invalidField(state, node, field, path, 'a ' + expectedType + ' node');
   }
-  children.push({node: child, path: path + '.' + field});
+  children.push({node: child, type: expectedType, path: path + '.' + field});
 }
 
 function addTypedNode(node, field, type, path, children, state) {
@@ -1843,7 +1850,11 @@ function addNodeArray(node, field, path, children, state, expectedType) {
         node,
       );
     }
-    children.push({node: child, path: path + '.' + field + '[' + index + ']'});
+    children.push({
+      node: child,
+      type: expectedType,
+      path: path + '.' + field + '[' + index + ']',
+    });
   }
 }
 
@@ -1986,6 +1997,7 @@ function validateFootnoteDefinitions(node, path, children, state) {
     }
     children.push({
       node: body,
+      type: 'Block',
       path: definitionPath + '.block',
       definition,
     });
@@ -2161,7 +2173,7 @@ function expectOptionalStringOrNull(node, field, path, state) {
 }
 
 function invalidField(state, node, field, path, expected, location) {
-  const type = state ? readEdge(node, 'type', state) : node.type;
+  const type = state ? state.nodeType : node.type;
   const failure = validationError(
     state,
     'shape',
@@ -2217,9 +2229,7 @@ class ASTValidationError extends Error {
   inheritLocation(location) {
     if (
       isNode(location) &&
-      (!this.filename ||
-        !location.filename ||
-        this.filename === location.filename)
+      (!this.filename || this.filename === location.filename)
     ) {
       if (!this.filename && typeof location.filename === 'string')
         this.filename = location.filename;

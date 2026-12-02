@@ -1678,6 +1678,41 @@ test('structured serialization finalizes nested text results exactly once', () =
   }
 });
 
+test('precomputed scalar text keeps its original value at a later text edge', () => {
+  const input = '<em>A & B</em>';
+  for (const outerType of ['text', 'html']) {
+    for (const edited of [false, true]) {
+      const scalar = applyFilters(parseSource(':text\n  ' + input)).nodes[0];
+      if (edited) scalar.val = 'new &amp; value';
+      const expected = edited || outerType === 'html' ? scalar.val : input;
+      const ast = applyFilters(parseSource(':make'), {
+        make: {
+          type: 'syntax',
+          filter: () => [
+            {
+              type: 'Filter',
+              name: 'inspect',
+              attrs: [],
+              block: {type: 'Block', nodes: [scalar]},
+            },
+          ],
+        },
+        inspect: {
+          type: outerType,
+          filter(value) {
+            assert.equal(value, expected);
+            return value;
+          },
+        },
+      });
+      assert.equal(
+        render(ast),
+        outerType === 'text' ? escapeText(expected) : expected,
+      );
+    }
+  }
+});
+
 test('included text retains its type across a containing filter boundary', () => {
   for (const type of ['text', 'html']) {
     const source = 'include:text data.txt';

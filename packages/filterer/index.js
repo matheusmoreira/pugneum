@@ -1706,6 +1706,19 @@ function appendTypedValue(segments, value) {
 
 function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
   if (!node.block) return {type: null, value: ''};
+  function takeText(child) {
+    const type = child[filterOutputType] || null;
+    const html = child.val;
+    const literal = !type && targetType === 'text' && child[literalText];
+    // Previously finalized scalar output still has its original display text.
+    // An edited node or a structure-to-HTML boundary keeps the current value.
+    Reflect.deleteProperty(child, filterOutputType);
+    context.typedOutputs.delete(child);
+    return {
+      type,
+      value: literal && literal.html === html ? literal.text : html,
+    };
+  }
   if (node.block.nodes.some((child) => child.type !== 'Text')) {
     // Siblings share one lexical scope. Consume top-level text at its typed
     // edge first, then render the complete sequence with one compiler.
@@ -1713,10 +1726,7 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
       if (child.type !== 'Text') return child;
       return {
         type: 'Text',
-        val: transitionFilterInput(
-          bodyNodeToTypedValue(child, node, options, context, mixinContext),
-          targetType,
-        ),
+        val: transitionFilterInput(takeText(child), targetType),
         filename: child.filename,
         line: child.line,
         column: child.column,
@@ -1731,14 +1741,11 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
     };
     const carrier = options[filterLocations].owners.get(node.block);
     if (carrier) body[sourceRegistry] = carrier;
-    return bodyNodeToTypedValue(body, node, options, context, mixinContext);
+    return serializeFilterBody(body, node, options, context, mixinContext);
   }
   const segments = [];
   for (const child of node.block.nodes) {
-    appendTypedValue(
-      segments,
-      bodyNodeToTypedValue(child, node, options, context, mixinContext),
-    );
+    appendTypedValue(segments, takeText(child));
   }
   return segments.length === 0
     ? {type: null, value: ''}
@@ -1747,20 +1754,7 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
     : {segments};
 }
 
-function bodyNodeToTypedValue(
-  node,
-  invocation,
-  options,
-  context,
-  mixinContext,
-) {
-  if (node.type === 'Text') {
-    const value = {type: node[filterOutputType] || null, value: node.val || ''};
-    // This node is consumed as a typed segment, not inserted in the document.
-    Reflect.deleteProperty(node, filterOutputType);
-    context.typedOutputs.delete(node);
-    return value;
-  }
+function serializeFilterBody(node, invocation, options, context, mixinContext) {
   // Any non-Text node (a Block produced by a nested pugneum/syntax filter, or
   // any other structured node) is rendered to its HTML serialization so a
   // string-consuming outer filter receives the inner output as HTML. Refuse

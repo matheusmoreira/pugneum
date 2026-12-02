@@ -199,8 +199,11 @@ function inspectMixinSlots(
             break;
           }
           owner.activeSlots.add(node.name);
-          for (const part of selectedParts(node, contributions)) {
-            route.push(part);
+          for (const [index, part] of selectedParts(
+            node,
+            contributions,
+          ).entries()) {
+            route.push(index);
             if (part === node) children(node.nodes, owner, context, parent);
             else yieldToCaller(part.nodes, owner, context, parent);
             route.pop();

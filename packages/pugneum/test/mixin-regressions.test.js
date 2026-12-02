@@ -1044,6 +1044,46 @@ test('repeated caller-block occurrences keep their own slot decisions on replay'
   }
 });
 
+test('aliased named contributions keep distinct discovery replay decisions', () => {
+  const source = [
+    'mixin twice',
+    '  block flush',
+    'mixin outer',
+    '  mixin relay',
+    '    block',
+    '  mixin mixed',
+    '    block',
+    '    +relay',
+    '      block option',
+    '  block stable',
+    '  +twice',
+    '    append flush',
+    '      +mixed',
+    '        block option',
+    '          | D',
+    '    append flush',
+    '      mixin relay',
+    '        | I',
+    '    append flush',
+    '      +mixed',
+    '        block option',
+    '          | D',
+    '+outer',
+    '  block option',
+    '    | X',
+  ].join('\n');
+  for (const mode of ['append', 'prepend']) {
+    for (const shared of [false, true]) {
+      const ast = parse(lex(source));
+      const parts = ast.nodes[1].block.nodes.at(-1).block.nodes;
+      if (shared) parts[2] = parts[0];
+      for (const part of parts) part.mode = mode;
+      assert.equal(require('pugneum-walker').validate(ast), ast);
+      assert.equal(render(ast, {warnings: []}), 'DXI');
+    }
+  }
+});
+
 test('direct rendering classifies mixin slots using the accepted discriminators', () => {
   const source =
     'mixin card\n  block title\n    | Default\n+card\n  block title\n    | Supplied';

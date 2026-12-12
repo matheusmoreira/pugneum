@@ -491,7 +491,7 @@ function cloneAst(
       if (
         ownership.registryCopies &&
         key === retainedSources &&
-        role === 'Block'
+        (role === 'Block' || role === 'Mixin')
       )
         descriptor.configurable = true;
       if (filterFields[role]?.destinations?.has(key))
@@ -516,7 +516,8 @@ function cloneAst(
       if (nodeTypes.has(source)) nodeTypes.set(copy, nodeTypes.get(source));
       if (
         carriers &&
-        nodeTypes.get(source) === 'Block' &&
+        (nodeTypes.get(source) === 'Block' ||
+          nodeTypes.get(source) === 'Mixin') &&
         retainedSources in source
       ) {
         const carrier = cloneGraph.readField(source, retainedSources, fields);

@@ -1245,6 +1245,36 @@ test('a reused entry map preserves active mixin origins during assembly', () => 
   }
 });
 
+test('a moved generated mixin retains its warning source and origin', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const walk = require('pugneum-walker');
+  const local = 'mixin local\n  p hi';
+  const generated = make(local);
+  const declaration = generated.nodes[0].nodes.pop();
+  const doc = {type: 'Block', nodes: [generated, declaration]};
+  for (const tree of [
+    doc,
+    walk(doc, null, {clone: true}),
+    link.assemble(doc),
+  ]) {
+    for (const stage of [render, link.resolve]) {
+      for (const replacement of [undefined, '', 'updated']) {
+        const warnings = [];
+        const sources =
+          replacement === undefined
+            ? undefined
+            : {[declaration.filename]: replacement};
+        stage(tree, {filename: 'host.pg', warnings, sources});
+        assert.deepEqual(
+          warnings.map((w) => [w.code, w.source]),
+          [['PUGNEUM:UNUSED_MIXIN', replacement ?? local]],
+        );
+      }
+    }
+  }
+});
+
 test('late generated declarations keep colliding authored origins after allocation', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

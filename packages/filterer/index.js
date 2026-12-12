@@ -429,20 +429,23 @@ function rootSourceProjection(root, retained, options) {
     add() {},
     occurrence(entry, role) {
       if (role === 'MixinParameter') return;
-      if (
-        entry.node !== root &&
-        (!inherited.has(entry.parent) ||
-          (role === 'Block' && locations.roots.get(entry.node)))
-      )
-        return;
+      if (entry.node !== root) {
+        if (!inherited.has(entry.parent)) return;
+        const own = locations.roots.get(entry.node);
+        if (own && !(role === 'Mixin' && own === retained)) return;
+      }
       inherited.add(entry);
       occurrences.push(entry);
     },
     publish(context) {
       const view = locations.sources(undefined, retained);
       const names = view.carrierNames?.get(retained);
-      if (!names) return view.sources;
       for (const {node, coordinates, type} of occurrences) {
+        // Extractable declarations sharing this root must follow its new
+        // registry even when only an explicit source override changed.
+        if (type === 'Mixin' && locations.roots.get(node) === retained)
+          remap(node, sourceRegistry, view.sources, context);
+        if (!names) continue;
         remap(node, 'filename', names.get(coordinates?.filename), context);
         if (type === 'Text')
           remap(
@@ -1215,16 +1218,20 @@ function applyFilterResult(
           generated.inputFilename,
           enclosing || options.sources,
         );
-      // Layout assembly extracts declarations from their enclosing Blocks.
-      // Keep the terminal authored name on the declaration that survives,
-      // including when one generated filter invoked another.
-      for (const [record, role] of generatedRecords)
-        if (role === 'Mixin' && !record.call)
-          sourceRegistries.rememberFilterInput(
-            record,
-            generated.authoredOrigin,
-            enclosing || options.sources,
-          );
+      // A declaration can leave its enclosing Block through assembly or
+      // inter-stage edits. Keep its provider and authored input together.
+      for (const [record, role] of generatedRecords) {
+        if (role !== 'Mixin' || record.call) continue;
+        Object.defineProperty(record, sourceRegistry, {
+          configurable: true,
+          value: options.sources,
+        });
+        sourceRegistries.rememberFilterInput(
+          record,
+          generated.authoredOrigin,
+          enclosing || options.sources,
+        );
+      }
       if (foreign && !wrap) {
         Object.defineProperty(
           node,

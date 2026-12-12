@@ -366,8 +366,8 @@ function mergeAllocations(allocations, registry, origins, active) {
   }
 }
 
-// A composed stage owns one registry. A Block carrying a registry starts a
-// physical source boundary for every accepted node and ancillary record below it.
+// A retained Block or a generated mixin declaration carries the physical
+// source for its descendants, even when moved into another syntax tree.
 function trackCarriers(read = (record) => record[registryKey], fallback) {
   const roots = new WeakMap();
   const owners = new Map();
@@ -400,8 +400,7 @@ function trackCarriers(read = (record) => record[registryKey], fallback) {
       const pending = entries.map((entry) => ({entry, carrier: fallback}));
       while (pending.length) {
         const {entry, carrier: inherited} = pending.pop();
-        const carrier =
-          (entry.type === 'Block' && roots.get(entry.node)) || inherited;
+        const carrier = roots.get(entry.node) || inherited;
         yield [entry, carrier];
         const children = entry.reused ? entry.previousChildren : entry.children;
         if (!children) continue;
@@ -418,7 +417,10 @@ function trackCarriers(read = (record) => record[registryKey], fallback) {
       // Mixin parameter descriptors have no source-location schema.
       if (role === 'MixinParameter') return;
       let own;
-      if (role === 'Block') {
+      if (
+        role === 'Block' ||
+        (role === 'Mixin' && Object.hasOwn(record, registryKey))
+      ) {
         if (!roots.has(record))
           roots.set(
             record,

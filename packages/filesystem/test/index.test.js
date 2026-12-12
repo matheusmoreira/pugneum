@@ -1167,34 +1167,39 @@ describe('rooted transactional publication', () => {
     assert.deepEqual(fs.readdirSync(root), []);
   });
 
-  test('Linux removal preflight checks case expansion before combining marks', (t) => {
+  test('Linux removal preflight checks ambiguous names before consuming chunks', (t) => {
     if (process.platform !== 'linux') return;
     const root = temporaryRoot(t);
     const files = createRootedFilesystem(root);
-    // On casefolded ext4 the iota in U+1FB3 receives the following acute.
-    const names = ['old/\u1fb3\u0301.txt', 'old/\u03b1\u03af.txt'];
+    const cases = [
+      ['old/post.html', 'old/Post.html'],
+      ['old/café', 'old/cafe\u0301'],
+      // On casefolded ext4 the iota in U+1FB3 receives the following acute.
+      ['old/\u1fb3\u0301.txt', 'old/\u03b1\u03af.txt'],
+    ];
     const cause = Object.assign(new Error('volume check'), {code: 'EACCES'});
     const probe = t.mock.method(fs, 'mkdtempSync', () => {
       throw cause;
     });
-    for (const pair of [names, names.slice().reverse()]) {
-      let consumed = false;
-      function* chunks() {
-        consumed = true;
-        yield 'new';
+    for (const names of cases)
+      for (const pair of [names, names.slice().reverse()]) {
+        let consumed = false;
+        function* chunks() {
+          consumed = true;
+          yield 'new';
+        }
+        const removals = pair.map((path) => ({path, remove: true}));
+        assert.throws(
+          () =>
+            files.writeFilesTransaction([
+              ...removals,
+              {path: 'feed.xml', chunks: chunks()},
+            ]),
+          {code: 'PUGNEUM:FILESYSTEM_WRITE_FAILED', cause},
+        );
+        assert.equal(consumed, false);
       }
-      const removals = pair.map((path) => ({path, remove: true}));
-      assert.throws(
-        () =>
-          files.writeFilesTransaction([
-            ...removals,
-            {path: 'feed.xml', chunks: chunks()},
-          ]),
-        {code: 'PUGNEUM:FILESYSTEM_WRITE_FAILED', cause},
-      );
-      assert.equal(consumed, false);
-    }
-    assert.equal(probe.mock.callCount(), 2);
+    assert.equal(probe.mock.callCount(), 2 * cases.length);
     assert.deepEqual(fs.readdirSync(root), []);
   });
 

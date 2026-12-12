@@ -91,6 +91,16 @@ already absent path is a checked no-op. Chunk iterables are consumed one file
 at a time, allowing large outputs to be staged without retaining every
 complete document in memory.
 
+A batch must have distinct destinations even when every removal is absent.
+On Linux, a single absent removal or a set of unambiguously different absent
+paths needs no staging write. If the names could coincide under case folding
+or Unicode normalization (for example, `Post.html` and `post.html`), preflight
+checks the destination volume. This can require creating a private temporary
+directory under their nearest existing parent. If that parent denies the
+probe, the batch fails
+with `FILESYSTEM_WRITE_FAILED` before consuming any chunks. This can also
+happen on a case-sensitive volume.
+
 DOS short names can depend on the other entries in their directory. When a
 prospective short name could alias another destination, preflight briefly creates
 empty directories at the proposed spellings in the checked parent. It verifies

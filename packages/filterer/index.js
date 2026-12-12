@@ -515,7 +515,7 @@ function canCarrySources(node) {
     : Object.isExtensible(node);
 }
 
-function retainBlockSources(node, sources, locations) {
+function retainBlockSources(node, sources, locations, parent) {
   const descriptor = Object.getOwnPropertyDescriptor(node, sourceRegistry);
   Object.defineProperty(
     node,
@@ -529,7 +529,7 @@ function retainBlockSources(node, sources, locations) {
           value: sources,
         },
   );
-  locations.add(node, 'Block');
+  locations.add(node, 'Block', parent);
 }
 
 function assertCanRetainSources(root, node, options) {
@@ -1363,7 +1363,8 @@ function applyFilterResult(
         ? {type: 'Block', nodes: ast, ...nodeCoordinates(node)}
         : node;
       rewriteFilter(node, type, wrap ? [block] : ast, context);
-      if (sources) retainBlockSources(block, sources, locations);
+      if (sources)
+        retainBlockSources(block, sources, locations, wrap ? node : undefined);
       break;
     }
     default:
@@ -1762,6 +1763,7 @@ function applyFilters(ast, filters, options, context) {
             options,
             callback,
           );
+          if (node.block) options[filterLocations].consume(node.block);
           applyFilterResult(
             node,
             resolved.type,
@@ -2019,7 +2021,15 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
     };
     const carrier = options[filterLocations].owners.get(node.block);
     if (carrier) body[sourceRegistry] = carrier;
-    return serializeFilterBody(body, node, options, context, mixinContext);
+    const serialized = serializeFilterBody(
+      body,
+      node,
+      options,
+      context,
+      mixinContext,
+    );
+    options[filterLocations].consume(body);
+    return serialized;
   }
   const segments = [];
   for (const child of node.block.nodes) {

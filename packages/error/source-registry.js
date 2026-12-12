@@ -484,9 +484,11 @@ function trackLocations(
     return false;
   }
 
-  // Keep the accepted path for syntax output. Index declarations waiting
-  // for a later publisher separately from edges with a settled source.
-  const waiting = new Map();
+  // A Block owns its registry for as long as the Block survives. A moved
+  // declaration only references it. Keep the dependent paths reversible
+  // through both publication and consumption of structured filter bodies.
+  const publishers = new Map();
+  const references = new Map();
   const deferred = new Map();
   const edges = new WeakMap();
   let provisional;
@@ -504,24 +506,52 @@ function trackLocations(
     if (input) pending.push(input);
   }
 
-  function activate(registry) {
-    const ready = waiting.get(registry);
-    if (!ready) return;
-    waiting.delete(registry);
+  function refresh(registry) {
     provisional = view = undefined;
-    while (ready.length) {
-      const entry = ready.pop();
+    const uses = references.get(registry);
+    if (!uses) return;
+    // Visit dependencies in parent order, including a declaration nested
+    // inside another reference to this same registry.
+    const affected = [...uses].reverse();
+    const seen = new Set();
+    while (affected.length) {
+      const entry = affected.pop();
       const {record, role, parent} = entry;
-      if (!deferred.has(record)) continue;
+      if (deferred.get(record) !== entry || seen.has(entry)) continue;
+      seen.add(entry);
       const own = carriers.rootFor(record, role);
-      const carrier = own || carriers.owners.get(parent);
+      const carrier = own || entry.local || carriers.owners.get(parent);
+      if (carriers.owners.get(record) === carrier) continue;
       carriers.owners.set(record, carrier);
-      if (own || (!deferred.has(parent) && !entry.proposed)) {
-        deferred.delete(record);
-        track(entry, carrier);
-      }
-      if (entry.children) for (const child of entry.children) ready.push(child);
+      if (entry.children)
+        for (const child of entry.children) affected.push(child);
     }
+  }
+
+  function consume(record) {
+    const root = edges.get(record);
+    if (!root) return;
+    const removed = new Set();
+    const stack = [root];
+    while (stack.length) {
+      const entry = stack.pop();
+      const {record, role} = entry;
+      if (!edges.delete(record)) continue;
+      if (entry.children) for (const child of entry.children) stack.push(child);
+      const registry = carriers.roots.get(record);
+      if (role === 'Block' && registry) {
+        const blocks = publishers.get(registry);
+        blocks.delete(record);
+        if (!blocks.size) {
+          publishers.delete(registry);
+          carriers.registries.delete(registry);
+          removed.add(registry);
+        }
+      }
+      if (entry.reference) references.get(entry.reference).delete(entry);
+      if (deferred.delete(record)) provisional = view = undefined;
+    }
+    for (const registry of removed) refresh(registry);
   }
 
   function add(record, role, parent, fields, trackFilename = true) {
@@ -530,22 +560,40 @@ function trackLocations(
     const previous = carriers.owners.get(record);
     carriers.add(record, role, parent, fields);
     const carrier = carriers.owners.get(record);
-    if (role === 'Block' && waiting.size) activate(carriers.roots.get(record));
+    if (role === 'Block' && carrier && carriers.roots.get(record)) {
+      if (!publishers.has(carrier)) {
+        publishers.set(carrier, new Set());
+        refresh(carrier);
+      }
+      publishers.get(carrier).add(record);
+    }
     if (trackFilename && (!seen || previous !== carrier)) {
       const own = carriers.rootFor(record, role);
-      const proposed = !own && role === 'Mixin' && carriers.roots.get(record);
+      const reference = role === 'Mixin' && carriers.roots.get(record);
       const ancestor = !own && deferred.get(parent);
-      const entry = {record, role, parent, fields, proposed};
-      edges.set(record, entry);
-      if (proposed || ancestor) {
+      let entry = edges.get(record);
+      if (!entry) {
+        entry = {record, role, parent, fields, reference};
+        edges.set(record, entry);
+        const incoming = edges.get(parent);
+        if (incoming) (incoming.children ??= []).push(entry);
+      } else if (entry.role !== role) {
+        // A rewritten filter now holds the output coordinates. The original
+        // invocation was reserved in its input carrier.
+        entry.role = role;
+        delete entry.filename;
+      }
+      if (reference || ancestor) {
         deferred.set(record, entry);
-        if (proposed) {
-          if (!waiting.has(proposed)) waiting.set(proposed, []);
-          waiting.get(proposed).push(entry);
+        if (reference) {
+          if (!references.has(reference)) references.set(reference, new Set());
+          references.get(reference).add(entry);
         }
-        if (ancestor) (ancestor.children ??= []).push(entry);
         provisional = view = undefined;
-      } else track(entry, carrier);
+      } else {
+        if (deferred.delete(record)) provisional = view = undefined;
+        track(entry, carrier);
+      }
     }
   }
 
@@ -553,8 +601,8 @@ function trackLocations(
     for (const entry of pending)
       reserve(filenameOf(entry), entry.carrier || options.sources);
     pending.length = 0;
-    // An inactive reference still reserves an authored spelling. Keep these
-    // claims reversible until the corresponding Block actually publishes.
+    // A declaration's spelling may change between authored and generated as
+    // publishers enter and leave. Keep these claims separate from stable ones.
     if (!provisional && deferred.size) {
       provisional = trackFilenames(overlay);
       for (const entry of deferred.values()) {
@@ -643,6 +691,7 @@ function trackLocations(
 
   return {
     add,
+    consume,
     owners: carriers.owners,
     roots: carriers.roots,
     rootFor: carriers.rootFor,
@@ -725,9 +774,13 @@ function trackLocations(
         }
       }
       for (const record of scope) {
+        const edge = edges.get(record);
+        // A wrapped or rewritten syntax result starts a new source scope.
+        // References below it can still activate their own publishers.
+        if (!scope.has(edge.parent)) edge.local = local;
         carriers.owners.set(record, local);
         if (deferred.has(record)) provisional = view = undefined;
-        else track(edges.get(record), local);
+        else track(edge, local);
       }
       return local;
     },

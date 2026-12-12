@@ -1826,6 +1826,93 @@ test('syntax with its invocation filename retains a generated ancestor', () => {
   }
 });
 
+test('syntax can return the projected invocation filename under a colliding publisher', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  const source = 'p Target';
+  for (const explicit of [true, false]) {
+    for (const frozen of [true, false]) {
+      const other = make('p Other');
+      const target = make(source);
+      const child = target.nodes[0];
+      child.nodes = parseAt(':bring', child.filename).nodes;
+      const doc = {type: 'Block', nodes: [other, target]};
+      const seen = [];
+      let selected;
+      filter(doc, {
+        bring: {
+          type: 'syntax',
+          filter(_, attrs, {invocation}) {
+            selected = attrs.filename;
+            seen.push([invocation.filename, invocation.source]);
+            const result = parseAt(
+              ':probe\nbr bad',
+              explicit ? selected : undefined,
+            );
+            return frozen ? [Object.freeze(result)] : result.nodes;
+          },
+        },
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation}) {
+            seen.push([attrs.filename, invocation.source]);
+            return 'ok';
+          },
+        },
+      });
+      assert.notEqual(selected, child.filename);
+      assert.deepEqual(seen, [
+        [selected, source],
+        [selected, source],
+      ]);
+      for (const tree of [doc, link.assemble(doc), link.resolve(doc)])
+        assert.throws(() => render(tree), {
+          code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+          filename: selected,
+          source,
+        });
+    }
+  }
+});
+
+test('a projected syntax name stops at a publisher and rolls back on failure', () => {
+  const target = make('p Target');
+  const child = target.nodes[0];
+  child.nodes = parseAt(':bring', child.filename).nodes;
+  const doc = {type: 'Block', nodes: [make('p Other'), target]};
+  const seen = [];
+  let original;
+  let selected;
+  assert.throws(
+    () =>
+      filter(doc, {
+        bring: {
+          type: 'syntax',
+          filter(_, attrs) {
+            selected = attrs.filename;
+            original = parseAt(':probe', selected);
+            const foreign = make('p Foreign', {[selected]: 'p Independent'});
+            foreign.nodes = parseAt(':probe', selected).nodes;
+            return [original, foreign, ...parseAt(':bad').nodes];
+          },
+        },
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation}) {
+            seen.push(invocation.source);
+            return '';
+          },
+        },
+        bad: null,
+      }),
+    {code: 'PUGNEUM:INVALID_FILTER_DESCRIPTOR'},
+  );
+  assert.deepEqual(seen, ['p Target', 'p Independent']);
+  assert.equal(original.filename, selected);
+  assert.equal(original.nodes[0].filename, selected);
+  assert.equal(original.nodes[0].type, 'Filter');
+});
+
 test('late generated declarations keep colliding authored origins after allocation', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

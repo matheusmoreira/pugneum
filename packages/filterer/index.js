@@ -148,6 +148,7 @@ function validateGeneratedAst(
   mixinContext,
   fields,
   registries,
+  syntaxParents,
 ) {
   const root = Array.isArray(ast)
     ? {
@@ -185,7 +186,12 @@ function validateGeneratedAst(
       [Symbol.for('pugneum.collectSourceRegistries')]: registries,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         add(record, role, parent) {
-          locations.add(record, role, parent || invocation, fields);
+          // A syntax result can be replaced by an owned copy. Register only
+          // the accepted tree, with the invocation as its actual parent.
+          if (syntaxParents) {
+            if (record !== root)
+              syntaxParents.set(record, parent === root ? invocation : parent);
+          } else locations.add(record, role, parent || invocation, fields);
           if (record !== root) records.set(record, role);
         },
       },
@@ -1191,6 +1197,7 @@ function applyFilterResult(
   context,
   nodeDepth,
   mixinContext,
+  invocation,
 ) {
   switch (type) {
     case 'text':
@@ -1291,6 +1298,7 @@ function applyFilterResult(
       validateArrayOutput(result, name, type, node, options);
       const fields = new Map();
       const registries = new Set();
+      const parents = new WeakMap();
       const validate = (output, schemaFields) =>
         validateGeneratedAst(
           output,
@@ -1303,6 +1311,7 @@ function applyFilterResult(
           mixinContext,
           schemaFields,
           schemaFields && registries,
+          parents,
         );
       const generatedRecords = validate(result, fields);
       context.compilation.charge(
@@ -1321,10 +1330,21 @@ function applyFilterResult(
         registries,
       );
       const locations = options[filterLocations];
+      for (const [record, role] of records)
+        locations.add(record, role, parents.get(record));
       const sources = locations.syntaxSources(
         node,
         records,
         context.sourceState.completedSources,
+        invocation.filename !== node.filename
+          ? (record) => {
+              if (record.filename !== invocation.filename) return;
+              const field = 'filename';
+              const descriptor = Object.getOwnPropertyDescriptor(record, field);
+              context.rollback.locations.push({record, field, descriptor});
+              writeFilterField(record, field, node.filename);
+            }
+          : undefined,
       );
       const wrap =
         sources &&
@@ -1741,6 +1761,7 @@ function applyFilters(ast, filters, options, context) {
             context,
             nodeDepth,
             mixinContext,
+            callback.invocation,
           );
           if (resolved.type === 'text' || resolved.type === 'html') {
             context.inputOrigins.set(node, {

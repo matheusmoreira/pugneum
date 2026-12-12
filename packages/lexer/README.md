@@ -26,9 +26,9 @@ lexing with a stable argument error.
  - `warnings` (array): optional shared sink for non-fatal diagnostics. The lexer
    pushes warning objects (as produced by `pugneum-error`'s `warning()`) into this
    array — for example when a typographic "smart" quote is used where a straight
-   attribute delimiter was expected. The same array is threaded through included
-   files and nested inline content so all warnings are collected in one place. If
-   omitted, warnings are still collected internally but discarded.
+   attribute delimiter was expected. Pass the same array to the parser
+   to collect warnings inside inline expressions. Without a sink the
+   corresponding stage discards its warnings.
 
 ```js
 console.log(JSON.stringify(lex('div(data-foo="bar")\n  p Hello', {filename: 'my-file.pg'}), null, 2))
@@ -117,7 +117,7 @@ console.log(JSON.stringify(lex('div(data-foo="bar")\n  p Hello', {filename: 'my-
 ]
 ```
 
-### Token stream contract (v1)
+### Token stream contract (v2)
 
 `lex()` returns a flat array of tokens. Every token has a string `type` and a
 `loc` object containing `start`, `end`, and the supplied `filename` (or
@@ -129,41 +129,30 @@ physical input, remain in source order, and stay within physical source bounds.
 A successful stream has these balance and termination guarantees:
 
 - `indent` and `outdent` tokens balance without an underflow.
-- `start-attributes`, `start-pipeless-text`, `start-interpolation`,
-  `start-ref-link`, `start-ref-image`, `start-footnote-ref`, and
-  `start-footnote-def` are properly nested with their corresponding `end-*`
-  tokens.
+- Each `start-attributes`, `start-pipeless-text`, and `start-footnote-def`
+  token has a matching, properly nested `end-*` token.
 - Exactly one zero-width `eos` token terminates the array. Empty input therefore
   returns an array containing only `eos`.
 
-Inline constructs at the start/end of a text span or immediately beside another
-construct do not create zero-length padding tokens. A zero-length text token is
-reserved for an explicitly authored empty text line, where it preserves the
-line boundary for downstream consumers.
+A `text` token carries plain or literal content. An explicit empty text line
+keeps its empty token. An `inline-source` token carries one physical span of
+prose in its string `val`, including escapes, possible markup, and adjacent
+text. Its `loc` covers the entire span. A pipeless block keeps separate
+physical lines and `newline` tokens. The parser decides where each reference,
+label, and following expression ends and which line breaks belong to a group.
+For example, `p @[guide Read me]` produces three tokens.
 
-Inline constructs are scanned by nested lexers internally, but their tokens are
-flattened into the one returned array between the applicable boundary tokens;
-no child `eos` token is exposed. The total template nesting budget is 256. Since
-every inline chain belongs to a containing expression, up to 255 nested inline
-elements are accepted; adding a 256th throws `PUGNEUM:NESTING_TOO_DEEP` instead
-of returning a stream that would exceed the parser's budget.
+| Type | Value | Columns on line 1 |
+| --- | --- | --- |
+| `tag` | `p` | 1 to 2 |
+| `inline-source` | `@[guide Read me]` | 3 to 19 |
+| `eos` | | 19 to 19 |
 
-Inline shorthand is lowered to ordinary tag and attribute tokens. Structure
-that has no literal spelling in the input uses a zero-width location at the
-corresponding shorthand payload boundary, while authored payload text keeps its
-physical span across escapes and multiline folding. Consumers must therefore
-use `loc`, rather than the length of a transformed token value, for source
-mapping. The final `eos` token is also zero-width.
-
-The inline grammar has one descriptor inventory shared by candidate
-recognition, multiline completeness scanning, and dispatch. Immediate `@()`
-links and `!()` images require a nonempty URL/source; deferred `@[]`, `![]`, and
-`^[]` forms require a nonempty identifier. When `@()` has no explicit label,
-its decoded URL is emitted as literal HTML text rather than recursively scanned
-as inline markup. The generated text token escapes HTML metacharacters while
-its location retains the authored URL span. Footnote definitions and uses share
-the identifier grammar
-`[A-Za-z0-9_-]+`.
+Pass this array to `parse(tokens, options)` as usual. Tools that consume
+the v1 expanded tokens can call `parse.expandInline(tokens, options)` from
+`pugneum-parser`. The parser reports malformed inline syntax, including
+unclosed references. Pass `options.source` to include the original lines in
+diagnostics.
 
 Structural whitespace is ASCII space, tab, or a physical line break.
 Non-ASCII whitespace at a grammar boundary—including before, between, or
@@ -189,9 +178,11 @@ coordinate space.
 
 ### Generated-source grammar helpers
 
-Packages that generate Pugneum source can use lexer-owned helpers rather
-than maintaining parallel grammar fragments:
+The following helpers expose lexical rules to source generators.
 
+- `lex.isInlineStart(source, start)` recognizes a two-character shorthand opener
+  at a zero-based UTF-16 offset. Use `parse.scanInlineGroup` from
+  `pugneum-parser` to find the end of the construct.
 - `lex.isValidAttributeName(name)` reports whether `name` is one complete HTML
   attribute-name token accepted by the lexer.
 - `lex.isUnquotedAttributeName(name)` additionally checks whether that complete
@@ -205,21 +196,14 @@ than maintaining parallel grammar fragments:
 - `lex.hasLiveInterpolation(source)` reports whether generated source contains
   a live `#{` opener. An even-length run of preceding backslashes leaves an
   opener live; an odd-length run escapes it.
-- `lex.scanInlineGroup(source, start)` returns the offset past a shorthand at
-  `start`, including any permitted appended attributes, or `-1` for an invalid
-  opener or incomplete construct. Rich prose, literal code, resources and
-  attributes follow the same delimiter rules as the lexer.
 - `lex.escapeLiveInterpolations(source)` inserts one backslash before each live
   `#{` opener. It is idempotent and is the supported way for source generators
   to preserve literal interpolation text through re-lexing, including inside
   inline code spans.
-- `lex.escapeInlineInterpolations(source)` prepares generated inline text that
-  may contain mixin calls. It protects `#{` openers in rich text and valid
-  interpolation markers in resource or attribute values. A malformed marker
-  such as `#{x1}` keeps its spelling in a URL or image alternative. Reference
-  identifiers and attribute names retain their exact spelling. The helper
-  quotes unquoted call arguments where needed so top-level and nested calls
-  receive the same literal value. Other inline shorthands remain active.
+
+The former `lex.scanInlineGroup` and `lex.escapeInlineInterpolations` helpers
+now live on `parse` in `pugneum-parser`. They use the same grammar as the
+source-to-AST path.
 
 ## License
 

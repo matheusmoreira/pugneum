@@ -335,6 +335,12 @@ function smokeLexer() {
     ordinary.map((token) => token.type),
     ['tag', 'text', 'eos'],
   );
+  const reference = '@[site *(read more)]';
+  const raw = lex('p ' + reference, {filename: 'inline.pg'})[1];
+  assert.strictEqual(raw.type, 'inline-source');
+  assert.strictEqual(raw.val, reference);
+  assert.deepStrictEqual(raw.loc.start, {line: 1, column: 3});
+  assert.deepStrictEqual(raw.loc.end, {line: 1, column: 3 + reference.length});
   const warnings = [];
   const smart = lex('a(href=‘/smart’) link', {
     filename: 'smart.pg',
@@ -347,7 +353,10 @@ function smokeLexer() {
 }
 
 function smokeParser() {
-  const lex = require('pugneum-lexer');
+  const parserRequire = createRequire(
+    path.join(packageDirectory('pugneum-parser'), 'package.json'),
+  );
+  const lex = parserRequire('pugneum-lexer');
   const parse = require('pugneum-parser');
   const filename = 'parser-readme.pg';
   const source = 'div(data-foo="bar")';
@@ -362,6 +371,27 @@ function smokeParser() {
     column: 5,
     filename,
   });
+
+  // Cross the package boundary using only serialized tokens. The parser must
+  // distinguish the mixed reference name from a separate attributed tag.
+  const reference = '@[k@[x]';
+  const body = reference + '#(b(title="]") next)';
+  const wire = JSON.stringify(lex('p ' + body, {filename}));
+  const tokens = JSON.parse(wire);
+  assert.strictEqual(tokens[1].type, 'inline-source');
+  assert.strictEqual(tokens[1].val, body);
+  assert.strictEqual(parse.scanInlineGroup(body, 0), reference.length);
+  const paragraph = parse(tokens, {filename}).nodes[0];
+  const [link, sibling] = paragraph.block.nodes;
+  assert.strictEqual(link.type, 'ReferenceLink');
+  assert.strictEqual(link.name, 'k@[x');
+  assert.strictEqual(link.column, 3);
+  assert.strictEqual(sibling.name, 'b');
+  assert.strictEqual(sibling.attrs[0].val, ']');
+  assert.strictEqual(sibling.block.nodes[0].val, 'next');
+  const expanded = parse.expandInline(JSON.parse(wire), {filename});
+  assert.ok(!expanded.some((token) => token.type === 'inline-source'));
+  assert.deepStrictEqual(parse(expanded, {filename}).nodes[0], paragraph);
 }
 
 function smokeLoader() {
@@ -703,7 +733,13 @@ function smokePlugins() {
 function smokeTable() {
   const table = require('pugneum-filter-table');
   const filter = require('pugneum-filterer');
-  const input = '| Name | Count |\n| --- | --- |\n| Alice | 42 |';
+  const input = [
+    'caption #{label}',
+    '| Name | Count |',
+    '| --- | --- |',
+    '| Alice | 42 |',
+    '| *(left|right) | #{value} |',
+  ].join('\n');
   assert.strictEqual(table.type, 'pugneum');
   assert.match(table.filter(input), /thead/);
   const ast = block([
@@ -723,8 +759,12 @@ function smokeTable() {
   ]);
   filter(ast, {table, outer: {type: 'html', filter: (input) => input}});
   const html = ast.nodes[0].val;
+  assert.ok(html.includes('<caption>#{label}</caption>'));
   assert.match(html, /<th scope="col">Name<\/th>/);
   assert.match(html, /<td>Alice<\/td>/);
+  assert.ok(
+    html.includes('<td><strong>left|right</strong></td><td>#{value}</td>'),
+  );
 }
 
 function makeCliProject(withFeed) {

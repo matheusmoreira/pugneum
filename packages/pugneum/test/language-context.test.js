@@ -3,7 +3,12 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const lex = require('pugneum-lexer');
+const parse = require('pugneum-parser');
 const pg = require('../');
+
+function expandedTokens(source, options) {
+  return parse.expandInline(lex(source, options), {...options, source});
+}
 
 test('reference labels allow standalone escaped openers before their own closing bracket', () => {
   const refs = 'references\n  guide /guide\n';
@@ -11,7 +16,7 @@ test('reference labels allow standalone escaped openers before their own closing
     const item = '@[guide 🪴 Type \\' + sigil + '[ here | now]';
     const html = '<a href="/guide">🪴 Type ' + sigil + '[ here | now</a>';
     assert.equal(
-      lex.scanInlineGroup('pre ' + item + ' rest', 4),
+      parse.scanInlineGroup('pre ' + item + ' rest', 4),
       4 + item.length,
     );
     assert.equal(pg.render(refs + 'p ' + item), '<p>' + html + '</p>');
@@ -31,7 +36,7 @@ test('reference labels allow standalone escaped openers before their own closing
         '\n  Next'
       ).replaceAll('\n', '\r\n');
     assert.equal(pg.render(source), '<p>' + html + '\nNext</p>');
-    const tokens = lex(source);
+    const tokens = expandedTokens(source);
     assert.deepEqual(tokens.find((t) => t.type === 'end-ref-link').loc.start, {
       line: 5,
       column: 15,
@@ -41,8 +46,8 @@ test('reference labels allow standalone escaped openers before their own closing
       column: 3,
     });
   }
-  assert.equal(lex.scanInlineGroup('@[guide Type \\![ here', 0), -1);
-  assert.throws(() => lex('p @[guide Type \\![ here'), {
+  assert.equal(parse.scanInlineGroup('@[guide Type \\![ here', 0), -1);
+  assert.throws(() => expandedTokens('p @[guide Type \\![ here'), {
     code: 'PUGNEUM:NO_END_BRACKET',
     line: 1,
     column: 3,
@@ -98,7 +103,7 @@ test('mixin padding locates Unicode separators before quoted arguments', () => {
       '\ufeffp.\r\n  #(+show(one\r\n    ' + padding + '"caption ) two"))',
     ]) {
       const lines = source.split(/\r?\n/);
-      assert.throws(() => lex(source, {filename: 'padding.pg'}), {
+      assert.throws(() => expandedTokens(source, {filename: 'padding.pg'}), {
         code: 'PUGNEUM:NON_ASCII_WHITESPACE',
         filename: 'padding.pg',
         line: lines.length,

@@ -7,7 +7,7 @@
 //   - A tag's trailing text (`tag <text>`) becomes a text node the lexer/parser
 //     reprocesses, so inline shorthands (`*(...)`, `@(...)`, ...) stay active in
 //     cell text by design. A literal `#{` would be read as a mixin interpolation
-//     (VARIABLE_OUTSIDE_MIXIN), so the lexer-owned generated-source helper
+//     (VARIABLE_OUTSIDE_MIXIN), so the parser's inline helper
 //     neutralizes it before this source is returned.
 //   - `(...)` after a tag is parsed by the lexer's attribute grammar, so any
 //     attribute string this module emits (formatAttrs) must be valid Pugneum
@@ -18,13 +18,14 @@
 //     cell text and is NOT escaped — it is handed to the lexer's attribute
 //     grammar as-is. A live `#{...}` there is variable interpolation outside a
 //     mixin, which crashes the re-lex (PUGNEUM:CALL_STACK_UNDERFLOW). Cell TEXT
-//     neutralizes `#{` through lex.escapeInlineInterpolations, but neutralizing
+//     neutralizes `#{` through parse.escapeInlineInterpolations, but neutralizing
 //     inside an attribute value was rejected; instead we detect it up front and
 //     raise a clean, coded INTERPOLATION_IN_TABLE_HEAD error.
 
 const classifyCell = require('./parse').classifyCell;
 const error = require('pugneum-error');
 const lex = require('pugneum-lexer');
+const parse = require('pugneum-parser');
 const filterAttributeSources = Symbol.for('pugneum.filterAttributeSources');
 
 // A verbatim attribute group (or tagged-cell head) is emitted as-is for the
@@ -52,7 +53,7 @@ function assertNoInterpolation(source, what, location) {
 // the type:'pugneum' re-lex. Backslash MUST be escaped before the quote, else a
 // trailing `\` would escape the closing quote and break string termination
 // (PUGNEUM:NO_END_BRACKET). Must stay in sync with the lexer's quoted-attribute
-// unescaping (packages/lexer/index.js scanChar).
+// unescaping (packages/lexer/tokens.js scanChar).
 function escapeAttrValue(val) {
   return String(val).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
@@ -383,8 +384,8 @@ function formatAttrs(attrs, location) {
 // Build one cell source line regardless of whether its head was authored
 // explicitly or supplied by the section. Alignment and header scope therefore
 // have one ordering and duplicate-attribute policy for both forms. Cell text
-// uses the lexer-owned literal-interpolation contract; inline shorthands stay
-// active, while every live `#{` survives the generated-source re-lex literally.
+// uses the parser's inline grammar. Shorthands stay active and every live
+// `#{` survives the generated source literally.
 function renderCell(classified, sectionTag, align, location) {
   const isVerbatim = classified.verbatim !== undefined;
   let head = isVerbatim ? classified.verbatim : classified.tag;
@@ -399,7 +400,7 @@ function renderCell(classified, sectionTag, align, location) {
   if (sectionTag === 'thead') head = addScopeColToThHead(head);
 
   const textPrefix = !isVerbatim && classified.text !== '' ? ' ' : '';
-  return head + textPrefix + lex.escapeInlineInterpolations(classified.text);
+  return head + textPrefix + parse.escapeInlineInterpolations(classified.text);
 }
 
 // Append indented Pugneum lines for a section (thead, tbody, or tfoot) directly
@@ -483,7 +484,7 @@ function generate(parsed, attrs, invocationLocation) {
       '  caption' +
         caption.attrStr +
         ' ' +
-        lex.escapeInlineInterpolations(caption.text),
+        parse.escapeInlineInterpolations(caption.text),
     );
   }
 

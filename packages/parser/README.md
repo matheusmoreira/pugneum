@@ -8,9 +8,9 @@ Install the parser and the lexer used by the source-to-AST example below:
 
     npm install pugneum-parser pugneum-lexer
 
-The parser itself accepts a token array and has no runtime dependency on the
-lexer. If your application already supplies a compatible token stream,
-installing `pugneum-parser` alone is sufficient.
+The parser installs `pugneum-lexer` for the token readers it uses inside
+inline expressions. Installing `pugneum-parser` alone is sufficient for a
+consumer that supplies token arrays.
 
 ## Usage
 
@@ -28,6 +28,7 @@ Convert pugneum tokens into an abstract syntax tree (AST).
    error handling. When omitted, the parser inherits the token stream's one
    consistent `loc.filename`
  - `source` (string): pugneum source code before tokenization; used in error handling
+ - `warnings` (array): shared mutable sink for warnings from inline expressions
  - `mixinContext` (`Array<'def' | 'call'>`): lexical context inherited by a
    fragment parse, ordered outermost to innermost. Pipeline stages use this
    when included or generated source will be inserted into an existing mixin;
@@ -81,12 +82,13 @@ console.log(JSON.stringify(ast, null, '  '))
 
 ### Input contract
 
-`tokens` must be the flat array produced by a successful `pugneum-lexer`
-tokenization under its Token stream contract (v1). In particular, each token
-must have a string `type` and a `loc.start` with one-based safe-integer `line`
-and `column` numbers; structural boundary tokens must balance; and one `eos`
-token must end the array. `options` may be omitted, set to `null`, or supplied
-as a non-array object. Other values throw a `TypeError`.
+Pass a flat array of tokens from `pugneum-lexer` (token stream v2) or an
+already expanded stream (v1). Each token needs a string `type` and a
+`loc.start` with one-based safe-integer `line` and `column` numbers.
+Structural boundary tokens must balance and one `eos` must end the array.
+An `inline-source` token requires a string `val` without CR or LF.
+`options` may be omitted, set to `null`, or supplied as a non-array object.
+Other values throw a `TypeError`.
 
 The parser validates that `tokens` is an array, but it does not revalidate the
 lexer's complete structural balance. It does validate every token's object
@@ -102,6 +104,41 @@ Current lexer streams delimit footnote definitions with `start-footnote-def`
 and `end-footnote-def`. For compatibility with older hand-built streams, the
 parser also accepts the former `footnote-def-start` and `footnote-def-end`
 spellings.
+
+### Inline grammar
+
+A lexer span preserves all candidate delimiters. During parsing, the same
+expression and attribute rules resolve disputed boundaries and consume
+standalone expressions. The table filter uses these boundaries when splitting
+a row. A pipe inside an inline group belongs to the group.
+
+For `p @[guide Read me](title="Go")`, the tag and final `eos` surround a
+single `inline-source` token whose `val` is `@[guide Read me](title="Go")`.
+The parser builds a `ReferenceLink` named `guide` with a `Text("Read me")`
+child in its `block` and a `title` attribute with value `Go`. The same rule
+produces `ReferenceImage` for `![...]` and `FootnoteRef` for `^[...]`.
+Footnote names use `[A-Za-z0-9_-]+`. Immediate links and images need a
+nonempty URL. A link without an explicit label displays its decoded URL as
+literal text.
+
+- `parse.expandInline(tokens, options)` exposes the expanded sequence used to
+  build the AST. For the link above the span becomes `start-ref-link` with
+  `val: "guide"`, `text` with `val: "Read me"`, `end-ref-link`, then the
+  three attribute tokens. It preserves source order and physical locations,
+  even across folded lines. Synthetic structure can have zero width. The
+  original array and existing tokens may be reused. Treat them as read-only.
+  Feeding an expanded array to `parse` skips the expansion step.
+- `parse.scanInlineGroup(source, start)` returns the zero-based UTF-16 offset
+  past one shorthand and any attached attributes. It returns `-1` for an
+  invalid opener or incomplete group. Use `lex.isInlineStart` to distinguish
+  those cases. This helper locates a span. Full parsing still checks the
+  enclosing syntax.
+- `parse.escapeInlineInterpolations(source)` protects live interpolation
+  markers in generated prose, resources, attributes and call arguments.
+  It preserves reference identifiers, attribute names and other inline
+  markup. It quotes call arguments when needed to keep their literal value.
+  A malformed marker such as `#{x1}` keeps its spelling in a URL or image
+  alternative.
 
 ### AST contract (v1)
 
@@ -162,8 +199,8 @@ renderer resolves nullable mixin variables, so they never become leading or
 terminal output.
 
 The parser retains `InterpolatedTag` support for compatible token producers
-that emit a direct `interpolation` token. The current lexer v1 stream lowers
-ordinary inline interpolation through boundary tokens instead.
+that emit a direct `interpolation` token. The parser expands ordinary
+inline expressions from `inline-source` into paired interpolation tokens.
 
 #### Supporting records
 
@@ -230,19 +267,26 @@ Their `code` values and conditions are:
 | `PUGNEUM:DUPLICATE_ID` | An `id` is repeated under ASCII-case-insensitive comparison, using shorthand, a parenthesized attribute, or both. |
 | `PUGNEUM:DUPLICATE_MIXIN_PARAMETER` | A mixin declaration repeats an exact parameter name. |
 | `PUGNEUM:GIVEN_OUTSIDE_MIXIN` | `given` is outside a mixin definition or inside a mixin call body. |
+| `PUGNEUM:INVALID_ABBR` | The quoted term in an abbreviation is incomplete. |
+| `PUGNEUM:INVALID_FOOTNOTE_REF` | A footnote reference has a missing or invalid identifier. |
+| `PUGNEUM:INVALID_IMAGE` | An image has an empty source or an incomplete quoted source. |
+| `PUGNEUM:INVALID_LINK` | A link has an empty URL or an incomplete quoted URL. |
+| `PUGNEUM:INVALID_REF_IMAGE` | A reference image has no identifier. |
+| `PUGNEUM:INVALID_REF_LINK` | A reference link has no identifier. |
 | `PUGNEUM:INVALID_TOKEN` | A well-formed token is not valid in the current grammar position. |
 | `PUGNEUM:MIXIN_WITHOUT_BODY` | A mixin definition has no indented body. |
 | `PUGNEUM:MULTIPLE_ATTRIBUTES` | A tag or mixin call has more than one parenthesized attribute block. |
 | `PUGNEUM:NESTING_TOO_DEEP` | Expression parsing would exceed 256 nested dispatches. |
+| `PUGNEUM:NO_END_BRACKET` | An inline construct or attribute list is missing its closing delimiter. |
 | `PUGNEUM:RAW_INCLUDE_BLOCK` | A raw include has an indented block. |
 | `PUGNEUM:RESERVED_FILTER_OPTION` | A filter uses the infrastructure-owned `filename` option. |
 | `PUGNEUM:VARIABLE_OUTSIDE_MIXIN` | A mixin variable appears outside a mixin definition. |
 
 Coded diagnostics use the current token's start location, the resolved filename
 (explicit option or inherited token filename), and `options.source`.
-The fixed parser nesting limit is 256; the lexer reserves one level for an
-inline chain's containing expression and therefore accepts up to 255 nested
-inline elements.
+The fixed parser nesting limit is 256. Inline expansion reserves one level
+for the containing expression and accepts up to 255 nested inline elements.
+Token readers inside expressions may also report lexical diagnostics.
 Invalid API argument types and malformed streams are not grammar diagnostics.
 Callers must not rely on them having a `PUGNEUM:*` code.
 

@@ -38,15 +38,18 @@ const expectedReleaseManifests = Object.freeze({
   'packages/lexer': {
     name: 'pugneum-lexer',
     version: '2.0.0',
-    files: ['index.js'],
+    files: ['index.js', 'tokens.js'],
     dependencies: {'pugneum-error': '^3.0.0'},
+    devDependencies: {'pugneum-parser': '^2.0.0'},
   },
   'packages/parser': {
     name: 'pugneum-parser',
     version: '2.0.0',
-    files: ['index.js'],
-    dependencies: {'pugneum-error': '^3.0.0'},
-    devDependencies: {'pugneum-lexer': '^2.0.0'},
+    files: ['index.js', 'inline-boundaries.js', 'inline.js', 'parser.js'],
+    dependencies: {
+      'pugneum-error': '^3.0.0',
+      'pugneum-lexer': '^2.0.0',
+    },
   },
   'packages/loader': {
     name: 'pugneum-loader',
@@ -224,10 +227,10 @@ const expectedReleaseManifests = Object.freeze({
     dependencies: {
       'pugneum-error': '^3.0.0',
       'pugneum-lexer': '^2.0.0',
+      'pugneum-parser': '^2.0.0',
     },
     devDependencies: {
       'pugneum-filterer': '^2.0.0',
-      'pugneum-parser': '^2.0.0',
       'pugneum-renderer': '^2.0.0',
     },
     peerDependencies: {'pugneum-filterer': '^2.0.0'},

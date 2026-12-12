@@ -9,8 +9,12 @@
   "dependencies": {
     "pugneum-error": "^3.0.0"
   },
+  "devDependencies": {
+    "pugneum-parser": "^2.0.0"
+  },
   "files": [
-    "index.js"
+    "index.js",
+    "tokens.js"
   ],
   "repository": {
     "type": "git",

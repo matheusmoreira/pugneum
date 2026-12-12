@@ -5,6 +5,7 @@ var path = require('path');
 var {test, describe} = require('node:test');
 var assert = require('node:assert/strict');
 var lex = require('../');
+var parse = require('pugneum-parser');
 
 var dir = path.resolve(__dirname, '../../../test-cases');
 var fixtureManifest = require('../../../test-cases/manifest.json');
@@ -15,6 +16,10 @@ var sharedCases = fixtureManifest.render
     fixtureManifest.dependencies.filter((name) => name.endsWith('.pg')),
   )
   .sort();
+
+function expandedTokens(source, options) {
+  return parse.expandInline(lex(source, options), {...options, source});
+}
 
 function readShared(filename) {
   return fs.readFileSync(path.join(dir, filename), 'utf8');
@@ -83,26 +88,28 @@ describe('generated-source interpolation helpers', () => {
         ' *(' +
         live +
         ')';
-      assert.equal(lex.escapeInlineInterpolations(source), expected);
-      assert.equal(lex.escapeInlineInterpolations(expected), expected);
+      assert.equal(parse.escapeInlineInterpolations(source), expected);
+      assert.equal(parse.escapeInlineInterpolations(expected), expected);
     }
     for (const newline of ['\n', '\r', '\r\n']) {
       const source = '#(span:' + newline + '  +show(#{name}))';
       assert.equal(
-        lex.escapeInlineInterpolations(source),
+        parse.escapeInlineInterpolations(source),
         '#(span:' + newline + '  +show("\\#{name}"))',
       );
     }
     const incomplete = '#(+show(#{name}';
     assert.equal(
-      lex.escapeInlineInterpolations(incomplete),
+      parse.escapeInlineInterpolations(incomplete),
       lex.escapeLiveInterpolations(incomplete),
     );
   });
 
   test('neutralized interpolation stays literal inside a code span', () => {
     const escaped = lex.escapeLiveInterpolations('price #{n}');
-    const tokens = lex('p `(' + escaped + ')`', {filename: 'generated.pg'});
+    const tokens = expandedTokens('p `(' + escaped + ')`', {
+      filename: 'generated.pg',
+    });
     const content = tokens.find(
       (token) => token.type === 'text' && token.val.includes('price'),
     );
@@ -121,8 +128,8 @@ describe('generated-source interpolation helpers', () => {
         '#(b("data-#{v}"="\\#{v}") \\#{v})]' +
         newline +
         '![ref#{v} \\#{v}](data-#{v}=\\#{v})';
-      assert.equal(lex.escapeInlineInterpolations(source), expected);
-      assert.equal(lex.escapeInlineInterpolations(expected), expected);
+      assert.equal(parse.escapeInlineInterpolations(source), expected);
+      assert.equal(parse.escapeInlineInterpolations(expected), expected);
     }
   });
 
@@ -145,8 +152,8 @@ describe('generated-source interpolation helpers', () => {
         newline +
         attr +
         '\\#{no1}) #(+show(#{no1})) \\#{';
-      assert.equal(lex.escapeInlineInterpolations(source), expected);
-      assert.equal(lex.escapeInlineInterpolations(expected), expected);
+      assert.equal(parse.escapeInlineInterpolations(source), expected);
+      assert.equal(parse.escapeInlineInterpolations(expected), expected);
     }
   });
 
@@ -318,7 +325,7 @@ describe('public argument boundary', () => {
 
 test('child-lexer controls cannot be supplied through public options', () => {
   const source = 'p *(text)';
-  const tokens = lex(source, {
+  const tokens = expandedTokens(source, {
     filename: 'public.pg',
     startingLine: 99,
     startingColumn: 99,
@@ -344,10 +351,13 @@ test('child-lexer controls cannot be supplied through public options', () => {
   });
 });
 
-test('shared streams satisfy the documented v1 envelope and balance', () => {
+test('shared streams retain their envelope and balance through inline expansion', () => {
   sharedCases.forEach((filename) => {
+    const source = readShared(filename);
+    const tokens = lex(source, {filename});
+    assertDocumentedTokenStreamContract(tokens, filename);
     assertDocumentedTokenStreamContract(
-      lex(readShared(filename), {filename}),
+      parse.expandInline(tokens, {filename, source}),
       filename,
     );
   });
@@ -355,7 +365,7 @@ test('shared streams satisfy the documented v1 envelope and balance', () => {
 
 sharedCases.forEach(function (testCase) {
   test(testCase, (t) => {
-    var result = lex(readShared(testCase), {
+    var result = expandedTokens(readShared(testCase), {
       filename: testCase,
     });
     t.assert.snapshot(result);
@@ -406,7 +416,7 @@ test('adjacent inline constructs do not emit empty text padding', () => {
 
   for (const construct of constructs) {
     const source = 'p ' + construct + construct;
-    const tokens = lex(source, {filename: 'inline-padding.pg'});
+    const tokens = expandedTokens(source, {filename: 'inline-padding.pg'});
     assert.strictEqual(
       tokens.some((token) => token.type === 'text' && token.val === ''),
       false,
@@ -499,7 +509,7 @@ describe('doctype end-of-line padding', () => {
 describe('successful optional syntax forms', () => {
   test('abbreviation without expansion emits exact text and no title', () => {
     const source = 'p ?(HTML)';
-    const tokens = lex(source, {filename: 'positive.pg'});
+    const tokens = expandedTokens(source, {filename: 'positive.pg'});
 
     assert.deepStrictEqual(
       tokens.map((token) => token.type),
@@ -589,7 +599,7 @@ describe('inline shorthand contract inventory', () => {
     ['p #(span x)', 'span'],
   ].forEach(([source, tag]) => {
     test(source + ' dispatches through its grammar descriptor', () => {
-      const tokens = lex(source, {filename: 'inventory.pg'});
+      const tokens = expandedTokens(source, {filename: 'inventory.pg'});
 
       assert.ok(
         tokens.some((token) => token.type === 'tag' && token.val === tag),
@@ -619,7 +629,7 @@ describe('immediate resource targets and link labels', () => {
     [url, '"' + url + '"'].forEach((spelling) => {
       test('implicit label is literal for ' + spelling, () => {
         const source = 'p @(' + spelling + ')';
-        const tokens = lex(source, {filename: 'link-label.pg'});
+        const tokens = expandedTokens(source, {filename: 'link-label.pg'});
         const tags = tokens
           .filter((token) => token.type === 'tag')
           .map((token) => token.val);
@@ -636,7 +646,7 @@ describe('immediate resource targets and link labels', () => {
   });
 
   test('an explicit label still opts into inline parsing', () => {
-    const tokens = lex('p @(/work Rich _(title))', {
+    const tokens = expandedTokens('p @(/work Rich _(title))', {
       filename: 'link-label.pg',
     });
 
@@ -656,7 +666,7 @@ describe('immediate resource targets and link labels', () => {
   ].forEach(([source, code]) => {
     test('rejects empty target in ' + source, () => {
       assert.throws(
-        () => lex(source, {filename: 'empty-target.pg'}),
+        () => expandedTokens(source, {filename: 'empty-target.pg'}),
         (error) => error.code === code,
       );
     });
@@ -686,9 +696,12 @@ var lexerDir = __dirname + '/cases/';
 fs.readdirSync(lexerDir).forEach(function (testCase) {
   if (/\.pg$/.test(testCase)) {
     test(testCase, (t) => {
-      var result = lex(fs.readFileSync(lexerDir + testCase, 'utf8'), {
-        filename: testCase,
-      });
+      var result = expandedTokens(
+        fs.readFileSync(lexerDir + testCase, 'utf8'),
+        {
+          filename: testCase,
+        },
+      );
       t.assert.snapshot(result);
     });
   }
@@ -698,7 +711,7 @@ var edir = __dirname + '/errors/';
 
 function captureLexerError(source, filename) {
   try {
-    lex(source, {filename});
+    expandedTokens(source, {filename});
   } catch (error) {
     if (
       !error ||
@@ -954,10 +967,10 @@ describe('complete diagnostic contract', () => {
 
 test('inline shorthand reserves one depth level for its container', () => {
   assert.doesNotThrow(() =>
-    lex(nestedInlineSource(255), {filename: 'depth.pg'}),
+    expandedTokens(nestedInlineSource(255), {filename: 'depth.pg'}),
   );
   assert.throws(
-    () => lex(nestedInlineSource(256), {filename: 'depth.pg'}),
+    () => expandedTokens(nestedInlineSource(256), {filename: 'depth.pg'}),
     (err) => {
       assert.strictEqual(err.code, 'PUGNEUM:NESTING_TOO_DEEP');
       assert.strictEqual(
@@ -972,7 +985,7 @@ test('inline shorthand reserves one depth level for its container', () => {
 test('many escaped shorthands in single text node', (t) => {
   const escapes = Array(100).fill('\\*(x)').join(' ');
   const input = 'p ' + escapes + ' end';
-  const tokens = lex(input, {filename: 'stress.pg'});
+  const tokens = expandedTokens(input, {filename: 'stress.pg'});
   const textTokens = tokens.filter((tok) => tok.type === 'text');
   const joined = textTokens.map((tok) => tok.val).join('');
   t.assert.strictEqual((joined.match(/\*\(x\)/g) || []).length, 100);
@@ -982,9 +995,11 @@ test('many escaped shorthands in single text node', (t) => {
 
 describe('code span escaping (unescapeCodeSpan)', () => {
   // The table filter neutralizes a live #{ by emitting \#{ into the code span it
-  // generates; the lexer strips that backslash so the span shows a literal #{.
+  // generates. Inline expansion strips the backslash to show a literal #{.
   test('\\#{ unescapes to a literal #{ inside a `(...) code span', () => {
-    const tokens = lex('p `(price \\#{n})`', {filename: 'codespan.pg'});
+    const tokens = expandedTokens('p `(price \\#{n})`', {
+      filename: 'codespan.pg',
+    });
     const content = tokens.find(
       (tok) => tok.type === 'text' && /price/.test(tok.val),
     );
@@ -996,7 +1011,9 @@ describe('code span escaping (unescapeCodeSpan)', () => {
   // backslash, exactly like base and every other shorthand. Regression guard — a
   // broad \#-># strip silently dropped the backslash from e.g. `\#general`.
   test('a bare \\# (not heading an interpolation) keeps its backslash', () => {
-    const tokens = lex('p `(channel \\#general)`', {filename: 'codespan.pg'});
+    const tokens = expandedTokens('p `(channel \\#general)`', {
+      filename: 'codespan.pg',
+    });
     const content = tokens.find(
       (tok) => tok.type === 'text' && /channel/.test(tok.val),
     );
@@ -1098,11 +1115,11 @@ describe('mixin call line boundaries', () => {
             `@(/p${gap}#(span(title="${delimiter}") T))`,
           ]) {
             assert.equal(
-              lex.scanInlineGroup('pre ' + item + ' tail', 4),
+              parse.scanInlineGroup('pre ' + item + ' tail', 4),
               4 + item.length,
             );
             const folded = item.replace(/\r\n|\r|\n/g, ' ');
-            assert.equal(lex.scanInlineGroup(folded, 0), folded.length);
+            assert.equal(parse.scanInlineGroup(folded, 0), folded.length);
           }
         }
   });
@@ -1115,7 +1132,7 @@ describe('mixin call line boundaries', () => {
         for (const gap of ['', newline]) {
           const item = '#(+show' + gap + args + ')';
           assert.equal(
-            lex.scanInlineGroup('pre ' + item + ' tail', 4),
+            parse.scanInlineGroup('pre ' + item + ' tail', 4),
             4 + item.length,
           );
         }
@@ -1210,12 +1227,17 @@ describe('physical shorthand source locations', () => {
       const source = readShared(filename);
       const tokens = lex(source, {filename});
       assertPhysicalTokenLocations(source, tokens, filename);
+      assertPhysicalTokenLocations(
+        source,
+        parse.expandInline(tokens, {filename, source}),
+        filename,
+      );
     });
   });
 
   test('generated shorthand structure does not displace authored text', () => {
     const source = 'p before *(x) after';
-    const tokens = lex(source, {filename: 'locations.pg'});
+    const tokens = expandedTokens(source, {filename: 'locations.pg'});
     const generatedTag = tokens.find(
       (tok) => tok.type === 'tag' && tok.val === 'strong',
     );
@@ -1229,7 +1251,7 @@ describe('physical shorthand source locations', () => {
 
   test('image attributes advance the parent cursor through the authored block', () => {
     const source = 'p !(/x alt)(class=y) tail';
-    const tokens = lex(source, {filename: 'locations.pg'});
+    const tokens = expandedTokens(source, {filename: 'locations.pg'});
     const tail = tokens.find(
       (tok) => tok.type === 'text' && tok.val === ' tail',
     );
@@ -1241,7 +1263,7 @@ describe('physical shorthand source locations', () => {
 
   test('reference payload normalization does not change source widths', () => {
     const imageSource = 'p ![img alt]';
-    const imageTokens = lex(imageSource, {filename: 'locations.pg'});
+    const imageTokens = expandedTokens(imageSource, {filename: 'locations.pg'});
     const alt = imageTokens.find(
       (tok) => tok.type === 'text' && tok.val === 'alt',
     );
@@ -1249,18 +1271,20 @@ describe('physical shorthand source locations', () => {
     assert.deepStrictEqual(alt.loc.end, {line: 1, column: 12});
 
     ['p @[ref label\\]] tail', 'p @[ref @[inner]] tail'].forEach((source) => {
-      const eos = lex(source, {filename: 'locations.pg'}).at(-1);
+      const eos = expandedTokens(source, {filename: 'locations.pg'}).at(-1);
       assert.strictEqual(eos.loc.end.column, source.length + 1, source);
     });
 
     const footnoteSource = 'p ^[note-1] tail';
-    const footnoteEos = lex(footnoteSource, {filename: 'locations.pg'}).at(-1);
+    const footnoteEos = expandedTokens(footnoteSource, {
+      filename: 'locations.pg',
+    }).at(-1);
     assert.strictEqual(footnoteEos.loc.end.column, footnoteSource.length + 1);
   });
 
   test('multiline shorthand payloads retain their physical line and column', () => {
     const source = 'div.\n  alpha *(strong\n    _(em)) omega';
-    const tokens = lex(source, {filename: 'locations.pg'});
+    const tokens = expandedTokens(source, {filename: 'locations.pg'});
     const generatedTag = tokens.find(
       (tok) => tok.type === 'tag' && tok.val === 'em',
     );
@@ -1276,7 +1300,7 @@ describe('physical shorthand source locations', () => {
     const source = 'p before !(/img alt)(title=‘x’) after';
     const warnings = [];
 
-    lex(source, {filename: 'locations.pg', warnings});
+    expandedTokens(source, {filename: 'locations.pg', warnings});
 
     assert.strictEqual(warnings.length, 1);
     assert.strictEqual(warnings[0].line, 1);
@@ -1535,7 +1559,8 @@ describe('context-aware multiline pipeless text', () => {
         head,
       );
       assert.ok(
-        tokens
+        parse
+          .expandInline(tokens, {filename: 'script-literal.pg', source})
           .slice(end + 1)
           .some((tok) => tok.type === 'tag' && tok.val === 'a'),
         head,
@@ -1552,7 +1577,7 @@ describe('context-aware multiline pipeless text', () => {
       'script\n.\n  @(/docs Documentation)',
       'mixin script\n  block\n+script.\n  @(/docs Documentation)',
     ]) {
-      const tokens = lex(source, {filename: 'inline-text.pg'});
+      const tokens = expandedTokens(source, {filename: 'inline-text.pg'});
       assert.ok(
         tokens.some((tok) => tok.type === 'tag' && tok.val === 'a'),
         source,
@@ -1607,7 +1632,7 @@ describe('context-aware multiline pipeless text', () => {
 
   test('code-span delimiters remain literal to the continuation scanner', () => {
     const source = 'p.\n  `(literal @[text)\n  next line';
-    const tokens = lex(source, {filename: 'literal.pg'});
+    const tokens = expandedTokens(source, {filename: 'literal.pg'});
     const lines = contentLines(tokens);
 
     assert.deepStrictEqual(
@@ -1623,7 +1648,7 @@ describe('context-aware multiline pipeless text', () => {
 
   test('shorthand-looking image URLs do not consume the following line', () => {
     const source = 'p.\n  !(@[)\n  next line';
-    const tokens = lex(source, {filename: 'literal.pg'});
+    const tokens = expandedTokens(source, {filename: 'literal.pg'});
     const src = tokens.find(
       (tok) => tok.type === 'attribute' && tok.name === 'src',
     );
@@ -1643,7 +1668,7 @@ describe('context-aware multiline pipeless text', () => {
 
   test('multiline image attributes are grouped with their shorthand', () => {
     const source = 'p.\n  !(x alt)(\n    class=y)\n  next line';
-    const tokens = lex(source, {filename: 'literal.pg'});
+    const tokens = expandedTokens(source, {filename: 'literal.pg'});
     const classAttr = tokens.find(
       (tok) => tok.type === 'attribute' && tok.name === 'class',
     );
@@ -1661,7 +1686,7 @@ describe('context-aware multiline pipeless text', () => {
 
   test('quoted attribute delimiters do not join the following line', () => {
     const source = 'p.\n  #(span(title="(") text) tail\n  next line';
-    const tokens = lex(source, {filename: 'literal.pg'});
+    const tokens = expandedTokens(source, {filename: 'literal.pg'});
     const lines = contentLines(tokens);
 
     assert.deepStrictEqual(
@@ -1677,7 +1702,7 @@ describe('context-aware multiline pipeless text', () => {
 
   test('quotes in ordinary interpolation text remain literal delimiters', () => {
     const source = 'p.\n  #(span text (quoted "x)\n  y") tail\n  next line';
-    const tokens = lex(source, {filename: 'literal.pg'});
+    const tokens = expandedTokens(source, {filename: 'literal.pg'});
     const lines = contentLines(tokens);
 
     assert.deepStrictEqual(
@@ -1700,7 +1725,7 @@ describe('nested inline parenthesis depth', () => {
   }
 
   test('a nested shorthand cannot close its enclosing literal group', () => {
-    const tokens = lex('p *(outer (prefix _(inner) suffix) tail)', {
+    const tokens = expandedTokens('p *(outer (prefix _(inner) suffix) tail)', {
       filename: 'depth.pg',
     });
 
@@ -1712,7 +1737,7 @@ describe('nested inline parenthesis depth', () => {
   });
 
   test('a variable candidate preserves the enclosing literal group', () => {
-    const tokens = lex('p *(outer (prefix #{name} suffix) tail)', {
+    const tokens = expandedTokens('p *(outer (prefix #{name} suffix) tail)', {
       filename: 'depth.pg',
     });
 
@@ -1727,7 +1752,7 @@ describe('nested inline parenthesis depth', () => {
   });
 
   test('an escaped opener and a live shorthand retain both depths', () => {
-    const tokens = lex(
+    const tokens = expandedTokens(
       'p *(outer (prefix \\_(literal) and _(inner) suffix) tail)',
       {filename: 'depth.pg'},
     );
@@ -1745,7 +1770,7 @@ test('image attribute groups check the nesting of unquoted names and values', ()
     const close = head === 'p #(img' ? ')' : '';
     for (const group of ['data-[=x', 'title=[open', 'title={]']) {
       const source = head + '(' + group + ')' + close;
-      assert.throws(() => lex(source, {filename: 'image.pg'}), {
+      assert.throws(() => expandedTokens(source, {filename: 'image.pg'}), {
         code: 'PUGNEUM:INCORRECT_NESTING',
         filename: 'image.pg',
         line: 1,
@@ -1753,7 +1778,7 @@ test('image attribute groups check the nesting of unquoted names and values', ()
         source,
       });
     }
-    const tokens = lex(head + '("data-["=x title="[open")' + close);
+    const tokens = expandedTokens(head + '("data-["=x title="[open")' + close);
     assert.equal(tokens.find((tok) => tok.name === 'data-[').val, 'x');
     assert.equal(tokens.find((tok) => tok.name === 'title').val, '[open');
   }
@@ -1769,7 +1794,7 @@ describe('context-aware reference shorthand boundaries', () => {
     families.forEach(({open, start}) => {
       if (richOnly && open === '![') return;
       const source = 'p ' + open + 'ref ' + payload + '] tail';
-      const tokens = lex(source, {filename: 'boundary.pg'});
+      const tokens = expandedTokens(source, {filename: 'boundary.pg'});
 
       assert.ok(
         tokens.some((tok) => tok.type === start),
@@ -1794,7 +1819,7 @@ describe('context-aware reference shorthand boundaries', () => {
   test('escaped bracket openers retain their matching literal close', () => {
     assertBoundedPayload('\\@[literal] end');
 
-    const tokens = lex('p @[ref \\@[literal] end] tail', {
+    const tokens = expandedTokens('p @[ref \\@[literal] end] tail', {
       filename: 'boundary.pg',
     });
     assert.strictEqual(
@@ -1814,7 +1839,7 @@ describe('context-aware reference shorthand boundaries', () => {
 
   test('multiline escaped brackets do not end the outer shorthand early', () => {
     const source = 'p.\n  @[ref \\@[literal\n  ] end\n  ]\n  next line';
-    const tokens = lex(source, {filename: 'boundary.pg'});
+    const tokens = expandedTokens(source, {filename: 'boundary.pg'});
     const next = tokens.find(
       (tok) => tok.type === 'text' && tok.val === 'next line',
     );
@@ -1828,7 +1853,7 @@ describe('context-aware reference shorthand boundaries', () => {
     const depth = 5000;
     const source =
       'p @[ref ' + '@['.repeat(depth) + 'x' + ']'.repeat(depth) + ']';
-    const tokens = lex(source, {filename: 'boundary.pg'});
+    const tokens = expandedTokens(source, {filename: 'boundary.pg'});
 
     assert.strictEqual(
       tokens.filter((tok) => tok.type === 'start-ref-link').length,
@@ -1943,7 +1968,7 @@ describe('context-aware reference shorthand boundaries', () => {
         return Reflect.apply(push, this, items);
       };
       try {
-        end = lex.scanInlineGroup(source, 0);
+        end = parse.scanInlineGroup(source, 0);
       } finally {
         Array.prototype.push = push;
       }
@@ -1968,7 +1993,7 @@ describe('context-aware reference shorthand boundaries', () => {
       return Reflect.apply(push, this, items);
     };
     try {
-      tokens = lex(source);
+      tokens = expandedTokens(source);
     } finally {
       Array.prototype.push = push;
     }
@@ -1981,7 +2006,7 @@ describe('context-aware reference shorthand boundaries', () => {
 
   test('neighboring opaque keys retain their source positions and use bounded work', () => {
     const source = 'p.\r\n  🌱 @[doc@[draft]\r\n  @[r]';
-    const tokens = lex(source, {filename: 'key.pg'});
+    const tokens = expandedTokens(source, {filename: 'key.pg'});
     assert.deepEqual(
       tokens
         .filter((token) => token.type === 'start-ref-link')
@@ -2019,7 +2044,9 @@ describe('context-aware reference shorthand boundaries', () => {
       return testChar.call(this, value);
     };
     try {
-      references = lex(row).filter((token) => token.type === 'start-ref-link');
+      references = expandedTokens(row).filter(
+        (token) => token.type === 'start-ref-link',
+      );
     } finally {
       Array.prototype.push = push;
       RegExp.prototype.test = testChar;
@@ -2050,7 +2077,7 @@ describe('context-aware reference shorthand boundaries', () => {
       return Reflect.apply(push, this, items);
     };
     try {
-      assert.equal(lex.scanInlineGroup(line, 0), first.length);
+      assert.equal(parse.scanInlineGroup(line, 0), first.length);
     } finally {
       Array.prototype.push = push;
     }
@@ -2081,9 +2108,9 @@ describe('context-aware reference shorthand boundaries', () => {
         return Reflect.apply(push, this, items);
       };
       try {
-        assert.equal(lex.scanInlineGroup(line, 0), first);
+        assert.equal(parse.scanInlineGroup(line, 0), first);
         assert.equal(
-          lex('p ' + line).filter(
+          expandedTokens('p ' + line).filter(
             (token) => token.type === 'tag' && token.val === 'code',
           ).length,
           codes * count,
@@ -2109,7 +2136,7 @@ describe('context-aware reference shorthand boundaries', () => {
       return Reflect.apply(push, this, items);
     };
     try {
-      tokens = lex(source);
+      tokens = expandedTokens(source);
     } finally {
       Array.prototype.push = push;
     }
@@ -2121,7 +2148,7 @@ describe('context-aware reference shorthand boundaries', () => {
 
   test('footnote references retain the shared bracket boundary for valid names', () => {
     const source = 'p ^[note-1] tail';
-    const tokens = lex(source, {filename: 'boundary.pg'});
+    const tokens = expandedTokens(source, {filename: 'boundary.pg'});
 
     assert.strictEqual(
       tokens.find((tok) => tok.type === 'start-footnote-ref').val,
@@ -2459,7 +2486,7 @@ describe('attribute interpolation escape provenance', () => {
 
   test('retains parity for generated shorthand attributes', () => {
     const slashes = '\\\\';
-    const tokens = lex(
+    const tokens = expandedTokens(
       'p @(' +
         slashes +
         '#{x} label) !(' +
@@ -2498,7 +2525,7 @@ describe('attribute interpolation escape provenance', () => {
 describe('variable interpolation validation', () => {
   function assertVariableError(source, code, line, column) {
     assert.throws(
-      () => lex(source, {filename: 'variables.pg'}),
+      () => expandedTokens(source, {filename: 'variables.pg'}),
       (err) => {
         assert.strictEqual(err.code, 'PUGNEUM:' + code);
         assert.deepStrictEqual(
@@ -2514,7 +2541,7 @@ describe('variable interpolation validation', () => {
     const sources = ['#{name}', 'p x #{name} y', 'p.\n  before #{name} after'];
 
     sources.forEach((source) => {
-      const tokens = lex(source, {filename: 'variables.pg'});
+      const tokens = expandedTokens(source, {filename: 'variables.pg'});
       assert.ok(
         tokens.some((tok) => tok.type === 'variable' && tok.val === 'name'),
         source,
@@ -2548,7 +2575,7 @@ describe('variable interpolation validation', () => {
         text: [],
       },
     ].forEach(({source, types, text}) => {
-      const tokens = lex(source, {filename: 'variables.pg'});
+      const tokens = expandedTokens(source, {filename: 'variables.pg'});
       const meaningful = tokens.filter(
         (tok) => tok.type !== 'text' || tok.val !== '',
       );
@@ -2603,7 +2630,7 @@ describe('variable interpolation validation', () => {
     const sources = ['p x \\#{123} y', 'p.\n  \\#{open'];
 
     sources.forEach((source) => {
-      const tokens = lex(source, {filename: 'variables.pg'});
+      const tokens = expandedTokens(source, {filename: 'variables.pg'});
       const text = tokens
         .filter((tok) => tok.type === 'text')
         .map((tok) => tok.val)
@@ -2757,10 +2784,13 @@ describe('typographic quote warnings in attributes', () => {
 
   test('warnings from nested inline content propagate to the shared collector', () => {
     const warnings = [];
-    lex('p text !(/img.png alt)(title=' + LSQUO + 'x' + RSQUO + ') more', {
-      filename: 'inline.pg',
-      warnings,
-    });
+    expandedTokens(
+      'p text !(/img.png alt)(title=' + LSQUO + 'x' + RSQUO + ') more',
+      {
+        filename: 'inline.pg',
+        warnings,
+      },
+    );
     assert.strictEqual(warnings.length, 1);
     assert.strictEqual(warnings[0].code, 'PUGNEUM:TYPOGRAPHIC_QUOTE_DELIMITER');
   });
@@ -2822,7 +2852,9 @@ describe('non-ASCII whitespace in indentation', () => {
   });
 
   test('NBSP inside text content is preserved byte-for-byte', () => {
-    const tokens = lex('p hello' + NBSP + 'world', {filename: 't.pg'});
+    const tokens = lex('p hello' + NBSP + 'world', {
+      filename: 't.pg',
+    });
     const text = tokens.filter((token) => token.type === 'text');
 
     assert.deepStrictEqual(text, [
@@ -2960,14 +2992,14 @@ describe('addText escaped-run performance', () => {
   // because findEarliestCandidate ran a separate full-tail indexOf per
   // construct and was re-invoked once per escape. ~40 KB of '\\' previously
   // took tens of seconds; the single-pass scanner must make it near-instant.
-  test('a long run of escaped backslashes lexes in linear time', () => {
+  test('a long run of escaped backslashes expands in linear time', () => {
     const input = 'p ' + '\\\\'.repeat(40000);
     const start = process.hrtime.bigint();
-    const tokens = lex(input, {filename: 'stress.pg'});
+    const tokens = expandedTokens(input, {filename: 'stress.pg'});
     const ms = Number(process.hrtime.bigint() - start) / 1e6;
     // Generous budget: the quadratic version blew past this by orders of
     // magnitude (>>1s at this size), while the linear version is a few ms.
-    assert.ok(ms < 2000, 'lexing 40k escapes took ' + ms.toFixed(0) + 'ms');
+    assert.ok(ms < 2000, 'expanding 40k escapes took ' + ms.toFixed(0) + 'ms');
     const text = tokens
       .filter((t) => t.type === 'text')
       .map((t) => t.val)
@@ -3044,7 +3076,7 @@ describe('successful shorthand scaling', () => {
         return found;
       };
       try {
-        tokens = lex(source, {filename: 'variables.pg'});
+        tokens = expandedTokens(source, {filename: 'variables.pg'});
       } finally {
         String.prototype.indexOf = originalIndexOf;
       }
@@ -3090,7 +3122,7 @@ describe('successful shorthand scaling', () => {
       return Reflect.apply(originalReplace, this, arguments);
     };
     try {
-      tokens = lex(source, {filename: 'scaling.pg'});
+      tokens = expandedTokens(source, {filename: 'scaling.pg'});
     } finally {
       String.prototype.replace = originalReplace;
     }
@@ -3146,7 +3178,7 @@ test('ordinary tag lines skip impossible recognizer families', () => {
 describe('footnote identifier grammar', () => {
   ['note', 'NOTE_2', '123', 'a-b_c'].forEach((name) => {
     test('accepts ' + name + ' in both uses and definitions', () => {
-      const tokens = lex(
+      const tokens = expandedTokens(
         'p ^[' + name + ']\n\nfootnotes\n  ' + name + '\tContent',
         {filename: 'footnote-name.pg'},
       );
@@ -3165,7 +3197,8 @@ describe('footnote identifier grammar', () => {
   [' note', 'note ', 'note one', 'note.one', 'nóté'].forEach((name) => {
     test('rejects unresolvable use ' + JSON.stringify(name), () => {
       assert.throws(
-        () => lex('p ^[' + name + ']', {filename: 'footnote-name.pg'}),
+        () =>
+          expandedTokens('p ^[' + name + ']', {filename: 'footnote-name.pg'}),
         (error) => error.code === 'PUGNEUM:INVALID_FOOTNOTE_REF',
       );
     });

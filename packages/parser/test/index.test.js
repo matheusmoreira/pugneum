@@ -521,7 +521,7 @@ describe('error paths', () => {
     assert.doesNotThrow(() => parseSource(nestedColonSource(256)));
   });
 
-  test('lexer and parser share the inline shorthand depth boundary', () => {
+  test('inline expansion and AST parsing share the shorthand depth boundary', () => {
     const deepestAccepted = nestedInlineSource(255);
     const tokens = lex(deepestAccepted, {filename: 'test.pg'});
     assert.doesNotThrow(() =>
@@ -529,7 +529,7 @@ describe('error paths', () => {
     );
 
     assert.throws(
-      () => lex(nestedInlineSource(256), {filename: 'test.pg'}),
+      () => parseSource(nestedInlineSource(256)),
       (err) => {
         assert.strictEqual(err.code, 'PUGNEUM:NESTING_TOO_DEEP');
         assert.strictEqual(
@@ -590,12 +590,14 @@ test('preserves private attribute interpolation provenance', () => {
   );
 });
 
-test('the inline grammar accepts every lexer inline-start token', () => {
+test('the inline grammar accepts every expanded inline-start token', () => {
   const source =
     'mixin inline(v)\n' +
     '  p text#{v} #(strong bold) @[docs label] ![logo alt] ^[note]';
   const tokens = lex(source, {filename: 'inline.pg'});
-  const tokenTypes = new Set(tokens.map((token) => token.type));
+  assert.ok(tokens.some((token) => token.type === 'inline-source'));
+  const expanded = parse.expandInline(tokens, {source});
+  const tokenTypes = new Set(expanded.map((token) => token.type));
   const inlineStarts = [
     'text',
     'variable',
@@ -610,6 +612,7 @@ test('the inline grammar accepts every lexer inline-start token', () => {
   });
 
   const ast = parse(tokens, {filename: 'inline.pg', source});
+  assert.deepEqual(parse(expanded, {source}), ast);
   const nodeTypes = new Set(typedNodes(ast).map((node) => node.type));
   [
     'Text',

@@ -213,6 +213,145 @@ test('parse accepts only nullish or non-array object options', () => {
   });
 });
 
+test('a raw reference span survives transport before any boundary decision', () => {
+  const filename = 'book.pg';
+  const body = '@[guide Read me](title="Go")';
+  const tokens = JSON.parse(JSON.stringify(lex('p ' + body, {filename})));
+  assert.deepEqual(
+    tokens.map((t) => t.type),
+    ['tag', 'inline-source', 'eos'],
+  );
+  assert.deepEqual(tokens[1], {
+    type: 'inline-source',
+    val: body,
+    loc: {filename, start: {line: 1, column: 3}, end: {line: 1, column: 31}},
+  });
+  for (const token of tokens) {
+    Object.freeze(token.loc);
+    Object.freeze(token);
+  }
+  Object.freeze(tokens);
+  for (const override of [undefined, 'other.pg']) {
+    const options = {filename: override};
+    const expanded = parse.expandInline(tokens, options);
+    assert.deepEqual(
+      expanded.map((t) => t.type),
+      [
+        'tag',
+        'start-ref-link',
+        'text',
+        'end-ref-link',
+        'start-attributes',
+        'attribute',
+        'end-attributes',
+        'eos',
+      ],
+    );
+    assert.equal(expanded[1].val, 'guide');
+    assert.equal(expanded[2].val, 'Read me');
+    for (const token of expanded) assert.equal(token.loc.filename, filename);
+    const ast = parse(tokens, options);
+    assert.deepEqual(parse(expanded, options), ast);
+    assert.deepEqual(parse.expandInline(expanded, options), expanded);
+    const link = ast.nodes[0].block.nodes[0];
+    assert.equal(link.type, 'ReferenceLink');
+    assert.equal(link.name, 'guide');
+    assert.equal(link.block.nodes[0].val, 'Read me');
+    assert.equal(link.attrs[0].val, 'Go');
+    assert.equal(link.filename, override ?? filename);
+  }
+});
+
+test('a physical line defers all choices between a name and the following expression', () => {
+  for (const sigil of ['@', '!']) {
+    const candidate = sigil + '[k@[x]#(';
+    for (const [head, valid] of [
+      [':text(a A)', true],
+      ['a(a A)', false],
+    ]) {
+      const body = '(' + candidate + head + ' hi])';
+      const tokens = lex('p ' + body);
+      assert.equal(tokens[1].type, 'inline-source');
+      assert.equal(tokens[1].val, body);
+      const nodes = parse(tokens).nodes[0].block.nodes;
+      // The first space separates the name from the label in the long reading.
+      assert.equal(nodes[1].name, valid ? 'k@[x' : 'k@[x]#(a(a');
+      if (valid) assert.equal(nodes[2].type, 'Filter');
+      else assert.equal(nodes[1].block.nodes[0].val, 'A) hi');
+    }
+  }
+});
+
+test('the parser folds rich spans and leaves literal lines intact', () => {
+  const payload = '  🌱 @[guide Read\r\n    *(here)]';
+  for (const tag of ['p.', 'script.', ':literal']) {
+    const source = tag + '\r\n' + payload;
+    const raw = lex(source);
+    const lines = raw.filter(
+      (t) => t.type === 'inline-source' || t.type === 'text',
+    );
+    assert.deepEqual(
+      lines.map((t) => t.val),
+      ['🌱 @[guide Read', '  *(here)]'],
+    );
+    assert.deepEqual(
+      lines.map((t) => t.loc.start),
+      [
+        {line: 2, column: 3},
+        {line: 3, column: 3},
+      ],
+    );
+    assert.equal(raw.filter((t) => t.type === 'newline').length, 1);
+    const expanded = parse.expandInline(raw);
+    if (tag === 'p.') {
+      assert.equal(lines[0].type, 'inline-source');
+      const label = expanded.find(
+        (t) => t.type === 'tag' && t.val === 'strong',
+      );
+      assert.equal(label.loc.start.line, 3);
+      assert.equal(
+        expanded.some((t) => t.type === 'newline'),
+        false,
+      );
+    } else {
+      assert.equal(lines[0].type, 'text');
+      assert.deepEqual(expanded, raw);
+    }
+  }
+});
+
+test('inline errors and warnings originate in expansion and honor parser options', () => {
+  const source = 'p @[draft';
+  const tokens = lex(source, {filename: 'input.pg'});
+  assert.equal(tokens[1].val, '@[draft');
+  for (const stage of [parse, parse.expandInline]) {
+    const options = {filename: 'override.pg', source};
+    assert.throws(() => stage(tokens, options), {
+      code: 'PUGNEUM:NO_END_BRACKET',
+      filename: options.filename,
+      line: 1,
+      column: 3,
+      source,
+    });
+    const warnings = [];
+    const good = 'p #(a(href=“x”) Label)';
+    const raw = lex(good, {warnings});
+    assert.equal(warnings.length, 0);
+    stage(raw, {...options, source: good, warnings});
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0].filename, options.filename);
+    assert.equal(warnings[0].source, good);
+    assert.equal(warnings[0].code, 'PUGNEUM:TYPOGRAPHIC_QUOTE_DELIMITER');
+    for (const val of [null, {}, 'two\nlines', 'a\rb']) {
+      const bad = [tokens[0], {...tokens[1], val}, tokens[2]];
+      assert.throws(() => stage(bad), {
+        name: 'TypeError',
+        message: /token at index 1.*physical line/,
+      });
+    }
+  }
+});
+
 test('parse rejects non-array token containers at the public boundary', () => {
   [
     undefined,
@@ -669,14 +808,20 @@ test('README AST contract covers every parser-emitted node and record shape', ()
 });
 
 test('README error table matches parser-coded error sites and names the limit', () => {
-  var implementation = fs.readFileSync(
-    path.join(packageRoot, 'index.js'),
-    'utf8',
-  );
+  var implementation = [
+    'index.js',
+    'parser.js',
+    'inline.js',
+    'inline-boundaries.js',
+  ]
+    .map((file) => fs.readFileSync(path.join(packageRoot, file), 'utf8'))
+    .join('\n');
   var emittedCodes = Array.from(
     new Set(
       Array.from(
-        implementation.matchAll(/this\.error\(\s*['"]([A-Z_]+)['"]/g),
+        implementation.matchAll(
+          /(?:this\.error\(\s*|this\.parseShorthandContent\([^;]+?,\s*)['"]([A-Z_]+)['"]/g,
+        ),
         (match) => match[1],
       ),
     ),

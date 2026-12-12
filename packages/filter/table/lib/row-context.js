@@ -1,9 +1,9 @@
 const lex = require('pugneum-lexer');
+const parse = require('pugneum-parser');
 const taggedCellHeadLength = require('./tagged-cell');
 
 const closers = {'(': ')', '[': ']', '{': '}'};
 const closing = new Set(Object.values(closers));
-const inlineStart = /^(?:[!@*_~&^%,?`#]\(|[@!^]\[)/;
 const wordBefore = /(?<=[\p{L}\p{M}\p{N}_])$/u;
 const wordAfter = /^[\p{L}\p{M}\p{N}_]/u;
 
@@ -33,8 +33,8 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
     }
     // A whole-cell quote preserves text, including active inline constructs.
     // A child's quotes must not close the containing cell quotation.
-    if (inlineStart.test(line.slice(i, i + 2))) {
-      const end = lex.scanInlineGroup(line, i);
+    if (lex.isInlineStart(line, i)) {
+      const end = parse.scanInlineGroup(line, i);
       if (end === -1)
         return failure('Unclosed inline construct in table row', i + 1);
       protectedCharacters.fill(1, i, end);

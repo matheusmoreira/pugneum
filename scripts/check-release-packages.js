@@ -25,12 +25,16 @@ const packages = Object.freeze([
     'README.md',
     'index.js',
     'package.json',
+    'tokens.js',
   ]),
   packagePolicy('packages/parser', 'pugneum-parser', '2.0.0', [
     'LICENSE.MIT',
     'README.md',
     'index.js',
+    'inline-boundaries.js',
+    'inline.js',
     'package.json',
+    'parser.js',
   ]),
   packagePolicy('packages/loader', 'pugneum-loader', '3.0.0', [
     'LICENSE.MIT',
@@ -341,6 +345,7 @@ function cohortResolutions() {
     localResolution('pugneum-walker', 'pugneum-error'),
     localResolution('pugneum-lexer', 'pugneum-error'),
     localResolution('pugneum-parser', 'pugneum-error'),
+    localResolution('pugneum-parser', 'pugneum-lexer'),
     localResolution('pugneum-loader', 'pugneum-error'),
     localResolution('pugneum-loader', 'pugneum-walker'),
     localResolution('pugneum-linker', 'pugneum-error'),
@@ -369,6 +374,7 @@ function cohortResolutions() {
     localResolution('pugneum-filter-table', 'pugneum-filterer'),
     localResolution('pugneum-filter-table', 'pugneum-error'),
     localResolution('pugneum-filter-table', 'pugneum-lexer'),
+    localResolution('pugneum-filter-table', 'pugneum-parser'),
   ];
 }
 
@@ -416,19 +422,22 @@ function scenarios(tarballs) {
         'pugneum-error',
         'pugneum-lexer',
       ]),
+      absent: ['pugneum-parser'],
       resolutions: [localResolution('pugneum-lexer', 'pugneum-error')],
     },
     {
       name: 'parser-minimum',
       smoke: 'parser',
-      dependencies: {
-        'pugneum-error': localSpec(tarballs, 'pugneum-error'),
-        'pugneum-lexer': localSpec(tarballs, 'pugneum-lexer'),
-        'pugneum-parser': localSpec(tarballs, 'pugneum-parser'),
-      },
-      overrides: lexerErrorOverride,
+      dependencies: localDependencies(tarballs, ['pugneum-parser']),
+      // The parser must install its runtime lexer even when the consumer
+      // declares only the parser. Pin the transitive packages to this build.
+      overrides: localDependencies(tarballs, [
+        'pugneum-error',
+        'pugneum-lexer',
+      ]),
       resolutions: [
         localResolution('pugneum-parser', 'pugneum-error'),
+        localResolution('pugneum-parser', 'pugneum-lexer'),
         localResolution('pugneum-lexer', 'pugneum-error'),
       ],
     },
@@ -558,7 +567,9 @@ function scenarios(tarballs) {
       resolutions: [
         localResolution('pugneum-filter-table', 'pugneum-error'),
         localResolution('pugneum-filter-table', 'pugneum-lexer'),
+        localResolution('pugneum-filter-table', 'pugneum-parser'),
         localResolution('pugneum-filter-table', 'pugneum-filterer'),
+        localResolution('pugneum-parser', 'pugneum-lexer'),
         localResolution('pugneum-filterer', 'pugneum-parser'),
         localResolution('pugneum-filterer', 'pugneum-renderer'),
         localResolution('pugneum-filterer', 'pugneum-walker'),

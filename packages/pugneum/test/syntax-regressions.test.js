@@ -3,7 +3,12 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const lex = require('pugneum-lexer');
+const parse = require('pugneum-parser');
 const pg = require('../');
+
+function expandedTokens(source, options) {
+  return parse.expandInline(lex(source, options), {...options, source});
+}
 
 test('authored Unicode spaces are not discarded as void-tag formatting', () => {
   for (const space of ['\u00a0', '\u2003', '\u202f']) {
@@ -87,8 +92,8 @@ test('BOM offsets propagate through mapped inline tokens and retain raw decoder 
     'p.\n  line\n  second',
     '',
   ]) {
-    const plain = lex(source);
-    const withBom = lex('\uFEFF' + source);
+    const plain = expandedTokens(source);
+    const withBom = expandedTokens('\uFEFF' + source);
     for (const token of withBom)
       for (const point of [token.loc.start, token.loc.end])
         if (point.line === 1) point.column--;
@@ -154,7 +159,7 @@ test('reference image alternatives bind variables while keeping markup literal',
     definitions +
     'mixin picture(label)\n  p ![image A #{label} tail]\n+picture(Description)';
   assert.deepStrictEqual(
-    lex(source).find((token) => token.type === 'variable').loc,
+    expandedTokens(source).find((token) => token.type === 'variable').loc,
     {
       start: {line: 4, column: 17},
       end: {line: 4, column: 22},
@@ -202,7 +207,7 @@ test('reference labels decode authored escapes once in their own contexts', () =
           payload +
           '</a> tail</p>',
       );
-      assert.deepStrictEqual(lex(source).at(-1).loc.end, {
+      assert.deepStrictEqual(expandedTokens(source).at(-1).loc.end, {
         line: 3,
         column: source.split('\n').at(-1).length + 1,
       });
@@ -319,7 +324,7 @@ test('colon expansions folded across lines retain later pipeless newlines and sp
       pg.render(source),
       `<p><span><b title="${punctuation}">here</b></span> end\nNEW-LINE\nanother</p>`,
     );
-    const token = lex(source).find(
+    const token = expandedTokens(source).find(
       (token) => token.type === 'text' && token.val === 'NEW-LINE',
     );
     assert.deepEqual(token.loc.start, {line: 4, column: 3});
@@ -368,7 +373,7 @@ test('literal nested references inherit their enclosing payload grammar', () => 
         pg.render(definitions + 'p.\n  ' + inline + '\n  next'),
         '<p>' + expected + '\nnext</p>',
       );
-      assert.equal(lex.scanInlineGroup(inline, 0), inline.length);
+      assert.equal(parse.scanInlineGroup(inline, 0), inline.length);
     }
   }
   for (const inner of ['@', '!', '^']) {
@@ -380,7 +385,7 @@ test('literal nested references inherit their enclosing payload grammar', () => 
       pg.render(definitions + 'p.\n  ' + inline + '\n  next'),
       '<p>' + expected + '\nnext</p>',
     );
-    assert.equal(lex.scanInlineGroup(inline, 0), inline.length);
+    assert.equal(parse.scanInlineGroup(inline, 0), inline.length);
   }
 });
 
@@ -411,7 +416,7 @@ test('reference suppression follows rich children through folding and table scan
   ]) {
     const inline = '@[x ' + inner + ']';
     const expected = '<a href="/x">' + markup + '</a>';
-    assert.equal(lex.scanInlineGroup(inline, 0), inline.length);
+    assert.equal(parse.scanInlineGroup(inline, 0), inline.length);
     assert.equal(
       pg.render(definitions + 'p ' + inline + ' tail'),
       '<p>' + expected + ' tail</p>',
@@ -446,7 +451,7 @@ test('inline colon expansions retain child expression boundaries', () => {
         pg.render('p.\n  ' + inline + '\n  next line'),
         `<p>${content}\nnext line</p>`,
       );
-      const title = lex('p ' + inline).find(
+      const title = expandedTokens('p ' + inline).find(
         (token) => token.type === 'attribute' && token.name === 'title',
       );
       assert.strictEqual(title.val, value);
@@ -464,7 +469,7 @@ test('inline mixin calls retain allowed head whitespace and quoted arguments', (
       const call = `${head}("${value}")`;
       const inline = `#(${call}) tail`;
       const content = pg.render(definition + call) + ' tail';
-      const tokens = lex('p ' + inline);
+      const tokens = expandedTokens('p ' + inline);
       assert.deepStrictEqual(
         tokens.find((token) => token.type === 'call').args,
         [value],
@@ -566,7 +571,7 @@ test('quoted resource separators use their physical column and preserve subseque
           'Label)',
       ]) {
         const lines = source.split(/\r?\n/);
-        assert.throws(() => lex(source), {
+        assert.throws(() => expandedTokens(source), {
           code: 'PUGNEUM:NON_ASCII_WHITESPACE',
           line: lines.length,
           column: lines.at(-1).indexOf(separator) + 1,
@@ -602,7 +607,7 @@ test('a quoted mixin argument requires a separator at its physical boundary', ()
       'p.\n  #(+pair("🌿\n    first"' + between + '"b"))',
     ]) {
       const lines = source.split(/\r?\n/);
-      assert.throws(() => lex(source), {
+      assert.throws(() => expandedTokens(source), {
         code,
         line: lines.length,
         column: lines.at(-1).indexOf('"b"') - between.length + 1,
@@ -839,7 +844,7 @@ test('reference fields accept tabs and account for empty payload separators', ()
     for (const payload of ['', ' ', '\t', ' label', '\tlabel']) {
       const source = `p ${sigil}[r${payload}](title=“value”) tail`;
       const warnings = [];
-      const tokens = lex(source, {warnings});
+      const tokens = expandedTokens(source, {warnings});
       const start = tokens.find(
         (token) =>
           token.type === (sigil === '@' ? 'start-ref-link' : 'start-ref-image'),

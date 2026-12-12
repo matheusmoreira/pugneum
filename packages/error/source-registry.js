@@ -227,8 +227,9 @@ function allocationRecords(registry) {
 // that already moved this root away from its original synthetic filename.
 function entryFilename(filename, rootFilename, carrier, carrierNames) {
   if (!filename || !carrier) return filename;
+  const record = allocationRecords(carrier)?.get(rootFilename);
   if (
-    allocationRecords(carrier)?.get(rootFilename)?.base === filename &&
+    (record?.base === filename || record?.previous?.has(filename)) &&
     !hasPhysicalSource(carrier, rootFilename)
   )
     filename = rootFilename;
@@ -675,7 +676,8 @@ function allocateNames(
     }
   }
   for (const {entries, names} of carriers) {
-    for (const {key, group, providers, origin} of entries) {
+    for (const entry of entries) {
+      const {key, group, providers, origin, record} = entry;
       let provider = providers.current.get(origin);
       if (!provider) {
         provider = providers.original.get(origin) || {};
@@ -699,6 +701,13 @@ function allocateNames(
       }
       if (provider.name !== group.base) group.disambiguated = true;
       if (provider.name !== key) names.set(key, provider.name);
+      // A caller can select the current filename between any two stages.
+      // Preserve only spellings actually allocated to this provider.
+      for (const prior of record?.previous || [])
+        (provider.previous ??= new Set()).add(prior);
+      if (key !== group.base && key !== provider.name)
+        (provider.previous ??= new Set()).add(key);
+      entry.provider = provider;
     }
   }
   return carriers;
@@ -747,7 +756,7 @@ function compose(registries, overlay, authoredNames, overlayOutput) {
       true,
       physicalNames(registry),
     );
-    for (const {key, group, prior} of entries) {
+    for (const {key, group, prior, provider} of entries) {
       const name = names.get(key) ?? key;
       if (seen.has(name)) continue;
       seen.add(name);
@@ -760,6 +769,7 @@ function compose(registries, overlay, authoredNames, overlayOutput) {
         identify(original, originalKey) !== identify(originsOut, name);
       if (!group.disambiguated && !projected) continue;
       const record = {base: group.base};
+      if (provider.previous) record.previous = provider.previous;
       if (projected) {
         rememberOrigin(record, 'original', original, originalKey);
         rememberOrigin(record, 'retained', originsOut, name);

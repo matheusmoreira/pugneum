@@ -650,6 +650,52 @@ test('a renamed generated entry keeps its own unused mixin warning', () => {
   assert.equal(root.filename, filename);
 });
 
+test('an entry selected after assembly follows later generated root renames', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  const walk = require('pugneum-walker');
+  const source = 'mixin main\n  i x';
+  let root = filter(parseAt(':make', 'host.pg').nodes[0], {
+    make: {type: 'pugneum', filter: () => source},
+  });
+  const base = root.filename;
+  const entries = new Set([base]);
+  for (const name of ['one', 'two', 'three']) {
+    root.nodes.push(
+      filter(parseAt(':extra', root.filename), {
+        extra: {type: 'pugneum', filter: () => 'mixin ' + name + '\n  i y'},
+      }),
+    );
+    const options = {filename: root.filename, warnings: []};
+    const next = link.assemble(root, options);
+    assert.equal(
+      next.filename,
+      base + ' [fragment ' + (entries.size + 1) + ']',
+    );
+    assert.equal(options.filename, root.filename);
+    link.resolve(next, options);
+    assert.deepEqual(
+      options.warnings.map((w) => w.source),
+      [source],
+    );
+    entries.add(next.filename);
+    root = walk(next, null, {clone: true});
+    for (const stage of [link, link.resolve, render]) {
+      for (const filename of entries) {
+        const warnings = [];
+        stage(root, {filename, warnings});
+        assert.deepEqual(
+          warnings.map((w) => [w.code, w.filename, w.source]),
+          [['PUGNEUM:UNUSED_MIXIN', root.filename, source]],
+        );
+      }
+      const warnings = [];
+      stage(root, {filename: base + ' [fragment 20]', warnings});
+      assert.deepEqual(warnings, []);
+    }
+  }
+});
+
 test('entry-file mixin usage does not read irrelevant source origins', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

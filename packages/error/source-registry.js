@@ -28,6 +28,7 @@ if (!Object.hasOwn(globalThis, revisionsKey))
     value: {current: 0, byRegistry: new WeakMap()},
   });
 const revisions = globalThis[revisionsKey];
+const publications = (revisions.physical ??= new WeakMap());
 
 function markChanged(registry) {
   revisions.byRegistry.set(registry, ++revisions.current);
@@ -141,9 +142,14 @@ function markPhysicalSource(registry, filename) {
   const had = names.has(filename);
   names.add(filename);
   markChanged(registry);
+  const last = publications.get(registry);
+  const current = revisions.current;
+  publications.set(registry, current);
   return () => {
     if (physicalNames(registry) !== names) return;
     markChanged(registry);
+    if (publications.get(registry) === current)
+      publications.set(registry, last);
     if (!had) names.delete(filename);
     if (!previous && !names.size)
       Reflect.deleteProperty(registry, physicalNamesKey);
@@ -340,6 +346,7 @@ function trackLocations(
   const authored = new Set();
   const priorOrigins = new Set();
   const generated = new Set();
+  const initialPublication = publications.get(overlay);
   let view, registryCount, authoredCount, outputRegistry, revision;
   let indexedRegistry, indexedRevision;
 
@@ -446,6 +453,11 @@ function trackLocations(
     roots: carriers.roots,
     atFailure: carriers.atFailure,
     sources,
+    // Cache invalidation includes rollbacks. Only committed physical writes
+    // and clears require a retained root to adopt a new overlay.
+    physicalOverlayChanged() {
+      return publications.get(overlay) !== initialPublication;
+    },
     reserve(filename, carrier) {
       if (filename) pending.push({filename, carrier});
     },

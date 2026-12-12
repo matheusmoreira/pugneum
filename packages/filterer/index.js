@@ -1671,9 +1671,12 @@ function applyFilters(ast, filters, options, context) {
       for (const node of context.typedOutputs)
         finalizeTypedFilterOutput(node, context);
       if (
-        context.sourceState.entries.length &&
+        (context.sourceState.entries.length ||
+          (context.rootProjection &&
+            options[filterLocations].physicalOverlayChanged())) &&
         ast[sourceRegistry] !== options.sources
       ) {
+        assertCanRetainSources(ast, ast, options);
         const sources = context.rootProjection
           ? context.rootProjection.publish(context)
           : options.sources;

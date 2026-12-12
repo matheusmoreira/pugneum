@@ -363,6 +363,103 @@ test('the published filter root keeps a physical refresh made during the pass', 
   }
 });
 
+test('retained roots publish physical writes and clears without generating more source', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  const filename = 'part.pg';
+  const current = 'br current';
+  for (const syntax of [true, false]) {
+    for (const clear of [false, true]) {
+      const original = {};
+      const sources = {};
+      publish('p obsolete', filename, original);
+      const root = make('p Host', original);
+      const bytes = Buffer.from(current);
+      if (clear) bytes[0] = 0xff;
+      const pending = load(parse(lex('include:text data.txt\n:use')), {
+        lex,
+        parse,
+        sources,
+        resolve: () => filename,
+        read: () => bytes,
+      });
+      if (clear) pending.nodes[0].file.raw[0] = current.charCodeAt(0);
+      root.nodes.push(...pending.nodes);
+      if (!syntax) root.nodes.push(...parseAt(current, filename).nodes);
+      const options = {sources};
+      assert.throws(() => filter(root, {use: null}, options), {
+        code: 'PUGNEUM:INVALID_FILTER_DESCRIPTOR',
+      });
+      assert.equal(filter.sources(root), original);
+      assert.equal(Object.hasOwn(sources, filename), false);
+      filter(
+        root,
+        {
+          use: syntax
+            ? {
+                type: 'syntax',
+                filter: () =>
+                  parseAt(sources[filename] ?? current, filename).nodes,
+              }
+            : {type: 'text', filter: (input) => input},
+        },
+        options,
+      );
+      const retained = filter.sources(root);
+      assert.equal(original[filename], 'p obsolete');
+      assert.equal(Object.hasOwn(retained, filename), !clear);
+      assert.equal(retained[filename], clear ? undefined : current);
+      filter(root, {}, {sources: {[filename]: 'temporary'}});
+      assert.equal(filter.sources(root), retained);
+      for (const input of [root, link.resolve(root)])
+        assert.throws(() => render(input), {
+          code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+          filename,
+          source: clear ? '' : current,
+        });
+    }
+  }
+});
+
+test('a rolled-back nested read leaves a retained root unchanged', () => {
+  const sources = {};
+  const root = make('p Host');
+  const retained = filter.sources(root);
+  const filename = 'part.pg';
+  publish('p previous', filename, sources);
+  const pending = load(parse(lex('include:fail data.txt')), {
+    lex,
+    parse,
+    sources,
+    resolve: () => filename,
+    read: () => 'p discarded',
+  });
+  root.nodes.push(...parseAt(':outer', 'host.pg').nodes);
+  filter(
+    root,
+    {
+      outer: {
+        type: 'text',
+        filter() {
+          const fail = {
+            type: 'text',
+            filter() {
+              throw Error('stop');
+            },
+          };
+          assert.throws(() => filter(pending, {fail}, {sources}), {
+            code: 'PUGNEUM:FILTER_ERROR',
+          });
+          return '';
+        },
+      },
+    },
+    {sources},
+  );
+  assert.equal(sources[filename], 'p previous');
+  assert.equal(filter.sources(root), retained);
+});
+
 test('a nested load refreshes the next callback on an existing physical source', () => {
   const filename = 'part.pg';
   const source = 'p refreshed\n:probe';
@@ -404,6 +501,7 @@ test('a nested load refreshes the next callback on an existing physical source',
         {filename, line: 1, column: 1, source: ':import'},
         {filename, line: 2, column: 1, source},
       ]);
+      assert.equal(filter.sources(root)[filename], source);
     }
   }
 });

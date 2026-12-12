@@ -453,7 +453,7 @@ function smokeLinker() {
     'p See @[site the site]',
     'references',
     '  site https://example.test/',
-    'h2#heading <a id="body-link" href="/more">Heading &amp; detail</a>',
+    'h2#heading <a id="body-link" href="/more">Heading &amp; detail</a><svg><title><b>!</b></title></svg>',
     'toc',
     'p Note^[note]',
     'footnotes',
@@ -484,7 +484,7 @@ function smokeLinker() {
     )
       labels.push(node.block.nodes.map((child) => child.val).join(''));
   });
-  assert.deepEqual(labels, ['Heading &amp; detail']);
+  assert.deepEqual(labels, ['Heading &amp; detail!']);
   assert.ok(
     options.warnings.some(
       (warning) => warning.code === 'PUGNEUM:IMG_WITHOUT_ALT',

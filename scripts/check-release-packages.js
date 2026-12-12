@@ -344,6 +344,7 @@ function cohortResolutions() {
     localResolution('pugneum-loader', 'pugneum-error'),
     localResolution('pugneum-loader', 'pugneum-walker'),
     localResolution('pugneum-linker', 'pugneum-error'),
+    localResolution('pugneum-linker', 'pugneum-renderer'),
     localResolution('pugneum-linker', 'pugneum-walker'),
     localResolution('pugneum-filterer', 'pugneum-error'),
     localResolution('pugneum-filterer', 'pugneum-lexer'),
@@ -375,6 +376,7 @@ function exactExternalDependencies() {
   return {
     'highlight.js': '11.8.0',
     htmlparser2: '9.0.0',
+    parse5: '7.3.0',
     'prism-minmaxed': '1.0.0',
   };
 }
@@ -450,16 +452,18 @@ function scenarios(tarballs) {
       name: 'linker-minimum',
       smoke: 'linker',
       dependencies: {
-        htmlparser2: '9.0.0',
+        parse5: '7.3.0',
         'pugneum-error': localSpec(tarballs, 'pugneum-error'),
         'pugneum-lexer': localSpec(tarballs, 'pugneum-lexer'),
         'pugneum-linker': localSpec(tarballs, 'pugneum-linker'),
         'pugneum-parser': localSpec(tarballs, 'pugneum-parser'),
+        'pugneum-renderer': localSpec(tarballs, 'pugneum-renderer'),
         'pugneum-walker': localSpec(tarballs, 'pugneum-walker'),
       },
       resolutions: [
-        resolution('pugneum-linker', 'htmlparser2', '9.0.0'),
+        resolution('pugneum-linker', 'parse5', '7.3.0'),
         localResolution('pugneum-linker', 'pugneum-error'),
+        localResolution('pugneum-linker', 'pugneum-renderer'),
         localResolution('pugneum-linker', 'pugneum-walker'),
       ],
     },
@@ -610,7 +614,7 @@ function scenarios(tarballs) {
         resolution('pugneum-filter-highlight.js', 'highlight.js', '11.8.0'),
         resolution('pugneum-filter-prismjs', 'prism-minmaxed', '1.0.0'),
         resolution('pugneum-feed', 'htmlparser2', '9.0.0'),
-        resolution('pugneum-linker', 'htmlparser2', '9.0.0'),
+        resolution('pugneum-linker', 'parse5', '7.3.0'),
       ],
     },
     {
@@ -620,7 +624,12 @@ function scenarios(tarballs) {
       resolutions: cohortResolutions(),
       freshCache: true,
       preferOnline: true,
-      reportVersions: ['highlight.js', 'htmlparser2', 'prism-minmaxed'],
+      reportVersions: [
+        'highlight.js',
+        'htmlparser2',
+        'parse5',
+        'prism-minmaxed',
+      ],
     },
   ];
 }

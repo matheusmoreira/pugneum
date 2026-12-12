@@ -381,6 +381,35 @@ test('TOC raw HTML projection preserves split markup, entities and stored conten
   assert.deepEqual(tocEntries(boundary.document), [['#topic', '©;']]);
 });
 
+test('TOC tokenization respects foreign content and HTML integration points', () => {
+  for (const [body, expected] of [
+    ['svg\n    title\n      b Bold', 'Bold'],
+    ['svg\n    title\n      img(alt=Picture)', 'Picture'],
+    ['| <svg><title>Chart <span>details</span></title></svg>', 'Chart details'],
+    [
+      ':verbatim\n    <svg><text>A<![CDATA[B < C & D]]>E</text></svg>',
+      'AB < C & DE',
+    ],
+    [':verbatim\n    <math><mrow><![CDATA[1 < 2]]></mrow></math>', '1 < 2'],
+    [':verbatim\n    A<![CDATA[hidden]]><title><b>Hidden</b></title>B', 'AB'],
+    ['| <svg><title><title>Hidden</title>Visible</title></svg>', 'Visible'],
+  ]) {
+    const {document} = compile('toc\nh2#topic\n  ' + body);
+    assert.deepEqual(tocEntries(document), [['#topic', expected]], body);
+  }
+});
+
+test('equivalent raw and structured markup in an alternative gives the same TOC text', () => {
+  const label =
+    'Type <CODE class="first second" data-ex="1" enabled>sample</CODE>';
+  const raw = compile("toc\nh2#topic <img alt='" + label + "'>");
+  const mixed = compile(
+    "toc\nh2#topic <img alt='Type #(CODE.first.second(data-ex=1 enabled) sample)'>",
+  );
+  assert.deepEqual(tocEntries(raw.document), [['#topic', label]]);
+  assert.equal(mixed.html, raw.html);
+});
+
 test('TOC labels keep text contiguous across discarded source and empty yields', () => {
   for (const omitted of [
     '//- discarded',

@@ -1,5 +1,11 @@
 const sourceRegistry = require('pugneum-error/source-registry');
-const {Parser: HtmlParser} = require('htmlparser2');
+const {Tokenizer, TokenizerMode} = require('parse5');
+const {
+  compactSvg,
+  emitAttributes,
+  htmlVoid,
+  sanitizeCommentContent,
+} = require('pugneum-renderer/markup');
 const {readField} = require('pugneum-walker/clone-graph');
 const walk = require('pugneum-walker');
 const makeError = require('pugneum-error');
@@ -1214,99 +1220,146 @@ function extractText(nodes, inheritedContext = htmlContext) {
   return text;
 }
 
+// Tokenize the heading as one stream. The tokenizer needs the namespace at
+// each start tag, before it decides whether a title contains text or markup.
+// Keep the same element contexts as the rest of the linker, including foreign
+// br and img elements, rather than applying HTML tree repair to the AST.
 function extractTocText(children, inheritedContext) {
   let text = '';
   const contexts = [inheritedContext];
-  const parser = new HtmlParser({
-    onopentag(name, attributes) {
-      const node = {
-        type: 'Tag',
-        name,
-        attrs: Object.entries(attributes).map(([name, val]) => ({name, val})),
-      };
-      const context = elementContext(node, contexts.at(-1));
-      contexts.push(context);
-      if (!context.live || context.namespace !== 'html') return;
-      if (name === 'br') text += ' ';
-      else if (name === 'img') text += attributes.alt || '';
+  function characters(token) {
+    if (contexts.at(-1).childrenLive) text += token.chars;
+  }
+  function updateNamespace() {
+    const mode = nodes.childNamespaceMode(contexts.at(-1));
+    tokenizer.inForeignNode = mode !== 'html' && mode !== 'math-text';
+  }
+  const tokenizer = new Tokenizer(
+    {},
+    {
+      onCharacter: characters,
+      onWhitespaceCharacter: characters,
+      onNullCharacter() {
+        if (tokenizer.inForeignNode) characters({chars: '\uFFFD'});
+      },
+      onComment() {},
+      onDoctype() {},
+      onEof() {},
+      onStartTag({tagName: name, attrs, selfClosing}) {
+        const node = {
+          type: 'Tag',
+          name,
+          attrs: attrs.map(({name, value}) => ({name, val: value})),
+        };
+        const context = elementContext(node, contexts.at(-1));
+        if (context.namespace === 'html') {
+          if (context.live) {
+            if (name === 'br') text += ' ';
+            if (name === 'img')
+              text += attrs.find((a) => a.name === 'alt')?.value || '';
+          }
+          if (htmlVoid[name]) return;
+          if (name === 'title' || name === 'textarea')
+            tokenizer.state = TokenizerMode.RCDATA;
+          else if (name === 'script')
+            tokenizer.state = TokenizerMode.SCRIPT_DATA;
+          else if (
+            ['style', 'xmp', 'iframe', 'noembed', 'noframes'].includes(name)
+          )
+            tokenizer.state = TokenizerMode.RAWTEXT;
+          else if (name === 'plaintext')
+            tokenizer.state = TokenizerMode.PLAINTEXT;
+        } else if (selfClosing) return;
+        contexts.push(context);
+        updateNamespace();
+      },
+      onEndTag({tagName}) {
+        const index = contexts.findLastIndex(
+          (context) => context.name === tagName,
+        );
+        if (index > 0) {
+          contexts.length = index;
+          updateNamespace();
+        }
+      },
     },
-    ontext(value) {
-      if (contexts.at(-1).childrenLive) text += value;
-    },
-    onclosetag() {
-      contexts.pop();
-    },
-  });
+  );
+  tokenizer.write(headingMarkup(children, inheritedContext), true);
+  return escapeText(text);
+}
 
-  // Preserve element and entity boundaries while projecting the heading.
-  // Only label-relevant attributes are needed; raw Text remains a continuous
-  // HTML stream even when a filter split it across several AST nodes.
+// Raw markup may leave the tokenizer inside a quoted attribute when a
+// structured element starts. Preserve the original tag spelling and every
+// attribute, including class coalescing and boolean attributes.
+function headingMarkup(children, inheritedContext) {
+  const chunks = [];
+  const write = (value) => chunks.push(value);
   const pending = children
     .map((node) => ({node, parent: inheritedContext}))
     .reverse();
   while (pending.length) {
     const entry = pending.pop();
     if (entry.close) {
-      parser.write(entry.close);
+      write(entry.close);
+      continue;
+    }
+    if (entry.comment !== undefined) {
+      const value = chunks.splice(entry.comment).join('');
+      write('<!--' + sanitizeCommentContent(value) + '-->');
       continue;
     }
     const {node, parent} = entry;
-    const context = elementContext(node, parent);
-    if (!context.live) continue;
-    if (
-      node.type === 'YieldBlock' ||
-      ((node.type === 'Comment' || node.type === 'BlockComment') &&
-        !node.buffer)
-    )
+    if (node.type === 'YieldBlock') continue;
+    if (node.type === 'Comment' || node.type === 'BlockComment') {
+      if (node.buffer) {
+        pending.push({comment: chunks.length});
+        write(node.val || '');
+        if (node.block) pending.push({node: node.block, parent});
+      }
       continue;
+    }
     if (node.type === 'Text') {
-      parser.write(node.val);
+      write(node.val);
       continue;
     }
     if (node.type === 'Block' || node.type === 'NamedBlock') {
       for (let index = node.nodes.length - 1; index >= 0; index--)
-        pending.push({node: node.nodes[index], parent: context});
+        pending.push({node: node.nodes[index], parent});
       continue;
     }
     const name = staticElementName(node);
     if (name !== null) {
-      let opening = '<' + name;
-      for (const attr of node.attrs || []) {
-        const attrName = asciiLowerCase(attr.name);
-        if (
-          ['alt', 'encoding'].includes(attrName) &&
-          typeof attr.val === 'string'
-        )
-          opening +=
-            ' ' +
-            attrName +
-            '="' +
-            escapeText(attr.val).replace(/"/g, '&quot;') +
-            '"';
-      }
-      parser.write(opening + '>');
-      if (
-        context.namespace === 'html' &&
-        /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(
-          name,
-        )
-      )
+      const context = elementContext(node, parent);
+      const spelling = node.type === 'Tag' ? node.name : node.expr;
+      write('<' + spelling);
+      emitAttributes(node.attrs || [], (attr) => String(attr.val), write);
+      if (context.namespace === 'html' && htmlVoid[name]) {
+        write('>');
         continue;
-      pending.push({close: '</' + name + '>'});
-      if (node.block && context.childrenLive)
-        pending.push({node: node.block, parent: context});
+      }
+      if (
+        context.namespace === 'svg' &&
+        (node.selfClosing || compactSvg[name]) &&
+        (!node.block ||
+          (node.block.type === 'Block' && !node.block.nodes.length))
+      ) {
+        write(' />');
+        continue;
+      }
+      write('>');
+      pending.push({close: '</' + spelling + '>'});
+      if (node.block) pending.push({node: node.block, parent: context});
     } else if (
       node.type === 'ReferenceLink' ||
       node.type === 'ReferenceImage'
     ) {
-      pending.push({node: node.block, parent: context});
+      pending.push({node: node.block, parent});
     } else {
-      // Rendered nodes whose label text is omitted still separate HTML tokens.
-      parser.write('<!---->');
+      // Rendered markers whose text is omitted still separate HTML tokens.
+      write('<!---->');
     }
   }
-  parser.end();
-  return escapeText(text);
+  return chunks.join('');
 }
 
 function buildTocNav(headings, tocNode) {

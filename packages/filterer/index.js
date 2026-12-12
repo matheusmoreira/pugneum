@@ -25,6 +25,7 @@ const backingStore = Object.getOwnPropertyDescriptor(typedArray, 'buffer').get;
 applyFilters.sources = (ast) => ast && ast[sourceRegistry];
 const filterOutputType = Symbol('pugneum.filterOutputType');
 const literalText = Symbol.for('pugneum.literalText');
+const scalarBody = Symbol.for('pugneum.scalarBody');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
@@ -809,7 +810,7 @@ function createFilterContext(node, options, context, input) {
     const inherited =
       children.length === 1 && context && context.inputOrigins.get(children[0]);
     if (inherited && inherited.value === input && inherited.origin) {
-      body = inherited.origin;
+      body = Object.freeze({...inherited.origin});
     } else if (
       children.every(
         (child) =>
@@ -1348,6 +1349,13 @@ function finalizeTypedFilterOutput(node, context) {
       value: {html: node.val, text},
     });
   }
+  // A finalized Text node may be used directly in a later filter body.
+  // Its own coordinates describe the invocation, never the input string.
+  const input = context.inputOrigins.get(node);
+  Object.defineProperty(node, scalarBody, {
+    configurable: true,
+    value: input?.origin ? {...input, html: node.val} : null,
+  });
   Reflect.deleteProperty(node, filterOutputType);
   context.typedOutputs.delete(node);
 }
@@ -1785,6 +1793,10 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
   function takeText(child) {
     const type = child[filterOutputType] || null;
     const html = child.val;
+    if (!context.inputOrigins.has(child) && Object.hasOwn(child, scalarBody)) {
+      const saved = child[scalarBody];
+      context.inputOrigins.set(child, saved?.html === html ? saved : null);
+    }
     const literal = !type && targetType === 'text' && child[literalText];
     // Previously finalized scalar output still has its original display text.
     // An edited node or a structure-to-HTML boundary keeps the current value.

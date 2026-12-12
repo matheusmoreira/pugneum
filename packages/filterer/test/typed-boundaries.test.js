@@ -864,6 +864,60 @@ test('identity chains preserve body origins while transformed inputs get their o
   }
 });
 
+test('scalar bodies retain accurate origins across separate filter passes', () => {
+  const source = ':inner\n  A & B';
+  const sources = {'inner.pg': source, 'outer.pg': ':outer'};
+  for (const from of ['text', 'html'])
+    for (const to of ['text', 'html'])
+      for (const mode of ['identity', 'changed', 'edited', 'mixed']) {
+        const body = applyFilters(
+          parseSource(source, {filename: 'inner.pg'}),
+          {
+            inner: {
+              type: from,
+              filter: (input) => (mode === 'changed' ? '<new>' : input),
+            },
+          },
+          {sources},
+        );
+        if (mode === 'edited') body.nodes[0].val = 'edited';
+        if (mode === 'mixed') body.nodes.push({type: 'Text', val: '!'});
+        const tree = parseSource(':outer', {filename: 'outer.pg'});
+        tree.nodes[0].block = body;
+        let seen;
+        applyFilters(
+          tree,
+          {
+            outer: {
+              type: to,
+              filter(input, attrs, context) {
+                seen = {input, body: context.body};
+                return input;
+              },
+            },
+          },
+          {sources},
+        );
+        const {input, body: origin} = seen;
+        assert.ok(Object.isFrozen(origin));
+        if (mode === 'identity' && input === 'A & B') {
+          assert.deepEqual(origin, {
+            filename: 'inner.pg',
+            source,
+            line: 2,
+            column: 3,
+          });
+        } else {
+          assert.deepEqual(origin, {
+            filename: '<filter outer input from outer.pg:1:1>',
+            source: input,
+            line: 1,
+            column: 1,
+          });
+        }
+      }
+});
+
 test('early serialization explains dependence on an enclosing mixin', () => {
   for (const type of ['pugneum', 'syntax']) {
     for (const generated of [

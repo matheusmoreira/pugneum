@@ -410,6 +410,22 @@ test('equivalent raw and structured markup in an alternative gives the same TOC 
   assert.equal(mixed.html, raw.html);
 });
 
+test('footnote boundaries are invisible even inside an alternative or CDATA', () => {
+  for (const [body, expected] of [
+    ["<img src=x alt='A^[n]B'>", 'AB'],
+    [String.raw`<svg><text><\![CDATA[A^[n]B]]></text></svg>`, 'AB'],
+    ['&am^[n]p;', '&amp;'],
+    ["<img src=x alt='&am^[n]p;'>", '&amp;'],
+    [
+      "<img src=x alt='<!---->^[n]&lt;!--a--&gt;^[n]<!--b-->'>",
+      '<!----><!--a--><!--b-->',
+    ],
+  ]) {
+    const {document} = compile('toc\nh2#a ' + body + '\nfootnotes\n  n Note');
+    assert.deepEqual(tocEntries(document), [['#a', expected]], body);
+  }
+});
+
 test('TOC labels keep text contiguous across discarded source and empty yields', () => {
   for (const omitted of [
     '//- discarded',

@@ -1231,11 +1231,35 @@ function extractText(nodes, inheritedContext = htmlContext) {
   return text;
 }
 
+function extractTocText(chunks, context) {
+  if (!chunks.includes(null))
+    return escapeText(headingText(chunks.join(''), context));
+
+  // A marker breaks the HTML stream, even in a partial entity. Usually a
+  // comment does that invisibly. In quoted attributes and CDATA it becomes
+  // literal text. Change only the generated comments, at equal width, to
+  // distinguish those positions from identical authored or decoded text.
+  function project(comment) {
+    return headingText(
+      chunks.map((chunk) => chunk ?? comment).join(''),
+      context,
+    );
+  }
+  let text = project('<!--a-->');
+  if (text.includes('<!--a-->')) {
+    const alternate = project('<!--b-->');
+    text = text.replaceAll('<!--a-->', (match, offset) =>
+      alternate.startsWith('<!--b-->', offset) ? '' : match,
+    );
+  }
+  return escapeText(text);
+}
+
 // Tokenize the heading as one stream. The tokenizer needs the namespace at
 // each start tag, before it decides whether a title contains text or markup.
 // Keep the same element contexts as the rest of the linker, including foreign
 // br and img elements, rather than applying HTML tree repair to the AST.
-function extractTocText(markup, inheritedContext) {
+function headingText(markup, inheritedContext) {
   let text = '';
   const contexts = [inheritedContext];
   function characters(token) {
@@ -1296,7 +1320,7 @@ function extractTocText(markup, inheritedContext) {
     },
   );
   tokenizer.write(markup, true);
-  return escapeText(text);
+  return text;
 }
 
 // Raw markup may leave the tokenizer inside a quoted attribute when a
@@ -1366,10 +1390,10 @@ function headingMarkup(children, inheritedContext, hasFootnotes) {
       pending.push({node: node.block, parent});
     } else if (hasLabelContent(node, hasFootnotes)) {
       // Rendered markers whose text is omitted still separate HTML tokens.
-      write('<!---->');
+      write(null);
     }
   }
-  return chunks.join('');
+  return chunks;
 }
 
 function buildTocNav(headings, tocNode) {

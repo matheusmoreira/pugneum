@@ -365,6 +365,48 @@ test('opaque reference keys keep the closers of independent elements separate', 
   }
 });
 
+function assertIndependentGroups(definitions, items, html) {
+  const renderItems = (source) =>
+    pg.render(definitions + source, {warnings: []});
+  for (const gap of ['', ' ']) {
+    const line = items.join(gap);
+    assert.equal(lex.scanInlineGroup(line, 0), items[0].length, line);
+    assert.equal(
+      renderItems('p ' + line),
+      '<p>' + html.join(gap) + '</p>',
+      line,
+    );
+  }
+  assert.equal(
+    renderItems('p.\r\n  ' + items.join('\r\n  ')),
+    '<p>' + html.join('\n') + '</p>',
+  );
+  assert.equal(
+    renderItems(':table\n  | ' + items.join(' | ') + ' |'),
+    '<table><tbody><tr><td>' +
+      html.join('</td><td>') +
+      '</td></tr></tbody></table>',
+  );
+}
+
+test('unfinished parenthesized fragments in mixed keys stop at the key boundary', () => {
+  const definitions = 'references\n  k@[x /short\n  k@[x]w*(a /A\n  r /r\n';
+  const key = '@[k@[x]w*(a]';
+  const html = '<a href="/A">k@[x]w*(a</a>';
+  for (const [sibling, output] of [
+    ['@[r \\@[x](title="]")', '<a href="/r" title="]">@[x</a>'],
+    ['*(\\@[x ) d] end)', '<strong>@[x ) d] end</strong>'],
+  ])
+    assertIndependentGroups(definitions, [key, sibling], [html, output]);
+
+  const group = '*(' + key + ' ![r *(open])';
+  assert.equal(lex.scanInlineGroup(group, 0), group.length);
+  assert.equal(
+    pg.render(definitions + 'p ' + group, {warnings: []}),
+    '<p><strong>' + html + ' <img src="/r" alt="*(open"></strong></p>',
+  );
+});
+
 test('complete siblings retain their own reference keys, escapes and enclosing delimiters', () => {
   const refs = 'references\n  doc@[draft /docs\n  r /r\n';
   const key = '@[doc@[draft]';
@@ -393,29 +435,7 @@ test('complete siblings retain their own reference keys, escapes and enclosing d
       pg.render(refs + 'p ' + part, {warnings: []}).slice(3, -4);
     const left = markup(first);
     const right = markup(second);
-    for (const space of ['', ' ']) {
-      const line = first + space + second;
-      assert.equal(lex.scanInlineGroup(line, 0), first.length, line);
-      assert.equal(
-        pg.render(refs + 'p ' + line, {warnings: []}),
-        '<p>' + left + space + right + '</p>',
-        line,
-      );
-    }
-    assert.equal(
-      pg.render(refs + 'p.\r\n  ' + first + '\r\n  ' + second, {warnings: []}),
-      '<p>' + left + '\n' + right + '</p>',
-    );
-    assert.equal(
-      pg.render(refs + ':table\n  | ' + first + ' | ' + second + ' |', {
-        warnings: [],
-      }),
-      '<table><tbody><tr><td>' +
-        left +
-        '</td><td>' +
-        right +
-        '</td></tr></tbody></table>',
-    );
+    assertIndependentGroups(refs, [first, second], [left, right]);
   }
 });
 

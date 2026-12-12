@@ -1585,6 +1585,23 @@ function scanInlineContexts(str, state, start) {
       continue;
     }
 
+    // A marker joined to key characters can itself be an incomplete
+    // spelling in the same opaque word. Only referenceIdentifierEnd can
+    // promote it to a complete group, bounded by the word itself.
+    if (
+      state.keyProbe &&
+      state.stack.length === 1 &&
+      i > state.keyProbe.start &&
+      i < state.keyProbe.wordEnd &&
+      str[i - 1] !== ']' &&
+      str[i - 1] !== ')' &&
+      ((next === '(' && parenShorthandBySigil[ch] !== undefined) ||
+        (next === '[' && bracketShorthandBySigil[ch] !== undefined))
+    ) {
+      i += 2;
+      continue;
+    }
+
     // An optional escaped pair may have borrowed this reference's own ']'.
     // Following constructs and appended attributes then belong to its outside
     // text, so their payloads cannot lend the reference another delimiter.
@@ -1630,19 +1647,6 @@ function scanInlineContexts(str, state, start) {
     }
 
     if (next === '[' && bracketShorthandBySigil[ch] !== undefined) {
-      if (
-        state.keyProbe &&
-        state.stack.length === 1 &&
-        i > state.keyProbe.start &&
-        i < state.keyProbe.wordEnd &&
-        str[i - 1] !== ']' &&
-        str[i - 1] !== ')'
-      ) {
-        // A further marker joined to key characters may itself be an
-        // incomplete spelling in the same opaque word.
-        i += 2;
-        continue;
-      }
       // If the previous escape borrowed its parent's closer, this reference
       // is an independent sibling, with its own label and attribute grammar.
       const owner =

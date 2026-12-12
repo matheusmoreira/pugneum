@@ -484,6 +484,73 @@ test('outside prose respects both complete attributes and escaped parentheses', 
   assert.equal(lex.scanInlineGroup(image + ' \\)', 0), image.length);
 });
 
+test('a recovered reference leaves the full enclosing depth for later siblings', () => {
+  const refs = 'references\n  r /r\n';
+  for (const attrs of ['title="]"', 'data[y]']) {
+    const link = '@[r \\@[x](' + attrs + ')';
+    const html = '<a href="/r" ' + attrs + '>@[x</a>';
+    for (const tail of ['(a', ' *(open']) {
+      const child = '*(![r \\@[x]' + tail + '])';
+      const group = '*(' + link + ' ' + child + ')';
+      const image = '<img src="/r" alt="\\@[x]' + tail + '">';
+      const result =
+        '<strong>' + html + ' <strong>' + image + '</strong></strong>';
+      assert.equal(lex.scanInlineGroup(group, 0), group.length);
+      assert.equal(pg.render(refs + 'p ' + group), '<p>' + result + '</p>');
+      assertIndependentGroups(
+        refs,
+        [group, '`(])'],
+        [result, '<code>]</code>'],
+      );
+    }
+  }
+});
+
+test('proposed image siblings leave following code and rich references intact', () => {
+  const refs = 'references\n  r /r\n';
+  const image = '![r \\@[x] ';
+  assertIndependentGroups(
+    refs,
+    [image + '#(b]', '`(\\))'],
+    ['<img src="/r" alt="\\@[x] #(b">', '<code>)</code>'],
+  );
+  assertIndependentGroups(
+    refs,
+    [image + '`(a]', '@[r \\@[x ) y]'],
+    ['<img src="/r" alt="\\@[x] `(a">', '<a href="/r">@[x ) y</a>'],
+  );
+
+  // An unclaimed later bracket still completes a genuinely paired example.
+  const paired = image + '`(]) @[r inner] tail]';
+  assert.equal(lex.scanInlineGroup(paired, 0), paired.length);
+});
+
+test('a third group cannot supply a closer to either of two earlier images', () => {
+  const refs = 'references\n  r /r\n';
+  const bare = ['![r \\@[x]', '<img src="/r" alt="\\@[x">'];
+  const open = [bare[0] + ' *(open]', '<img src="/r" alt="\\@[x] *(open">'];
+  const bracket = [bare[0] + '(data[y]', '<img src="/r" alt="\\@[x](data[y">'];
+  const strong = ([item, html]) => [
+    '*(' + item + ')',
+    '<strong>' + html + '</strong>',
+  ];
+  const code = ['`(])', '<code>]</code>'];
+  const paired = ['*(\\@[x ) d] end)', '<strong>@[x ) d] end</strong>'];
+  for (const groups of [
+    [open, bare, code],
+    [strong(open), bare, code],
+    [bare, strong(bracket), code],
+    [strong(bare), strong(strong(bracket)), code],
+    [strong(bracket), bare, paired],
+  ]) {
+    assertIndependentGroups(
+      refs,
+      groups.map(([item]) => item),
+      groups.map(([, html]) => html),
+    );
+  }
+});
+
 test('later references own the paired escapes in their labels after an opaque key', () => {
   const definitions = 'references\n  doc@[draft /docs\n  r /r\n';
   for (const [sigil, firstHtml] of [

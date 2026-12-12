@@ -1843,9 +1843,24 @@ describe('context-aware reference shorthand boundaries', () => {
     const image = '![r \\@[x] *(open]';
     const outer = '*(' + image + ')';
     const genuine = outer + ' *(k) after)';
+    const recovered = ' ![r \\@[x] `(])';
     const row = '*(' + Array(count).fill(image).join(' ') + ')';
     for (const [source, expectedEnd, maxFrames] of [
       [row, row.length, 3 * count],
+      [
+        Array(count)
+          .fill(image + recovered)
+          .join(' '),
+        image.length,
+        32 * count,
+      ],
+      [
+        Array(count)
+          .fill(outer + recovered)
+          .join(' '),
+        outer.length,
+        15 * count,
+      ],
       [
         Array(count)
           .fill(outer + ' then `(])')

@@ -937,6 +937,31 @@ test('a late syntax input stays independent of output from the current pass', ()
   }
 });
 
+test('mixin expansion keeps generated scalar inputs with their source', () => {
+  const link = require('pugneum-linker');
+  const source = ':text\n  caption Original';
+  for (const override of [undefined, '', 'updated']) {
+    const original = filter(parseAt(':make', 'host.pg').nodes[0], {
+      make: {type: 'pugneum', filter: () => source},
+    });
+    const filename = original.filename;
+    const tree = parseAt('mixin show\n  p base\n+show', 'host.pg');
+    const sources = override === undefined ? undefined : {[filename]: override};
+    tree.nodes[0].block.nodes = [original];
+    const result = link.resolve(tree, {sources});
+    const table = parseAt(':table', 'probe.pg').nodes[0];
+    table.block = result.nodes[0];
+    result.nodes[0] = table;
+    assert.throws(() => filter(result, {}), {
+      code: 'PUGNEUM:TABLE_WITHOUT_ROWS',
+      filename,
+      source: override ?? source,
+      line: 2,
+      column: 3,
+    });
+  }
+});
+
 test('a moved Text input does not take its new parent’s generated source', () => {
   const link = require('pugneum-linker');
   const walk = require('pugneum-walker');

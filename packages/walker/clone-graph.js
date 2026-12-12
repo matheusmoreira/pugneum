@@ -136,7 +136,9 @@ module.exports = function cloneGraph(root, options = {}) {
     }
     Object.setPrototypeOf(copy, Object.getPrototypeOf(value));
     copies.set(value, copy);
-    if (options.sourceRegistries?.has(value)) copyScalarInputs(copy, value);
+    // A mixin instance can copy a retained Block without a registry list.
+    // The weak lookup only matches registries with saved filter inputs.
+    copyScalarInputs(copy, value);
     options.copied?.(value, copy);
     pending.push({value, copy, kind});
     return copy;

@@ -1,7 +1,10 @@
 'use strict';
 
 const {types} = require('node:util');
-const {bindReader, copyScalarInputs} = require('pugneum-error/source-registry');
+const {
+  bindReader,
+  copySourceIdentities,
+} = require('pugneum-error/source-registry');
 const nativeErrorStack = require('./native-error-stack');
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayName = Object.getOwnPropertyDescriptor(
@@ -137,8 +140,8 @@ module.exports = function cloneGraph(root, options = {}) {
     Object.setPrototypeOf(copy, Object.getPrototypeOf(value));
     copies.set(value, copy);
     // A mixin instance can copy a retained Block without a registry list.
-    // The weak lookup only matches registries with saved filter inputs.
-    copyScalarInputs(copy, value);
+    // The weak lookups only match registries with saved source metadata.
+    copySourceIdentities(copy, value);
     options.copied?.(value, copy);
     pending.push({value, copy, kind});
     return copy;

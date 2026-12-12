@@ -32,6 +32,33 @@ if (!Object.hasOwn(globalThis, revisionsKey))
 const revisions = globalThis[revisionsKey];
 const publications = (revisions.physical ??= new WeakMap());
 const scalarInputs = (revisions.scalarInputs ??= new WeakMap());
+const terminalOrigins = (revisions.terminalOrigins ??= new WeakMap());
+
+// A late syntax fragment can introduce a real filename already used by
+// generated output. A resolved terminal origin with that spelling must
+// stay literal when the generated key moves. An edit revokes the match.
+function rememberTerminal(origins, name, origin) {
+  if (typeof origin !== 'string') {
+    terminalOrigins.get(origins)?.delete(name);
+    return;
+  }
+  let entries = terminalOrigins.get(origins);
+  if (!entries) terminalOrigins.set(origins, (entries = new Map()));
+  entries.set(name, origin);
+}
+
+function isTerminal(origins, name, value) {
+  return (
+    typeof value === 'string' &&
+    terminalOrigins.get(origins)?.get(name) === value
+  );
+}
+
+function copySourceIdentities(copy, original) {
+  copyScalarInputs(copy, original);
+  const entries = terminalOrigins.get(original);
+  if (entries) terminalOrigins.set(copy, new Map(entries));
+}
 
 function markChanged(registry) {
   revisions.byRegistry.set(registry, ++revisions.current);
@@ -186,11 +213,15 @@ function copyEntries(
     const descriptor = Object.getOwnPropertyDescriptor(registry, key);
     const entry = {configurable: true, enumerable: descriptor.enumerable};
     if (Object.hasOwn(descriptor, 'value')) {
-      entry.value = remapValues
-        ? names?.get(descriptor.value) ?? descriptor.value
-        : descriptor.value;
+      const terminal = isTerminal(registry, key, descriptor.value);
+      entry.value =
+        remapValues && !terminal
+          ? names?.get(descriptor.value) ?? descriptor.value
+          : descriptor.value;
+      rememberTerminal(target, name, terminal ? descriptor.value : undefined);
       entry.writable = true;
     } else {
+      rememberTerminal(target, name);
       entry.get =
         descriptor.get && bindReader(descriptor.get, registry, project);
     }
@@ -656,7 +687,10 @@ function reserveAuthoredOrigins(authored, registry, origins) {
   for (const key of Object.getOwnPropertyNames(origins)) {
     if (hasPhysicalSource(registry, key)) continue;
     const origin = Object.getOwnPropertyDescriptor(origins, key)?.value;
-    if (typeof origin === 'string' && !Object.hasOwn(origins, origin))
+    if (
+      typeof origin === 'string' &&
+      (!Object.hasOwn(origins, origin) || isTerminal(origins, key, origin))
+    )
       authored.add(origin);
   }
 }
@@ -940,7 +974,9 @@ module.exports = {
   bindReader,
   compose,
   copyEntries,
-  copyScalarInputs,
+  copySourceIdentities,
+  isTerminal,
+  rememberTerminal,
   entryFilename,
   filterInputLocation,
   forgetScalarInput,

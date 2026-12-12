@@ -481,6 +481,7 @@ function restoreSourceState(state) {
       Reflect.deleteProperty(entry.sources, entry.identity);
     Reflect.deleteProperty(entry.origins, entry.identity);
     sourceRegistries.forgetScalarInput(entry.sources, entry.identity);
+    sourceRegistries.rememberTerminal(entry.origins, entry.identity);
     sourceRegistries.markChanged(entry.sources);
   }
   for (let index = state.originDescriptors.length - 1; index >= 0; index--) {
@@ -772,11 +773,21 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     !seen.has(authoredOrigin)
   ) {
     seen.add(authoredOrigin);
-    authoredOrigin = inputOrigins[authoredOrigin];
+    const next = inputOrigins[authoredOrigin];
+    if (sourceRegistries.isTerminal(inputOrigins, authoredOrigin, next)) {
+      authoredOrigin = next;
+      break;
+    }
+    authoredOrigin = next;
   }
   // Identity retains the immediate invocation; warning ownership uses the
   // terminal authored source even through several generated filter levels.
   writeFilterField(origins, identity, authoredOrigin);
+  if (
+    typeof authoredOrigin === 'string' &&
+    Object.hasOwn(origins, authoredOrigin)
+  )
+    sourceRegistries.rememberTerminal(origins, identity, authoredOrigin);
   locations.registerGenerated(identity, authoredOrigin);
   return {filename: identity, inputFilename, authoredOrigin};
 }

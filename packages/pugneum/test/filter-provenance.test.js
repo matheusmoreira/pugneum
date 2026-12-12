@@ -1245,6 +1245,45 @@ test('a reused entry map preserves active mixin origins during assembly', () => 
   }
 });
 
+test('late generated declarations keep colliding authored origins after allocation', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const walk = require('pugneum-walker');
+  const emit = (source) => ({type: 'pugneum', filter: () => source});
+  const entry = make('p example').nodes[0].filename;
+  const local = 'mixin local\n  p Local';
+  for (const nested of [false, true]) {
+    const part = filter(
+      parseAt(':seed', entry),
+      {seed: emit('p x')},
+      {
+        sources: {[entry]: ':kid'},
+      },
+    );
+    part.nodes = parseAt(':kid', entry).nodes;
+    const generated = filter(parseAt(':make\n:bring', 'host.pg'), {
+      make: emit('mixin library\n  p Library'),
+      bring: {type: 'syntax', filter: () => [part]},
+      kid: emit(nested ? ':inner' : local),
+      inner: emit(local),
+    });
+    const child = parseAt('extends layout.pg', entry);
+    child.nodes[0].file.ast = parseAt('p Layout', 'layout.pg');
+    child.nodes.push(generated);
+    for (const tree of [child, walk(child, null, {clone: true})]) {
+      const assembled = link.assemble(tree, {filename: entry});
+      for (const stage of [link.resolve, render]) {
+        const warnings = [];
+        stage(assembled, {filename: entry, warnings});
+        assert.deepEqual(
+          warnings.map((w) => [w.code, w.source]),
+          [['PUGNEUM:UNUSED_MIXIN', local]],
+        );
+      }
+    }
+  }
+});
+
 test('layout assembly keeps the source of extracted mixin declarations', () => {
   const link = require('pugneum-linker');
   const render = require('pugneum-renderer');

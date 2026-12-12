@@ -1989,8 +1989,20 @@ describe('context-aware reference shorthand boundaries', () => {
 
   test('opaque keys in adjacent rich elements share suffix scans without recursion', () => {
     const first = '@[doc@[draft]';
-    const line = first + '*(![doc@[draft])'.repeat(2048);
-    assert.equal(lex.scanInlineGroup(line, 0), first.length);
+    const count = 2048;
+    const line = first + '*(![doc@[draft])'.repeat(count);
+    const push = Array.prototype.push;
+    let frames = 0;
+    Array.prototype.push = function (...items) {
+      if (items[0]?.kind && ++frames > 6 * count)
+        throw new Error(frames + ' frames for ' + count + ' keys');
+      return Reflect.apply(push, this, items);
+    };
+    try {
+      assert.equal(lex.scanInlineGroup(line, 0), first.length);
+    } finally {
+      Array.prototype.push = push;
+    }
   });
 
   test('repeated references bound their own paired and unpaired escapes after opaque keys', () => {

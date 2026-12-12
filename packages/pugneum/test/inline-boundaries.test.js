@@ -490,6 +490,57 @@ test('ordinary prose parentheses leave complete inline heads outside a mixed key
   }
 });
 
+test('prose can close after complete siblings of a mixed key', () => {
+  const refs = 'references\n  k@[x /short\n  r /r\n';
+  for (const [middle, html] of [
+    ['*(x)', '<strong>x</strong>'],
+    ['*(x)~(y)', '<strong>x</strong><del>y</del>'],
+    ['![r](title="T")', '<img src="/r" alt="" title="T">'],
+  ]) {
+    const source = '(@[k@[x]' + middle + ')#(b(title="]") T)';
+    const expected =
+      '(<a href="/short">k@[x</a>' + html + ')<b title="]">T</b>';
+    assert.equal(lex.scanInlineGroup(source, 1), 8);
+    assert.equal(
+      pg.render(refs + 'p ' + source, {warnings: []}),
+      '<p>' + expected + '</p>',
+    );
+    assert.equal(
+      pg.render(refs + 'p.\r\n  ' + source, {warnings: []}),
+      '<p>' + expected + '</p>',
+    );
+    assert.equal(
+      pg.render(refs + ':table\n  | ' + source + ' | OK |', {warnings: []}),
+      '<table><tbody><tr><td>' +
+        expected +
+        '</td><td>OK</td></tr></tbody></table>',
+    );
+  }
+});
+
+test('literal siblings of mixed keys can contain unfinished shorthand markers', () => {
+  const refs = 'references\n  k@[x /short\n';
+  for (const [item, markup] of [
+    ['@[k@[x]', '<a href="/short">k@[x</a>'],
+    ['![k@[x]', '<img src="/short" alt="">'],
+  ])
+    for (const [sibling, html] of [
+      ['`(]@[)', '<code>]@[</code>'],
+      ['`(] @[x)', '<code>] @[x</code>'],
+      ['!(pic ] ![x)', '<img src="pic" alt="] ![x">'],
+      ['?(x ] ^[y)', '<abbr title="] ^[y">x</abbr>'],
+      ['@(/]@[x)', '<a href="/]@[x">/]@[x</a>'],
+    ])
+      assertIndependentGroups(refs, [item, sibling], [markup, html]);
+
+  const name = 'k@[x])`(a';
+  assertIndependentGroups(
+    refs + '  ' + name + ' /A\n',
+    ['@[' + name + ']', '#(b(title=")") T)'],
+    ['<a href="/A">' + name + '</a>', '<b title=")">T</b>'],
+  );
+});
+
 test('impossible tag heads cannot claim the explicit label of a mixed key', () => {
   for (const head of [
     '1',

@@ -937,21 +937,29 @@ function prospectiveAttributeEnd(str, state, start, key) {
   if (!key && !viableAttributes(str, start, end))
     return outsideBoundary(str, state, literalEnd + 1) === end - 1 ? end : -1;
 
+  return endsInSibling(str, literalEnd + 1, end, {expression: start + 1})
+    ? -1
+    : end;
+}
+
+// Only a complete following element can own the proposed closing parenthesis.
+// An unfinished marker inside literal code or an image is ordinary data.
+function endsInSibling(str, after, end, {expression, cache}) {
   // Quotes and unquoted backslashes in attributes keep expression rules.
   let quote = null;
-  for (let i = start + 1; i < end - 1; ) {
+  for (let i = expression ?? after; i < end - 1; ) {
     const ch = str[i];
-    if (quote || ch === '"' || ch === "'") {
+    if (expression !== undefined && (quote || ch === '"' || ch === "'")) {
       ({i, quote} = scanChar(str, i, quote));
       continue;
     }
-    if (i > literalEnd) {
+    if (i >= after) {
       if (ch === '\\') {
         i += 2;
         continue;
       }
-      const sibling = scanInlineGroupAt(str, i);
-      if (sibling >= end) return -1;
+      const sibling = scanInlineGroupAt(str, i, cache);
+      if (cache?.pending || sibling >= end) return true;
       if (sibling !== -1) {
         i = sibling;
         continue;
@@ -959,7 +967,7 @@ function prospectiveAttributeEnd(str, state, start, key) {
     }
     i++;
   }
-  return end;
+  return false;
 }
 
 // A disputed candidate inside an earlier trial can use a closing
@@ -1133,10 +1141,17 @@ function pushInlineFrame(state, frame, index) {
   state.stack.push(frame);
 }
 
-function popInlineFrame(state, frame, index) {
+// Ordinary prose can close after a reference or any complete sibling. Start
+// each key trial and its suffix lookup at the same following marker.
+function keySiblingStart(str, start) {
+  while (str[start] === ')') start++;
+  return start;
+}
+
+function popInlineFrame(str, state, frame, index) {
   state.stack.pop();
   if (state.keyProbe && state.stack.length === 1)
-    state.stack[0].keyBoundary = index + 1;
+    state.stack[0].keyBoundary = keySiblingStart(str, index + 1);
   if (frame.afterEscape !== undefined) {
     // A completed sibling keeps its span even if a later candidate fails.
     // Its ')' might still belong to an enclosing frame on replay.
@@ -1162,7 +1177,7 @@ function finishInlineFrame(str, state, frame, index) {
   // following the reference's own unprotected ']'.
   if (
     frame.keyCloser !== undefined &&
-    outsideBoundary(str, {}, frame.keyCloser + 1, {limit: index + 1}) === -1
+    endsInSibling(str, frame.keyCloser + 1, index + 1, {cache: state.cache})
   )
     return {end: -1};
   const reference = state.stack.at(-2);
@@ -1227,7 +1242,7 @@ function finishInlineFrame(str, state, frame, index) {
   if (state.keyProbe && !frame.keyEscape && frame.keySuffixes)
     for (const position of frame.keySuffixes)
       state.keyProbe.results.set(position, true);
-  popInlineFrame(state, frame, index);
+  popInlineFrame(str, state, frame, index);
   const parent = state.stack.at(-1);
   if (
     state.keyProbe &&
@@ -1452,9 +1467,7 @@ function hasReferenceCloser(str, start, wordEnd, parent, state) {
     const attributes = prospectiveAttributeEnd(str, state, start, parent);
     if (attributes !== -1) start = attributes;
   }
-  // A reference can end inside ordinary parenthesized prose as well as an
-  // enclosing shorthand. Give a complete following element its own trial.
-  while (str[start] === ')') start++;
+  start = keySiblingStart(str, start);
   const cache = state.cache ?? state;
   const keys = (cache.keys ??= {rich: new Map(), literal: new Map()});
   const closers = parent.rich ? keys.rich : keys.literal;
@@ -1786,7 +1799,7 @@ function scanInlineContexts(str, state, start) {
       } else if (ch === ')') {
         frame.depth--;
         if (frame.depth === 0) {
-          popInlineFrame(state, frame, i);
+          popInlineFrame(str, state, frame, i);
           // Outside prose begins after the attached attributes. Replaying
           // them as prose would change how quotes and backslashes bind.
           if (frame.afterEscape !== undefined) {

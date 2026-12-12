@@ -651,6 +651,48 @@ test('memoized syntax validates fresh coordinate readings before rendering', () 
   }
 });
 
+test('one record can describe an attribute and a disappearing mixin in different sources', () => {
+  const declarationSource = 'mixin title\n  p First';
+  for (const reversed of [false, true]) {
+    for (const value of ['plain', '#{missing}']) {
+      const tagSource = 'p(title="' + value + '") Second';
+      const first = generatedFragment(declarationSource);
+      const second = generatedFragment(tagSource);
+      const declaration = first.nodes[0].nodes[0];
+      const tag = second.nodes[0].nodes[0];
+      declaration.val = tag.attrs[0].val;
+      tag.application = tag.attrs[0] = Object.freeze(declaration);
+      const root = {
+        type: 'Block',
+        nodes: reversed ? [second, first] : [first, second],
+      };
+      const filename = declaration.filename;
+      const warnings = [];
+      const options = {filename: 'host.pg', warnings};
+      if (value === 'plain') {
+        const owned = link.resolve(root, options);
+        const projected = owned.nodes[reversed ? 0 : 1].nodes[0].nodes[0];
+        assert.equal(projected.application, projected.attrs[0]);
+        assert.equal(
+          filter.sources(owned)[projected.attrs[0].filename],
+          tagSource,
+        );
+        assert.deepEqual(
+          warnings.map((w) => [w.code, w.source]),
+          [['PUGNEUM:UNUSED_MIXIN', declarationSource]],
+        );
+      } else {
+        assert.throws(() => link.resolve(root, options), {
+          code: 'PUGNEUM:VARIABLE_OUTSIDE_MIXIN',
+          source: tagSource,
+          filename: reversed ? filename : filename + ' [fragment 2]',
+        });
+      }
+      assert.equal(declaration.filename, filename);
+    }
+  }
+});
+
 test('an included attribute inherits its tag source when reused as a source carrier', () => {
   const source = 'p(title="#{missing}") second';
   for (const role of ['Block', 'Mixin']) {

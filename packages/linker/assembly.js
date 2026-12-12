@@ -61,6 +61,7 @@ const recordRoles = new Set([
 function syntaxOwnership(roles, fields) {
   const types = new WeakMap();
   const structuredFiles = new WeakSet();
+  const sharedMixins = new WeakSet();
   function remember(source, key, value) {
     if (!fields.has(source)) fields.set(source, new Map());
     fields.get(source).set(key, value);
@@ -86,9 +87,18 @@ function syntaxOwnership(roles, fields) {
   }
   for (const [record, role] of roles) {
     if (typeof role === 'string') collect(record, role);
-    else for (const item of role) collect(record, item);
+    else {
+      if (role.has('Mixin') && role.has('Attribute')) sharedMixins.add(record);
+      for (const item of role) collect(record, item);
+    }
   }
-  return {types, fields, structuredFiles, dependencies: new WeakMap()};
+  return {
+    types,
+    fields,
+    structuredFiles,
+    sharedMixins,
+    dependencies: new WeakMap(),
+  };
 }
 
 function assemble(ast, options) {
@@ -514,6 +524,7 @@ function cloneAst(
       nodeTypes.get(source) === 'FileReference',
     copied(source, copy) {
       if (nodeTypes.has(source)) nodeTypes.set(copy, nodeTypes.get(source));
+      if (ownership.sharedMixins.has(source)) ownership.sharedMixins.add(copy);
       if (
         carriers &&
         (nodeTypes.get(source) === 'Block' ||
@@ -557,11 +568,19 @@ function cloneAst(
     // The same source record can be a declaration in one include and an
     // attribute in another. Only a validated carrier edge changes sources.
     const active = new WeakMap();
+    const shared = new Map();
     walk.validate(result, {
       allowRootArray: Array.isArray(result),
       compilationContext: compilation,
       locate: () => location,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
+        occurrence(entry, role) {
+          const record = entry.node;
+          if (role !== 'Mixin' && role !== 'Attribute') return;
+          if (!ownership.sharedMixins.has(record)) return;
+          if (!shared.has(record)) shared.set(record, {mixins: []});
+          if (role === 'Mixin') shared.get(record).mixins.push(entry);
+        },
         add(record, role, parent) {
           if (role === 'MixinParameter') return;
           const names =
@@ -570,19 +589,45 @@ function cloneAst(
               : record === result
               ? inheritedNames
               : active.get(parent);
+          const uses = shared.get(record);
+          if (uses && (role === 'Mixin' || role === 'Attribute'))
+            uses[role] = names?.get(record.filename) ?? record.filename;
+          if (role !== 'Attribute') active.set(record, names);
           if (!names) return;
-          active.set(record, names);
           const dependency = ownership.dependencies.get(record);
           if (dependency) dependency.names = names;
           if (role === 'Text') {
             const body = remappedScalarBody(record, names);
             if (body) Object.defineProperty(record, scalarBody, {value: body});
           }
-          if (names.has(record.filename))
+          if (!uses && names.has(record.filename))
             record.filename = names.get(record.filename);
         },
       },
     });
+    // Expansion removes the mixin but keeps the attribute, including any
+    // application metadata pointing to it. Give only the disappearing edge
+    // its own location if the same physical copy needs two different names.
+    const copiedLists = new WeakSet();
+    for (const [record, uses] of shared) {
+      const name = uses.Attribute ?? uses.Mixin;
+      if (name !== record.filename) record.filename = name;
+      if (!uses.mixins.length || name === uses.Mixin) continue;
+      const descriptors = Object.getOwnPropertyDescriptors(record);
+      descriptors.filename.value = uses.Mixin;
+      const mixin = Object.create(Object.getPrototypeOf(record), descriptors);
+      nodeTypes.set(mixin, 'Mixin');
+      for (const {parent, field, index} of uses.mixins) {
+        if (index === undefined) parent.node[field] = mixin;
+        else {
+          if (!copiedLists.has(parent.node)) {
+            parent.node[field] = Array.from(parent.node[field]);
+            copiedLists.add(parent.node);
+          }
+          parent.node[field][index] = mixin;
+        }
+      }
+    }
   }
   for (const record of fixedCoordinates)
     Object.defineProperty(record, 'filename', {writable: false});

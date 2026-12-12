@@ -739,7 +739,8 @@ function registerGeneratedSource(result, name, invocation, options, state) {
 
   const locations = options[filterLocations];
   const carrier = locations.owners.get(invocation);
-  const retained = locations.sources(invocation.filename, carrier).sources;
+  const inputFilename = invocation.filename;
+  const retained = locations.sources(inputFilename, carrier).sources;
   const retainedOrigins = sourceRegistries.originsOf(retained);
   const inputOrigins = retainedOrigins || origins;
   const inputRegistry = retainedOrigins ? retained : sources;
@@ -761,7 +762,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   );
   state.entries.push({sources, origins, identity});
   writeFilterField(sources, identity, result);
-  let authoredOrigin = filename || invocation.filename;
+  let authoredOrigin = filename || inputFilename;
   const seen = new Set();
   while (
     typeof authoredOrigin === 'string' &&
@@ -776,7 +777,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   // terminal authored source even through several generated filter levels.
   writeFilterField(origins, identity, authoredOrigin);
   locations.registerGenerated(identity, authoredOrigin);
-  return identity;
+  return {filename: identity, inputFilename};
 }
 
 // Build the location/source context object shared by every error() call in
@@ -1190,6 +1191,12 @@ function applyFilterResult(
         context,
         wrap ? undefined : generatedLocation,
       );
+      if (!wrap)
+        sourceRegistries.rememberFilterInput(
+          node,
+          generated.inputFilename,
+          enclosing || options.sources,
+        );
       if (foreign && !wrap) {
         Object.defineProperty(
           node,
@@ -1271,7 +1278,7 @@ function applyFilterResult(
 function parsePugneum(result, name, node, options, sourceState, mixinContext) {
   const lex = require('pugneum-lexer');
   const parse = require('pugneum-parser');
-  const filename = registerGeneratedSource(
+  const {filename, inputFilename} = registerGeneratedSource(
     result,
     name,
     node,
@@ -1289,7 +1296,7 @@ function parsePugneum(result, name, node, options, sourceState, mixinContext) {
     source: result,
   });
   const tokens = lex(result, reopts);
-  return {ast: parse(tokens, reopts), filename};
+  return {ast: parse(tokens, reopts), filename, inputFilename};
 }
 
 function enterFilter(node, name, options, context) {

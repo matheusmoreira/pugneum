@@ -1081,6 +1081,42 @@ test('generated names reserve authored filenames supplied through the scalar ent
   }
 });
 
+test('a reused entry map preserves active mixin origins during assembly', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  const local = 'mixin local\n  p local';
+  for (const frozen of [false, true]) {
+    const library = make('mixin library\n  p lib');
+    const filename = library.nodes[0].filename;
+    const sources = {[filename]: ':kid'};
+    const root = filter(
+      parseAt(':kid', filename).nodes[0],
+      {kid: {type: 'pugneum', filter: () => local}},
+      {filename, source: ':kid', sources},
+    );
+    root.nodes.push(library);
+    if (frozen) Object.freeze(sources);
+    for (const map of [sources, {...sources}, undefined]) {
+      const assembled = link.assemble(root, {sources: map});
+      assert.equal(filter.sources(assembled)[filename], ':kid');
+      for (const stage of [link.resolve, render]) {
+        for (const input of [root, assembled]) {
+          const warnings = [];
+          stage(input, {
+            filename,
+            sources: input === root ? map : undefined,
+            warnings,
+          });
+          assert.deepEqual(
+            warnings.map((w) => [w.code, w.source]),
+            [['PUGNEUM:UNUSED_MIXIN', local]],
+          );
+        }
+      }
+    }
+  }
+});
+
 test('assembly reserves authored origins before combining generated roots', () => {
   const link = require('pugneum-linker');
   const render = require('pugneum-renderer');

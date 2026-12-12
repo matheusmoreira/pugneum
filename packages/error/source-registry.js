@@ -2,6 +2,7 @@
 
 const registryKey = Symbol.for('pugneum.sourceRegistry');
 const scalarBody = Symbol.for('pugneum.scalarBody');
+const filterInput = Symbol.for('pugneum.filterInputFilename');
 const originsKey = Symbol.for('pugneum.generatedSourceOrigins');
 const allocationsKey = Symbol.for('pugneum.generatedSourceAllocations');
 const physicalNamesKey = Symbol.for('pugneum.physicalSourceNames');
@@ -236,10 +237,22 @@ function allocationRecords(registry) {
   );
 }
 
-// An identity filter's input can come from a different file than its token.
-// Reserve the input spelling independently while composing its carrier.
-function scalarBodyFilename(node) {
-  return Object.getOwnPropertyDescriptor(node, scalarBody)?.value?.filename;
+// A filter's output coordinates can replace the last visible occurrence
+// of its input filename. Keep that authored claim on the rewritten Block.
+// A call inside a generated fragment uses that fragment's own allocation.
+function rememberFilterInput(block, filename, registry) {
+  if (filename && !isGeneratedFilename(registry, filename))
+    Object.defineProperty(block, filterInput, {
+      configurable: true,
+      value: filename,
+    });
+}
+
+function filterInputFilename(node, role) {
+  if (role === 'Block')
+    return Object.getOwnPropertyDescriptor(node, filterInput)?.value;
+  if (role === 'Text')
+    return Object.getOwnPropertyDescriptor(node, scalarBody)?.value?.filename;
 }
 
 // Move the saved local key, leaving the immutable callback snapshot alone.
@@ -388,10 +401,8 @@ function trackLocations(
     const carrier = carriers.owners.get(record);
     if (trackFilename && (!seen || previous !== carrier)) {
       pending.push({record, carrier, fields});
-      if (role === 'Text') {
-        const filename = scalarBodyFilename(record);
-        if (filename) pending.push({filename, carrier});
-      }
+      const filename = filterInputFilename(record, role);
+      if (filename) pending.push({filename, carrier});
     }
   }
 
@@ -561,13 +572,14 @@ function trackFilenames(overlay) {
 // A filename observed outside its generating registry is authored, even when
 // the caller supplies its text through the scalar entry source.
 function reserveFilename(authored, filename, registry) {
-  if (!filename) return;
-  if (hasPhysicalSource(registry, filename)) {
+  if (filename && !isGeneratedFilename(registry, filename))
     authored.add(filename);
-    return;
-  }
+}
+
+function isGeneratedFilename(registry, filename) {
+  if (hasPhysicalSource(registry, filename)) return false;
   const origins = originsOf(registry);
-  if (!origins || !Object.hasOwn(origins, filename)) authored.add(filename);
+  return origins && Object.hasOwn(origins, filename);
 }
 
 // A previous pass may know the authored file only as a terminal origin. Its
@@ -863,6 +875,7 @@ module.exports = {
   compose,
   copyEntries,
   entryFilename,
+  filterInputFilename,
   hasPhysicalSource,
   lazySourceRevisions,
   lookup,
@@ -872,8 +885,8 @@ module.exports = {
   originsOf,
   preparePhysicalSources,
   remappedScalarBody,
+  rememberFilterInput,
   reserveFilename,
-  scalarBodyFilename,
   sourceOrigin,
   trackCarriers,
   trackFilenames,

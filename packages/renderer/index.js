@@ -92,6 +92,13 @@ function reserveOccurrenceFilenames(entries, start, locations, compilation) {
   const seen = new WeakMap();
   const compatible = new Map();
   const pending = [];
+  function reserve(entry, carrier) {
+    locations.reserve(entry.coordinates?.filename, carrier);
+    locations.reserve(
+      sourceRegistry.filterInputFilename(entry.node, entry.type),
+      carrier,
+    );
+  }
   function revisit(entry, carrier) {
     const expanded = entry.children ? entry : entry.reusedFrom;
     if (!expanded || expanded.carrier === carrier) return;
@@ -113,7 +120,7 @@ function reserveOccurrenceFilenames(entries, start, locations, compilation) {
     entry.carrier =
       (entry.type === 'Block' && locations.roots.get(entry.node)) ||
       entry.parent?.carrier;
-    locations.reserve(entry.coordinates?.filename, entry.carrier);
+    reserve(entry, entry.carrier);
   }
   // A skipped subtree can turn a generated filename into an authored spelling
   // in a different physical source. Only that additional work consumes budget.
@@ -132,7 +139,7 @@ function reserveOccurrenceFilenames(entries, start, locations, compilation) {
           locations.location(child.coordinates || {}, carrier),
           'collecting AST source contexts',
         );
-      locations.reserve(child.coordinates?.filename, carrier);
+      reserve(child, carrier);
       revisit(child, carrier);
     }
     for (const child of Object.values(expanded.children)) {

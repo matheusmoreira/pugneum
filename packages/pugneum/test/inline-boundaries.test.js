@@ -582,6 +582,17 @@ test('impossible tag heads cannot claim the explicit label of a mixed key', () =
     '\\a.1',
     'a@',
     'a-',
+    'a/',
+    'a//',
+    'a(foo)/',
+    'a(foo)@',
+    'a(foo)b',
+    'a(foo)(bar)',
+    'a#tag(id=x)',
+    'a.klass:x',
+    '+call/',
+    '+call().1',
+    '+call()?',
   ]) {
     const name = 'k@[x]#(' + head;
     const refs = 'references\n  r /r\n  ' + name + ' /A\n';
@@ -600,6 +611,23 @@ test('impossible tag heads cannot claim the explicit label of a mixed key', () =
         '<p>(' + html + ')</p>',
       );
     }
+  }
+});
+
+test('a complete inline head after a mixed key keeps its own text', () => {
+  const defs = 'references\n  k@[x /short\nmixin call\n  i C\n';
+  for (const [head, html] of [
+    ['a(ok).css', '<a class="css" ok>hi]</a>'],
+    ['em: b', '<em><b>hi]</b></em>'],
+    ['b#tag(foo)', '<b id="tag" foo>hi]</b>'],
+    ['a#id.cls(class=bar)', '<a class="cls bar" id="id">hi]</a>'],
+    ['+call()', '<i>C</i>'],
+  ]) {
+    assertIndependentGroups(
+      defs,
+      ['@[k@[x]', '#(' + head + ' hi])'],
+      ['<a href="/short">k@[x</a>', html],
+    );
   }
 });
 

@@ -390,21 +390,44 @@ const tagTokenRe = /^([A-Za-z](?:[-:\w]*\w)?)/;
 const classTokenRe = /^\.([_a-z0-9\-]*[_a-z][_a-z0-9\-]*)/i;
 const idTokenRe = /^#([\w-]+)/;
 
-// A speculative interpolation must accept the same complete tag, class
-// and id tokens as the lexer before it can claim another element's closer.
-function provisionalTagEnd(str, start) {
-  let i = start;
-  if (str[i] === '\\') i++;
-  if (isTagStart(str[i])) i += tagTokenRe.exec(str.slice(i))[0].length;
-  while (str[i] === '.' || (str[i] === '#' && str[i + 1] !== '{')) {
-    const token = (str[i] === '.' ? classTokenRe : idTokenRe).exec(
-      str.slice(i),
-    );
-    if (!token) return -1;
-    i += token[0].length;
+// A competing inline expression has to be able to consume its own head.
+// Use the ordinary token readers on just the bounded candidate. Stop at
+// prose, whose nested groups the boundary scanner has already handled.
+function viableInlineHead(str, start, end) {
+  const source = str.slice(start, end + 1);
+  const trial = new Lexer(source, {}, {originalInput: source});
+  const prose = () =>
+    whitespaceRe.test(trial.input[0]) ||
+    trial.input[0] === '|' ||
+    !!validVariableAt(trial.input, 0);
+  try {
+    for (;;) {
+      if (prose()) return true;
+      const from = trial.tokens.length;
+      if (trial.input[0] === ':') {
+        if (!trial.filter()) return false;
+      } else {
+        if (
+          !(
+            trial.tag() ||
+            trial.escapedTag() ||
+            trial.call() ||
+            trial.id() ||
+            trial.className()
+          )
+        )
+          return false;
+        while (trial.id() || trial.className() || trial.attrs()) {
+          // Each successful reader advances by one complete suffix.
+        }
+      }
+      if (!validAttributeNames(trial.tokens, from, new Set())) return false;
+      if (!trial.colon()) return trial.input === ')' || prose();
+    }
+  } catch (error) {
+    if (!error.code?.startsWith('PUGNEUM:')) throw error;
+    return false;
   }
-  const end = str[i];
-  return end && (whitespaceRe.test(end) || '():/#|'.includes(end)) ? i : -1;
 }
 
 const variableNamePattern = '[-a-zA-Z_?]';
@@ -882,6 +905,26 @@ function outsideBoundary(
   }
 }
 
+function validAttributeNames(tokens, from, names) {
+  let list = false;
+  for (let i = from; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.type === 'start-attributes') {
+      if (list) return false;
+      list = true;
+    }
+    if (token.type !== 'attribute' && token.type !== 'id') continue;
+    const name =
+      token.type === 'id'
+        ? 'id'
+        : token.name.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+    if (name === 'class') continue;
+    if (names.has(name)) return false;
+    names.add(name);
+  }
+  return true;
+}
+
 function viableAttributes(str, start, end, reference) {
   if (end === -1) return false;
   try {
@@ -892,14 +935,7 @@ function viableAttributes(str, start, end, reference) {
     // only a list accepted by the reference can protect its closing bracket.
     // The reference supplies its own URL and, for images, alternative text.
     const names = new Set(reference.image ? ['src', 'alt'] : ['href']);
-    for (const token of trial.tokens) {
-      if (token.type !== 'attribute') continue;
-      const name = token.name.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
-      if (name === 'class') continue;
-      if (names.has(name)) return false;
-      names.add(name);
-    }
-    return true;
+    return validAttributeNames(trial.tokens, 0, names);
   } catch (error) {
     if (!error.code?.startsWith('PUGNEUM:')) throw error;
     return false;
@@ -1869,18 +1905,7 @@ function scanInlineContexts(str, state, start) {
 
     if (frame.kind === 'interpolation') {
       const provisional = frame.afterEscape !== undefined || frame.keyCandidate;
-      if (
-        provisional &&
-        ((frame.head === 'start' && (isTagStart(ch) || ch === '\\')) ||
-          ((frame.head === 'start' || frame.head === 'tag') &&
-            (ch === '.' || (ch === '#' && next !== '{'))))
-      ) {
-        if (ch === '\\' && (!next || !isTagStart(next))) return -1;
-        i = provisionalTagEnd(str, i);
-        if (i === -1) return -1;
-        frame.head = 'tag';
-        continue;
-      }
+      if (provisional) frame.headStart ??= i;
       if (ch === '\\') {
         i += next === undefined ? 1 : 2;
         continue;
@@ -1895,16 +1920,6 @@ function scanInlineContexts(str, state, start) {
         frame.head = 'text';
 
       if (frame.depth === 0 && frame.head !== 'text') {
-        // A proposed inline tag or mixin cannot use the closing bracket
-        // of a literal image or a key as part of its name.
-        if (ch === ']' && provisional) return -1;
-        // Keep class, id, mixin and other structural prefixes distinct from
-        // a bare tag name. Whitespace after an invalid start cannot turn the
-        // rest of a key into a tag's text.
-        if (provisional && !isTagStart(ch)) {
-          if (frame.head === 'start' && !'+:/'.includes(ch)) return -1;
-          if (frame.head === 'call-start' && !whitespaceRe.test(ch)) return -1;
-        }
         // A colon begins a new child expression. Mixin call heads also permit
         // folded spacing around their name, before the argument list.
         // Other head whitespace begins prose, whose quotes are ordinary text.
@@ -1916,14 +1931,6 @@ function scanInlineContexts(str, state, start) {
         }
         if (ch === '(') {
           const call = frame.head === 'call-name' || frame.head === 'call-args';
-          // A malformed attribute list cannot make a provisional inline
-          // tag complete by taking a literal image's closing bracket.
-          if (
-            !call &&
-            provisional &&
-            !viableAttributes(str, i, scanExpressionGroup(str, i))
-          )
-            return -1;
           frame.head = 'tag';
           pushInlineFrame(
             state,
@@ -1972,6 +1979,8 @@ function scanInlineContexts(str, state, start) {
           frame.requiredParens--;
           i++;
         } else {
+          if (provisional && !viableInlineHead(str, frame.headStart, i))
+            return -1;
           const finished = finishInlineFrame(str, state, frame, i);
           if (finished.end !== undefined) return finished.end;
           i = finished.next;

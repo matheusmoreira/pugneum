@@ -970,7 +970,9 @@ function prospectiveAttributes(str, state, start, key) {
 
 // Only a complete following element can own the proposed closing parenthesis.
 // An unfinished marker inside literal code or an image is ordinary data.
-function endsInSibling(str, after, end, {quote, cache}) {
+function endsInSibling(str, after, end, {quote, state}) {
+  const cache = state?.cache;
+  let lastBracket;
   // Quotes and unquoted backslashes in attributes keep expression rules.
   for (let i = after; i < end - 1; ) {
     const ch = str[i];
@@ -982,7 +984,23 @@ function endsInSibling(str, after, end, {quote, cache}) {
       i += 2;
       continue;
     }
-    const sibling = scanInlineGroupAt(str, i, cache);
+    // A bracketed sibling crossing the disputed ')' needs a free ']' of
+    // its own. Reuse the iterative key probe before looking beyond this
+    // group. Otherwise an unfinished marker in literal code could absorb
+    // the next reference as part of its name.
+    let sibling;
+    if (
+      state &&
+      str[i + 1] === '[' &&
+      bracketShorthandBySigil[ch] !== undefined &&
+      !hasReferenceCloser(str, end, end, bracketFrame(ch, false, true), state)
+    ) {
+      if (cache?.pending) return true;
+      lastBracket ??= str.lastIndexOf(']', end - 1);
+      // A reference completed inside the trial can still own attached
+      // attributes. Its bounded suffix cannot share full-line offsets.
+      sibling = i < lastBracket ? scanInlineGroupAt(str.slice(0, end), i) : -1;
+    } else sibling = scanInlineGroupAt(str, i, cache);
     if (cache?.pending || sibling >= end) return true;
     if (sibling !== -1) {
       i = sibling;
@@ -1204,7 +1222,7 @@ function finishInlineFrame(str, state, frame, index) {
   // following the reference's own unprotected ']'.
   if (
     frame.keyCloser !== undefined &&
-    endsInSibling(str, frame.keyCloser + 1, index + 1, {cache: state.cache})
+    endsInSibling(str, frame.keyCloser + 1, index + 1, {state})
   )
     return {end: -1};
   const reference = state.stack.at(-2);

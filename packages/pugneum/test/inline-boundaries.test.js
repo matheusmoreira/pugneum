@@ -541,6 +541,31 @@ test('literal siblings of mixed keys can contain unfinished shorthand markers', 
   );
 });
 
+test('unfinished markers in code cannot claim a later reference bracket', () => {
+  const name = 'k@[x])`(a';
+  const refs = 'references\n  k@[x /short\n  ' + name + ' /A\n  r /r\n';
+  for (const [key, first] of [
+    ['@[k@[x]', '<a href="/short">k@[x</a>'],
+    ['![k@[x]', '<img src="/short" alt="">'],
+  ]) {
+    assertIndependentGroups(
+      refs,
+      [key, '`(]@[)', '@[r]'],
+      [first, '<code>]@[</code>', '<a href="/r">r</a>'],
+    );
+    assertIndependentGroups(
+      refs,
+      [key, '`(] @[r @[r])', '![r \\@[x](data[y])'],
+      [first, '<code>] @[r @[r]</code>', '<img src="/r" alt="\\@[x" data[y]>'],
+    );
+  }
+  assertIndependentGroups(
+    refs,
+    ['@[' + name + ']', '@[r hi)]'],
+    ['<a href="/A">' + name + '</a>', '<a href="/r">hi)</a>'],
+  );
+});
+
 test('impossible tag heads cannot claim the explicit label of a mixed key', () => {
   for (const head of [
     '1',

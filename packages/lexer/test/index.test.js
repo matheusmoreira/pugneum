@@ -2005,6 +2005,31 @@ describe('context-aware reference shorthand boundaries', () => {
     }
   });
 
+  test('literal code after opaque keys shares the remaining bracket scan', () => {
+    const count = 512;
+    for (const item of ['@[k@[x]`(]@[)', '![k@[x] `(] @[x) ']) {
+      const line = item.repeat(count);
+      const push = Array.prototype.push;
+      let frames = 0;
+      Array.prototype.push = function (...items) {
+        if (items[0]?.kind && ++frames > 16 * count)
+          throw new Error(frames + ' frames for ' + count + ' keys');
+        return Reflect.apply(push, this, items);
+      };
+      try {
+        assert.equal(lex.scanInlineGroup(line, 0), 7);
+        assert.equal(
+          lex('p ' + line).filter(
+            (token) => token.type === 'tag' && token.val === 'code',
+          ).length,
+          count,
+        );
+      } finally {
+        Array.prototype.push = push;
+      }
+    }
+  });
+
   test('repeated references bound their own paired and unpaired escapes after opaque keys', () => {
     const count = 256;
     const source =

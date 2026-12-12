@@ -809,6 +809,18 @@ test('a third group cannot supply a closer to either of two earlier images', () 
     [fragment, bare, ['*(#(b hi)])', '<strong><b>hi</b>]</strong>']],
     [fragment, bare, ['~(`(hi)])', '<del><code>hi</code>]</del>']],
     [fragment, bare, ['*(@[r]])', '<strong><a href="/r">r</a>]</strong>']],
+    [
+      fragment,
+      bare,
+      ['*(\\#(i #(b hi))])', '<strong>#(i <b>hi</b>)]</strong>'],
+    ],
+    [fragment, bare, ['*(\\*(#(b hi))])', '<strong>*(<b>hi</b>)]</strong>']],
+    [fragment, bare, ['~(\\@[i #(b hi)]])', '<del>@[i <b>hi</b>]]</del>']],
+    [
+      fragment,
+      bare,
+      ['*(\\*(\\*(#(b hi)))])', '<strong>*(*(<b>hi</b>))]</strong>'],
+    ],
   ]) {
     assertIndependentGroups(
       refs,
@@ -821,7 +833,13 @@ test('a third group cannot supply a closer to either of two earlier images', () 
 test('plain and escaped formatting examples still share the outer wrapper', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
-  for (const content of ['hi', '\\#(b hi)', 'a (b)']) {
+  for (const content of [
+    'hi',
+    '\\#(b hi)',
+    'a (b)',
+    '\\*(\\#(b hi))',
+    '\\@[hi]',
+  ]) {
     const source = '*(' + image + ' `(a]) ' + image + ' *(' + content + '])';
     assert.equal(lex.scanInlineGroup(source, 0), source.length);
     assert.equal(

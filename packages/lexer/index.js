@@ -625,6 +625,7 @@ function parenFrame(sigil, escaped, referenceText = false) {
   return {
     kind: 'text-paren',
     depth: 1,
+    escaped,
     referenceText,
     rich: escaped || (sigil !== '!' && sigil !== '?' && sigil !== '`'),
     resource: !escaped && ['@', '!', '?'].includes(sigil) ? 'start' : null,
@@ -637,6 +638,7 @@ function bracketFrame(sigil, escaped, stop, parent) {
   const nested = parent?.referenceText;
   return {
     kind: 'bracket',
+    escaped,
     identifier: !escaped && !nested && sigil !== '^',
     image: !escaped && !nested && sigil === '!',
     // A reference inside another reference is literal bracketed text. Its
@@ -1244,6 +1246,15 @@ function finishInlineFrame(str, state, frame, index) {
       state.keyProbe.results.set(position, true);
   popInlineFrame(str, state, frame, index);
   const parent = state.stack.at(-1);
+  // An escaped opener is literal, but live children in its rich payload
+  // still belong to the surrounding formatting. Suppressed references
+  // inside another reference likewise contribute only their live children.
+  if (
+    parent?.rich &&
+    (frame.hasMarkup ||
+      (!frame.escaped && (frame.kind !== 'bracket' || !parent.referenceText)))
+  )
+    parent.hasMarkup = true;
   if (
     state.keyProbe &&
     parent?.kind === 'bracket' &&
@@ -1745,8 +1756,6 @@ function scanInlineContexts(str, state, start) {
         else if (next === '[' && bracketShorthandBySigil[ch] !== undefined)
           child = bracketFrame(ch, false, false, frame);
         if (child) {
-          if (!frame.referenceText || child.kind !== 'bracket')
-            frame.hasMarkup = true;
           pushInlineFrame(state, child, i);
           i += 2;
           continue;

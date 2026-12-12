@@ -71,6 +71,8 @@ function expandMixinInstances(ast, options, isolateCommentBlock) {
   const expander = new MixinExpander(options || {}, isolateCommentBlock);
   expander.expandBlock(ast);
   expander.expandReachableFootnotes(ast);
+  for (const record of expander.fixedCoordinates)
+    Object.defineProperty(record, 'filename', {writable: false});
   return {
     ast,
     finish() {
@@ -87,6 +89,8 @@ class MixinExpander {
     this.compilation = makeError.getCompilationContext(options);
     this.isolateCommentBlock = isolateCommentBlock;
     this.mixinIdentities = ownership.mixinIdentities;
+    this.fixedCoordinates = new Set();
+    this.slotInstances = new WeakMap();
     this.mixinDeclarations = new Map();
     this.usedMixinDeclarations = new Set();
     this.rootMixinScope = createMixinScope(null);
@@ -583,11 +587,7 @@ class MixinExpander {
     this.mixinScope = calleeScope;
     try {
       const selection = slots.usesNamedBlocks
-        ? selectMixinBodies(
-            declared.block,
-            this.callStack.at(-1),
-            this.ownership.slotLocations,
-          )
+        ? selectMixinBodies(declared.block, this.callStack.at(-1))
         : undefined;
       const body = this.expandBody(
         this.cloneAst(
@@ -614,6 +614,8 @@ class MixinExpander {
       detail,
       selection,
       this.ownership,
+      this.slotInstances,
+      this.fixedCoordinates,
     );
   }
 
@@ -675,11 +677,22 @@ class MixinExpander {
     }
 
     const frame = this.callStack.at(-1);
-    if (!frame.namedBlocks) {
+    const callerBlocks = frame.namedBlocks?.[namedBlock.name];
+    if (!callerBlocks) {
+      // Resolve the default where it actually executes. This includes
+      // forwarded content and definitions reached after the call returned.
+      // Use the current copy so surviving aliases keep their identity.
+      const records = this.slotInstances.get(namedBlock);
+      if (records) {
+        for (const [site, filename] of this.ownership.slotLocations.get(
+          namedBlock,
+        )) {
+          const record = records.get(site);
+          if (record) record.filename = filename;
+        }
+      }
       return this.expandNodes(namedBlock.nodes);
     }
-    const callerBlocks = frame.namedBlocks[namedBlock.name];
-    if (!callerBlocks) return this.expandNodes(namedBlock.nodes);
 
     delete frame.namedBlocks[namedBlock.name];
     try {
@@ -831,11 +844,9 @@ function appendItems(target, items) {
   for (const item of items) target.push(item);
 }
 
-// Select defaults before making per-call owned copies. Capability discovery
-// still sees the complete declaration. Nested calls/declarations and deferred
-// footnotes select their own bodies when they execute in their lexical scope.
-function selectMixinBodies(block, frame, slotLocations) {
-  let locations;
+// Avoid copying bodies already known to be discarded. The executing
+// slot owns source selection, including for bodies reached later.
+function selectMixinBodies(block, frame) {
   const discarded = new WeakSet();
   const activeSlots = new Set();
   function inspect(node) {
@@ -862,14 +873,6 @@ function selectMixinBodies(block, frame, slotLocations) {
       return;
     }
     if (contributions) activeSlots.add(node.name);
-    else if (node.type === 'NamedBlock') {
-      // Unmodified defaults are expanded in this call's own copy.
-      const defaults = slotLocations.get(node);
-      if (defaults) {
-        locations ??= new Map();
-        for (const [site, name] of defaults) locations.set(site, name);
-      }
-    }
     if (node.type === 'Block' || node.type === 'NamedBlock') {
       for (const child of node.nodes) inspect(child);
     } else if (
@@ -888,7 +891,7 @@ function selectMixinBodies(block, frame, slotLocations) {
     if (contributions) activeSlots.delete(node.name);
   }
   inspect(block);
-  return {discarded, locations};
+  return {discarded};
 }
 
 // Deferred bodies retain the bindings visible at registration. Copy scope
@@ -994,7 +997,10 @@ function cloneAst(
   detail,
   {discarded, locations} = {},
   {types: nodeTypes, slotSites, slotLocations},
+  slotInstances,
+  fixedCoordinates,
 ) {
+  const records = new Map();
   return cloneGraph(value, {
     copies,
     compilationContext: compilation,
@@ -1008,15 +1014,29 @@ function cloneAst(
     copied(source, copy) {
       const type = nodeTypes.get(source);
       if (nodeTypes.has(source)) nodeTypes.set(copy, type);
-      if (slotSites.has(source)) slotSites.set(copy, slotSites.get(source));
-      if (slotLocations.has(source))
+      const site = slotSites.get(source);
+      if (site) {
+        slotSites.set(copy, site);
+        records.set(site, copy);
+      }
+      if (slotLocations.has(source)) {
         slotLocations.set(copy, slotLocations.get(source));
+        slotInstances.set(copy, records);
+      }
       if (type === 'Mixin' && source.call === false)
         mixinIdentities.set(copy, mixinIdentity(mixinIdentities, source));
     },
     property(source, key, descriptor) {
-      if (key === 'filename' && locations?.has(slotSites.get(source)))
-        descriptor.value = locations.get(slotSites.get(source));
+      if (key === 'filename' && slotSites.has(source)) {
+        const site = slotSites.get(source);
+        if (locations?.has(site)) descriptor.value = locations.get(site);
+        // A read-only coordinate on an owned copy can still be selected
+        // by a later slot. Restore its descriptor after all bodies run.
+        if (!descriptor.writable || fixedCoordinates.has(source)) {
+          descriptor.writable = true;
+          fixedCoordinates.add(records.get(site));
+        }
+      }
       if (discarded && key === 'nodes' && discarded.has(source))
         descriptor.value = [];
       return true;

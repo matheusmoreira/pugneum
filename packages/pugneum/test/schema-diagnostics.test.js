@@ -921,6 +921,52 @@ test('source projection keeps each independently selected slot contribution', ()
   }
 });
 
+test('unmodified slot defaults keep their source whenever they execute', () => {
+  for (const route of ['direct', 'forwarded', 'comment', 'note']) {
+    for (const mode of ['default', 'append', 'replace']) {
+      const doc = parse(
+        lex(
+          'mixin inner\n  block\nmixin x\n  block a\n  block b\n+x\n  block a\n    p New' +
+            (mode === 'default'
+              ? ''
+              : '\n  ' +
+                (mode === 'replace' ? 'block' : mode) +
+                ' b\n    p Supplied'),
+        ),
+      );
+      const body = doc.nodes[1].block;
+      const [a, b] = body.nodes;
+      const left = generatedFragment('p(title="#{missing}") A');
+      const source = 'p(title="#{missing}") B';
+      const right = generatedFragment(source);
+      const attr = Object.freeze(left.nodes[0].nodes[0].attrs[0]);
+      right.nodes[0].nodes[0].attrs[0] = attr;
+      a.nodes = [left];
+      b.nodes = [right];
+      if (route === 'note') {
+        const [ref, notes] = parse(lex('p ^[n]\nfootnotes\n  n Hi')).nodes;
+        notes.definitions[0].block.nodes = [b];
+        body.nodes.splice(1, 1, ref, notes);
+      } else if (route !== 'direct') {
+        const wrapper = parse(
+          lex((route === 'forwarded' ? '+inner' : '//') + '\n  p Body'),
+        ).nodes[0];
+        wrapper.block.nodes = [b];
+        body.nodes[1] = wrapper;
+      }
+
+      if (mode === 'replace')
+        assert.match(render(link.resolve(doc)), /Supplied/);
+      else {
+        const expected = {code: 'PUGNEUM:UNDEFINED_VARIABLE', source};
+        if (route !== 'note') assert.throws(() => render(doc), expected);
+        assert.throws(() => link.resolve(doc), expected);
+      }
+      assert.equal(right.nodes[0].nodes[0].attrs[0], attr);
+    }
+  }
+});
+
 test('source projection keeps in-place slot defaults under the same ownership check', () => {
   for (const name of ['a', 'b'])
     for (const mode of ['replace', 'append', 'none']) {
@@ -953,7 +999,13 @@ test('source projection keeps in-place slot defaults under the same ownership ch
         map = filter.sources(out),
         sources = [];
       walk(out, (node) => {
-        if (node.type === 'Tag') sources.push(map[node.attrs[0].filename]);
+        if (node.type !== 'Tag') return;
+        const attr = node.attrs[0];
+        assert.equal(
+          Object.getOwnPropertyDescriptor(attr, 'filename').writable,
+          false,
+        );
+        sources.push(map[attr.filename]);
       });
       assert.deepEqual(
         sources,

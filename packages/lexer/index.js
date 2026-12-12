@@ -1359,9 +1359,11 @@ function hasReferenceCloser(str, start, wordEnd, parent, state) {
     const attributes = scanExpressionGroup(str, start);
     if (attributes !== -1) start = attributes;
   }
-  // Bare closing parentheses are plain text in this bracket probe. A
-  // parenthesized sibling ending here can reuse the same suffix result.
-  while (str[start] === ')') start++;
+  // Only parentheses owed to enclosing groups can start a new sibling.
+  // Additional punctuation stays in the opaque word, including when the
+  // following marker would otherwise find a closer in a later attribute.
+  let required = parent.requiredParens;
+  while (required-- > 0 && str[start] === ')') start++;
   const cache = state.cache ?? state;
   const keys = (cache.keys ??= {rich: new Map(), literal: new Map()});
   const closers = parent.rich ? keys.rich : keys.literal;
@@ -1708,9 +1710,11 @@ function scanInlineContexts(str, state, start) {
         frame.head = 'text';
 
       if (frame.depth === 0 && frame.head !== 'text') {
-        // A literal image's closing bracket cannot be part of the name of
-        // a proposed inline tag or mixin. Its later '(' belongs to prose.
-        if (ch === ']' && frame.afterEscape !== undefined) return -1;
+        // A proposed inline tag or mixin cannot use the closing bracket
+        // of a literal image or a key as part of its name.
+        const provisional =
+          frame.afterEscape !== undefined || frame.keyCandidate;
+        if (ch === ']' && provisional) return -1;
         // A colon begins a new child expression. Mixin call heads also permit
         // folded spacing around their name, before the argument list.
         // Other head whitespace begins prose, whose quotes are ordinary text.
@@ -1726,7 +1730,7 @@ function scanInlineContexts(str, state, start) {
           // tag complete by taking a literal image's closing bracket.
           if (
             !call &&
-            frame.afterEscape !== undefined &&
+            provisional &&
             !viableAttributes(str, i, scanExpressionGroup(str, i))
           )
             return -1;
@@ -1807,6 +1811,7 @@ function scanInlineContexts(str, state, start) {
       // An independent sibling can contain references with opaque keys.
       const child = parenFrame(ch, false);
       child.stop = true;
+      child.keyCandidate = true;
       const end = scanCompleteInline(str, i + 2, child, state.keyProbe.cache);
       if (state.keyProbe.cache.pending) return -1;
       if (end !== -1) {

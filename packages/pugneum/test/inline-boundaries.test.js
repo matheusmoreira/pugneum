@@ -414,6 +414,10 @@ test('escapes and ordinary parentheses stay opaque in a mixed reference name', (
     'k@[x]\\*(a',
     'k@[x]x(y)*(a',
     'k@[x]x(y)\\*(a',
+    'k@[x]#(a',
+    'k@[x])#(b',
+    'k@[x]))#(tag',
+    'k@[x])*(a',
   ]) {
     const refs = 'references\n  k@[x /short\n  ' + name + ' /A\n  r /r\n';
     for (const [sigil, html] of [
@@ -433,6 +437,23 @@ test('escapes and ordinary parentheses stay opaque in a mixed reference name', (
       );
     }
   }
+});
+
+test('a complete inline tag after an opaque key keeps its quoted bracket', () => {
+  const refs = 'references\n  k@[x /short\n';
+  const first = '@[k@[x]';
+  const tag = '#(b(title="]") T)';
+  assertIndependentGroups(
+    refs,
+    [first, tag],
+    ['<a href="/short">k@[x</a>', '<b title="]">T</b>'],
+  );
+  const outer = '*(' + first + ')';
+  assertIndependentGroups(
+    refs,
+    [outer, tag],
+    ['<strong><a href="/short">k@[x</a></strong>', '<b title="]">T</b>'],
+  );
 });
 
 test('complete siblings retain their own reference keys, escapes and enclosing delimiters', () => {

@@ -1042,6 +1042,17 @@ function leavesEnclosingClosers(str, state, parent, start, end) {
   return outsideClosingParen(str, state, end, parent.requiredParens) !== -1;
 }
 
+// The enclosing prose can already have closed after the disputed ']'.
+// In that case a later independent element owes it no parenthesis.
+function followsClosedWrapper(str, parent, index) {
+  return (
+    parent?.requiredParens &&
+    parent.escapeEnd < index &&
+    str.slice(parent.escapeEnd, index).includes(')') &&
+    outsideBoundary(str, {}, parent.escapeEnd, {limit: index}) !== -1
+  );
+}
+
 function possibleSiblingOpener(str, state, index, opener) {
   if (
     opener === undefined ||
@@ -1054,14 +1065,7 @@ function possibleSiblingOpener(str, state, index, opener) {
   const offsets = (cache.parenOffsets ??= []);
   const parent = state.stack.at(-1);
   const required = parent.requiredParens;
-  // The enclosing prose can already have closed after the disputed ']'.
-  // In that case a later independent element owes it no parenthesis.
-  if (
-    required &&
-    parent.escapeEnd < index &&
-    str.slice(parent.escapeEnd, index).includes(')') &&
-    outsideBoundary(str, {}, parent.escapeEnd, {limit: index}) !== -1
-  ) {
+  if (followsClosedWrapper(str, parent, index)) {
     // Once the independent sibling completes, recover the known outer
     // boundary without probing the rest of the line for more brackets.
     parent.siblingLimit = index;
@@ -1120,49 +1124,59 @@ function possibleSiblingOpener(str, state, index, opener) {
   // sibling's actual end to bound the literal alternative in finishInlineFrame.
   // An unbounded probe here can pair its escapes with every later group.
   if (scope.recoveredImage && parent.image && start === index) return opener;
-  if (scope.literalEnd === undefined) {
+  // A bounded attribute trial may already have identified the first free
+  // parenthesis. A longer probe could pair an escape in the trailing prose
+  // with a bracket from a later independent element.
+  let boundary = attributes?.literal ? start : scope.literalEnd;
+  if (boundary === undefined) {
     // Find the boundary the enclosing element already has if the image keeps
     // its literal alternative. Only spare parentheses can license a sibling.
     const stack = state.stack.slice(enclosing).map((frame) => ({...frame}));
     stack[0].stop = true;
     stack[0].afterEscape = undefined;
     const probe = {stack, end: state.end, literalProbe: true};
-    scope.literalEnd = scanInlineContexts(str, probe, index) + 1;
+    boundary = scanInlineContexts(str, probe, index) + 1;
+    scope.literalEnd = boundary;
   }
-  if (index < scope.literalEnd) {
+  if (index < boundary) {
     const outside = scope.ancestorParens ?? 0;
-    // An unscanned sibling needs at least one ')' before this boundary
-    // just for itself. Only outside prose can close the enclosing frames.
-    if (
-      (start !== index || str.indexOf(')', start) < scope.literalEnd - 1) &&
-      outsideClosingParen(str, scope, start, required - outside, {
-        referenceText: scope.referenceText,
-        limit: scope.literalEnd,
-      }) !== -1
-    )
-      return opener;
+    // Ordinary prose pairs add depth within this frame. Subtract only the
+    // free closers reached after the candidate, which owes its own ')'.
+    let remaining = required;
+    if (attributes || str.indexOf(')', start) < boundary - 1) {
+      let from = start;
+      while (from < boundary) {
+        const free = outsideBoundary(str, scope, from, {
+          referenceText: scope.referenceText,
+          limit: boundary,
+        });
+        if (free === -1) break;
+        if (--remaining === outside) return opener;
+        from = free + 1;
+      }
+    }
     // A literal alternative can close its own wrapper here. Protected
     // content cannot, even after recovering another image in this wrapper.
     let reservation;
     if (protectedContent) {
       const literal = attributes
         ? attributes.literal
-        : str[scope.literalEnd - 2] === ']';
-      if (!literal || start > scope.literalEnd) reservation = 'protected';
+        : str[boundary - 2] === ']';
+      if (!literal || start > boundary) reservation = 'protected';
       else if (start === index) reservation = 'literal';
-      else if (!scope.recoveredImage) reservation = 'attributes';
+      else reservation = 'attributes';
     }
     const end = outsideClosingParen(
       str,
       state,
-      Math.max(start, scope.literalEnd),
-      outside + 1 + reserve,
+      Math.max(start, boundary),
+      remaining + reserve,
       {
         referenceText: scope.referenceText,
         reserve: reservation,
         // Count every outer closer above, but pass only this wrapper's
         // actual depth to the next group. A previous trial is not an ancestor.
-        required: outside + 1,
+        required: remaining,
       },
     );
     if (end === -1) return;
@@ -1367,9 +1381,15 @@ function finishInlineFrame(str, state, frame, index) {
     if (
       frame.escapedOpener !== undefined &&
       parent?.trailingAttributes &&
-      (state.outside ||
+      (state.literalProbe ||
         state.keyProbe ||
-        (parent.followsBracketEscape && possibleSibling !== undefined))
+        (parent.followsBracketEscape &&
+          (possibleSibling !== undefined ||
+            followsClosedWrapper(
+              str,
+              state.stack.at(-2),
+              state.end - parent.position,
+            ))))
     ) {
       const end = scanExpressionGroup(str, index + 1);
       if (

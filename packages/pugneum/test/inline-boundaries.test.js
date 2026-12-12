@@ -1085,6 +1085,42 @@ test('prose after a literal image leaves its wrapper free to close', () => {
   }
 });
 
+test('literal image text leaves bare and attributed siblings inside prose pairs', () => {
+  const refs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  const attributed = image + '(data[y])';
+  const tag = '<img src="/r" alt="\\@[x"';
+  for (const depth of [0, 1, 2]) {
+    const open = '('.repeat(depth);
+    const close = ')'.repeat(depth);
+    for (const [last, html] of [
+      [image, tag + '>'],
+      [attributed, tag + ' data[y]>'],
+    ]) {
+      const first = '*(' + open + image + '(data[y] ' + last + close + ')';
+      const expected =
+        '<strong>' +
+        open +
+        '<img src="/r" alt="\\@[x](data[y"> ' +
+        html +
+        close +
+        '</strong>';
+      assert.equal(lex.scanInlineGroup(first, 0), first.length);
+      assert.equal(pg.render(refs + 'p ' + first), '<p>' + expected + '</p>');
+      assertIndependentGroups(
+        refs,
+        [first, attributed],
+        [expected, tag + ' data[y]>'],
+      );
+      assertIndependentGroups(
+        refs,
+        [first, image + '(title="]]")'],
+        [expected, tag + ' title="]]">'],
+      );
+    }
+  }
+});
+
 test('closing inner wrappers leaves each remaining outer closer reserved', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
@@ -1097,6 +1133,11 @@ test('closing inner wrappers leaves each remaining outer closer reserved', () =>
     for (const [middle, html] of [
       ['', ''],
       ['#(b M) ', '<b>M</b> '],
+      [image + '(data[y]) ', '<img src="/r" alt="\\@[x" data[y]> '],
+      [
+        (image + '(data[y]) ').repeat(2),
+        '<img src="/r" alt="\\@[x" data[y]> '.repeat(2),
+      ],
     ]) {
       const group = '*(' + first + ' ' + middle + image + '(src=x data[y])';
       const expected =

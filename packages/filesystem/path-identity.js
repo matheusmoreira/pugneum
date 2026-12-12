@@ -209,15 +209,21 @@ function mayShareProspectiveTail(tails, removalsOnly) {
   if (removalsOnly && process.platform === 'linux') {
     const seen = new Set();
     for (const tail of tails) {
-      const key = tail
+      const name = tail
         .toWellFormed()
+        .replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+      // Casefolded ext4 expands letters before combining marks are reordered.
+      // Decomposing first can move an accent past a subscript iota. Keep
+      // both candidates and let the destination decide actual equivalence.
+      const folded = name.toLowerCase().toUpperCase().normalize('NFD');
+      const canonical = name
         .normalize('NFD')
-        .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
         .toLowerCase()
         .toUpperCase()
         .normalize('NFD');
-      if (seen.has(key)) return true;
-      seen.add(key);
+      if (seen.has(folded) || seen.has(canonical)) return true;
+      seen.add(folded);
+      seen.add(canonical);
     }
     return false;
   }

@@ -8,7 +8,8 @@
     "compiler"
   ],
   "files": [
-    "index.js"
+    "index.js",
+    "markup.js"
   ],
   "dependencies": {
     "pugneum-error": "^3.0.0",

@@ -59,6 +59,7 @@ const packages = Object.freeze([
     'LICENSE.MIT',
     'README.md',
     'index.js',
+    'markup.js',
     'package.json',
   ]),
   packagePolicy('packages/walker', 'pugneum-walker', '3.0.0', [

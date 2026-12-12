@@ -173,7 +173,13 @@ function copyEntries(
   for (const key of Object.getOwnPropertyNames(registry)) {
     if (excluded?.has(key)) continue;
     const name = names?.get(key) ?? key;
-    if (fallback && Object.hasOwn(target, name)) continue;
+    // A preceding physical source can deliberately have no text. Keep
+    // that decision just as we keep an earlier explicit empty string.
+    if (
+      fallback &&
+      (Object.hasOwn(target, name) || hasPhysicalSource(target, name))
+    )
+      continue;
     const descriptor = Object.getOwnPropertyDescriptor(registry, key);
     const entry = {configurable: true, enumerable: descriptor.enumerable};
     if (Object.hasOwn(descriptor, 'value')) {
@@ -767,9 +773,9 @@ function compose(registries, overlay, authoredNames, overlayOutput) {
     overlayOutput,
   );
   for (const {registry, origins, entries, names} of carriers) {
-    retainPhysicalSources(sources, registry);
     if (names.size) carrierNames.set(registry, names);
     copyEntries(sources, registry, names, true);
+    retainPhysicalSources(sources, registry);
     copyEntries(
       originsOut,
       origins,

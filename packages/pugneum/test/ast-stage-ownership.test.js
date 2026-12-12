@@ -12,6 +12,63 @@ const pg = require('../');
 const block = (...nodes) => ({type: 'Block', nodes});
 const text = (val) => ({type: 'Text', val});
 
+test('a cleared root frame blocks obsolete sources from nested fragments', () => {
+  const render = require('pugneum-renderer');
+  const filename = 'part.pg';
+  const at = (s, filename) => parse(lex(s, {filename}), {filename});
+  const make = {type: 'pugneum', filter: () => 'p Item'};
+  for (const frame of [undefined, '', 'current source']) {
+    const previous = filter(
+      at(':make', filename),
+      {make},
+      {
+        sources: {[filename]: ':make'},
+      },
+    );
+    const sources = {};
+    const bytes = Buffer.from('img(src=x)\nbr bad');
+    bytes[0] = 0xff;
+    const file = load(parse(lex('include:text bytes.bin')), {
+      lex,
+      parse,
+      sources,
+      resolve: () => filename,
+      read: () => bytes,
+    }).nodes[0].file;
+    file.raw[0] = 0x69;
+    const current = at(file.str, filename);
+    if (frame !== undefined) sources[filename] = frame;
+    const root = filter(at(':make', 'parent.pg'), {make});
+    root.nodes.push(current, previous, ...at(':make', 'extra.pg').nodes);
+    filter(root, {make}, {sources});
+    const retained = filter.sources(root);
+    assert.equal(retained[filename], frame);
+    for (const input of [root, link.assemble(root)]) {
+      const warnings = [];
+      const resolved = link.resolve(input, {warnings});
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.source]),
+        [['PUGNEUM:IMG_WITHOUT_ALT', frame ?? '']],
+      );
+      assert.equal(
+        Object.hasOwn(filter.sources(resolved), filename),
+        frame !== undefined,
+      );
+      assert.throws(() => render(input), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        filename,
+        source: frame ?? '',
+      });
+      assert.throws(() => render(input, {sources: {[filename]: 'override'}}), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        filename,
+        source: 'override',
+      });
+    }
+    assert.equal(filter.sources(previous)[filename], ':make');
+  }
+});
+
 test('resolved syntax fragments keep literal attribute values across later stages', () => {
   const render = require('pugneum-renderer');
   for (const name of ['title', 'class', 'id']) {

@@ -1167,6 +1167,36 @@ describe('rooted transactional publication', () => {
     assert.deepEqual(fs.readdirSync(root), []);
   });
 
+  test('distinct missing Linux paths remain no-ops under a read-only parent', (t) => {
+    if (process.platform !== 'linux') return;
+    const root = temporaryRoot(t);
+    const files = createRootedFilesystem(root);
+    const pairs = [
+      ['résumé(1).webp', 'résumé(2).webp'],
+      ['Álbum 1.txt', 'Álbum 2.txt'],
+      ['small/猫.txt', 'small/犬.txt'],
+      ['report(1).txt', 'report(1).txt.'],
+      ['draft', 'draft '],
+      ['FILE~1.TXT', 'FILE~2.ZIP'],
+      ['draft~20260101.txt', 'draft~20260102.txt'],
+    ];
+    fs.chmodSync(root, 0o555);
+    try {
+      const probe = t.mock.method(fs, 'mkdtempSync');
+      const mkdir = t.mock.method(fs, 'mkdirSync');
+      for (const pair of pairs) {
+        const removals = pair.map((path) => ({path, remove: true}));
+        files.writeFilesTransaction(removals);
+        files.writeFilesTransaction(removals.reverse());
+      }
+      assert.equal(probe.mock.callCount(), 0);
+      assert.equal(mkdir.mock.callCount(), 0);
+      assert.deepEqual(fs.readdirSync(root), []);
+    } finally {
+      fs.chmodSync(root, 0o700);
+    }
+  });
+
   test('occupied short names are checked in the actual parent before reading chunks', (t) => {
     const root = temporaryRoot(t);
     const files = createRootedFilesystem(root);

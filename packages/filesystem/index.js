@@ -881,7 +881,8 @@ module.exports = function createRootedFilesystem(root) {
       if (tails.has(entry.tail)) throw duplicateDestination(record);
       tails.set(entry.tail, record);
     }
-    if (!mayShareProspectiveTail(tails.keys())) return;
+    const removalsOnly = names.every(({record}) => record.remove);
+    if (!mayShareProspectiveTail(tails.keys(), removalsOnly)) return;
 
     // A write already has its checked parent handle. An absent removal may
     // have several missing components; hold its nearest extant parent instead.

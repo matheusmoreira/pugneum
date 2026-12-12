@@ -202,7 +202,26 @@ function shortName(name) {
   return /^[^.]{0,6}~\d+(?:\.[^.]{1,3})?$/.test(name.replace(/[. ]+$/, ''));
 }
 
-function mayShareProspectiveTail(tails) {
+function mayShareProspectiveTail(tails, removalsOnly) {
+  // Removing absent paths allocates no entries or short aliases. Preserve
+  // literal Linux punctuation and compare complete paths, including Unicode
+  // stems. Leave possible case and normalization overlaps to the volume.
+  if (removalsOnly && process.platform === 'linux') {
+    const seen = new Set();
+    for (const tail of tails) {
+      const key = tail
+        .toWellFormed()
+        .normalize('NFD')
+        .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+        .toLowerCase()
+        .toUpperCase()
+        .normalize('NFD');
+      if (seen.has(key)) return true;
+      seen.add(key);
+    }
+    return false;
+  }
+
   // Each row has the same depth and the same checked physical ancestor.
   // Index known components so ordinary paths only follow their own prefix.
   // An unknown component can match any spelling at its position.

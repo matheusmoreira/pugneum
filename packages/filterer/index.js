@@ -10,6 +10,10 @@ module.exports = applyFilters;
 const packagePrefix = 'pugneum-filter-';
 const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const sourceRegistry = Symbol.for('pugneum.sourceRegistry');
+// Keep the boundary of each privately owned syntax graph across passes.
+// Its metadata may contain immutable aliases to a later replaced registry.
+const syntaxOwners = new WeakMap();
+const syntaxOutputs = new WeakSet();
 const filterLocations = Symbol('filterLocations');
 const readLazySource = Symbol.for('pugneum.readLazySource');
 const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
@@ -330,6 +334,11 @@ function acceptGeneratedOutput(
   // One registry can arrive on several edges, even in separate callbacks.
   // Use the copy already owned by the document for every reference to it,
   // including application aliases and the associated origin table.
+  if (registries?.size)
+    for (const {sources, previous, origins} of context.sourceState
+      .originDescriptors)
+      if (previous && registries.has(sources))
+        (aliases ??= new Map()).set(previous, origins);
   for (const registry of registries || []) {
     const published = locations.publisher(registry);
     if (published && published !== registry) {
@@ -398,6 +407,17 @@ function acceptGeneratedOutput(
         'Syntax filter structural fields changed while taking ownership of its output',
         nodeLocation(invocation, context.sourceState.options),
       );
+    if (registries.size) {
+      const owner = {};
+      syntaxOutputs.add(ast);
+      for (const [original, copy] of copies) {
+        if (registries.has(original)) continue;
+        syntaxOwners.set(copy, owner);
+        const prototype = Object.getPrototypeOf(copy);
+        if (prototype && prototype !== Object.getPrototypeOf(original))
+          syntaxOwners.set(prototype, owner);
+      }
+    }
     records = actual;
   } else if (registries) {
     for (const registry of registries) registryCopies.set(registry, registry);
@@ -469,6 +489,8 @@ function rootSourceProjection(root, retained, options) {
   const locations = options[filterLocations];
   const inherited = new WeakSet();
   const occurrences = [];
+  const outputs = [];
+  const affected = new Set();
   function remap(node, key, value, context) {
     if (value === undefined) return;
     const descriptor = Object.getOwnPropertyDescriptor(node, key);
@@ -486,18 +508,64 @@ function rootSourceProjection(root, retained, options) {
     if (key === scalarBody) Object.defineProperty(node, key, {value});
     else writeFilterField(node, key, value);
   }
+  // A frozen metadata property, a Map key or a cycle can all refer to the
+  // map through the same graph as the declaration. Project that graph once
+  // with the final substitutions. Keep separately accepted children shared.
+  function projectSyntax(context, sources, priorOrigins) {
+    if (!affected.size) return;
+    const aliases = new Map([[retained, sources]]);
+    const origins = priorOrigins || sourceRegistries.originsOf(retained);
+    if (origins) aliases.set(origins, sourceRegistries.originsOf(sources));
+    const copies = new Map();
+    const removed = new Map(
+      context.rollback.nodes.map(({node, remove}) => [node, remove]),
+    );
+    for (const {block, nodes} of outputs.reverse()) {
+      const owner = syntaxOwners.get(nodes);
+      if (!affected.has(owner)) continue;
+      const shared = (value) =>
+        aliases.has(value) || syntaxOwners.get(value) !== owner;
+      const projected = cloneGraph(nodes, {
+        copies,
+        sharedCopies: {
+          has: shared,
+          get: (value) =>
+            aliases.get(value) || (shared(value) ? value : undefined),
+        },
+        compilationContext: context.compilation,
+        location: nodeLocation(block, options),
+        detail: 'publishing syntax source aliases',
+        property: (record, key) => !removed.get(record)?.includes(key),
+        copied(original, copy) {
+          syntaxOwners.set(copy, owner);
+        },
+      });
+      syntaxOutputs.add(projected);
+      remap(block, 'nodes', projected, context);
+    }
+    return copies;
+  }
   return {
     // The validator captures coordinates on occurrences after reporting each
     // record and its schema; only those occurrence frames are needed here.
     add() {},
     occurrence(entry, role) {
       if (role === 'MixinParameter') return;
+      if (role === 'Block') {
+        const nodes = Object.getOwnPropertyDescriptor(
+          entry.node,
+          'nodes',
+        )?.value;
+        if (syntaxOutputs.has(nodes)) outputs.push({block: entry.node, nodes});
+      }
       if (entry.node !== root) {
         // A moved declaration can carry this root's source back into an
         // independent subtree. Ordinary descendants inherit their parent.
         const own = locations.rootFor(entry.node, role);
         if (own) {
           if (role !== 'Mixin' || own !== retained) return;
+          const owner = syntaxOwners.get(entry.node);
+          if (owner) affected.add(owner);
         } else if (!inherited.has(entry.parent)) return;
       }
       inherited.add(entry);
@@ -506,10 +574,12 @@ function rootSourceProjection(root, retained, options) {
     publish(context) {
       const view = locations.sources(undefined, retained);
       const names = view.carrierNames?.get(retained);
-      for (const {node, coordinates, type} of occurrences) {
+      const copies = projectSyntax(context, view.sources);
+      for (const {node: original, coordinates, type} of occurrences) {
+        const node = copies?.get(original) || original;
         // Extractable declarations sharing this root must follow its new
         // registry even when only an explicit source override changed.
-        if (type === 'Mixin' && locations.rootFor(node, type) === retained)
+        if (type === 'Mixin' && locations.rootFor(original, type) === retained)
           remap(node, sourceRegistry, view.sources, context);
         if (!names) continue;
         remap(node, 'filename', names.get(coordinates?.filename), context);
@@ -522,6 +592,12 @@ function rootSourceProjection(root, retained, options) {
           );
       }
       return view.sources;
+    },
+    publishOrigins(context) {
+      // A writable registry can replace a frozen origin table in place.
+      for (const {sources, previous} of context.sourceState.originDescriptors)
+        if (sources === retained && previous)
+          projectSyntax(context, retained, previous);
     },
   };
 }
@@ -1641,6 +1717,9 @@ function applyFilters(ast, filters, options, context) {
     // Resolve it through the validated edges, even for a standalone mixin.
     const sourceRoot = ast?.type === 'Mixin' ? undefined : ast;
     const retained = sourceRoot && sourceRoot[sourceRegistry];
+    const origins =
+      retained &&
+      Object.getOwnPropertyDescriptor(retained, generatedSourceOrigins);
     const remapRoot =
       retained &&
       ((overlay && retained !== overlay) || !Object.isExtensible(retained));
@@ -1714,7 +1793,11 @@ function applyFilters(ast, filters, options, context) {
         registryCopies,
         files,
       ),
-      rootProjection: remapRoot && rootSourceProjection(ast, retained, options),
+      rootProjection:
+        (remapRoot ||
+          origins?.get ||
+          (origins?.value && !Object.isExtensible(origins.value))) &&
+        rootSourceProjection(ast, retained, options),
       rollback: {
         nodes: [],
         seen: new WeakSet(),
@@ -1894,7 +1977,8 @@ function applyFilters(ast, filters, options, context) {
           writable: true,
           value: sources,
         });
-      }
+      } else if (context.rootProjection)
+        context.rootProjection.publishOrigins(context);
       // Deleting and re-adding an input field changes its enumeration order.
       // Its output type already selects the live children during this pass.
       for (const {node, remove} of context.rollback.nodes)

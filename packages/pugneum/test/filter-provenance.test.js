@@ -1553,6 +1553,123 @@ test('owning immutable syntax keeps references to an existing publisher', () => 
   }
 });
 
+test('owned syntax aliases follow publication of the final source and origin tables', () => {
+  const local = 'mixin local\n  p Local';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const mode of ['frozen', 'overlay', 'unchanged']) {
+    for (const split of [false, true]) {
+      const root = make(local);
+      const original = filter.sources(root);
+      const declaration = root.nodes[0].nodes.pop();
+      const name = declaration.filename;
+      const metadata = Object.freeze({
+        declaration,
+        registry: original,
+        origins: original[origins],
+        index: new Map([[original, original[origins]]]),
+      });
+      declaration.metadata = metadata;
+      declaration.alias = original;
+      if (mode !== 'overlay') Object.freeze(original);
+      const options = mode === 'overlay' ? {sources: {}} : {};
+      const filters = {
+        bring: {
+          type: 'syntax',
+          filter: () => [
+            Object.freeze(declaration),
+            ...parseAt('p Independent', name).nodes,
+          ],
+        },
+        more: {type: 'pugneum', filter: () => 'p more'},
+      };
+      root.nodes.push(...parseAt(':bring', 'host.pg').nodes);
+      if (split) filter(root, filters, options);
+      if (mode !== 'unchanged')
+        root.nodes.push(...parseAt(':more', 'host.pg').nodes);
+      filter(root, filters, options);
+      const owned = root.nodes[1].nodes[0];
+      const registry = filter.sources(root);
+      const data = owned.metadata;
+      assert.notEqual(data, metadata);
+      assert.equal(data.declaration, owned);
+      assert.equal(filter.sources(owned), registry);
+      assert.equal(owned.alias, registry);
+      assert.equal(data.registry, registry);
+      assert.equal(data.origins, registry[origins]);
+      assert.equal(data.index.get(registry), data.origins);
+      assert.ok(Object.isFrozen(data));
+      assert.equal(
+        Object.getOwnPropertyDescriptor(owned, 'alias').writable,
+        false,
+      );
+      assert.equal(data.registry[owned.filename], local);
+      if (mode !== 'unchanged') {
+        assert.notEqual(registry, original);
+        assert.notEqual(owned.filename, name);
+        const output = root.nodes[2].filename;
+        assert.equal(data.registry[output], 'p more');
+        assert.equal(data.origins[output], 'host.pg');
+      } else assert.equal(registry, original);
+      assert.equal(declaration.alias, original);
+      assert.equal(filter.sources(declaration), original);
+      assert.deepEqual({...original}, {[name]: local});
+    }
+  }
+});
+
+test('an owned syntax alias follows a replaced origin table in a mutable registry', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const first of [true, false]) {
+    const root = make('mixin local\n  p ok');
+    const registry = filter.sources(root);
+    const declaration = root.nodes[0].nodes.pop();
+    const previous = Object.freeze(registry[origins]);
+    declaration.metadata = Object.freeze({origins: previous});
+    root.nodes.push(
+      ...parseAt(first ? ':more\n:bring' : ':bring\n:more', 'host.pg').nodes,
+    );
+    filter(root, {
+      bring: {type: 'syntax', filter: () => [Object.freeze(declaration)]},
+      more: {type: 'pugneum', filter: () => 'p more'},
+    });
+    const owned = root.nodes[first ? 2 : 1].nodes[0];
+    assert.equal(filter.sources(owned), registry);
+    assert.equal(owned.metadata.origins, registry[origins]);
+    assert.notEqual(owned.metadata.origins, previous);
+    assert.equal(declaration.metadata.origins, previous);
+  }
+});
+
+test('failed source publication restores an earlier owned syntax graph', () => {
+  const root = make('mixin local\n  p ok\nmixin locked\n  p locked');
+  const original = Object.freeze(filter.sources(root));
+  const [declaration, locked] = root.nodes[0].nodes.splice(0);
+  declaration.metadata = Object.freeze({registry: original});
+  declaration.block = parseAt(':text\n  input', declaration.filename);
+  root.nodes.push(...parseAt(':bring', 'host.pg').nodes);
+  filter(root, {
+    bring: {type: 'syntax', filter: () => [Object.freeze(declaration)]},
+  });
+  const previous = root.nodes[1].nodes;
+  const more = parseAt(':more', 'host.pg').nodes[0];
+  root.nodes.push(more, Object.freeze(locked));
+  const filters = {more: {type: 'pugneum', filter: () => 'p more'}};
+  assert.throws(() => filter(root, filters), {code: 'PUGNEUM:INVALID_AST'});
+  assert.equal(filter.sources(root), original);
+  assert.equal(root.nodes[1].nodes, previous);
+  assert.equal(previous[0].metadata.registry, original);
+  assert.equal(filter.sources(previous[0]), original);
+  assert.equal(more.type, 'Filter');
+  root.nodes.pop();
+  filter(root, filters);
+  const owned = root.nodes[1].nodes[0];
+  assert.equal(owned.metadata.registry, filter.sources(root));
+  assert.equal(owned.metadata.registry[more.filename], 'p more');
+  assert.equal(owned.block.nodes[0].type, 'Text');
+  assert.equal(Object.hasOwn(owned.block.nodes[0], 'block'), false);
+  assert.equal(filter.sources(previous[0]), original);
+});
+
 test('separate syntax results agree on a newly owned source map', () => {
   const render = require('pugneum-renderer');
   const local = 'mixin local\n  p Local';

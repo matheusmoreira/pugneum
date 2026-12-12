@@ -1520,8 +1520,11 @@ function referenceIdentifierEnd(str, start, parent, state) {
 function scanInlineContexts(str, state, start) {
   let i = start;
 
-  const limit = state.limit ?? str.length;
-  while (i < limit) {
+  // A literal trial owns only its prefix. Lookahead, including the last
+  // possible closer for an escaped opener, must see the same boundary as
+  // the loop. Keep state.end for the positions of inherited frames.
+  if (state.limit !== undefined) str = str.slice(0, state.limit);
+  while (i < str.length) {
     if (state.cache?.pending) return -1;
     const ch = str[i];
     const next = str[i + 1];

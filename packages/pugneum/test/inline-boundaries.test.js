@@ -725,6 +725,19 @@ test('replayed image trials respect every enclosing closer and paired escape', (
   }
 });
 
+test('a later bracket cannot pair an escape inside a bounded image alternative', () => {
+  const refs = 'references\n  r /r\n';
+  const group = '*(![r \\@[x](title="]") ![r \\@[x] *(\\@[x])';
+  const html =
+    '<strong><img src="/r" alt="\\@[x" title="]"> <img src="/r" alt="\\@[x] *(\\@[x"></strong>';
+  for (const [after, output] of [
+    ['@[r]', '<a href="/r">r</a>'],
+    ['`(])', '<code>]</code>'],
+    ['*(\\@[x ) y] end)', '<strong>@[x ) y] end</strong>'],
+  ])
+    assertIndependentGroups(refs, [group, after], [html, output]);
+});
+
 test('only viable attributes can protect a following image bracket', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';

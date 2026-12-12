@@ -154,7 +154,17 @@ function tag(origin, properties) {
   return at(origin, result);
 }
 
+function mixinIdentity(identities, mixin) {
+  let identity = identities.get(mixin);
+  if (!identity) {
+    identity = {};
+    identities.set(mixin, identity);
+  }
+  return identity;
+}
+
 module.exports = {
+  mixinIdentity,
   asciiLowerCase,
   childNamespaceMode,
   elementContext,

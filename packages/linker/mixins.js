@@ -21,6 +21,7 @@ const {
   elementContext,
   htmlContext,
   isHtmlImage,
+  mixinIdentity,
 } = require('./nodes');
 
 const attributeInterpolationSource = Symbol.for(
@@ -81,10 +82,11 @@ function expandMixinInstances(ast, options, isolateCommentBlock) {
 class MixinExpander {
   constructor(options, isolateCommentBlock) {
     this.options = options;
-    this.nodeTypes = options[Symbol.for('pugneum.linkerOwnership')].types;
+    const ownership = options[Symbol.for('pugneum.linkerOwnership')];
+    this.nodeTypes = ownership.types;
     this.compilation = makeError.getCompilationContext(options);
     this.isolateCommentBlock = isolateCommentBlock;
-    this.mixinIdentities = new WeakMap();
+    this.mixinIdentities = ownership.mixinIdentities;
     this.mixinDeclarations = new Map();
     this.usedMixinDeclarations = new Set();
     this.rootMixinScope = createMixinScope(null);
@@ -892,15 +894,6 @@ function snapshotMixinScope(scope, copies, noteBindings) {
     };
   }
   return snapshot;
-}
-
-function mixinIdentity(identities, mixin) {
-  let identity = identities.get(mixin);
-  if (!identity) {
-    identity = {};
-    identities.set(mixin, identity);
-  }
-  return identity;
 }
 
 function setHidden(target, key, value) {

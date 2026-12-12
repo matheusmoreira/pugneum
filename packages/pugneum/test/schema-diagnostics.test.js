@@ -736,6 +736,36 @@ test('a mixin body and a surviving attribute keep their own source locations', (
   }
 });
 
+test('source projection preserves usage of one declaration at repeated positions', () => {
+  const source = 'mixin x\n  p(title="A") value\n+x';
+  for (const distinct of [false, true])
+    for (const reversed of [false, true]) {
+      const first = generatedFragment(source);
+      const second = generatedFragment('p(title="A") outside');
+      const body = first.nodes[0];
+      const declaration = body.nodes[0];
+      const again = distinct
+        ? parse(lex(source, {filename: declaration.filename}), {
+            filename: declaration.filename,
+          }).nodes[0]
+        : declaration;
+      body.nodes.unshift(again);
+      second.nodes[0].nodes[0].attrs[0] = declaration.block.nodes[0].attrs[0];
+      const root = {
+        type: 'Block',
+        nodes: reversed ? [second, first] : [first, second],
+      };
+      for (const stage of [render, link.resolve]) {
+        const warnings = [];
+        stage(root, {filename: 'host.pg', warnings});
+        assert.deepEqual(
+          warnings.map((w) => [w.code, w.source]),
+          distinct ? [['PUGNEUM:UNUSED_MIXIN', source]] : [],
+        );
+      }
+    }
+});
+
 test('called mixins retain both the local attribute alias and its source', () => {
   const left = 'mixin x\n  p(title="text") First\n+x';
   const right = 'p(title="text") Second';

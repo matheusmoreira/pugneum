@@ -100,6 +100,7 @@ function syntaxOwnership(roles, fields, shared) {
     fields,
     structuredFiles,
     shared,
+    mixinIdentities: new WeakMap(),
     dependencies: new WeakMap(),
   };
 }
@@ -649,7 +650,7 @@ function projectSharedLocations(
   }
   // Copy nested templates first so any enclosing copy includes their remaps.
   const copiedLists = new WeakSet();
-  const types = ownership.types;
+  const {types, mixinIdentities} = ownership;
   for (const [entry, names] of [...templates].sort(
     ([a], [b]) => b.depth - a.depth,
   )) {
@@ -660,7 +661,13 @@ function projectSharedLocations(
       sharedCopies: ownership.registryCopies,
       extensible: (source) => types.has(source),
       copied(source, copy) {
-        if (types.has(source)) types.set(copy, types.get(source));
+        const type = types.get(source);
+        if (type) types.set(copy, type);
+        if (type === 'Mixin' && source.call === false)
+          mixinIdentities.set(
+            copy,
+            nodes.mixinIdentity(mixinIdentities, source),
+          );
       },
       property(source, key, descriptor) {
         if (key === 'filename') {

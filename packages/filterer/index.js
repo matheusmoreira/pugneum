@@ -1539,10 +1539,13 @@ function applyFilters(ast, filters, options, context) {
     if (options.filename === undefined && ast) options.filename = ast.filename;
     const overlay = options.sources;
     const retained = ast && ast[sourceRegistry];
-    const remapRoot = retained && overlay && retained !== overlay;
-    if (retained && retained !== overlay) {
-      // Keep new registrations separate from the live overlay. A filtered
-      // include can still publish or clear a physical frame during this pass.
+    const remapRoot =
+      retained &&
+      ((overlay && retained !== overlay) || !Object.isExtensible(retained));
+    if (retained) {
+      // Both an independent overlay and a read-only retained map require
+      // a new root registry. Project the existing declarations in either case.
+      // Keep the overlay live for physical writes by filtered includes.
       options.sources = remapRoot ? sourceRegistries.merge() : retained;
     }
     const compilation = error.getCompilationContext(options);

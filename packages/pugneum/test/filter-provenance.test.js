@@ -1269,6 +1269,54 @@ test('a moved declaration rejoins its root when refiltering replaces the map', (
   }
 });
 
+test('extending a frozen root map keeps moved declarations with the new map', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const local = 'mixin local\n  p Local';
+  const extra = {type: 'pugneum', filter: () => 'p Extra'};
+  for (const reuse of [false, true]) {
+    const root = make(local);
+    const original = Object.freeze(filter.sources(root));
+    const options = reuse ? {sources: original} : {};
+    const declaration = root.nodes[0].nodes[0];
+    const invocation = parseAt(':extra', 'host.pg').nodes[0];
+    root.nodes.push(invocation);
+    filter(root, {extra}, options);
+    assert.notEqual(filter.sources(root), original);
+    assert.deepEqual({...original}, {[declaration.filename]: local});
+    assert.equal(filter.sources(root)[invocation.filename], 'p Extra');
+    root.nodes[0].nodes.pop();
+    const doc = {type: 'Block', nodes: [root, declaration]};
+    for (const tree of [doc, link.assemble(doc)]) {
+      for (const stage of [render, link.resolve]) {
+        const warnings = [];
+        stage(tree, {filename: 'host.pg', warnings});
+        assert.deepEqual(
+          warnings.map((w) => [w.code, w.source]),
+          [['PUGNEUM:UNUSED_MIXIN', local]],
+        );
+      }
+    }
+  }
+});
+
+test('a failed frozen map replacement restores earlier declarations', () => {
+  const root = make('mixin first\n  p A\nmixin locked\n  p B');
+  const original = Object.freeze(filter.sources(root));
+  const [first, locked] = root.nodes[0].nodes;
+  Object.freeze(locked);
+  const invocation = parseAt(':extra', 'host.pg').nodes[0];
+  root.nodes.push(invocation);
+  assert.throws(
+    () => filter(root, {extra: {type: 'pugneum', filter: () => 'p Extra'}}),
+    {code: 'PUGNEUM:INVALID_AST'},
+  );
+  assert.equal(filter.sources(root), original);
+  assert.equal(filter.sources(first), original);
+  assert.equal(invocation.type, 'Filter');
+  assert.equal(Object.keys(original).length, 1);
+});
+
 test('refiltering a moved mixin waits for the block that supplies its source', () => {
   const render = require('pugneum-renderer');
   const source = 'mixin local\n  :verbatim\n    :probe';

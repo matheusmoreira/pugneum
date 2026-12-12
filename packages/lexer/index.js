@@ -843,6 +843,9 @@ function prospectiveAttributeEnd(str, state, start) {
     }
     if (i > literalEnd) {
       if (ch === '\\') {
+        // A final unquoted backslash is attribute data. In prose the
+        // backslash protects the parenthesis from this rejected group.
+        if (!attributes && i + 1 === end - 1) return -1;
         i += 2;
         continue;
       }
@@ -1488,7 +1491,13 @@ function scanInlineContexts(str, state, start) {
         i++;
       } else if (ch === ')') {
         frame.depth--;
-        if (frame.depth === 0) popInlineFrame(state, frame);
+        if (frame.depth === 0) {
+          popInlineFrame(state, frame);
+          // Outside prose begins after the attached attributes. Replaying
+          // them as prose would change how quotes and backslashes bind.
+          if (frame.afterEscape !== undefined)
+            state.stack.at(-1).escapeEnd = i + 1;
+        }
         i++;
       } else {
         i++;

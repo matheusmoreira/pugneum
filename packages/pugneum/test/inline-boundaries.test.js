@@ -455,6 +455,35 @@ test('unquoted attribute backslashes remain literal after a disputed bracket', (
   }
 });
 
+test('outside prose respects both complete attributes and escaped parentheses', () => {
+  const refs = 'references\n  r /r\n';
+  for (const [opening, tag] of [
+    ['*(', 'strong'],
+    ['#(i ', 'i'],
+  ]) {
+    for (const [tail, html] of [
+      ['(x=z\\)', '<img src="/r" alt="\\@[x" x="z\\">'],
+      ['(data[y]=C:\\)', '<img src="/r" alt="\\@[x" data[y]="C:\\">'],
+      [
+        '(title="]" data-root=C:\\)',
+        '<img src="/r" alt="\\@[x" title="]" data-root="C:\\">',
+      ],
+      ['(title="(")', '<img src="/r" alt="\\@[x" title="(">'],
+      ['(a] \\)', '<img src="/r" alt="\\@[x](a"> )'],
+    ]) {
+      const first = opening + '![r \\@[x]' + tail + ')';
+      const result = '<' + tag + '>' + html + '</' + tag + '>';
+      assertIndependentGroups(
+        refs,
+        [first, '`(])'],
+        [result, '<code>]</code>'],
+      );
+    }
+  }
+  const image = '![r \\@[x](a]';
+  assert.equal(lex.scanInlineGroup(image + ' \\)', 0), image.length);
+});
+
 test('later references own the paired escapes in their labels after an opaque key', () => {
   const definitions = 'references\n  doc@[draft /docs\n  r /r\n';
   for (const [sigil, firstHtml] of [

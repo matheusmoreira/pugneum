@@ -696,18 +696,23 @@ function projectSharedLocations(
   // contained slots. Build the parent first so nested copies are installed
   // on that instance, without changing another path to the shared body.
   function plan(scope) {
-    while (scope?.type === 'NamedBlock') scope = scope.outer;
     if (!scope) return;
-    if (!templates.has(scope)) {
-      const parent = plan(scope.outer);
-      templates.set(scope, {
-        parent,
-        names: new Map(),
-        slots: new Map(),
-        copies: new Map(),
-      });
+    if (templates.has(scope)) return templates.get(scope);
+    const parent = plan(scope.outer);
+    const current = {names: new Map(), slots: new Map()};
+    templates.set(scope, current);
+    if (scope.type === 'NamedBlock') {
+      // The same slot can occur under independently selected defaults.
+      // The incoming selection, not the shared slot object, owns this plan.
+      current.templates = [];
+      parent.slots.set(site(scope.node), current);
+    } else {
+      current.copies = new Map();
+      current.parent = parent;
+      if (parent?.templates && scope.parent.node !== scope.outer.node)
+        current.target = site(scope.parent.node);
     }
-    return templates.get(scope);
+    return current;
   }
   for (const [record, names] of shared) {
     const original = record.filename;
@@ -721,15 +726,14 @@ function projectSharedLocations(
       if (!scope) continue;
       // A named default may be discarded, selected independently or
       // expanded in place. Let the actual slot copy apply its locations.
-      const {names, slots} = plan(scope);
-      if (scope.type === 'NamedBlock') {
-        if (!slots.has(scope.node)) slots.set(scope.node, new Map());
-        slots.get(scope.node).set(site(record), filename);
-      } else names.set(record, filename);
+      const {names} = plan(scope);
+      names.set(scope.type === 'NamedBlock' ? site(record) : record, filename);
     }
   }
   const copiedLists = new WeakSet();
-  for (const [entry, {names, slots, copies, parent}] of templates) {
+  for (const [entry, current] of templates) {
+    if (entry.type === 'NamedBlock') continue;
+    const {names, slots, copies, parent} = current;
     const template = cloneGraph(entry.node, {
       copies,
       compilationContext: compilation,
@@ -740,8 +744,9 @@ function projectSharedLocations(
       copied(source, copy) {
         const type = types.get(source);
         if (type) types.set(copy, type);
-        if (slotSites.has(source)) slotSites.set(copy, slotSites.get(source));
-        if (slots.has(source)) slotLocations.set(copy, slots.get(source));
+        const token = slotSites.get(source);
+        if (token) slotSites.set(copy, token);
+        if (slots.has(token)) slotLocations.set(copy, slots.get(token));
         if (type === 'Mixin' && source.call === false)
           mixinIdentities.set(
             copy,
@@ -757,16 +762,16 @@ function projectSharedLocations(
       },
     });
     const {field, index} = entry;
-    const target = parent
-      ? parent.copies.get(entry.parent.node)
-      : entry.parent.node;
-    if (index === undefined) target[field] = template;
-    else {
-      if (!copiedLists.has(target[field])) {
-        target[field] = Array.from(target[field]);
-        copiedLists.add(target[field]);
-      }
-      target[field][index] = template;
+    const edge = {field, index, template};
+    if (parent?.templates) {
+      // Defer even a nested call or conditional body until its enclosing
+      // slot has an instance. The parent may itself be shared.
+      parent.templates.push({...edge, target: current.target});
+    } else {
+      const target = parent
+        ? parent.copies.get(entry.parent.node)
+        : entry.parent.node;
+      nodes.installTemplate(target, edge, copiedLists);
     }
   }
 }

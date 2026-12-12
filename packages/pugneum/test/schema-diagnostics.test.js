@@ -967,6 +967,42 @@ test('unmodified slot defaults keep their source whenever they execute', () => {
   }
 });
 
+test('nested defaults use the source of the enclosing selection', () => {
+  for (const replace of ['left', 'right'])
+    for (const append of [false, true])
+      for (const wrapper of ['block nested', '+inner', 'given ' + replace])
+        for (const shared of [true, false]) {
+          const other = replace === 'left' ? 'right' : 'left';
+          const doc = parse(
+            lex(
+              'mixin inner\n  block\nmixin local\n  block left\n  block right\n+local\n  block ' +
+                replace +
+                '\n    | supplied' +
+                (append ? '\n  append ' + other + '\n    | post' : ''),
+            ),
+          );
+          const source = (name) =>
+            'mixin container\n  block shared\n    ' +
+            wrapper +
+            '\n      p(title="#{missing}") ' +
+            name;
+          const [left, right] = doc.nodes[1].block.nodes;
+          const a = generatedFragment(source('A'));
+          const b = generatedFragment(source('B'));
+          for (const part of [a, b])
+            part.nodes[0].nodes = part.nodes[0].nodes[0].block.nodes;
+          if (shared) b.nodes[0].nodes[0] = a.nodes[0].nodes[0];
+          left.nodes = [a];
+          right.nodes = [b];
+          const expected = {
+            code: 'PUGNEUM:UNDEFINED_VARIABLE',
+            source: source(replace === 'left' ? 'B' : 'A'),
+          };
+          assert.throws(() => render(doc), expected);
+          assert.throws(() => link.resolve(doc), expected);
+        }
+});
+
 test('source projection keeps in-place slot defaults under the same ownership check', () => {
   for (const name of ['a', 'b'])
     for (const mode of ['replace', 'append', 'none']) {

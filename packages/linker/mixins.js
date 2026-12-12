@@ -20,6 +20,7 @@ const {
   documentLeaf,
   elementContext,
   htmlContext,
+  installTemplate,
   isHtmlImage,
   mixinIdentity,
 } = require('./nodes');
@@ -683,14 +684,14 @@ class MixinExpander {
       // forwarded content and definitions reached after the call returned.
       // Use the current copy so surviving aliases keep their identity.
       const records = this.slotInstances.get(namedBlock);
-      if (records) {
-        for (const [site, filename] of this.ownership.slotLocations.get(
+      if (records)
+        applySlotLocations(
           namedBlock,
-        )) {
-          const record = records.get(site);
-          if (record) record.filename = filename;
-        }
-      }
+          this.ownership.slotLocations.get(namedBlock),
+          records,
+          this.ownership.slotLocations,
+          this.slotInstances,
+        );
       return this.expandNodes(namedBlock.nodes);
     }
 
@@ -988,6 +989,28 @@ function resolveRetainedInterpolation(value, record, resolveVariable, source) {
   return hasNull ? null : pieces.join('');
 }
 
+// A default can run in place or as one part of an appended body. Bind its
+// children to this copy in either case. Unselected descendants stay dormant.
+function applySlotLocations(root, plan, records, slotLocations, slotInstances) {
+  for (const [site, filename] of plan.names) {
+    const record = records.get(site);
+    if (record) record.filename = filename;
+  }
+  for (const [site, child] of plan.slots) {
+    const slot = records.get(site);
+    if (!slot) continue;
+    slotLocations.set(slot, child);
+    slotInstances.set(slot, records);
+  }
+  if (plan.templates.length) {
+    const copiedLists = new WeakSet();
+    for (const edge of plan.templates) {
+      const target = edge.target ? records.get(edge.target) : root;
+      if (target) installTemplate(target, edge, copiedLists);
+    }
+  }
+}
+
 function cloneAst(
   value,
   copies,
@@ -1001,7 +1024,7 @@ function cloneAst(
   fixedCoordinates,
 ) {
   const records = new Map();
-  return cloneGraph(value, {
+  const copy = cloneGraph(value, {
     copies,
     compilationContext: compilation,
     location,
@@ -1028,13 +1051,11 @@ function cloneAst(
     },
     property(source, key, descriptor) {
       if (key === 'filename' && slotSites.has(source)) {
-        const site = slotSites.get(source);
-        if (locations?.has(site)) descriptor.value = locations.get(site);
         // A read-only coordinate on an owned copy can still be selected
         // by a later slot. Restore its descriptor after all bodies run.
         if (!descriptor.writable || fixedCoordinates.has(source)) {
           descriptor.writable = true;
-          fixedCoordinates.add(records.get(site));
+          fixedCoordinates.add(records.get(slotSites.get(source)));
         }
       }
       if (discarded && key === 'nodes' && discarded.has(source))
@@ -1042,4 +1063,14 @@ function cloneAst(
       return true;
     },
   });
+  if (!locations) return copy;
+  const fragment = {nodes: copy};
+  applySlotLocations(
+    fragment,
+    locations,
+    records,
+    slotLocations,
+    slotInstances,
+  );
+  return fragment.nodes;
 }

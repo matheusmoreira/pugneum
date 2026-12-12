@@ -599,7 +599,7 @@ function scanInlineGroup(str, start) {
   return scanInlineGroupAt(str, start);
 }
 
-function scanInlineGroupAt(str, start, cache) {
+function scanInlineGroupAt(str, start, cache, disputedEnd) {
   const sigil = str[start];
   let frame;
   let attributes = false;
@@ -614,6 +614,7 @@ function scanInlineGroupAt(str, start, cache) {
     attributes = sigil === '@' || sigil === '!';
   } else return -1;
   frame.stop = true;
+  if (disputedEnd !== undefined) frame.disputedEnd = disputedEnd;
   const end = scanCompleteInline(str, start + 2, frame, cache);
   if (end === -1) return -1;
   return attributes && str[end + 1] === '('
@@ -1006,9 +1007,7 @@ function prospectiveAttributes(str, state, start, key) {
 
 // Only a complete following element can own the proposed closing parenthesis.
 // An unfinished marker inside literal code or an image is ordinary data.
-function endsInSibling(str, after, end, {quote, state}) {
-  const cache = state?.cache;
-  let lastBracket;
+function endsInSibling(str, after, end, {quote, cache}) {
   // Quotes and unquoted backslashes in attributes keep expression rules.
   for (let i = after; i < end - 1; ) {
     const ch = str[i];
@@ -1020,23 +1019,7 @@ function endsInSibling(str, after, end, {quote, state}) {
       i += 2;
       continue;
     }
-    // A bracketed sibling crossing the disputed ')' needs a free ']' of
-    // its own. Reuse the iterative key probe before looking beyond this
-    // group. Otherwise an unfinished marker in literal code could absorb
-    // the next reference as part of its name.
-    let sibling;
-    if (
-      state &&
-      str[i + 1] === '[' &&
-      bracketShorthandBySigil[ch] !== undefined &&
-      !hasReferenceCloser(str, end, end, bracketFrame(ch, false, true), state)
-    ) {
-      if (cache?.pending) return true;
-      lastBracket ??= str.lastIndexOf(']', end - 1);
-      // A reference completed inside the trial can still own attached
-      // attributes. Its bounded suffix cannot share full-line offsets.
-      sibling = i < lastBracket ? scanInlineGroupAt(str.slice(0, end), i) : -1;
-    } else sibling = scanInlineGroupAt(str, i, cache);
+    const sibling = scanInlineGroupAt(str, i, cache, cache && end);
     if (cache?.pending || sibling >= end) return true;
     if (sibling !== -1) {
       i = sibling;
@@ -1231,13 +1214,28 @@ function keySiblingStart(str, start) {
 
 function popInlineFrame(str, state, frame, index) {
   state.stack.pop();
-  if (state.keyProbe && state.stack.length === 1)
-    state.stack[0].keyBoundary = keySiblingStart(str, index + 1);
+  const parent = state.stack.at(-1);
+  if (state.keyProbe && parent?.kind === 'bracket') {
+    // A complete group, including its attached attributes, can be followed
+    // immediately by the next sibling. Share those suffixes on replay too.
+    const after = keySiblingStart(str, index + 1);
+    if (state.stack.length === 1) parent.keyBoundary = after;
+    const next = str[after];
+    if (
+      parent.rich === state.keyProbe.rich &&
+      (next === undefined ||
+        whitespaceRe.test(next) ||
+        next === ']' ||
+        (str[after + 1] === '(' && parenShorthandBySigil[next] !== undefined) ||
+        (str[after + 1] === '[' && bracketShorthandBySigil[next] !== undefined))
+    )
+      (parent.keySuffixes ??= []).push(state.end - after);
+  }
   if (frame.afterEscape !== undefined) {
     // A completed sibling keeps its span even if a later candidate fails.
     // Its ')' might still belong to an enclosing frame on replay.
     state.closedSiblings ??= new Map();
-    state.closedSiblings.set(frame.afterEscape, state.stack.at(-1).scope);
+    state.closedSiblings.set(frame.afterEscape, parent.scope);
   }
 }
 
@@ -1258,7 +1256,7 @@ function finishInlineFrame(str, state, frame, index) {
   // following the reference's own unprotected ']'.
   if (
     frame.keyCloser !== undefined &&
-    endsInSibling(str, frame.keyCloser + 1, index + 1, {state})
+    endsInSibling(str, frame.keyCloser + 1, index + 1, {cache: state.cache})
   )
     return {end: -1};
   const reference = state.stack.at(-2);
@@ -1334,16 +1332,6 @@ function finishInlineFrame(str, state, frame, index) {
       (!frame.escaped && (frame.kind !== 'bracket' || !parent.referenceText)))
   )
     parent.hasMarkup = true;
-  if (
-    state.keyProbe &&
-    parent?.kind === 'bracket' &&
-    parent.rich === state.keyProbe.rich &&
-    (str[index + 1] === undefined ||
-      whitespaceRe.test(str[index + 1]) ||
-      str[index + 1] === ']')
-  ) {
-    (parent.keySuffixes ??= []).push(state.end - index - 1);
-  }
   // A complete following element owns its paired escapes. A speculative
   // outer key or image cannot shorten that element to obtain another closer.
   const ownsEscapes =
@@ -1380,6 +1368,7 @@ function finishInlineFrame(str, state, frame, index) {
       frame.escapedOpener !== undefined &&
       parent?.trailingAttributes &&
       (state.outside ||
+        state.keyProbe ||
         (parent.followsBracketEscape && possibleSibling !== undefined))
     ) {
       const end = scanExpressionGroup(str, index + 1);
@@ -1674,6 +1663,7 @@ function referenceIdentifierEnd(str, start, parent, state) {
 
 function scanInlineContexts(str, state, start) {
   let i = start;
+  let disputedEnd = state.literalProbe ? undefined : state.stack[0].disputedEnd;
 
   // A literal trial owns only its prefix. Lookahead, including the last
   // possible closer for an escaped opener, must see the same boundary as
@@ -1685,6 +1675,23 @@ function scanInlineContexts(str, state, start) {
     const next = str[i + 1];
     const delimiter = str[i + 2];
     const frame = state.stack[state.stack.length - 1];
+
+    // Any reference still open at a disputed ')' needs a free ']' beyond
+    // it, including references inside a competing formatting marker. Check
+    // before reading a name that would already extend past this boundary.
+    if (
+      disputedEnd !== undefined &&
+      (i >= disputedEnd ||
+        (frame.identifier && str.lastIndexOf(']', disputedEnd - 1) < i))
+    ) {
+      for (const open of state.stack)
+        if (
+          open.kind === 'bracket' &&
+          !hasReferenceCloser(str, disputedEnd, disputedEnd, open, state)
+        )
+          return -1;
+      if (i >= disputedEnd) disputedEnd = undefined;
+    }
 
     if (!state.literalProbe && i >= frame.siblingLimit) return -1;
 
@@ -2047,7 +2054,12 @@ function scanInlineContexts(str, state, start) {
       const owner =
         frame.directEscape === undefined ? frame : state.stack.at(-2);
       const child = bracketFrame(ch, false, false, owner);
-      if (state.keyProbe && child.attributes) child.trailingAttributes = true;
+      if (state.keyProbe && child.attributes) {
+        // A possible sibling owns its attributes under its own reference
+        // rules. Actual nested references retain their parent's grammar.
+        child.trailingAttributes = true;
+        child.image = ch === '!';
+      }
       pushInlineFrame(state, child, i);
       i += 2;
       continue;

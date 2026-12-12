@@ -2007,12 +2007,17 @@ describe('context-aware reference shorthand boundaries', () => {
 
   test('literal code after opaque keys shares the remaining bracket scan', () => {
     const count = 512;
-    for (const item of ['@[k@[x]`(]@[)', '![k@[x] `(] @[x) ']) {
+    for (const [item, codes, budget] of [
+      ['@[k@[x]`(]@[)', 1, 16],
+      ['![k@[x] `(] @[x) ', 1, 16],
+      ['![k@[x]`(] *(@[x))`(])', 2, 24],
+      ['@[k@[x]`(] *(@[x))![r \\@[x](title="]]") ', 1, 28],
+    ]) {
       const line = item.repeat(count);
       const push = Array.prototype.push;
       let frames = 0;
       Array.prototype.push = function (...items) {
-        if (items[0]?.kind && ++frames > 16 * count)
+        if (items[0]?.kind && ++frames > budget * count)
           throw new Error(frames + ' frames for ' + count + ' keys');
         return Reflect.apply(push, this, items);
       };
@@ -2022,7 +2027,7 @@ describe('context-aware reference shorthand boundaries', () => {
           lex('p ' + line).filter(
             (token) => token.type === 'tag' && token.val === 'code',
           ).length,
-          count,
+          codes * count,
         );
       } finally {
         Array.prototype.push = push;

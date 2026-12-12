@@ -566,6 +566,38 @@ test('unfinished markers in code cannot claim a later reference bracket', () => 
   );
 });
 
+test('nested examples after a mixed key leave following brackets with their owners', () => {
+  const refs = 'references\n  k@[x /A\n  r /r\n';
+  const image = '![r \\@[x]';
+  const quoted = image + '(title="]]")';
+  const quotedHtml = '<img src="/r" alt="\\@[x" title="]]">';
+  for (const [key, first] of [
+    ['@[k@[x]', '<a href="/A">k@[x</a>'],
+    ['![k@[x]', '<img src="/A" alt="">'],
+  ]) {
+    for (const text of ['] *(@[x)', '] #(b ~(![x))', '] @(/go ^[x)', ']@[']) {
+      const code = '`(' + text + ')';
+      const html = '<code>' + text + '</code>';
+      assertIndependentGroups(
+        refs,
+        [key, code, '`(])'],
+        [first, html, '<code>]</code>'],
+      );
+      assertIndependentGroups(
+        refs,
+        [key, code, quoted],
+        [first, html, quotedHtml],
+      );
+    }
+    assertIndependentGroups(refs, [key, quoted], [first, quotedHtml]);
+    assertIndependentGroups(
+      refs,
+      [key, image + '(data[y] title="]")'],
+      [first, '<img src="/r" alt="\\@[x" data[y] title="]">'],
+    );
+  }
+});
+
 test('impossible tag heads cannot claim the explicit label of a mixed key', () => {
   for (const head of [
     '1',

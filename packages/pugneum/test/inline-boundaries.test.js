@@ -723,6 +723,9 @@ test('a third group cannot supply a closer to either of two earlier images', () 
     [strong(resource), bare, strong(genuine)],
     [strong(resource), attributed],
     [strong(bracket), attributed],
+    [strong(bracket), strong(attributed)],
+    [strong(strong(bracket)), strong(attributed)],
+    [strong(bracket), strong(strong(attributed))],
     [
       strong([
         bare[0] + '(src=x data[y]',
@@ -804,11 +807,51 @@ test('a later bracket cannot pair an escape inside a bounded image alternative',
   const html =
     '<strong><img src="/r" alt="\\@[x" title="]"> <img src="/r" alt="\\@[x] *(\\@[x"></strong>';
   for (const [after, output] of [
+    [group, html],
     ['@[r]', '<a href="/r">r</a>'],
     ['`(])', '<code>]</code>'],
     ['*(\\@[x ) y] end)', '<strong>@[x ) y] end</strong>'],
   ])
     assertIndependentGroups(refs, [group, after], [html, output]);
+});
+
+test('intervening elements leave the outer closer for a literal image', () => {
+  const refs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  const base = '<img src="/r" alt="\\@[x" ';
+  for (const attr of ['title="])"', 'data[y]']) {
+    for (const [middle, output] of [
+      ['*(M)', '<strong>M</strong>'],
+      ['*(M) #(b N)', '<strong>M</strong> <b>N</b>'],
+      ['@[r M]', '<a href="/r">M</a>'],
+      [image + '(title="]")', base + 'title="]">'],
+    ]) {
+      const group =
+        '*(' +
+        image +
+        '(' +
+        attr +
+        ') ' +
+        middle +
+        ' ' +
+        image +
+        '(src=x data[y])';
+      const html =
+        '<strong>' +
+        base +
+        attr +
+        '> ' +
+        output +
+        ' <img src="/r" alt="\\@[x](src=x data[y"></strong>';
+      assert.equal(lex.scanInlineGroup(group, 0), group.length);
+      assert.equal(pg.render(refs + 'p ' + group), '<p>' + html + '</p>');
+      assertIndependentGroups(
+        refs,
+        [group, '@[r]'],
+        [html, '<a href="/r">r</a>'],
+      );
+    }
+  }
 });
 
 test('only viable attributes can protect a following image bracket', () => {

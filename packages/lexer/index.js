@@ -771,9 +771,8 @@ function hasSiblingCloser(str, index, end, required, offsets) {
 // own their internal delimiters. Direct suffix scans share the result for
 // each position reached at the outer depth.
 function outsideClosingParen(str, state, start, required, options) {
-  // The first disputed group must leave the entire outstanding count.
-  // After the first free closer, later groups are independent again.
-  if (options?.reserve) options = {...options, required};
+  // Intervening groups keep their own delimiters. Only a free parenthesis
+  // can discharge the current reservation.
   while (required-- > 0) {
     const end = outsideBoundary(str, state, start, options);
     if (end === -1) return -1;
@@ -997,10 +996,14 @@ function possibleSiblingOpener(str, state, index, opener) {
     start !== index
       ? viableAttributes(str, index, start, parent)
       : !parenFrame(str[index], false).rich;
+  // A viable attribute list in a complete following wrapper owes its own
+  // closers. Only an earlier mandatory reading can add to that count.
   const reserve =
     cache.reserve &&
     !parent.followsBracketEscape &&
-    (required || cache.reserve === 'protected' || !protectedContent) &&
+    ((required && start === index) ||
+      cache.reserve === 'protected' ||
+      !protectedContent) &&
     (start === index || str[start - 2] === ']')
       ? cache.required
       : 0;
@@ -1021,6 +1024,10 @@ function possibleSiblingOpener(str, state, index, opener) {
   );
   if (enclosing === -1) return opener;
   const scope = state.stack[enclosing];
+  // On replay the earlier image already has its bracket. Use the proposed
+  // sibling's actual end to bound the literal alternative in finishInlineFrame.
+  // An unbounded probe here can pair its escapes with every later group.
+  if (scope.recoveredImage && parent.image && start === index) return opener;
   if (scope.literalEnd === undefined) {
     // Find the boundary the enclosing element already has if the image keeps
     // its literal alternative. Only spare parentheses can license a sibling.
@@ -1043,15 +1050,14 @@ function possibleSiblingOpener(str, state, index, opener) {
     )
       return opener;
     // A literal reference ending immediately before ')' can close its own
-    // wrapper here. Quoted content continuing past ']' cannot. A replay
-    // already reclaimed the earlier image, so later independent elements
-    // keep their own delimiters without another reservation.
+    // wrapper here. Quoted content continuing past ']' cannot, even after
+    // recovering a different image in the same wrapper.
     let reservation;
-    if (protectedContent && !scope.recoveredImage) {
+    if (protectedContent) {
       if (str[scope.literalEnd - 2] !== ']' || start > scope.literalEnd)
         reservation = 'protected';
       else if (start === index) reservation = 'literal';
-      else reservation = 'attributes';
+      else if (!scope.recoveredImage) reservation = 'attributes';
     }
     const end = outsideClosingParen(
       str,
@@ -1061,6 +1067,9 @@ function possibleSiblingOpener(str, state, index, opener) {
       {
         referenceText: scope.referenceText,
         reserve: reservation,
+        // Count every outer closer above, but pass only this wrapper's
+        // actual depth to the next group. A previous trial is not an ancestor.
+        required: outside + 1,
       },
     );
     if (end === -1) return;
@@ -1156,14 +1165,24 @@ function finishInlineFrame(str, state, frame, index) {
       const reserved = state.cache?.reserve;
       const prose =
         frame.kind === 'text-paren' && frame.rich && str[start] !== '@';
+      let required =
+        reference.siblingLimit === undefined ? reference.requiredParens : 0;
       if (
         (reserved === 'protected' || (reserved === 'literal' && prose)) &&
         !reference.followsBracketEscape &&
-        !reference.requiredParens &&
-        literal + 1 === index &&
-        outsideClosingParen(str, state, index + 1, state.cache.required) === -1
+        !reference.requiredParens
       )
-        return {end: -1};
+        required = state.cache.required;
+      if (
+        required &&
+        literal + 1 === index &&
+        outsideClosingParen(str, state, index + 1, required) === -1
+      ) {
+        // The known literal boundary leaves this ')' for the wrapper.
+        // Replaying the same image could borrow another group's bracket.
+        state.stack.pop();
+        return finishInlineFrame(str, state, reference, literal);
+      }
       const free = outsideBoundary(str, state, literal + 1);
       if (free === -1 || free > index) return {end: -1};
     }
@@ -1573,15 +1592,18 @@ function scanInlineContexts(str, state, start) {
       const result = state.outside.boundaries.get(position);
       if (result !== undefined) return result === -1 ? -1 : state.end - result;
       state.outside.visited.push(position);
-      if (state.outside.groups && (next === '(' || next === '[')) {
-        const group = scanInlineGroupAt(str, i, state.outside.groups);
-        if (state.outside.groups.pending !== undefined) return -1;
+      const groups = state.outside.groups;
+      if (groups && (next === '(' || next === '[')) {
+        const group = scanInlineGroupAt(str, i, groups);
+        if (groups.pending !== undefined) return -1;
         if (group !== -1) {
-          // A disputed boundary in the first group can return a closer.
-          // Once that group is complete, scan the remaining siblings with
-          // their own obligations and the ordinary suffix cache.
-          if (state.outside.groups.reserve)
-            return outsideBoundary(str, state.outside.groups, group);
+          // A complete intervening element keeps its closing parenthesis.
+          // Continue in the same suffix cache until a free closer appears.
+          if (groups.reserve)
+            return outsideBoundary(str, groups, group, {
+              reserve: groups.reserve,
+              required: groups.required,
+            });
           i = group;
           continue;
         }

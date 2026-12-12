@@ -1848,6 +1848,9 @@ describe('context-aware reference shorthand boundaries', () => {
     const siblings = ' ![r \\@[x] *(![r \\@[x] *(open]))';
     const titled = '*(*(![r \\@[x](title="])@()") ![r \\@[x] *(o]))';
     const wrapped = '*(![r \\@[x](title="]") ![r \\@[x](a])';
+    const escaped = '*(![r \\@[x](title="]") ![r \\@[x] *(\\@[x])';
+    const literal = '*(![r \\@[x](data[y])';
+    const middle = '*(![r \\@[x](title="])") *(M) ![r \\@[x](src=x data[y])';
     const row = '*(' + Array(count).fill(image).join(' ') + ')';
     for (const [source, expectedEnd, maxFrames] of [
       [row, row.length, 3 * count],
@@ -1875,6 +1878,15 @@ describe('context-aware reference shorthand boundaries', () => {
       [Array(count).fill(genuine).join(' '), genuine.length, 16],
       [Array(count).fill(titled).join(' '), titled.length, 32 * count],
       [Array(count).fill(wrapped).join(' '), wrapped.length, 16 * count],
+      [Array(count).fill(escaped).join(' '), escaped.length, 32 * count],
+      [Array(count).fill(middle).join(' '), middle.length, 16 * count],
+      [
+        Array(count)
+          .fill(literal + ' ' + literal + ')')
+          .join(' '),
+        literal.length,
+        16 * count,
+      ],
       [
         Array(count)
           .fill(resource + siblings)

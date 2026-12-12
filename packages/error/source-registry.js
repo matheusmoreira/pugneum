@@ -568,11 +568,17 @@ function allocateNames(
   // marker without text instead reserves the physical name for diagnostics.
   for (const name of physicalNames(overlay) || [])
     if (!Object.hasOwn(overlay, name)) authored.add(name);
-  const reserved = new Set(authored);
+  const terminals = new Set();
+  if (overlay && !registries.has(overlay))
+    reserveAuthoredOrigins(terminals, overlay, overlayOrigins);
+  const reserved = new Set();
   const occupied = new Set();
   const carriers = [];
   for (const registry of registries) {
     const origins = originsOf(registry);
+    // Reserve each carrier's terminal names before another carrier can
+    // make one of them look like the next link in an origin chain.
+    reserveAuthoredOrigins(terminals, registry, origins);
     const records = allocationRecords(registry);
     const entries = [];
     carriers.push({registry, origins, entries, names: new Map()});
@@ -623,6 +629,10 @@ function allocateNames(
       entries.push({key, group, providers, origin, record, prior});
     }
   }
+  for (const name of terminals) {
+    if (!generated.get(name)?.overridden) authored.add(name);
+  }
+  for (const name of authored) reserved.add(name);
   for (const {entries} of carriers) {
     for (const entry of entries) {
       const {key, group, providers, origin, record, prior} = entry;

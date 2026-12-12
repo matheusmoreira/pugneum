@@ -736,6 +736,33 @@ test('generated names reserve authored filenames supplied through the scalar ent
   }
 });
 
+test('assembly reserves authored origins before combining generated roots', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  const base = '<filter make output #1 from host.pg:1:1>';
+  const local = 'mixin local\n  p local';
+  for (const filename of [base, base + ' [fragment 2]']) {
+    const root = filter(
+      parseAt(':kid', filename).nodes[0],
+      {kid: {type: 'pugneum', filter: () => local}},
+      {filename, source: ':kid'},
+    );
+    root.nodes.push(make('mixin library\n  p lib'), make('p other'));
+    const assembled = link.assemble(root);
+    assert.equal(Object.hasOwn(filter.sources(assembled), filename), false);
+    for (const input of [root, assembled, link.assemble(assembled)]) {
+      for (const stage of [link, link.resolve, render]) {
+        const warnings = [];
+        stage(input, {filename, warnings});
+        assert.deepEqual(
+          warnings.map((w) => [w.code, w.source]),
+          [['PUGNEUM:UNUSED_MIXIN', local]],
+        );
+      }
+    }
+  }
+});
+
 test('later filter calls respect a scalar entry recorded only as a generated origin', () => {
   const link = require('pugneum-linker');
   const walk = require('pugneum-walker');

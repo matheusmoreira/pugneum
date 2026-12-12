@@ -57,6 +57,7 @@ const expectedReleaseManifests = Object.freeze({
       'pugneum-walker': '^3.0.0',
     },
     devDependencies: {
+      'pugneum-filterer': '^2.0.0',
       'pugneum-lexer': '^2.0.0',
       'pugneum-parser': '^2.0.0',
     },
@@ -72,8 +73,9 @@ const expectedReleaseManifests = Object.freeze({
       'nodes.js',
     ],
     dependencies: {
-      htmlparser2: '^9.0.0',
+      parse5: '7.3.0',
       'pugneum-error': '^3.0.0',
+      'pugneum-renderer': '^2.0.0',
       'pugneum-walker': '^3.0.0',
     },
     devDependencies: {
@@ -102,7 +104,7 @@ const expectedReleaseManifests = Object.freeze({
   'packages/renderer': {
     name: 'pugneum-renderer',
     version: '2.0.0',
-    files: ['index.js'],
+    files: ['index.js', 'markup.js'],
     dependencies: {
       'pugneum-error': '^3.0.0',
       'pugneum-walker': '^3.0.0',

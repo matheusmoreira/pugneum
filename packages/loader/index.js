@@ -695,7 +695,13 @@ function attachLazyText(file, filePath, sources, entry, loadRevision) {
     revision?.load !== loadRevision ||
     !revision.bytes.deref()?.equals(entry.raw)
   ) {
-    revision = {load: loadRevision, bytes: new WeakRef(entry.raw)};
+    // A new attachment takes over future reads. Until one publishes text,
+    // the previous writer still owns the frame and can roll it back.
+    revision = {
+      load: loadRevision,
+      bytes: new WeakRef(entry.raw),
+      writer: revision?.writer,
+    };
     revisions.set(filePath, revision);
   }
   function readText(file, undo) {
@@ -714,15 +720,12 @@ function attachLazyText(file, filePath, sources, entry, loadRevision) {
       undo.push(() => {
         if (view) Object.defineProperty(file, 'str', view);
         else Reflect.deleteProperty(file, 'str');
-        if (
-          current &&
-          revisions.get(filePath) === revision &&
-          revision.writer === writer
-        ) {
+        const latest = revisions.get(filePath);
+        if (current && latest?.writer === writer) {
           if (previous) Object.defineProperty(sources, filePath, previous);
           else Reflect.deleteProperty(sources, filePath);
           restoreOrigin?.();
-          revision.writer = previousWriter;
+          latest.writer = previousWriter;
         }
       });
     }

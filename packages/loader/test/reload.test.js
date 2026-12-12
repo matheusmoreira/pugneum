@@ -460,9 +460,56 @@ test('independent loader installations share current source publication and roll
   );
   assert.notEqual(separate, load);
   for (const [first, second] of [
+    [load, load],
     [load, separate],
     [separate, load],
   ]) {
+    for (const nested of ['pending', 'binary', 'failed']) {
+      const sources = {'data.txt': 'before'};
+      function read(loader, value) {
+        return loader(parse(lex('include:check data.txt')), {
+          lex,
+          parse,
+          sources,
+          resolve: (name) => name,
+          read: () => value,
+        });
+      }
+      const outer = read(first, 'outer');
+      const original = outer.nodes[0].file;
+      let replacement;
+      function attempt(root, callback, binary = false) {
+        return filter(
+          root,
+          {check: {type: 'text', binary, filter: callback}},
+          {sources},
+        );
+      }
+      assert.throws(
+        () =>
+          attempt(outer, () => {
+            const inner = read(second, 'inner');
+            replacement = inner.nodes[0].file;
+            if (nested === 'binary') attempt(inner, () => 'ok', true);
+            if (nested === 'failed')
+              assert.throws(
+                () =>
+                  attempt(inner, () => {
+                    throw Error('inner failure');
+                  }),
+                {code: 'PUGNEUM:FILTER_ERROR'},
+              );
+            assert.equal(sources['data.txt'], 'outer');
+            throw Error('outer failure');
+          }),
+        {code: 'PUGNEUM:FILTER_ERROR'},
+      );
+      assert.equal(sources['data.txt'], 'before');
+      assert.equal(original.str, 'outer');
+      assert.equal(sources['data.txt'], 'before');
+      assert.equal(replacement.str, 'inner');
+      assert.equal(sources['data.txt'], 'inner');
+    }
     for (const freshKind of ['include', 'include:text']) {
       for (const rollback of [false, true]) {
         const sources = {'data.txt': 'before'};

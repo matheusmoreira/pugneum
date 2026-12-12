@@ -922,12 +922,12 @@ function literalReferenceEnd(str, state, parent, start, end) {
 // After a paired escaped bracket, '(' may be literal reference text or an
 // attribute group on a reference that closed earlier. The latter cannot use
 // the closing parenthesis of a complete element following the literal text.
-function prospectiveAttributeEnd(str, state, start, key) {
+function prospectiveAttributes(str, state, start, key) {
   const end = scanExpressionGroup(str, start);
-  if (end === -1) return -1;
+  if (end === -1) return;
   // Only an actual attribute list can move the start of an opaque key's
   // suffix scan. A balanced expression alone can end inside later prose.
-  if (key && !viableAttributes(str, start, end, key)) return -1;
+  if (key && !viableAttributes(str, start, end, key)) return;
   const literalEnd = literalReferenceEnd(
     str,
     state,
@@ -935,41 +935,58 @@ function prospectiveAttributeEnd(str, state, start, key) {
     start,
     end,
   );
-  if (literalEnd === -1) return end;
+  if (literalEnd === -1) return {end};
+  const after = literalEnd + 1;
 
   // A rejected expression cannot decide which parenthesis is free. From
   // the literal reference boundary, prose owns escapes, nested pairs and
   // complete following elements.
-  if (!key && !viableAttributes(str, start, end))
-    return outsideBoundary(str, state, literalEnd + 1) === end - 1 ? end : -1;
+  if (!key && !viableAttributes(str, start, end)) {
+    if (outsideBoundary(str, state, after) === end - 1)
+      return {end, literal: true};
+    return;
+  }
 
-  return endsInSibling(str, literalEnd + 1, end, {expression: start + 1})
-    ? -1
-    : end;
+  // A bracket inside a quoted value or partway through a field cannot
+  // independently close the wrapper. After a complete field, ordinary prose
+  // can still lead to the same free ')' as the attribute reading.
+  let quote = null;
+  for (let i = start + 1; i < after; ) {
+    if (quote || str[i] === '"' || str[i] === "'")
+      ({i, quote} = scanChar(str, i, quote));
+    else i++;
+  }
+  if (endsInSibling(str, after, end, {quote})) return;
+  if (key || quote) return {end};
+  let next = after;
+  while (whitespaceRe.test(str[next])) next++;
+  const literal =
+    after === end - 1 ||
+    (next > after &&
+      str[next] !== '=' &&
+      outsideBoundary(str, {}, after, {limit: end}) === end - 1);
+  return {end, literal};
 }
 
 // Only a complete following element can own the proposed closing parenthesis.
 // An unfinished marker inside literal code or an image is ordinary data.
-function endsInSibling(str, after, end, {expression, cache}) {
+function endsInSibling(str, after, end, {quote, cache}) {
   // Quotes and unquoted backslashes in attributes keep expression rules.
-  let quote = null;
-  for (let i = expression ?? after; i < end - 1; ) {
+  for (let i = after; i < end - 1; ) {
     const ch = str[i];
-    if (expression !== undefined && (quote || ch === '"' || ch === "'")) {
+    if (quote !== undefined && (quote || ch === '"' || ch === "'")) {
       ({i, quote} = scanChar(str, i, quote));
       continue;
     }
-    if (i >= after) {
-      if (ch === '\\') {
-        i += 2;
-        continue;
-      }
-      const sibling = scanInlineGroupAt(str, i, cache);
-      if (cache?.pending || sibling >= end) return true;
-      if (sibling !== -1) {
-        i = sibling;
-        continue;
-      }
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    const sibling = scanInlineGroupAt(str, i, cache);
+    if (cache?.pending || sibling >= end) return true;
+    if (sibling !== -1) {
+      i = sibling;
+      continue;
     }
     i++;
   }
@@ -1014,9 +1031,12 @@ function possibleSiblingOpener(str, state, index, opener) {
     return opener;
   }
   if (!hasSiblingCloser(str, index, str.length, required, offsets)) return;
-  const start =
-    str[index] === '(' ? prospectiveAttributeEnd(str, state, index) : index;
-  if (start === -1) return;
+  let attributes;
+  if (str[index] === '(') {
+    attributes = prospectiveAttributes(str, state, index);
+    if (!attributes) return;
+  }
+  const start = attributes?.end ?? index;
   if (
     start !== index &&
     !leavesEnclosingClosers(str, state, parent, index, start)
@@ -1025,8 +1045,8 @@ function possibleSiblingOpener(str, state, index, opener) {
   if (required === 0 && !cache.reserve) return opener;
   // A complete attribute list or literal span protects its brackets.
   // A following candidate still owes the reserved parenthesis when it
-  // could end the literal image immediately before its ')'. For attributes
-  // we already know that endpoint. Check prose when the trial finishes.
+  // could independently end the literal image and wrapper. For attributes
+  // we already know that endpoint. Check other groups when the trial finishes.
   const protectedContent =
     start !== index
       ? viableAttributes(str, index, start, parent)
@@ -1039,7 +1059,7 @@ function possibleSiblingOpener(str, state, index, opener) {
     ((required && start === index) ||
       cache.reserve === 'protected' ||
       !protectedContent) &&
-    (start === index || str[start - 2] === ']')
+    (!attributes || attributes.literal)
       ? cache.required
       : 0;
   // A later complete group can satisfy the raw count without leaving a
@@ -1084,13 +1104,14 @@ function possibleSiblingOpener(str, state, index, opener) {
       }) !== -1
     )
       return opener;
-    // A literal reference ending immediately before ')' can close its own
-    // wrapper here. Quoted content continuing past ']' cannot, even after
-    // recovering a different image in the same wrapper.
+    // A literal alternative can close its own wrapper here. Protected
+    // content cannot, even after recovering another image in this wrapper.
     let reservation;
     if (protectedContent) {
-      if (str[scope.literalEnd - 2] !== ']' || start > scope.literalEnd)
-        reservation = 'protected';
+      const literal = attributes
+        ? attributes.literal
+        : str[scope.literalEnd - 2] === ']';
+      if (!literal || start > scope.literalEnd) reservation = 'protected';
       else if (start === index) reservation = 'literal';
       else if (!scope.recoveredImage) reservation = 'attributes';
     }
@@ -1479,8 +1500,8 @@ function escapedBracketOpener(str, state, index, parent) {
 // keep their own delimiters, including those in attached attributes.
 function hasReferenceCloser(str, start, wordEnd, parent, state) {
   if (str[start - 1] === ']' && str[start] === '(') {
-    const attributes = prospectiveAttributeEnd(str, state, start, parent);
-    if (attributes !== -1) start = attributes;
+    const attributes = prospectiveAttributes(str, state, start, parent);
+    if (attributes) start = attributes.end;
   }
   start = keySiblingStart(str, start);
   const cache = state.cache ?? state;

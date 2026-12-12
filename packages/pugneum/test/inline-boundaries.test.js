@@ -959,6 +959,47 @@ test('intervening elements leave the outer closer for a literal image', () => {
   }
 });
 
+test('prose after a literal image leaves its wrapper free to close', () => {
+  const refs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  const next = '*(' + image + '(data[y]))';
+  const nextHtml = '<strong><img src="/r" alt="\\@[x" data[y]></strong>';
+  for (const [tail, text] of [
+    [' ', ' '],
+    [' end', ' end'],
+    [' *(after)', ' <strong>after</strong>'],
+    [' #(b hi)', ' <b>hi</b>'],
+    [' `(hi)', ' <code>hi</code>'],
+  ]) {
+    const group = '*(' + image + '(data[y]' + tail + ')';
+    const html =
+      '<strong><img src="/r" alt="\\@[x](data[y">' + text + '</strong>';
+    assertIndependentGroups(refs, [group, next], [html, nextHtml]);
+
+    for (const title of [']', '] more']) {
+      const shared =
+        '*(' +
+        image +
+        '(title="' +
+        title +
+        '") *(M) ' +
+        image +
+        '(src=x data[y]' +
+        tail +
+        ')';
+      const expected =
+        '<strong><img src="/r" alt="\\@[x" title="' +
+        title +
+        '"> <strong>M</strong> <img src="/r" alt="\\@[x](src=x data[y">' +
+        text +
+        '</strong>';
+      assert.equal(lex.scanInlineGroup(shared, 0), shared.length, shared);
+      assert.equal(pg.render(refs + 'p ' + shared), '<p>' + expected + '</p>');
+      assertIndependentGroups(refs, [shared, next], [expected, nextHtml]);
+    }
+  }
+});
+
 test('closing inner wrappers leaves each remaining outer closer reserved', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';

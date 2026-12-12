@@ -536,6 +536,38 @@ test('a marked caller block still supplies named and unnamed slots separately', 
   }
 });
 
+test('direct and linked mixin insertions agree on immediate line joins', () => {
+  const read = (value) => parse(lex(value));
+  const lines = (value) =>
+    read('footnotes\n  n\n    ' + value).nodes[0].definitions[0].block;
+  for (const site of ['declaration', 'caller', 'given', 'named']) {
+    for (const wrapped of [false, true]) {
+      const body =
+        site === 'named'
+          ? 'block slot'
+          : site === 'given'
+          ? 'block slot\n  given slot\n    p base'
+          : 'block';
+      const doc = read('mixin gap\n  ' + body + '\nh2#a');
+      const heading = doc.nodes.at(-1);
+      heading.block = lines('#(+gap)end\n    next');
+      const call = heading.block.nodes[0];
+      const sep = lines('A\n    B').nodes[1];
+      const nodes = [wrapped ? {type: 'Block', nodes: [sep]} : sep];
+      if (site === 'declaration') doc.nodes[0].block.nodes = nodes;
+      if (site === 'caller') call.block = {type: 'Block', nodes};
+      if (site === 'given' || site === 'named') {
+        call.block = read('+gap\n  block slot').nodes[0].block;
+        if (site === 'named') call.block.nodes[0].nodes = nodes;
+        else doc.nodes[0].block.nodes[1].block.nodes = nodes;
+      }
+      const expected = '<h2 id="a">' + (wrapped ? ' ' : '') + 'end next</h2>';
+      assert.equal(render(link.resolve(doc)), expected, site);
+      assert.equal(render(doc), expected, site);
+    }
+  }
+});
+
 test('TOC comment projection reads only block comment children', () => {
   for (const type of ['Comment', 'BlockComment']) {
     const ast = parse(lex('toc\nh2#title'));

@@ -229,7 +229,6 @@ class Compiler {
       options.warnings === undefined ? [] : options.warnings,
     );
     this.callStack = [];
-    this.captureDepth = 0;
     let failedCarrier;
     try {
       walk.validate(node, {
@@ -293,7 +292,8 @@ class Compiler {
   }
 
   compile() {
-    this.buf = [];
+    this.output = [];
+    this.buf = this.output;
     this.pendingSurrogateLocation = null;
     this.visit(this.node, undefined, {
       occurrence: this.rootOccurrence,
@@ -354,13 +354,13 @@ class Compiler {
     );
   }
 
-  buffer(str) {
+  buffer(str, target = this.buf, site = this.currentSite) {
     if (this.voidParent) {
       if (/[^ \t\r\n\f]/.test(str)) this.rejectVoidContent();
       return;
     }
-    if (this.captureDepth === 0 && str.length) {
-      const location = this.locate();
+    if (target === this.output && str.length) {
+      const location = this.locate(site);
       let bytes = Buffer.byteLength(str, 'utf8');
       if (this.pendingSurrogateLocation) {
         // The leading low surrogate was counted as a three-byte replacement
@@ -376,18 +376,16 @@ class Compiler {
       }
       this.chargeOutput(bytes, location);
     }
-    this.buf.push(str);
+    target.push(str);
   }
 
   captureOutput(render) {
     const saved = this.buf;
     this.buf = [];
-    this.captureDepth++;
     try {
       render();
       return this.buf.join('');
     } finally {
-      this.captureDepth--;
       this.buf = saved;
     }
   }
@@ -404,7 +402,16 @@ class Compiler {
     }
   }
 
-  visit(node, parent, site = this.childSite(node, this.currentSite, 'block')) {
+  visit(
+    node,
+    parent,
+    site = this.childSite(node, this.currentSite, 'block'),
+    finishLine,
+  ) {
+    if (finishLine && isFootnoteSeparator(node, this.typeOf(node))) {
+      finishLine();
+      return;
+    }
     this.compilation.charge(
       'astNodes',
       1,
@@ -463,17 +470,17 @@ class Compiler {
     const previousSite = this.currentSite;
     this.currentSite = site;
     try {
-      return visitor.call(this, node);
+      return visitor.call(this, node, finishLine);
     } finally {
       this.currentSite = previousSite;
     }
   }
 
   visitInterpolatedTag(interp) {
-    return this.visitTag(interp, interp.expr);
+    return this.renderTag(interp, interp.expr);
   }
 
-  visitNamedBlock(namedBlock) {
+  visitNamedBlock(namedBlock, finishLine) {
     if (this.callStack.length > 0) {
       const frame = this.callStack.at(-1);
       if (frame.namedBlocks) {
@@ -522,15 +529,13 @@ class Compiler {
             }
 
             const renderFragment = (fragment) => {
-              const renderNodes = () => {
-                for (const [index, node] of fragment.nodes.entries()) {
-                  this.visit(
-                    node,
-                    namedBlock,
-                    this.childSite(node, fragment.site, 'nodes', index),
-                  );
-                }
-              };
+              const renderNodes = () =>
+                this.renderChildren(
+                  namedBlock,
+                  fragment.nodes,
+                  fragment.site,
+                  finishLine,
+                );
               if (fragment.scope === 'caller') {
                 this.withCallerScope(renderNodes);
               } else {
@@ -550,65 +555,62 @@ class Compiler {
           }
           return;
         }
-        this.visitBlock(namedBlock);
-        return;
       }
+      this.visitBlock(namedBlock, finishLine);
+      return;
     }
     this.visitBlock(namedBlock);
   }
 
-  visitBlock(block) {
+  visitBlock(block, finishLine) {
     if (this.typeOf(block) === 'Block' && block.isFootnoteBody) {
       this.renderFootnoteBody(block);
       return;
     }
-    const sources = this.callerSources.get(block.nodes);
-    for (let i = 0; i < block.nodes.length; ++i) {
-      const node = block.nodes[i];
+    this.renderChildren(block, block.nodes, this.currentSite, finishLine);
+  }
+
+  renderChildren(parent, nodes, site, finishLine) {
+    const sources = this.callerSources.get(nodes);
+    for (let index = 0; index < nodes.length; index++) {
+      const node = nodes[index];
+      // Mixin declarations and slot contents are spliced into the current
+      // sequence. An actual child Block has its own separator semantics.
       this.visit(
         node,
-        block,
-        sources?.[i] || this.childSite(node, this.currentSite, 'nodes', i),
+        parent,
+        sources?.[index] || this.childSite(node, site, 'nodes', index),
+        finishLine && this.typeOf(node) !== 'Block' ? finishLine : undefined,
       );
     }
   }
 
   renderFootnoteBody(block) {
-    const sources = this.callerSources.get(block.nodes);
-    let segmentStart = 0;
     let wroteContent = false;
-
-    for (let index = 0; index <= block.nodes.length; index++) {
-      const node = block.nodes[index];
-      if (
-        index < block.nodes.length &&
-        !isFootnoteSeparator(node, this.typeOf(node))
-      ) {
-        continue;
-      }
-
-      const rendered = this.captureOutput(() => {
-        for (let child = segmentStart; child < index; child++) {
-          const node = block.nodes[child];
-          this.visit(
-            node,
-            block,
-            sources?.[child] ||
-              this.childSite(node, this.currentSite, 'nodes', child),
-          );
-        }
-      });
-
-      if (hasFootnoteContent(rendered)) {
-        if (wroteContent) this.buffer(' ');
-        this.buffer(rendered);
+    const output = this.buf;
+    const site = this.currentSite;
+    this.captureOutput(() => {
+      const line = this.buf;
+      const finishLine = () => {
+        const rendered = line.join('');
+        line.length = 0;
+        if (!hasFootnoteContent(rendered)) return;
+        // Publish one completed line at its owning Block, even if a mixin
+        // supplied the boundary. Charge only the bytes that actually survive.
+        if (wroteContent) this.buffer(' ', output, site);
+        this.buffer(rendered, output, site);
         wroteContent = true;
-      }
-      segmentStart = index + 1;
-    }
+      };
+      this.renderChildren(block, block.nodes, site, finishLine);
+      finishLine();
+    });
   }
 
-  visitTag(tag, explicitName) {
+  visitTag(tag) {
+    return this.renderTag(tag);
+  }
+
+  renderTag(tag, explicitName) {
     const name = explicitName === undefined ? tag.name : explicitName;
     if (typeof name !== 'string' || !tagNamePattern.test(name)) {
       this.error(
@@ -825,7 +827,7 @@ class Compiler {
     return hasNull ? null : pieces.join('');
   }
 
-  visitMixin(mixin) {
+  visitMixin(mixin, finishLine) {
     if (this.isCall(mixin)) {
       const binding = resolveMixinBinding(this.mixinScope, mixin.name);
       if (!binding) {
@@ -1012,6 +1014,7 @@ class Compiler {
           declared.block,
           declared,
           this.childSite(declared.block, binding.site, 'block'),
+          finishLine,
         );
       } finally {
         this.mixinScope = callerScope;
@@ -1044,7 +1047,7 @@ class Compiler {
     this.buffer(value);
   }
 
-  visitMixinBlock() {
+  visitMixinBlock(node, finishLine) {
     if (this.callStack.length === 0) {
       this.error('CALL_STACK_UNDERFLOW', 'MixinBlock used outside mixin call');
     }
@@ -1062,18 +1065,19 @@ class Compiler {
           current.namedBlocks !== null
             ? current.unnamedSite
             : current.blockSite,
+          finishLine,
         );
       }
     });
   }
 
-  visitGiven(given) {
+  visitGiven(given, finishLine) {
     if (this.callStack.length === 0) {
       this.error('GIVEN_OUTSIDE_CALL', 'Given used outside mixin call');
     }
     const frame = this.callStack.at(-1);
     if (frame.suppliedBlockNames.has(given.name)) {
-      this.visit(given.block);
+      this.visit(given.block, undefined, undefined, finishLine);
     }
   }
 

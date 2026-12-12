@@ -918,6 +918,55 @@ test('scalar bodies retain accurate origins across separate filter passes', () =
       }
 });
 
+test('reused identity bodies resolve the current source and retain a fallback', () => {
+  const filename = 'inner.pg';
+  const source = ':inner\n  value';
+  for (const type of ['text', 'html']) {
+    for (const previous of [source, undefined]) {
+      for (const override of [undefined, '', 'new source']) {
+        const tree = parseSource(':outer', {filename: 'holder.pg'});
+        tree.nodes[0].block = applyFilters(
+          parseSource(source, {filename}),
+          {inner: {type, filter: (input) => input}},
+          {filename, source: previous},
+        );
+        let reads = 0;
+        const sources = {};
+        if (override !== undefined)
+          Object.defineProperty(sources, filename, {
+            get() {
+              assert.equal(this, sources);
+              reads++;
+              return override;
+            },
+          });
+        let body;
+        applyFilters(
+          tree,
+          {
+            outer: {
+              type,
+              filter(input, attrs, context) {
+                body = context.body;
+                return input;
+              },
+            },
+          },
+          {sources},
+        );
+        assert.equal(reads, override === undefined ? 0 : 1);
+        assert.ok(Object.isFrozen(body));
+        assert.deepEqual(body, {
+          filename,
+          line: 2,
+          column: 3,
+          source: override ?? previous ?? '',
+        });
+      }
+    }
+  }
+});
+
 test('early serialization explains dependence on an enclosing mixin', () => {
   for (const type of ['pugneum', 'syntax']) {
     for (const generated of [

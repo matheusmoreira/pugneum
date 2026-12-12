@@ -713,6 +713,53 @@ test('refiltering preserves a retained generated source against a physical name 
   assert.deepEqual(Object.getOwnPropertyNames(originalSources), [key]);
 });
 
+test('identity bodies follow their own fragment through composition and copying', () => {
+  const link = require('pugneum-linker');
+  const walk = require('pugneum-walker');
+  const first = ':text\n  caption First';
+  const second = ':text\n  caption Second';
+  const base = make(first).nodes[0].filename;
+  const selected = base + ' [fragment 2]';
+  for (const stage of [
+    (ast) => ast,
+    link.assemble,
+    link.resolve,
+    (ast) => walk(link.assemble(ast), null, {clone: true}),
+  ]) {
+    const doc = stage({type: 'Block', nodes: [make(first), make(second)]});
+    for (const part of doc.nodes) {
+      const outer = parseAt(':outer', 'holder.pg').nodes[0];
+      outer.block = part.nodes[0];
+      part.nodes[0] = outer;
+    }
+    const seen = [];
+    filter(doc, {
+      outer: {
+        type: 'html',
+        filter(input, attrs, {body}) {
+          seen.push(body);
+          return input;
+        },
+      },
+    });
+    assert.ok(seen.every(Object.isFrozen));
+    assert.deepEqual(seen, [
+      {filename: base, line: 2, column: 3, source: first},
+      {filename: selected, line: 2, column: 3, source: second},
+    ]);
+    // After an identity pass the text belongs to holder.pg, but the body
+    // still belongs to the second generated source when composed again.
+    const combined = link.assemble(doc);
+    const outer = parseAt(':table', 'out.pg');
+    outer.nodes[0].block = combined.nodes[1];
+    assert.throws(() => filter(outer, {}), {
+      code: 'PUGNEUM:TABLE_WITHOUT_ROWS',
+      filename: selected,
+      source: filter.sources(combined)[selected],
+    });
+  }
+});
+
 test('a renamed generated entry keeps its own unused mixin warning', () => {
   const link = require('pugneum-linker');
   const render = require('pugneum-renderer');

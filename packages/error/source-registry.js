@@ -1,6 +1,7 @@
 'use strict';
 
 const registryKey = Symbol.for('pugneum.sourceRegistry');
+const scalarBody = Symbol.for('pugneum.scalarBody');
 const originsKey = Symbol.for('pugneum.generatedSourceOrigins');
 const allocationsKey = Symbol.for('pugneum.generatedSourceAllocations');
 const physicalNamesKey = Symbol.for('pugneum.physicalSourceNames');
@@ -229,6 +230,14 @@ function allocationRecords(registry) {
   );
 }
 
+// An identity filter's input can come from a different file than its token.
+// Move the saved local key, leaving the immutable callback snapshot alone.
+function remappedScalarBody(node, names) {
+  const saved = Object.getOwnPropertyDescriptor(node, scalarBody)?.value;
+  const filename = names.get(saved?.filename);
+  if (filename !== undefined) return {...saved, filename};
+}
+
 // The entry follows the root's own allocation, including an earlier assembly
 // that already moved this root away from its original synthetic filename.
 function entryFilename(filename, rootFilename, carrier, carrierNames) {
@@ -417,7 +426,7 @@ function trackLocations(
     return view;
   }
 
-  function location(coordinates, carrier, prepare) {
+  function location(coordinates, carrier, prepare, fallback = '') {
     let view, filename;
     function resolve() {
       if (view) return;
@@ -440,8 +449,9 @@ function trackLocations(
         return (
           lookup(view.sources, filename) ??
           (!filename || filename === options.filename
-            ? options.source || ''
-            : '')
+            ? options.source
+            : undefined) ??
+          (hasPhysicalSource(view.sources, filename) ? '' : fallback)
         );
       },
     };
@@ -825,6 +835,7 @@ module.exports = {
   merge,
   originsOf,
   preparePhysicalSources,
+  remappedScalarBody,
   reserveFilename,
   sourceOrigin,
   trackCarriers,

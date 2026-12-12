@@ -400,6 +400,23 @@ function rootSourceProjection(root, retained, options) {
   const locations = options[filterLocations];
   const inherited = new WeakSet();
   const occurrences = [];
+  function remap(node, key, value, context) {
+    if (value === undefined) return;
+    const descriptor = Object.getOwnPropertyDescriptor(node, key);
+    if (
+      descriptor
+        ? !descriptor.configurable && !descriptor.writable
+        : !Object.isExtensible(node)
+    )
+      throw error(
+        'INVALID_AST',
+        'Cannot remap the retained source filename in place',
+        nodeLocation(node, options),
+      );
+    rememberNode(node, context);
+    if (key === scalarBody) Object.defineProperty(node, key, {value});
+    else writeFilterField(node, key, value);
+  }
   return {
     // The validator captures coordinates on occurrences after reporting each
     // record and its schema; only those occurrence frames are needed here.
@@ -418,22 +435,16 @@ function rootSourceProjection(root, retained, options) {
     publish(context) {
       const view = locations.sources(undefined, retained);
       const names = view.carrierNames?.get(retained);
-      for (const {node, coordinates} of occurrences) {
-        const filename = names?.get(coordinates?.filename);
-        if (filename === undefined) continue;
-        const descriptor = Object.getOwnPropertyDescriptor(node, 'filename');
-        if (
-          descriptor
-            ? !descriptor.configurable && !descriptor.writable
-            : !Object.isExtensible(node)
-        )
-          throw error(
-            'INVALID_AST',
-            'Cannot remap the retained source filename in place',
-            nodeLocation(node, options),
+      if (!names) return view.sources;
+      for (const {node, coordinates, type} of occurrences) {
+        remap(node, 'filename', names.get(coordinates?.filename), context);
+        if (type === 'Text')
+          remap(
+            node,
+            scalarBody,
+            sourceRegistries.remappedScalarBody(node, names),
+            context,
           );
-        rememberNode(node, context);
-        writeFilterField(node, 'filename', filename);
       }
       return view.sources;
     },
@@ -815,13 +826,27 @@ function firstBodyLocation(node) {
 // plugin cannot alter diagnostics observed by a later stage.
 function createFilterContext(node, options, context, input) {
   const invocation = Object.freeze({...nodeLocation(node, options)});
-  let body;
+  let body, filename;
   if (node && node.block) {
     const children = node.block.nodes;
+    const locations = options[filterLocations];
+    let owner;
     const inherited =
       children.length === 1 && context && context.inputOrigins.get(children[0]);
     if (inherited && inherited.value === input && inherited.origin) {
-      body = Object.freeze({...inherited.origin});
+      owner = locations.owners.get(children[0]);
+      filename = inherited.filename;
+      let origin = inherited.origin;
+      // A finalized scalar crosses a pass boundary. Re-resolve authored
+      // input in the child's current carrier, including explicit overrides.
+      if (filename !== undefined && Object.hasOwn(inherited, 'html'))
+        origin = locations.location(
+          {...origin, filename},
+          owner,
+          undefined,
+          origin.source,
+        );
+      body = Object.freeze({...origin});
     } else if (
       children.every(
         (child) =>
@@ -830,8 +855,12 @@ function createFilterContext(node, options, context, input) {
       )
     ) {
       const start = firstBodyLocation(node);
-      if (start !== undefined)
-        body = Object.freeze({...nodeLocation(start, options)});
+      if (start !== undefined) {
+        owner = locations.owners.get(start);
+        const coordinates = nodeCoordinates(start);
+        filename = coordinates.filename;
+        body = Object.freeze({...locations.location(coordinates, owner)});
+      }
     }
     if (!body && children.length && typeof input === 'string') {
       body = Object.freeze({
@@ -843,8 +872,12 @@ function createFilterContext(node, options, context, input) {
         source: input,
       });
     }
+    // Inside one carrier keep its local key. If the input crosses a source
+    // boundary, the consuming node inherits the projected name instead.
+    if (filename !== undefined && owner !== locations.owners.get(node))
+      filename = body.filename;
   }
-  return Object.freeze({invocation, body});
+  return {callback: Object.freeze({invocation, body}), filename};
 }
 
 function thrownCode(value) {
@@ -1337,7 +1370,7 @@ function runIncludeFilter(
       attrs,
       node,
       options,
-      createFilterContext(node, options),
+      createFilterContext(node, options).callback,
     );
     validateStringOutput(result, name, resolved.type, node, options);
     chargeStringOutput(result, name, resolved.type, node, options, context);
@@ -1563,7 +1596,7 @@ function applyFilters(ast, filters, options, context) {
             mixinContext,
           );
           const text = transitionFilterInput(body, resolved.type);
-          const filterContext = createFilterContext(
+          const {callback, filename} = createFilterContext(
             node,
             options,
             context,
@@ -1577,7 +1610,7 @@ function applyFilters(ast, filters, options, context) {
             attrs,
             node,
             options,
-            filterContext,
+            callback,
           );
           applyFilterResult(
             node,
@@ -1592,7 +1625,8 @@ function applyFilters(ast, filters, options, context) {
           if (resolved.type === 'text' || resolved.type === 'html') {
             context.inputOrigins.set(node, {
               value: result,
-              origin: result === text ? filterContext.body : undefined,
+              origin: result === text ? callback.body : undefined,
+              filename,
             });
           }
         } else if (node.type === 'RawInclude' && node.filters.length) {

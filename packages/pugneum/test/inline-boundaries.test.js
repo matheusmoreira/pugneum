@@ -389,6 +389,44 @@ function assertIndependentGroups(definitions, items, html) {
   );
 }
 
+test('independent groups keep the same meaning in either order and on replay', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x]#(a/ /long\n  r /r\n';
+  const image = '![r \\@[x]';
+  const tag = '<img src="/r" alt="\\@[x';
+  const attr = image + '(data[y])';
+  const marked = tag + '" data[y]>';
+  const examples = [
+    ['@[k@[x]', '<a href="/short">k@[x</a>'],
+    ['@[k@[x]#(a/ hi]', '<a href="/long">hi</a>'],
+    ['`(] *(@[x))', '<code>] *(@[x)</code>'],
+    ['*(' + image + ' `(a] end)', '<strong>' + tag + '] `(a"> end</strong>'],
+    [
+      '*((' + image + '(data[y] ' + attr + '))',
+      '<strong>(' + tag + '](data[y"> ' + marked + ')</strong>',
+    ],
+    [image + '(title="]]")', tag + '" title="]]">'],
+    [
+      '*(*(' + attr + ') ' + attr + ' ' + image + '(src=x data[y])',
+      '<strong><strong>' +
+        marked +
+        '</strong> ' +
+        marked +
+        ' ' +
+        tag +
+        '](src=x data[y"></strong>',
+    ],
+    ['#(b(title="]") T)', '<b title="]">T</b>'],
+    ['*(\\#(i #(b hi))])', '<strong>#(i <b>hi</b>)]</strong>'],
+  ];
+  for (const [first, left] of examples)
+    for (const [second, right] of examples)
+      assertIndependentGroups(
+        defs,
+        [first, second, first],
+        [left, right, left],
+      );
+});
+
 test('unfinished parenthesized fragments in mixed keys stop at the key boundary', () => {
   const definitions = 'references\n  k@[x /short\n  k@[x]w*(a /A\n  r /r\n';
   const key = '@[k@[x]w*(a]';

@@ -1972,8 +1972,18 @@ describe('context-aware reference shorthand boundaries', () => {
     );
     assertPhysicalTokenLocations(source, tokens, source);
 
+    boundedKeys('@[doc@[draft]', ['doc@[draft'], 3);
+    boundedKeys(
+      '@[doc@[draft] @[k@[x]#(a/ hi] ',
+      ['doc@[draft', 'k@[x]#(a/'],
+      8,
+    );
+    boundedKeys('@[doc@[draft]*(![doc@[draft])', ['doc@[draft'], 20);
+  });
+
+  function boundedKeys(group, names, frameBudget) {
     const count = 512;
-    const row = 'p ' + Array(count).fill('@[doc@[draft]').join('');
+    const row = 'p ' + group.repeat(count);
     const push = Array.prototype.push;
     const testChar = RegExp.prototype.test;
     let frames = 0;
@@ -1993,14 +2003,19 @@ describe('context-aware reference shorthand boundaries', () => {
       Array.prototype.push = push;
       RegExp.prototype.test = testChar;
     }
-    assert.equal(references.length, count);
-    assert.ok(references.every((token) => token.val === 'doc@[draft'));
-    assert.ok(frames <= 3 * count, frames + ' frames for ' + count + ' names');
+    assert.equal(references.length, count * names.length);
+    assert.ok(
+      references.every((token, i) => token.val === names[i % names.length]),
+    );
+    assert.ok(
+      frames <= frameBudget * count,
+      frames + ' frames for ' + count + ' groups',
+    );
     assert.ok(
       characters <= 3 * row.length,
       characters + ' single-character tests for ' + row.length + ' input units',
     );
-  });
+  }
 
   test('opaque keys in adjacent rich elements share suffix scans without recursion', () => {
     const first = '@[doc@[draft]';

@@ -1250,7 +1250,13 @@ function popInlineFrame(str, state, frame, index) {
         (str[after + 1] === '(' && parenShorthandBySigil[next] !== undefined) ||
         (str[after + 1] === '[' && bracketShorthandBySigil[next] !== undefined))
     )
-      (parent.keySuffixes ??= []).push(state.end - after);
+      (parent.keySuffixes ??= []).push(
+        keySuffix(
+          state.end,
+          after,
+          state.stack.length === 1 ? state.keyProbe.wordEnd : 0,
+        ),
+      );
   }
   if (frame.afterEscape !== undefined) {
     // A completed sibling keeps its span even if a later candidate fails.
@@ -1518,14 +1524,15 @@ function scanCompleteInline(str, start, frame, cache, keyProbe) {
   if (keyProbe) {
     for (const remaining of state.stack) {
       if (remaining.keyEscape) continue;
-      // Starting at this mandatory, unfinished bracket cannot reach a
-      // subsequent closer. This also covers immediately adjacent references.
+      // This tells us the bracket itself never closed. It is not a
+      // prediction about the name or label after a completed group.
       if (
         remaining.kind === 'bracket' &&
+        !remaining.escaped &&
         remaining.position !== undefined &&
         remaining.rich === keyProbe.rich
       )
-        keyProbe.results.set(remaining.position, false);
+        keyProbe.unclosed.add(remaining.position);
       if (remaining.keySuffixes)
         for (const position of remaining.keySuffixes)
           keyProbe.results.set(position, false);
@@ -1568,6 +1575,13 @@ function escapedBracketOpener(str, state, index, parent) {
   if (!cache.unpaired?.has(opener)) return opener;
 }
 
+// Inside the original word an unfinished marker is name text. In a label
+// the same marker can open a required group. A nested bracket always scans
+// its label, even if it starts and ends within the first word.
+function keySuffix(end, start, wordEnd) {
+  return (start < wordEnd ? 'word:' : 'label:') + (end - start);
+}
+
 // A closer inside a punctuation-bearing key belongs to that key only if the
 // reference can still end beyond it. Complete elements following that point
 // keep their own delimiters, including those in attached attributes.
@@ -1578,21 +1592,25 @@ function hasReferenceCloser(str, start, wordEnd, parent, state) {
   }
   start = keySiblingStart(str, start);
   const cache = state.cache ?? state;
-  const keys = (cache.keys ??= {rich: new Map(), literal: new Map()});
-  const closers = parent.rich ? keys.rich : keys.literal;
-  const position = str.length - start;
+  const keys = (cache.keys ??= {});
+  const mode = parent.rich ? 'rich' : 'literal';
+  const {closers, unclosed} = (keys[mode] ??= {
+    closers: new Map(),
+    unclosed: new Set(),
+  });
+  const position = keySuffix(str.length, start, wordEnd);
   if (closers.has(position)) return closers.get(position);
 
   // An adjacent element can itself contain an opaque reference. Resolve its
   // suffix first, without recursive scans down the rest of the line. Each
   // dependency starts strictly farther to the right than the one awaiting it.
-  const task = {rich: parent.rich, start, wordEnd, closers};
+  const task = {rich: parent.rich, start, wordEnd, closers, unclosed};
   if (cache.probing) {
     cache.pending = task;
     return false;
   }
   const work = [task];
-  const probes = {keys, probing: true};
+  const probes = {keys, probing: true, referenceWord: cache.referenceWord};
   while (work.length) {
     const current = work.at(-1);
     const label = bracketFrame(current.rich ? '@' : '!', false, true);
@@ -1613,7 +1631,10 @@ function hasReferenceCloser(str, start, wordEnd, parent, state) {
     // Publish only suffixes independent of a sibling's escape choices.
     for (const [suffix, result] of probe.results)
       current.closers.set(suffix, result);
-    current.closers.set(str.length - current.start, found !== -1);
+    current.closers.set(
+      keySuffix(str.length, current.start, current.wordEnd),
+      found !== -1,
+    );
     work.pop();
   }
   return closers.get(position);
@@ -1735,7 +1756,9 @@ function scanInlineContexts(str, state, start) {
 
     if (state.keyProbe && state.stack.length === 1) {
       if (i === frame.keyBoundary && !frame.directEscape) {
-        const known = state.keyProbe.closers.get(state.end - i);
+        const known = state.keyProbe.closers.get(
+          keySuffix(state.end, i, state.keyProbe.wordEnd),
+        );
         if (known !== undefined) return known ? i : -1;
       }
       if (
@@ -2048,7 +2071,16 @@ function scanInlineContexts(str, state, start) {
       const child = parenFrame(ch, false);
       child.stop = true;
       child.keyCandidate = true;
-      const end = scanCompleteInline(str, i + 2, child, state.keyProbe.cache);
+      const cache = state.keyProbe.cache;
+      const end = hasSiblingCloser(
+        str,
+        i,
+        str.length,
+        0,
+        (cache.parenOffsets ??= []),
+      )
+        ? scanCompleteInline(str, i + 2, child, cache)
+        : -1;
       if (state.keyProbe.cache.pending) return -1;
       if (end !== -1) {
         child.stop = false;
@@ -2098,6 +2130,13 @@ function scanInlineContexts(str, state, start) {
       )
         return -1;
       const child = bracketFrame(ch, false, false, owner);
+      if (
+        state.keyProbe &&
+        owner?.referenceText &&
+        state.keyProbe.rich === child.rich &&
+        state.keyProbe.unclosed.has(state.end - i)
+      )
+        return -1;
       if (state.keyProbe && child.attributes) {
         // A possible sibling owns its attributes under its own reference
         // rules. Actual nested references retain their parent's grammar.

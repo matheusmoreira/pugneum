@@ -536,6 +536,61 @@ test('a marked caller block still supplies named and unnamed slots separately', 
   }
 });
 
+test('only loose content rejects a named-only caller with deferred joins', () => {
+  const doc = parse(
+    lex(
+      'mixin pair\n  block x\n  block y\n+pair\n  block x\n    | X\n  block y\n    | Y',
+    ),
+  );
+  const call = doc.nodes.at(-1);
+  const lines = parse(lex('footnotes\n  n\n    A\n    B')).nodes[0]
+    .definitions[0].block;
+  [lines.nodes[0], lines.nodes[2]] = call.block.nodes;
+  call.block = lines;
+  const stages = [render, (ast) => render(link.resolve(ast))];
+  for (const stage of stages) assert.equal(stage(doc), 'XY');
+  lines.nodes[1] = {type: 'Block', nodes: [lines.nodes[1]]};
+  for (const stage of stages)
+    assert.throws(() => stage(doc), {
+      code: 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+    });
+});
+
+test('discarded image lines leave no loose content in a named-only call', () => {
+  const image = parse(lex('p ![r]')).nodes[0].block.nodes[0];
+  const call = parse(lex('+label')).nodes[0];
+  call.block = parse(
+    lex('footnotes\n  n\n    ^[x]\n    ^[y]'),
+  ).nodes[0].definitions[0].block;
+  image.block.nodes.push(call);
+  const {document} = compile(
+    'mixin label\n  block title\nreferences\n  r /r Default\ntoc\nh2#section\n  :image',
+    {filters: {image: {type: 'syntax', filter: () => [image]}}},
+  );
+  assert.equal(tags(document, 'img')[0].attribs.alt, 'Default');
+  assert.deepEqual(tocEntries(document), [['#section', 'Default']]);
+});
+
+test('mixed slots keep ordinary nested caller content literal in marked bodies', () => {
+  const lines = (value) =>
+    parse(lex('footnotes\n  n\n    ' + value)).nodes[0].definitions[0].block;
+  const block = (...nodes) => ({type: 'Block', nodes});
+  for (const named of ['', 'block title\n  ']) {
+    for (const wrapped of [false, true]) {
+      const doc = parse(lex('mixin m\n  ' + named + 'block\n+m'));
+      const [decl, call] = doc.nodes;
+      const body = lines('Prefix');
+      body.nodes.push(...decl.block.nodes);
+      decl.block = body;
+      const sep = lines('A\n    B').nodes[1];
+      call.block = block(wrapped ? block(sep) : sep);
+      for (const tree of [doc, link.resolve(doc)]) {
+        assert.equal(render(tree), wrapped ? 'Prefix ' : 'Prefix');
+      }
+    }
+  }
+});
+
 test('direct and linked mixin insertions agree on immediate line joins', () => {
   const read = (value) => parse(lex(value));
   const lines = (value) =>

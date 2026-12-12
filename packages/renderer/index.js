@@ -974,7 +974,9 @@ class Compiler {
               );
             } else if (slots.usesUnnamedBlock) {
               appendCallerContent(unnamedNodes, part, this.callerSources);
-            } else {
+            } else if (
+              !(part.group?.lines && isFootnoteSeparator(node, type))
+            ) {
               this.error(
                 'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
                 `Content outside named blocks in call to mixin '${mixin.name}' which uses named blocks`,

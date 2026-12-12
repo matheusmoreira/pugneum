@@ -22,6 +22,7 @@ function* callerBlockOccurrences(
   carrier,
   childSource,
   group,
+  nested = false,
 ) {
   if (!block) return;
   if (typeOf(block) !== 'Block') {
@@ -30,10 +31,11 @@ function* callerBlockOccurrences(
   }
   const source = roots?.get(block) || carrier;
   // Slot discovery looks through every Block. When collecting the actual
-  // unnamed content, keep line boundaries local to their owning body.
+  // unnamed content, splice just the ordinary caller root. A nested Block
+  // owns its separators even if only the destination is a marked body.
   if (group !== false) {
     const lines = block.isFootnoteBody;
-    if (lines || group) group = {parent: group, carrier: source, lines};
+    if (lines || nested) group = {parent: group, carrier: source, lines};
   }
   for (const [index, node] of block.nodes.entries())
     yield* callerBlockOccurrences(
@@ -43,6 +45,7 @@ function* callerBlockOccurrences(
       childSource ? childSource(node, source, 'nodes', index) : source,
       childSource,
       group,
+      true,
     );
 }
 

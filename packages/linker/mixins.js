@@ -3,6 +3,7 @@
 const makeError = require('pugneum-error');
 const {sourceOrigin} = require('pugneum-error/source-registry');
 const walk = require('pugneum-walker');
+const {isFootnoteSeparator} = require('pugneum-renderer/markup');
 const cloneGraph = require('pugneum-walker/clone-graph');
 const diagnostics = require('./diagnostics');
 const {
@@ -547,7 +548,9 @@ class MixinExpander {
             namedBlocks[node.name].push(node);
           } else if (slots.usesUnnamedBlock) {
             appendCallerContent(unnamedNodes, part);
-          } else {
+          } else if (
+            !(part.group?.lines && isFootnoteSeparator(node, node.type))
+          ) {
             this.error(
               'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
               `Content outside named blocks in call to mixin '${mixin.name}' which uses named blocks`,

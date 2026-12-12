@@ -325,11 +325,23 @@ function acceptGeneratedOutput(
   let copies;
   let fields = validateCopy && syntaxProjection(ast, records, schemaFields);
   const {registryCopies, registryOriginals} = context.sourceState;
+  const locations = context.sourceState.options[filterLocations];
+  let aliases;
   // One registry can arrive on several edges, even in separate callbacks.
   // Use the copy already owned by the document for every reference to it,
   // including application aliases and the associated origin table.
   for (const registry of registries || []) {
-    const owned = registryCopies.get(registry);
+    const published = locations.publisher(registry);
+    if (published && published !== registry) {
+      const provider = registryCopies.get(published) || published;
+      // A previous pass's copy is equivalent only while its publisher is
+      // active. Do not promote this substitution to a pass-wide identity.
+      aliases ??= new Map();
+      aliases.set(registry, provider);
+      const origins = sourceRegistries.originsOf(registry);
+      if (origins) aliases.set(origins, sourceRegistries.originsOf(provider));
+    }
+    const owned = aliases?.get(registry) || registryCopies.get(registry);
     if (owned && owned !== registry) fields ||= schemaFields;
     if (owned === registry && Object.hasOwn(registry, generatedSourceOrigins)) {
       const origins = cloneGraph.readField(
@@ -344,10 +356,16 @@ function acceptGeneratedOutput(
     copies = new Map();
     ast = cloneGraph(ast, {
       copies,
-      sharedCopies: registryCopies,
+      sharedCopies: aliases
+        ? {
+            has: (value) => aliases.has(value) || registryCopies.has(value),
+            get: (value) => aliases.get(value) || registryCopies.get(value),
+          }
+        : registryCopies,
       sourceRegistries: registries,
       copied(original, copy) {
         if (registries.has(original)) {
+          sourceRegistries.rememberSyntaxCopy(copy, original);
           registryOriginals.set(copy, original);
           registryCopies.set(original, copy);
           registryCopies.set(copy, copy);
@@ -491,7 +509,7 @@ function rootSourceProjection(root, retained, options) {
       for (const {node, coordinates, type} of occurrences) {
         // Extractable declarations sharing this root must follow its new
         // registry even when only an explicit source override changed.
-        if (type === 'Mixin' && locations.roots.get(node) === retained)
+        if (type === 'Mixin' && locations.rootFor(node, type) === retained)
           remap(node, sourceRegistry, view.sources, context);
         if (!names) continue;
         remap(node, 'filename', names.get(coordinates?.filename), context);

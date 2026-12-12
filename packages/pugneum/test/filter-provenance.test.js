@@ -1486,7 +1486,7 @@ test('only retained Blocks publish to declarations after a filter consumes its b
   const source = 'mixin x\n  p Original';
   for (const split of [false, true]) {
     for (const exposure of ['consumed', 'retained', 'both']) {
-      for (const frozen of split ? [false] : [false, true]) {
+      for (const frozen of [false, true]) {
         const provider = make(source);
         const declaration = provider.nodes[0].nodes.pop();
         declaration.block = parseAt(':probe', declaration.filename);
@@ -1576,6 +1576,144 @@ test('separate syntax results agree on a newly owned source map', () => {
     warnings.map((w) => w.source),
     [local],
   );
+});
+
+test('owned source publishers retain unchanged references across filter passes', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const source = 'mixin local\n  :verbatim\n    :probe';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const via of ['syntax', 'document']) {
+    for (const status of [
+      'live',
+      'withdrawn',
+      'edited',
+      'origin',
+      'unrelated',
+    ]) {
+      const provider = make(source);
+      const declaration = provider.nodes[0].nodes.pop();
+      const original = filter.sources(provider);
+      declaration.block = parseAt(
+        declaration.block.nodes[0].val,
+        declaration.filename,
+      );
+      declaration.metadata = {original, origins: original[origins]};
+      if (status !== 'unrelated')
+        Object.defineProperty(original, 'unused', {
+          get() {
+            assert.fail('unrelated provider evaluated');
+          },
+        });
+      const doc = parseAt(':publish', 'host.pg');
+      const filters = {
+        publish: {type: 'syntax', filter: () => [Object.freeze(provider)]},
+        bring: {type: 'syntax', filter: () => [declaration]},
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation}) {
+            return invocation.source ? 'found' : 'missing';
+          },
+        },
+      };
+      filter(doc, filters);
+      const block = doc.nodes[0].nodes[0];
+      const owned = filter.sources(block);
+      assert.notEqual(owned, original);
+      if (status === 'withdrawn') doc.nodes.pop();
+      if (status === 'edited') owned[declaration.filename] = 'p changed';
+      if (status === 'origin')
+        owned[origins][declaration.filename] = 'other.pg';
+      if (status === 'unrelated') {
+        const other = make(source);
+        other.nodes[0].nodes.pop();
+        doc.nodes[0] = other;
+      }
+      const suffix =
+        via === 'syntax' ? parseAt(':bring', 'host.pg').nodes[0] : declaration;
+      doc.nodes.push(suffix);
+      filter(doc, filters);
+      const live = status === 'live';
+      if (live && via === 'syntax') {
+        const copy = suffix.nodes[0];
+        assert.equal(filter.sources(copy), owned);
+        assert.equal(copy.metadata.original, owned);
+        assert.equal(copy.metadata.origins, owned[origins]);
+        assert.equal(declaration.metadata.original, original);
+      }
+      for (const stage of [render, link.resolve]) {
+        const warnings = [];
+        stage(doc, {filename: 'host.pg', warnings});
+        assert.deepEqual(
+          warnings.map((w) => w.source),
+          live ? [source] : [],
+        );
+      }
+      doc.nodes.push(...parseAt('+local', 'host.pg').nodes);
+      assert.equal(render(link.resolve(doc)), live ? 'found' : 'missing');
+    }
+  }
+});
+
+test('a declaration chooses an unchanged copy or its exact published map', () => {
+  const source = 'mixin local\n  p ok';
+  for (const exact of [true, false]) {
+    const provider = make(source);
+    const declaration = provider.nodes[0].nodes.pop();
+    const original = filter.sources(provider);
+    const copy = () =>
+      filter(parseAt(':publish', 'host.pg'), {
+        publish: {type: 'syntax', filter: () => [Object.freeze(provider)]},
+      }).nodes[0].nodes[0];
+    const changed = copy();
+    const matching = copy();
+    filter.sources(changed)[declaration.filename] = 'p other';
+    const doc = parseAt(':bring', 'host.pg');
+    doc.nodes.unshift(changed, matching);
+    if (exact) doc.nodes.push(provider);
+    filter(doc, {
+      bring: {type: 'syntax', filter: () => [Object.freeze(declaration)]},
+    });
+    assert.equal(
+      filter.sources(doc.nodes[2].nodes[0]),
+      exact ? original : filter.sources(matching),
+    );
+  }
+});
+
+test('a declaration copied first still requires a live equivalent publisher', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  for (const retained of [true, false]) {
+    const source = 'mixin local\n  p ok';
+    const provider = make(source);
+    const declaration = provider.nodes[0].nodes.pop();
+    const doc = parseAt(':bring', 'host.pg');
+    filter(doc, {
+      bring: {type: 'syntax', filter: () => [Object.freeze(declaration)]},
+    });
+    const copy = doc.nodes[0].nodes[0];
+    copy.block = parseAt(':probe', declaration.filename);
+    doc.nodes.unshift(...parseAt(':publish', 'host.pg').nodes);
+    filter(doc, {
+      publish: {type: 'syntax', filter: () => (retained ? [provider] : [])},
+      probe: {
+        type: 'text',
+        filter: (_, attrs, {invocation}) =>
+          invocation.source ? 'found' : 'missing',
+      },
+    });
+    for (const stage of [render, link.resolve]) {
+      const warnings = [];
+      stage(doc, {filename: 'host.pg', warnings});
+      assert.deepEqual(
+        warnings.map((w) => w.source),
+        retained ? [source] : [],
+      );
+    }
+    doc.nodes.push(...parseAt('+local', 'host.pg').nodes);
+    assert.equal(render(link.resolve(doc)), retained ? 'found' : 'missing');
+  }
 });
 
 test('a standalone mixin cannot publish its former source map', () => {

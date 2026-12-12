@@ -33,6 +33,15 @@ const revisions = globalThis[revisionsKey];
 const publications = (revisions.physical ??= new WeakMap());
 const scalarInputs = (revisions.scalarInputs ??= new WeakMap());
 const terminalOrigins = (revisions.terminalOrigins ??= new WeakMap());
+const syntaxCopies = (revisions.syntaxCopies ??= new WeakMap());
+const publishedAliases = new WeakMap();
+
+// An ownership copy can outlive the filtering call that made it. A token
+// relates the copies without retaining either graph or publishing a map.
+function rememberSyntaxCopy(copy, original) {
+  if (!syntaxCopies.has(original)) syntaxCopies.set(original, {});
+  syntaxCopies.set(copy, syntaxCopies.get(original));
+}
 
 // A late syntax fragment can introduce a real filename already used by
 // generated output. A resolved terminal origin with that spelling must
@@ -56,6 +65,7 @@ function isTerminal(origins, name, value) {
 
 function copySourceIdentities(copy, original) {
   copyScalarInputs(copy, original);
+  if (syntaxCopies.has(original)) rememberSyntaxCopy(copy, original);
   const entries = terminalOrigins.get(original);
   if (entries) terminalOrigins.set(copy, new Map(entries));
 }
@@ -366,25 +376,84 @@ function mergeAllocations(allocations, registry, origins, active) {
   }
 }
 
+// Related copies can be edited independently. Compare source and origin
+// descriptors without reading either provider, including a copied reader's
+// original receiver. Physical refreshes can also remove the text entirely.
+function equivalentSources(left, right) {
+  const identify = sourceEntryIdentities();
+  function sameEntries(a, b) {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    const names = Object.getOwnPropertyNames(a);
+    return (
+      names.length === Object.getOwnPropertyNames(b).length &&
+      names.every(
+        (name) =>
+          Object.hasOwn(b, name) && identify(a, name) === identify(b, name),
+      )
+    );
+  }
+  const physical = physicalNames(left);
+  const other = physicalNames(right);
+  if ((physical?.size ?? 0) !== (other?.size ?? 0)) return false;
+  for (const key of physical || []) if (!other.has(key)) return false;
+  const a = Object.getOwnPropertyDescriptor(left, originsKey);
+  const b = Object.getOwnPropertyDescriptor(right, originsKey);
+  return (
+    !a?.get &&
+    !b?.get &&
+    sameEntries(left, right) &&
+    sameEntries(a?.value, b?.value)
+  );
+}
+
 // A retained Block publishes a registry. A generated declaration can
 // identify that registry after moving, but cannot republish a removed map.
 function trackCarriers(read = (record) => record[registryKey], fallback) {
   const roots = new WeakMap();
   const owners = new Map();
   const registries = new Set();
+  const families = new Map();
+  const aliases = new Map();
+  function publisher(registry) {
+    if (registries.has(registry)) return registry;
+    const family = families.get(syntaxCopies.get(registry));
+    if (!family) return;
+    if (!aliases.has(registry)) {
+      const match = family
+        .values()
+        .find((candidate) => equivalentSources(registry, candidate));
+      aliases.set(registry, match);
+      if (match) publishedAliases.set(registries, aliases);
+    }
+    return aliases.get(registry);
+  }
+  function publish(registry) {
+    if (registries.has(registry)) return;
+    registries.add(registry);
+    const family = syntaxCopies.get(registry);
+    if (!family) return;
+    if (!families.has(family)) families.set(family, new Set());
+    families.get(family).add(registry);
+    aliases.clear();
+  }
+  function withdraw(registry) {
+    registries.delete(registry);
+    if (families.get(syntaxCopies.get(registry))?.delete(registry))
+      aliases.clear();
+  }
   const entries = [];
   const expanded = new WeakMap();
   // Resolve by occurrence, since a node can double as an attribute. At
   // reservation time the owning Block may have been visited after the mixin.
   function rootFor(record, role) {
     if (role === 'Block') return roots.get(record);
-    if (role === 'Mixin') {
-      const registry = roots.get(record);
-      if (registries.has(registry)) return registry;
-    }
+    if (role === 'Mixin') return publisher(roots.get(record));
   }
   return {
     registries,
+    publisher,
+    withdraw,
     rootFor,
     owners,
     roots,
@@ -437,7 +506,7 @@ function trackCarriers(read = (record) => record[registryKey], fallback) {
             registryKey in record ? read(record, fields) : undefined,
           );
         own = rootFor(record, role);
-        if (role === 'Block' && own) registries.add(own);
+        if (role === 'Block' && own) publish(own);
       }
       const effective = own || owners.get(parent) || fallback;
       owners.set(record, effective);
@@ -508,7 +577,7 @@ function trackLocations(
 
   function refresh(registry) {
     provisional = view = undefined;
-    const uses = references.get(registry);
+    const uses = references.get(syntaxCopies.get(registry) || registry);
     if (!uses) return;
     // Visit dependencies in parent order, including a declaration nested
     // inside another reference to this same registry.
@@ -544,7 +613,7 @@ function trackLocations(
         blocks.delete(record);
         if (!blocks.size) {
           publishers.delete(registry);
-          carriers.registries.delete(registry);
+          carriers.withdraw(registry);
           removed.add(registry);
         }
       }
@@ -569,7 +638,8 @@ function trackLocations(
     }
     if (trackFilename && (!seen || previous !== carrier)) {
       const own = carriers.rootFor(record, role);
-      const reference = role === 'Mixin' && carriers.roots.get(record);
+      const registry = role === 'Mixin' && carriers.roots.get(record);
+      const reference = syntaxCopies.get(registry) || registry;
       const ancestor = !own && deferred.get(parent);
       let entry = edges.get(record);
       if (!entry) {
@@ -692,6 +762,7 @@ function trackLocations(
   return {
     add,
     consume,
+    publisher: carriers.publisher,
     owners: carriers.owners,
     roots: carriers.roots,
     rootFor: carriers.rootFor,
@@ -1150,6 +1221,17 @@ function compose(registries, overlay, authoredNames, active) {
     registryCopies.set(registry, sources);
     if (origins) registryCopies.set(origins, originsOut);
   }
+  // Assembly also owns references that arrived through a previous syntax
+  // copy. Their metadata and coordinates follow the live provider.
+  for (const [alias, provider] of publishedAliases.get(registries) || []) {
+    if (!provider || registries.has(alias) || !registries.has(provider))
+      continue;
+    registryCopies.set(alias, sources);
+    const origins = originsOf(alias);
+    if (origins) registryCopies.set(origins, originsOut);
+    if (carrierNames.has(provider))
+      carrierNames.set(alias, carrierNames.get(provider));
+  }
   if (overlay) {
     const names = carrierNames.get(overlay);
     overlaySources(sources, overlay, names);
@@ -1183,6 +1265,7 @@ module.exports = {
   compose,
   copyEntries,
   copySourceIdentities,
+  rememberSyntaxCopy,
   isTerminal,
   rememberTerminal,
   entryFilename,

@@ -456,6 +456,79 @@ test('a complete inline tag after an opaque key keeps its quoted bracket', () =>
   );
 });
 
+test('ordinary prose parentheses leave complete inline heads outside a mixed key', () => {
+  const refs = 'mixin show(v)\n  i #{v}\nreferences\n  k@[x /short\n';
+  const key = '@[k@[x]';
+  const link = '<a href="/short">k@[x</a>';
+  for (const [tag, html] of [
+    ['#(b(title="]") T)', '<b title="]">T</b>'],
+    ['#(.item(title="]") T)', '<div class="item" title="]">T</div>'],
+    ['#(#item(title="]") T)', '<div id="item" title="]">T</div>'],
+    ['#(\\t1(title="](((") T)', '<t1 title="](((">T</t1>'],
+    ['#(+ show ("]"))', '<i>]</i>'],
+    ['#( T])', 'T]'],
+  ]) {
+    const source = '(see ' + key + ')' + tag;
+    const expected = '(see ' + link + ')' + html;
+    assert.equal(lex.scanInlineGroup(source, 5), 5 + key.length);
+    assert.equal(
+      pg.render(refs + 'p ' + source, {warnings: []}),
+      '<p>' + expected + '</p>',
+    );
+    assert.equal(
+      pg.render(refs + 'p.\r\n  ' + source, {warnings: []}),
+      '<p>' + expected + '</p>',
+    );
+    assert.equal(
+      pg.render(refs + ':table\n  | ' + source + ' | OK |', {warnings: []}),
+      '<table><tbody><tr><td>' +
+        expected +
+        '</td><td>OK</td></tr></tbody></table>',
+    );
+  }
+});
+
+test('impossible tag heads cannot claim the explicit label of a mixed key', () => {
+  for (const name of ['k@[x]#(1', 'k@[x]#(_', 'k@[x]#(+1', 'k@[x]#(\\1']) {
+    const refs = 'references\n  r /r\n  ' + name + ' /A\n';
+    for (const [sigil, html] of [
+      ['@', '<a href="/A">hi</a>'],
+      ['!', '<img src="/A" alt="hi">'],
+    ]) {
+      const key = sigil + '[' + name + ' hi]';
+      assertIndependentGroups(
+        refs,
+        [key, '@[r \\@[x](title="]")'],
+        [html, '<a href="/r" title="]">@[x</a>'],
+      );
+      assert.equal(
+        pg.render(refs + 'p (' + key + ')', {warnings: []}),
+        '<p>(' + html + ')</p>',
+      );
+    }
+  }
+});
+
+test('proposed attributes in a mixed key cannot close inside following prose escapes', () => {
+  for (const name of ['k@[x](a', 'k@[x](#(a', 'k@[x](data[y']) {
+    const refs = 'references\n  ' + name + ' /A\n';
+    const key = '@[' + name + ']';
+    const html = '<a href="/A">' + name + '</a>';
+    const escapes = '\\)'.repeat(name.includes('#(') ? 2 : 1);
+    assertIndependentGroups(
+      refs,
+      [key, '*(' + escapes + ')'],
+      [html, '<strong>' + escapes.replaceAll('\\', '') + '</strong>'],
+    );
+  }
+  const refs = 'references\n  k@[x /short\n';
+  assertIndependentGroups(
+    refs,
+    ['@[k@[x](data[y] title="]")', '*(\\))'],
+    ['<a href="/short" data[y] title="]">k@[x</a>', '<strong>)</strong>'],
+  );
+});
+
 test('complete siblings retain their own reference keys, escapes and enclosing delimiters', () => {
   const refs = 'references\n  doc@[draft /docs\n  r /r\n';
   const key = '@[doc@[draft]';

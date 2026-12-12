@@ -896,9 +896,12 @@ function literalReferenceEnd(str, state, parent, start, end) {
 // After a paired escaped bracket, '(' may be literal reference text or an
 // attribute group on a reference that closed earlier. The latter cannot use
 // the closing parenthesis of a complete element following the literal text.
-function prospectiveAttributeEnd(str, state, start) {
+function prospectiveAttributeEnd(str, state, start, key) {
   const end = scanExpressionGroup(str, start);
   if (end === -1) return -1;
+  // Only an actual attribute list can move the start of an opaque key's
+  // suffix scan. A balanced expression alone can end inside later prose.
+  if (key && !viableAttributes(str, start, end, key)) return -1;
   const literalEnd = literalReferenceEnd(
     str,
     state,
@@ -911,7 +914,7 @@ function prospectiveAttributeEnd(str, state, start) {
   // A rejected expression cannot decide which parenthesis is free. From
   // the literal reference boundary, prose owns escapes, nested pairs and
   // complete following elements.
-  if (!viableAttributes(str, start, end))
+  if (!key && !viableAttributes(str, start, end))
     return outsideBoundary(str, state, literalEnd + 1) === end - 1 ? end : -1;
 
   // Quotes and unquoted backslashes in attributes keep expression rules.
@@ -1124,6 +1127,14 @@ function limitSibling(str, state, parent, end) {
 }
 
 function finishInlineFrame(str, state, frame, index) {
+  // A marker at the edge of a mixed key can instead be an unfinished
+  // example in the name. Its ')' cannot come from a complete element
+  // following the reference's own unprotected ']'.
+  if (
+    frame.keyCloser !== undefined &&
+    outsideBoundary(str, {}, frame.keyCloser + 1, {limit: index + 1}) === -1
+  )
+    return {end: -1};
   const reference = state.stack.at(-2);
   if (frame.afterEscape !== undefined && reference?.image) {
     // A tentative sibling may span the literal image's own closing bracket.
@@ -1395,14 +1406,12 @@ function escapedBracketOpener(str, state, index, parent) {
 // keep their own delimiters, including those in attached attributes.
 function hasReferenceCloser(str, start, wordEnd, parent, state) {
   if (str[start - 1] === ']' && str[start] === '(') {
-    const attributes = scanExpressionGroup(str, start);
+    const attributes = prospectiveAttributeEnd(str, state, start, parent);
     if (attributes !== -1) start = attributes;
   }
-  // Only parentheses owed to enclosing groups can start a new sibling.
-  // Additional punctuation stays in the opaque word, including when the
-  // following marker would otherwise find a closer in a later attribute.
-  let required = parent.requiredParens;
-  while (required-- > 0 && str[start] === ')') start++;
+  // A reference can end inside ordinary parenthesized prose as well as an
+  // enclosing shorthand. Give a complete following element its own trial.
+  while (str[start] === ')') start++;
   const cache = state.cache ?? state;
   const keys = (cache.keys ??= {rich: new Map(), literal: new Map()});
   const closers = parent.rich ? keys.rich : keys.literal;
@@ -1532,6 +1541,14 @@ function scanInlineContexts(str, state, start) {
     const frame = state.stack[state.stack.length - 1];
 
     if (!state.literalProbe && i >= frame.siblingLimit) return -1;
+
+    if (
+      ch === ']' &&
+      frame.keyCandidate &&
+      frame.resource !== '"' &&
+      frame.resource !== "'"
+    )
+      frame.keyCloser ??= i;
 
     if (state.keyProbe && state.stack.length === 1) {
       if (i === frame.keyBoundary && !frame.directEscape) {
@@ -1738,7 +1755,12 @@ function scanInlineContexts(str, state, start) {
     }
 
     if (frame.kind === 'interpolation') {
+      const provisional = frame.afterEscape !== undefined || frame.keyCandidate;
       if (ch === '\\') {
+        if (provisional && frame.head === 'start') {
+          if (!next || !isTagStart(next)) return -1;
+          frame.head = 'tag';
+        }
         i += next === undefined ? 1 : 2;
         continue;
       }
@@ -1754,9 +1776,14 @@ function scanInlineContexts(str, state, start) {
       if (frame.depth === 0 && frame.head !== 'text') {
         // A proposed inline tag or mixin cannot use the closing bracket
         // of a literal image or a key as part of its name.
-        const provisional =
-          frame.afterEscape !== undefined || frame.keyCandidate;
         if (ch === ']' && provisional) return -1;
+        // Keep class, id, mixin and other structural prefixes distinct from
+        // a bare tag name. Whitespace after an invalid start cannot turn the
+        // rest of a key into a tag's text.
+        if (provisional && !isTagStart(ch)) {
+          if (frame.head === 'start' && !'.#+:/'.includes(ch)) return -1;
+          if (frame.head === 'call-start' && !whitespaceRe.test(ch)) return -1;
+        }
         // A colon begins a new child expression. Mixin call heads also permit
         // folded spacing around their name, before the argument list.
         // Other head whitespace begins prose, whose quotes are ordinary text.

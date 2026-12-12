@@ -1689,6 +1689,57 @@ test('a new syntax map retains explicit text without further generated output', 
   assert.equal(reads, 1);
 });
 
+test('splitting filter passes preserves callback inputs and later diagnostics', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const output = {type: 'pugneum', filter: () => 'p Library'};
+  const filename = make('p Library').nodes[0].filename;
+
+  for (const split of [false, true]) {
+    for (const source of [undefined, '', 'explicit']) {
+      const root = parseAt(split ? ':make' : ':make\n:bring', 'host.pg');
+      if (split) {
+        filter(root, {make: output});
+        Object.freeze(filter.sources(root));
+        root.nodes.push(...parseAt(':bring', 'host.pg').nodes);
+      }
+
+      const seen = [];
+      filter(
+        root,
+        {
+          make: output,
+          bring: {
+            type: 'syntax',
+            filter: () => [parseAt(':probe\n  hello\nbr bad', filename)],
+          },
+          probe: {
+            type: 'text',
+            filter(_, attrs, {invocation, body}) {
+              seen.push([invocation.source, body.source]);
+              return 'done';
+            },
+          },
+        },
+        {sources: source === undefined ? undefined : {[filename]: source}},
+      );
+      assert.deepEqual(seen, [[source ?? '', 'hello']]);
+
+      // A subsequent pass has no override to reconstruct the original input.
+      // Extending the frozen map must keep the earlier diagnostic intact.
+      Object.freeze(filter.sources(root));
+      root.nodes.push(...parseAt(':make', 'host.pg').nodes);
+      filter(root, {make: output});
+      for (const tree of [root, link.assemble(root), link.resolve(root)])
+        assert.throws(() => render(tree), {
+          code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+          filename,
+          source: source ?? '',
+        });
+    }
+  }
+});
+
 test('fresh syntax can still refer to an enclosing generated Block after refiltering', () => {
   const outer = 'p Outer';
   const root = make(outer);

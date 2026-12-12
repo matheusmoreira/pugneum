@@ -401,6 +401,8 @@ function prepareLink(ast, options) {
       // can also supply a different filename for this attachment's diagnostics.
       const owned = readField(entry.node, 'filename', fields);
       reserve(owned, registry);
+      if (entry.type === 'Text')
+        reserve(sourceRegistry.scalarBodyFilename(entry.node), registry);
       if (entry.coordinates?.filename !== owned)
         reserve(entry.coordinates?.filename, registry);
     }

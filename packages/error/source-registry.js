@@ -237,6 +237,11 @@ function allocationRecords(registry) {
 }
 
 // An identity filter's input can come from a different file than its token.
+// Reserve the input spelling independently while composing its carrier.
+function scalarBodyFilename(node) {
+  return Object.getOwnPropertyDescriptor(node, scalarBody)?.value?.filename;
+}
+
 // Move the saved local key, leaving the immutable callback snapshot alone.
 function remappedScalarBody(node, names) {
   const saved = Object.getOwnPropertyDescriptor(node, scalarBody)?.value;
@@ -381,8 +386,13 @@ function trackLocations(
     const previous = carriers.owners.get(record);
     carriers.add(record, role, parent, fields);
     const carrier = carriers.owners.get(record);
-    if (trackFilename && (!seen || previous !== carrier))
+    if (trackFilename && (!seen || previous !== carrier)) {
       pending.push({record, carrier, fields});
+      if (role === 'Text') {
+        const filename = scalarBodyFilename(record);
+        if (filename) pending.push({filename, carrier});
+      }
+    }
   }
 
   function reserveAuthoredNames() {
@@ -863,6 +873,7 @@ module.exports = {
   preparePhysicalSources,
   remappedScalarBody,
   reserveFilename,
+  scalarBodyFilename,
   sourceOrigin,
   trackCarriers,
   trackFilenames,

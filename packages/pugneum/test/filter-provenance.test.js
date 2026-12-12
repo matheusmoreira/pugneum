@@ -829,6 +829,44 @@ test('refiltering preserves a retained generated source against a physical name 
   assert.deepEqual(Object.getOwnPropertyNames(originalSources), [key]);
 });
 
+test('saved scalar filenames stay reserved for assembly and new output', () => {
+  const link = require('pugneum-linker');
+  const generated = 'p unrelated';
+  const filename = make(generated).nodes[0].filename;
+  const source = ':text\n  caption Original';
+  for (const stage of ['assemble', 'generate', 'direct']) {
+    for (const reverse of [false, true]) {
+      const holder = parseAt(':verbatim', 'holder.pg');
+      holder.nodes[0].block = filter(
+        parseAt(source, filename),
+        {},
+        {
+          filename,
+          source,
+        },
+      );
+      filter(holder, {});
+      const outer = parseAt(':table', 'out.pg');
+      outer.nodes[0].block = holder;
+      const sibling =
+        stage === 'generate' ? parseAt(':make', 'host.pg') : make(generated);
+      const doc = {
+        type: 'Block',
+        nodes: reverse ? [outer, sibling] : [sibling, outer],
+      };
+      const input = stage === 'assemble' ? link.assemble(doc) : doc;
+      const filters = {make: {type: 'pugneum', filter: () => generated}};
+      assert.throws(() => filter(input, filters), {
+        code: 'PUGNEUM:TABLE_WITHOUT_ROWS',
+        filename,
+        line: 2,
+        column: 3,
+        source,
+      });
+    }
+  }
+});
+
 test('identity bodies follow their own fragment through composition and copying', () => {
   const link = require('pugneum-linker');
   const walk = require('pugneum-walker');

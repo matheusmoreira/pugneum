@@ -120,7 +120,8 @@ function reserveOccurrenceFilenames(entries, start, locations, compilation) {
   }
   for (let index = start; index < entries.length; index++) {
     const entry = entries[index];
-    entry.carrier = locations.roots.get(entry.node) || entry.parent?.carrier;
+    entry.carrier =
+      locations.rootFor(entry.node, entry.type) || entry.parent?.carrier;
     reserve(entry, entry.carrier);
   }
   // A skipped subtree can turn a generated filename into an authored spelling
@@ -132,7 +133,7 @@ function reserveOccurrenceFilenames(entries, start, locations, compilation) {
   while (pending.length) {
     const {expanded, carrier} = pending.pop();
     function observe(child) {
-      if (locations.roots.get(child.node)) return;
+      if (locations.rootFor(child.node, child.type)) return;
       if (compilation)
         compilation.charge(
           'astNodes',
@@ -211,7 +212,8 @@ class Compiler {
       const occurrence = index === undefined ? child : child?.[index];
       return {
         occurrence,
-        carrier: this.locations.roots.get(node) || parent?.carrier,
+        carrier:
+          this.locations.rootFor(node, occurrence?.type) || parent?.carrier,
       };
     };
     this.callerSources = new WeakMap();

@@ -1252,9 +1252,11 @@ test('a moved generated mixin retains its warning source and origin', () => {
   const local = 'mixin local\n  p hi';
   const generated = make(local);
   const declaration = generated.nodes[0].nodes.pop();
-  const doc = {type: 'Block', nodes: [generated, declaration]};
+  // Either sibling may be visited first during validation.
+  const doc = {type: 'Block', nodes: [declaration, generated]};
   for (const tree of [
     doc,
+    {...doc, nodes: [generated, declaration]},
     walk(doc, null, {clone: true}),
     link.assemble(doc),
   ]) {
@@ -1272,6 +1274,18 @@ test('a moved generated mixin retains its warning source and origin', () => {
         );
       }
     }
+  }
+  // Removing the only registry removes the association. An explicit text
+  // override on its own cannot establish ownership of a generated name.
+  delete generated[Symbol.for('pugneum.sourceRegistry')];
+  for (const stage of [render, link.resolve]) {
+    const warnings = [];
+    stage(doc, {
+      filename: 'host.pg',
+      warnings,
+      sources: {[declaration.filename]: 'Frame'},
+    });
+    assert.deepEqual(warnings, []);
   }
 });
 

@@ -366,16 +366,26 @@ function mergeAllocations(allocations, registry, origins, active) {
   }
 }
 
-// A retained Block or a generated mixin declaration carries the physical
-// source for its descendants, even when moved into another syntax tree.
+// A retained Block publishes a registry. A generated declaration can
+// identify that registry after moving, but cannot republish a removed map.
 function trackCarriers(read = (record) => record[registryKey], fallback) {
   const roots = new WeakMap();
   const owners = new Map();
   const registries = new Set();
   const entries = [];
   const expanded = new WeakMap();
+  // Resolve by occurrence, since a node can double as an attribute. At
+  // reservation time the owning Block may have been visited after the mixin.
+  function rootFor(record, role) {
+    if (role === 'Block') return roots.get(record);
+    if (role === 'Mixin') {
+      const registry = roots.get(record);
+      if (registries.has(registry)) return registry;
+    }
+  }
   return {
     registries,
+    rootFor,
     owners,
     roots,
     // The validator captures coordinates on each incoming edge. If it reuses
@@ -400,7 +410,7 @@ function trackCarriers(read = (record) => record[registryKey], fallback) {
       const pending = entries.map((entry) => ({entry, carrier: fallback}));
       while (pending.length) {
         const {entry, carrier: inherited} = pending.pop();
-        const carrier = roots.get(entry.node) || inherited;
+        const carrier = rootFor(entry.node, entry.type) || inherited;
         yield [entry, carrier];
         const children = entry.reused ? entry.previousChildren : entry.children;
         if (!children) continue;
@@ -426,8 +436,8 @@ function trackCarriers(read = (record) => record[registryKey], fallback) {
             record,
             registryKey in record ? read(record, fields) : undefined,
           );
-        own = roots.get(record);
-        if (own) registries.add(own);
+        own = rootFor(record, role);
+        if (role === 'Block' && own) registries.add(own);
       }
       const effective = own || owners.get(parent) || fallback;
       owners.set(record, effective);
@@ -436,7 +446,7 @@ function trackCarriers(read = (record) => record[registryKey], fallback) {
     // occurrence actually being validated, including its physical ancestors.
     atFailure(frame) {
       for (; frame; frame = frame.parent) {
-        const own = roots.get(frame.node);
+        const own = rootFor(frame.node, frame.type);
         if (own) return own;
       }
     },
@@ -570,6 +580,7 @@ function trackLocations(
     add,
     owners: carriers.owners,
     roots: carriers.roots,
+    rootFor: carriers.rootFor,
     atFailure: carriers.atFailure,
     sources,
     // Cache invalidation includes rollbacks. Only committed physical writes

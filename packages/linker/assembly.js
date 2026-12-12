@@ -521,7 +521,7 @@ function cloneAst(
         retainedSources in source
       ) {
         const carrier = cloneGraph.readField(source, retainedSources, fields);
-        if (carrier) {
+        if (carrier && ownership.registryCopies.has(carrier)) {
           const names = carrierNames.get(carrier);
           carriers.set(copy, names);
           if (names) remap = true;

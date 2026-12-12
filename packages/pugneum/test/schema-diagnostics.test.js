@@ -834,6 +834,45 @@ test('a Block reused as an attribute inherits the active tag source', () => {
   });
 });
 
+test('a frozen parameter reused as an attribute keeps the attribute location', () => {
+  for (const included of [true, false])
+    for (const plain of [true, false])
+      for (const reversed of [true, false]) {
+        const source = 'p(title="' + (plain ? 'ok' : '#{bad}') + '") second';
+        const first = generatedFragment('mixin x(title)\n  p first');
+        const second = generatedFragment(source);
+        const shared = Object.freeze(second.nodes[0].nodes[0].attrs[0]);
+        first.nodes[0].nodes[0].args[0] = shared;
+        const pair = reversed ? [second, first] : [first, second];
+        const doc = included
+          ? parse(lex('include a.pg\ninclude b.pg'))
+          : {type: 'Block', nodes: pair};
+        if (included) {
+          doc.nodes[0].file.ast = pair[0];
+          doc.nodes[1].file.ast = pair[1];
+        }
+        const resolve = () => (included ? link(doc) : link.resolve(doc));
+        if (!plain)
+          assert.throws(resolve, {
+            code: 'PUGNEUM:VARIABLE_OUTSIDE_MIXIN',
+            source,
+          });
+        else {
+          const out = resolve();
+          const tags = [];
+          walk(out, (node) => {
+            if (node.type === 'Tag') tags.push(node);
+          });
+          const [attr] = tags[0].attrs;
+          assert.equal(filter.sources(out)[attr.filename], source);
+          assert.equal(
+            Object.getOwnPropertyDescriptor(attr, 'filename').writable,
+            false,
+          );
+        }
+      }
+});
+
 test('mixin parameter coordinates are optional diagnostic hints, not validated metadata', () => {
   for (const mode of ['data', 'getter', 'throwing', 'absent']) {
     for (const consume of [walk.validate, render]) {

@@ -66,7 +66,14 @@ function syntaxOwnership(roles, fields, shared) {
     fields.get(source).set(key, value);
   }
   function collect(record, role) {
-    if (!types.has(record) || !recordRoles.has(role)) types.set(record, role);
+    // Parameters alone have opaque location metadata. A second role with
+    // validated coordinates needs a writable location on the owned copy.
+    if (
+      !types.has(record) ||
+      types.get(record) === 'MixinParameter' ||
+      !recordRoles.has(role)
+    )
+      types.set(record, role);
     if (role === 'Include' || role === 'Extends')
       structuredFiles.add(cloneGraph.readField(record, 'file', fields));
     const selected = mutableFields.get(role) || [];

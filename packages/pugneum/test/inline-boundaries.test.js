@@ -1085,6 +1085,40 @@ test('prose after a literal image leaves its wrapper free to close', () => {
   }
 });
 
+test('literal spans in image text leave trailing prose inside the wrapper', () => {
+  const refs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  const attributed = image + '(data[y])';
+  const tag = '<img src="/r" alt="\\@[x" data[y]>';
+  for (const fragment of [' `(a', ' !(pic alt', ' ?(word meaning']) {
+    const item = image + fragment + ']';
+    const html = '<img src="/r" alt="\\@[x]' + fragment + '">';
+    for (const [suffix, text] of [
+      [' end', ' end'],
+      [' #(b hi)', ' <b>hi</b>'],
+    ]) {
+      const group = '*(' + item + suffix + ')';
+      const expected = '<strong>' + html + text + '</strong>';
+      assertIndependentGroups(refs, [group, attributed], [expected, tag]);
+
+      const titled = '*(' + image + '(title="]") ' + item + suffix + ')';
+      assert.equal(lex.scanInlineGroup(titled, 0), titled.length);
+      assert.equal(
+        pg.render(refs + 'p ' + titled),
+        '<p><strong><img src="/r" alt="\\@[x" title="]"> ' +
+          html +
+          text +
+          '</strong></p>',
+      );
+    }
+    assertIndependentGroups(
+      refs,
+      ['*((' + item + ' ' + attributed + '))', attributed],
+      ['<strong>(' + html + ' ' + tag + ')</strong>', tag],
+    );
+  }
+});
+
 test('literal image text leaves bare and attributed siblings inside prose pairs', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';

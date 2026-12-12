@@ -1158,13 +1158,20 @@ function possibleSiblingOpener(str, state, index, opener) {
     // A literal alternative can close its own wrapper here. Protected
     // content cannot, even after recovering another image in this wrapper.
     let reservation;
-    if (protectedContent) {
-      const literal = attributes
-        ? attributes.literal
-        : str[boundary - 2] === ']';
-      if (!literal || start > boundary) reservation = 'protected';
-      else if (start === index) reservation = 'literal';
-      else reservation = 'attributes';
+    if (protectedContent && attributes) {
+      reservation = attributes.literal ? 'attributes' : 'protected';
+    } else if (protectedContent) {
+      // Code, abbreviation and image text can contain the literal image's
+      // own ']'. Prose after that bracket may still close this same wrapper.
+      const bracket = literalReferenceEnd(str, state, parent, index, boundary);
+      const literal =
+        bracket !== -1 &&
+        outsideClosingParen(str, {}, bracket + 1, required - outside, {
+          referenceText: scope.referenceText,
+          limit: boundary,
+        }) ===
+          boundary - 1;
+      reservation = literal ? 'literal' : 'protected';
     }
     const end = outsideClosingParen(
       str,
@@ -1305,9 +1312,14 @@ function finishInlineFrame(str, state, frame, index) {
         !reference.requiredParens
       )
         required = state.cache.required;
+      const free = outsideBoundary(str, state, literal + 1);
+      if (free === -1 || free > index) return {end: -1};
+      // Only a plain formatting example ending directly at the bracket
+      // shares a preceding literal span's reservation. A mandatory outer
+      // wrapper can also close after trailing prose.
       if (
         required &&
-        literal + 1 === index &&
+        (reserved !== 'literal' || literal + 1 === index) &&
         outsideClosingParen(str, state, index + 1, required) === -1
       ) {
         // The known literal boundary leaves this ')' for the wrapper.
@@ -1315,8 +1327,6 @@ function finishInlineFrame(str, state, frame, index) {
         state.stack.pop();
         return finishInlineFrame(str, state, reference, literal);
       }
-      const free = outsideBoundary(str, state, literal + 1);
-      if (free === -1 || free > index) return {end: -1};
     }
     // A top-level reference can only continue if some later bracket is
     // free, even when nested elements shielded every ']' in this sibling.

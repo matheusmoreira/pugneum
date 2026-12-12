@@ -756,7 +756,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   // Identity retains the immediate invocation; warning ownership uses the
   // terminal authored source even through several generated filter levels.
   writeFilterField(origins, identity, authoredOrigin);
-  locations.invalidate();
+  locations.registerGenerated(identity);
   return identity;
 }
 
@@ -1451,22 +1451,11 @@ function applyFilters(ast, filters, options, context) {
     if (options.filename === undefined && ast) options.filename = ast.filename;
     const overlay = options.sources;
     const retained = ast && ast[sourceRegistry];
-    let remapRoot = false;
+    const remapRoot = retained && overlay && retained !== overlay;
     if (retained && retained !== overlay) {
-      if (overlay == null) options.sources = retained;
-      else {
-        remapRoot = Object.getOwnPropertyNames(retained).some(
-          (name) =>
-            sourceRegistries.hasPhysicalSource(overlay, name) &&
-            !Object.hasOwn(overlay, name),
-        );
-        // Keep generated entries from this pass separate until composition.
-        // Copying a retained value into a reserved physical slot would give
-        // that slot a diagnostic frame that the overlay deliberately lacks.
-        options.sources = remapRoot
-          ? sourceRegistries.merge()
-          : sourceRegistries.merge(retained, overlay);
-      }
+      // Keep new registrations separate from the live overlay. A filtered
+      // include can still publish or clear a physical frame during this pass.
+      options.sources = remapRoot ? sourceRegistries.merge() : retained;
     }
     const compilation = error.getCompilationContext(options);
     delete options.compilationLimits;

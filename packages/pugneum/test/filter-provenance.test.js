@@ -19,6 +19,14 @@ function publish(source, filename, sources) {
   });
 }
 
+function make(source, sources) {
+  return filter(
+    parseAt(':make', 'host.pg'),
+    {make: {type: 'pugneum', filter: () => source}},
+    {sources},
+  );
+}
+
 test('ordinary filtering and rendering leave unused origin metadata lazy', () => {
   const render = require('pugneum-renderer');
   const pg = require('../');
@@ -76,8 +84,6 @@ test('source-map copies and mixin warnings use only the child map’s origin tab
   const link = require('pugneum-linker');
   const render = require('pugneum-renderer');
   const originKey = Symbol.for('pugneum.generatedSourceOrigins');
-  const parseAt = (source, filename) =>
-    parse(lex(source, {filename}), {filename});
   const emit = (filename, source, sources) =>
     filter(
       parseAt(':emit', filename),
@@ -113,8 +119,6 @@ test('a physical load supersedes a previous generated origin without reading pro
   const link = require('pugneum-linker');
   const registries = require('pugneum-error/source-registry');
   const originKey = Symbol.for('pugneum.generatedSourceOrigins');
-  const parseAt = (source, filename) =>
-    parse(lex(source, {filename}), {filename});
   for (const kind of ['mutable', 'frozen', 'table-reader', 'entry-reader']) {
     const sources = {};
     const generated = filter(
@@ -189,8 +193,6 @@ test('a physical load supersedes a previous generated origin without reading pro
 test('physical provenance survives registry copies reused as source overlays', () => {
   const link = require('pugneum-linker');
   const registries = require('pugneum-error/source-registry');
-  const parseAt = (source, filename) =>
-    parse(lex(source, {filename}), {filename});
   const emit = (source, sources = {}) =>
     filter(
       parseAt(':make', 'host.pg'),
@@ -239,6 +241,125 @@ test('physical provenance survives registry copies reused as source overlays', (
     if (frozen) Object.freeze(map);
     const fresh = emit('p fresh', map);
     assert.notEqual(fresh.nodes[0].filename, key);
+  }
+});
+
+test('explicit physical text overrides retained diagnostic frames in every stage', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  for (const reused of [false, true]) {
+    const sources = {};
+    const key = make('p old', reused ? sources : {}).nodes[0].filename;
+    const source = 'p physical';
+    publish(source, key, sources);
+    for (const frozen of [false, true]) {
+      if (frozen) Object.freeze(sources);
+      const options = {sources, filename: 'host.pg'};
+      for (const stage of [link.resolve, render]) {
+        const warnings = [];
+        stage(make('mixin helper\n  p unused'), {...options, warnings});
+        assert.deepEqual(warnings, []);
+      }
+      assert.throws(() => render(make('br bad'), options), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        filename: key,
+        source,
+      });
+      const fragment = make('p previous');
+      fragment.nodes[0].nodes = parseAt(':inspect', key).nodes;
+      const seen = [];
+      filter(
+        fragment,
+        {
+          inspect: {
+            type: 'pugneum',
+            filter(input, attrs, {invocation}) {
+              seen.push([
+                attrs.filename,
+                invocation.filename,
+                invocation.source,
+              ]);
+              return 'p new';
+            },
+          },
+        },
+        options,
+      );
+      assert.deepEqual(seen, [[key, key, source]]);
+      assert.equal(filter.sources(fragment)[key], source);
+      assert.equal(fragment.nodes[0].filename, key);
+    }
+  }
+});
+
+test('new output in an explicit map stays separate from a later returned fragment', () => {
+  for (const physical of [false, true]) {
+    const sources = {};
+    const fragment = make('p foreign');
+    const key = fragment.nodes[0].filename;
+    if (physical) publish('p physical', key, sources);
+    fragment.nodes[0].nodes = parseAt(':inspect', key).nodes;
+    const seen = [];
+    filter(
+      parseAt(':make\n:import', 'host.pg'),
+      {
+        make: {type: 'pugneum', filter: () => 'p current'},
+        import: {type: 'syntax', filter: () => [fragment]},
+        inspect: {
+          type: 'text',
+          filter(input, attrs, {invocation}) {
+            seen.push([invocation.filename, invocation.source]);
+            return input;
+          },
+        },
+      },
+      {sources},
+    );
+    assert.deepEqual(
+      seen,
+      physical ? [[key, 'p physical']] : [[key + ' [fragment 2]', 'p foreign']],
+    );
+  }
+});
+
+test('the published filter root keeps a physical refresh made during the pass', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  for (const early of [false, true]) {
+    const sources = {};
+    const key = make('p old', sources).nodes[0].filename;
+    const source = 'mixin helper\n  p unused\nbr bad';
+    const included = load(parse(lex('include:text data.txt')), {
+      lex,
+      parse,
+      sources,
+      resolve: () => key,
+      read: () => source,
+    });
+    if (early) assert.equal(included.nodes[0].file.str, source);
+    const root = filter(parseAt(':other', 'host.pg'), {
+      other: {type: 'pugneum', filter: () => 'p ordinary'},
+    });
+    root.nodes.push(
+      ...included.nodes,
+      ...parseAt(source, key).nodes,
+      ...parseAt(':more', 'more.pg').nodes,
+    );
+    filter(
+      root,
+      {more: {type: 'pugneum', filter: () => 'p output'}},
+      {sources},
+    );
+    assert.equal(sources[key], source);
+    assert.equal(filter.sources(root)[key], source);
+    const warnings = [];
+    const resolved = link.resolve(root, {filename: 'host.pg', warnings});
+    assert.deepEqual(warnings, []);
+    assert.throws(() => render(resolved), {
+      code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+      filename: key,
+      source,
+    });
   }
 });
 
@@ -342,8 +463,6 @@ test('refiltering preserves a retained generated source against a physical name 
   const link = require('pugneum-linker');
   const {sourceOrigin} = require('pugneum-error/source-registry');
   const filename = 'host.pg';
-  const parseAt = (source, filename) =>
-    parse(lex(source, {filename}), {filename});
   const generate = (source, sources) =>
     filter(
       parseAt(':make', filename),

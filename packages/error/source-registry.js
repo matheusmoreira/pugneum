@@ -312,6 +312,7 @@ function trackLocations(
   );
   const pending = [];
   const authored = new Set();
+  const generated = new Set();
   let view, registryCount, authoredCount, outputRegistry;
 
   function add(record, role, parent, fields, trackFilename = true) {
@@ -349,10 +350,19 @@ function trackLocations(
       authoredCount !== authored.size ||
       outputRegistry !== options.sources
     ) {
-      const registries = originsOf(options.sources)
-        ? new Set([options.sources, ...carriers.registries])
-        : carriers.registries;
-      view = compose(registries, overlay || options.sources, authored);
+      // Only this pass's new registrations need an additional carrier.
+      // The caller's overlay may also contain unrelated physical overrides.
+      const output =
+        generated.size && !carriers.registries.has(options.sources);
+      const selected = overlay || options.sources;
+      view = compose(
+        output
+          ? new Set([options.sources, ...carriers.registries])
+          : carriers.registries,
+        selected,
+        authored,
+        output && selected === options.sources ? generated : undefined,
+      );
       registryCount = carriers.registries.size;
       authoredCount = authored.size;
       outputRegistry = options.sources;
@@ -423,7 +433,8 @@ function trackLocations(
       reserveAuthoredNames();
       return authored.has(filename);
     },
-    invalidate() {
+    registerGenerated(filename) {
+      generated.add(filename);
       view = undefined;
     },
     location,
@@ -492,11 +503,14 @@ function allocateNames(
   overlayOrigins,
   authoredNames,
   identify,
+  overlayOutput,
 ) {
   const generated = new Map();
   const authored = new Set(authoredNames);
-  for (const registry of registries)
+  for (const registry of registries) {
+    if (overlayOutput && registry === overlay) continue;
     for (const name of physicalNames(registry) || []) authored.add(name);
+  }
   // An overlay with text deliberately overrides its selected filename. A
   // marker without text instead reserves the physical name for diagnostics.
   for (const name of physicalNames(overlay) || [])
@@ -510,6 +524,8 @@ function allocateNames(
     const entries = [];
     carriers.push({registry, origins, entries, names: new Map()});
     for (const key of Object.getOwnPropertyNames(registry)) {
+      if (overlayOutput && registry === overlay && !overlayOutput.has(key))
+        continue;
       reserved.add(key);
       if (
         !origins ||
@@ -527,6 +543,7 @@ function allocateNames(
           overlay &&
           Object.hasOwn(overlay, base) &&
           (!registries.has(overlay) ||
+            (overlayOutput && !overlayOutput.has(base)) ||
             hasPhysicalSource(overlay, base) ||
             !overlayOrigins ||
             !Object.hasOwn(overlayOrigins, base));
@@ -618,7 +635,7 @@ function rememberOrigin(record, field, origins, key) {
   );
 }
 
-function compose(registries, overlay, authoredNames) {
+function compose(registries, overlay, authoredNames, overlayOutput) {
   const sources = merge();
   const originsOut = sources[originsKey];
   const registryCopies = new Map([
@@ -636,6 +653,7 @@ function compose(registries, overlay, authoredNames) {
     overlayOrigins,
     authoredNames,
     identify,
+    overlayOutput,
   );
   for (const {registry, origins, entries, names} of carriers) {
     retainPhysicalSources(sources, registry);

@@ -386,6 +386,27 @@ function isTagStart(ch) {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 }
 
+const tagTokenRe = /^([A-Za-z](?:[-:\w]*\w)?)/;
+const classTokenRe = /^\.([_a-z0-9\-]*[_a-z][_a-z0-9\-]*)/i;
+const idTokenRe = /^#([\w-]+)/;
+
+// A speculative interpolation must accept the same complete tag, class
+// and id tokens as the lexer before it can claim another element's closer.
+function provisionalTagEnd(str, start) {
+  let i = start;
+  if (str[i] === '\\') i++;
+  if (isTagStart(str[i])) i += tagTokenRe.exec(str.slice(i))[0].length;
+  while (str[i] === '.' || (str[i] === '#' && str[i + 1] !== '{')) {
+    const token = (str[i] === '.' ? classTokenRe : idTokenRe).exec(
+      str.slice(i),
+    );
+    if (!token) return -1;
+    i += token[0].length;
+  }
+  const end = str[i];
+  return end && (whitespaceRe.test(end) || '():/#|'.includes(end)) ? i : -1;
+}
+
 const variableNamePattern = '[-a-zA-Z_?]';
 const variableNameRe = new RegExp(variableNamePattern);
 const variableNameOnlyRe = new RegExp('^' + variableNamePattern + '+$');
@@ -1783,11 +1804,19 @@ function scanInlineContexts(str, state, start) {
 
     if (frame.kind === 'interpolation') {
       const provisional = frame.afterEscape !== undefined || frame.keyCandidate;
+      if (
+        provisional &&
+        ((frame.head === 'start' && (isTagStart(ch) || ch === '\\')) ||
+          ((frame.head === 'start' || frame.head === 'tag') &&
+            (ch === '.' || (ch === '#' && next !== '{'))))
+      ) {
+        if (ch === '\\' && (!next || !isTagStart(next))) return -1;
+        i = provisionalTagEnd(str, i);
+        if (i === -1) return -1;
+        frame.head = 'tag';
+        continue;
+      }
       if (ch === '\\') {
-        if (provisional && frame.head === 'start') {
-          if (!next || !isTagStart(next)) return -1;
-          frame.head = 'tag';
-        }
         i += next === undefined ? 1 : 2;
         continue;
       }
@@ -1808,7 +1837,7 @@ function scanInlineContexts(str, state, start) {
         // a bare tag name. Whitespace after an invalid start cannot turn the
         // rest of a key into a tag's text.
         if (provisional && !isTagStart(ch)) {
-          if (frame.head === 'start' && !'.#+:/'.includes(ch)) return -1;
+          if (frame.head === 'start' && !'+:/'.includes(ch)) return -1;
           if (frame.head === 'call-start' && !whitespaceRe.test(ch)) return -1;
         }
         // A colon begins a new child expression. Mixin call heads also permit
@@ -2669,7 +2698,7 @@ class Lexer {
   tag() {
     let captures;
 
-    if ((captures = /^([A-Za-z](?:[-:\w]*\w)?)/.exec(this.input))) {
+    if ((captures = tagTokenRe.exec(this.input))) {
       let tok,
         name = captures[1],
         len = captures[0].length;
@@ -2725,7 +2754,7 @@ class Lexer {
    */
 
   id() {
-    const tok = this.scan(/^#([\w-]+)/, 'id');
+    const tok = this.scan(idTokenRe, 'id');
     if (tok) {
       this.tokens.push(tok);
       this.incrementColumn(tok.val.length);
@@ -2747,7 +2776,7 @@ class Lexer {
    */
 
   className() {
-    const tok = this.scan(/^\.([_a-z0-9\-]*[_a-z][_a-z0-9\-]*)/i, 'class');
+    const tok = this.scan(classTokenRe, 'class');
     if (tok) {
       this.tokens.push(tok);
       this.incrementColumn(tok.val.length);

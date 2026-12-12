@@ -463,6 +463,8 @@ test('ordinary prose parentheses leave complete inline heads outside a mixed key
   for (const [tag, html] of [
     ['#(b(title="]") T)', '<b title="]">T</b>'],
     ['#(.item(title="]") T)', '<div class="item" title="]">T</div>'],
+    ['#(.1a(title="]") T)', '<div class="1a" title="]">T</div>'],
+    ['#(b#12.x_1(title="]") T)', '<b class="x_1" id="12" title="]">T</b>'],
     ['#(#item(title="]") T)', '<div id="item" title="]">T</div>'],
     ['#(\\t1(title="](((") T)', '<t1 title="](((">T</t1>'],
     ['#(+ show ("]"))', '<i>]</i>'],
@@ -489,7 +491,23 @@ test('ordinary prose parentheses leave complete inline heads outside a mixed key
 });
 
 test('impossible tag heads cannot claim the explicit label of a mixed key', () => {
-  for (const name of ['k@[x]#(1', 'k@[x]#(_', 'k@[x]#(+1', 'k@[x]#(\\1']) {
+  for (const head of [
+    '1',
+    '_',
+    '+1',
+    '\\1',
+    '.1',
+    '.-',
+    '#',
+    'a#',
+    'a.item.1',
+    'a(foo).1',
+    'a#first.1-',
+    '\\a.1',
+    'a@',
+    'a-',
+  ]) {
+    const name = 'k@[x]#(' + head;
     const refs = 'references\n  r /r\n  ' + name + ' /A\n';
     for (const [sigil, html] of [
       ['@', '<a href="/A">hi</a>'],

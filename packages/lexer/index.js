@@ -962,10 +962,14 @@ function possibleSiblingOpener(str, state, index, opener) {
     (start === index || str[start - 2] === ']')
       ? 1
       : 0;
+  // A later complete group can satisfy the raw count without leaving a
+  // free closer after these attributes. Check the actual suffix as well.
   if (
     reserve &&
     (required || start !== index) &&
-    !hasSiblingCloser(str, index, str.length, required + reserve, offsets)
+    (!hasSiblingCloser(str, index, str.length, required + reserve, offsets) ||
+      (start !== index &&
+        outsideClosingParen(str, state, start, required + reserve) === -1))
   )
     return;
   if (required === 0) return opener;
@@ -1031,10 +1035,14 @@ function pushInlineFrame(state, frame, index) {
     parent.followsBracketEscape ||
     (parent.kind === 'bracket' && parent.directEscape !== undefined);
   frame.position = state.end - index;
-  if (frame.image)
+  if (frame.image) {
+    // A nested trial may already be outside the first image. It cannot
+    // extend past the enclosing boundary found while probing that image.
+    frame.siblingLimit = parent.siblingLimit;
     frame.imageClosingOffset = state.cache?.imageClosingOffset?.(
       frame.position,
     );
+  }
   // A later sibling can contain its own contested image. Its decisions belong
   // to that sibling while we test whether an earlier image can end here.
   const separateScope =
@@ -1111,8 +1119,11 @@ function finishInlineFrame(str, state, frame, index) {
         return {end: -1};
       const free = outsideBoundary(str, state, literal + 1);
       if (free === -1 || free > index) return {end: -1};
-      limitSibling(str, state, reference, index + 1);
     }
+    // A top-level reference can only continue if some later bracket is
+    // free, even when nested elements shielded every ']' in this sibling.
+    if (literal !== -1 || !reference.requiredParens)
+      limitSibling(str, state, reference, index + 1);
   }
   if (
     frame.image &&

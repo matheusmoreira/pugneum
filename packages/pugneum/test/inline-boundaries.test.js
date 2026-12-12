@@ -634,6 +634,19 @@ test('a third group cannot supply a closer to either of two earlier images', () 
   }
 });
 
+test('a later wrapper cannot supply a closer to a recovered image', () => {
+  const refs = 'references\n  r /r\n';
+  const first = '![r \\@[x](title="] !()")';
+  for (const tail of [' `(a', ' *(open', '(src=x data[y']) {
+    const group = '*(' + first + ' ![r \\@[x]' + tail + '])';
+    const html =
+      '<strong><img src="/r" alt="\\@[x" title="] !()"> <img src="/r" alt="\\@[x]' +
+      tail +
+      '"></strong>';
+    assertIndependentGroups(refs, [group, group], [html, html]);
+  }
+});
+
 test('a literal image can end a wrapper where a quoted title cannot', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';

@@ -1844,6 +1844,8 @@ describe('context-aware reference shorthand boundaries', () => {
     const outer = '*(' + image + ')';
     const genuine = outer + ' *(k) after)';
     const recovered = ' ![r \\@[x] `(])';
+    const resource = '*(![r \\@[x] !("" alt])';
+    const siblings = ' ![r \\@[x] *(![r \\@[x] *(open]))';
     const row = '*(' + Array(count).fill(image).join(' ') + ')';
     for (const [source, expectedEnd, maxFrames] of [
       [row, row.length, 3 * count],
@@ -1869,12 +1871,20 @@ describe('context-aware reference shorthand boundaries', () => {
         5 * count,
       ],
       [Array(count).fill(genuine).join(' '), genuine.length, 16],
+      [
+        Array(count)
+          .fill(resource + siblings)
+          .join(' '),
+        resource.length,
+        80 * count,
+      ],
     ]) {
       const push = Array.prototype.push;
       let frames = 0;
       let end;
       Array.prototype.push = function (...items) {
-        if (items[0]?.kind) frames++;
+        if (items[0]?.kind && ++frames > maxFrames)
+          throw new Error(frames + ' frames for ' + count + ' images');
         return Reflect.apply(push, this, items);
       };
       try {
@@ -1883,10 +1893,6 @@ describe('context-aware reference shorthand boundaries', () => {
         Array.prototype.push = push;
       }
       assert.equal(end, expectedEnd);
-      assert.ok(
-        frames <= maxFrames,
-        frames + ' frames for ' + count + ' images',
-      );
     }
   });
 

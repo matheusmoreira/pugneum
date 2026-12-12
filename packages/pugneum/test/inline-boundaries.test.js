@@ -737,11 +737,29 @@ test('a third group cannot supply a closer to either of two earlier images', () 
     [fragment, bare, ['!(a ])', '<img src="a" alt="]">']],
     [fragment, bare, ['@(/x ])', '<a href="/x">]</a>']],
     [fragment, bare, ['#(b hi])', '<b>hi]</b>']],
+    [fragment, bare, ['*(#(b hi)])', '<strong><b>hi</b>]</strong>']],
+    [fragment, bare, ['~(`(hi)])', '<del><code>hi</code>]</del>']],
+    [fragment, bare, ['*(@[r]])', '<strong><a href="/r">r</a>]</strong>']],
   ]) {
     assertIndependentGroups(
       refs,
       groups.map(([item]) => item),
       groups.map(([, html]) => html),
+    );
+  }
+});
+
+test('plain and escaped formatting examples still share the outer wrapper', () => {
+  const refs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  for (const content of ['hi', '\\#(b hi)', 'a (b)']) {
+    const source = '*(' + image + ' `(a]) ' + image + ' *(' + content + '])';
+    assert.equal(lex.scanInlineGroup(source, 0), source.length);
+    assert.equal(
+      pg.render(refs + 'p ' + source),
+      '<p><strong><img src="/r" alt="\\@[x"> <code>a]</code> <img src="/r" alt="\\@[x] *(' +
+        content +
+        '"></strong></p>',
     );
   }
 });

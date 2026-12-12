@@ -1160,11 +1160,14 @@ function finishInlineFrame(str, state, frame, index) {
       )
         return {end: -1};
       // A complete literal span still takes priority over a competing
-      // plain formatting marker. A separate tag or resource has its own
-      // head and closing delimiter, even when its label admits rich text.
+      // plain formatting marker. Tags, resources and formatting with
+      // nested markup each have independent structure to preserve.
       const reserved = state.cache?.reserve;
       const prose =
-        frame.kind === 'text-paren' && frame.rich && str[start] !== '@';
+        frame.kind === 'text-paren' &&
+        frame.rich &&
+        !frame.hasMarkup &&
+        str[start] !== '@';
       let required =
         reference.siblingLimit === undefined ? reference.requiredParens : 0;
       if (
@@ -1702,13 +1705,15 @@ function scanInlineContexts(str, state, start) {
       }
 
       if (frame.rich && frame.resource === null) {
-        if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
-          pushInlineFrame(state, parenFrame(ch, false, frame.referenceText), i);
-          i += 2;
-          continue;
-        }
-        if (next === '[' && bracketShorthandBySigil[ch] !== undefined) {
-          pushInlineFrame(state, bracketFrame(ch, false, false, frame), i);
+        let child;
+        if (next === '(' && parenShorthandBySigil[ch] !== undefined)
+          child = parenFrame(ch, false, frame.referenceText);
+        else if (next === '[' && bracketShorthandBySigil[ch] !== undefined)
+          child = bracketFrame(ch, false, false, frame);
+        if (child) {
+          if (!frame.referenceText || child.kind !== 'bracket')
+            frame.hasMarkup = true;
+          pushInlineFrame(state, child, i);
           i += 2;
           continue;
         }

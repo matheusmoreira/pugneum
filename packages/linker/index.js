@@ -86,9 +86,13 @@ function hasLabelContent(node, footnotes = true, toc = true) {
   if (node.type === 'Toc') return toc;
   if ((node.type === 'Comment' || node.type === 'BlockComment') && !node.buffer)
     return false;
-  return node.type === 'Block' || node.type === 'NamedBlock'
-    ? node.nodes.some((child) => hasLabelContent(child, footnotes, toc))
-    : true;
+  if (node.type !== 'Block' && node.type !== 'NamedBlock') return true;
+  const lines = node.type === 'Block' && node.isFootnoteBody;
+  return node.nodes.some(
+    (child) =>
+      !(lines && isFootnoteSeparator(child, child.type)) &&
+      hasLabelContent(child, footnotes, toc),
+  );
 }
 
 function commentBlock(node, fallback) {
@@ -797,10 +801,9 @@ function resolveReferences(
         altBlock = nodes.block(node, [nodes.text(node, fallbackAlt)]);
       }
 
-      // Flatten the alt block to text via the same recursive helper TOC uses,
-      // so structured alt content (if it ever reaches here) is not silently
-      // dropped the way a top-level-Text-only filter would drop it.
-      const altText = extractText(altBlock.nodes);
+      // Keep the Block's deferred line joins while flattening its content
+      // into a literal attribute. A heading will see only the final text.
+      const altText = extractText(altBlock);
 
       const attrs = [];
       if (url !== null) {
@@ -1199,13 +1202,42 @@ function escapeText(value) {
     .replace(/>/g, '&gt;');
 }
 
-function extractText(nodes, inheritedContext = htmlContext) {
-  let text = '';
-  const pending = nodes
-    .map((node) => ({node, parent: inheritedContext}))
-    .reverse();
+// A parser-produced footnote body can be reused as a heading or image
+// label. Decide which lines survive only after projecting their children.
+function scheduleBlock(node, parent, pending, chunks) {
+  const segment =
+    node.type === 'Block' && node.isFootnoteBody
+      ? {start: chunks.length, wroteContent: false}
+      : undefined;
+  if (segment) pending.push({segment});
+  for (let index = node.nodes.length - 1; index >= 0; index--) {
+    const child = node.nodes[index];
+    if (segment && isFootnoteSeparator(child, child.type))
+      pending.push({segment});
+    else pending.push({node: child, parent});
+  }
+}
+
+function finishProjectedLine(chunks, segment) {
+  const parts = chunks.splice(segment.start);
+  if (parts.some((part) => part === null || hasFootnoteContent(part))) {
+    if (segment.wroteContent) chunks.push(' ');
+    for (const part of parts) chunks.push(part);
+    segment.wroteContent = true;
+  }
+  segment.start = chunks.length;
+}
+
+function extractText(body) {
+  const chunks = [];
+  const pending = [{node: body, parent: htmlContext}];
   while (pending.length > 0) {
-    const {node, parent} = pending.pop();
+    const entry = pending.pop();
+    if (entry.segment) {
+      finishProjectedLine(chunks, entry.segment);
+      continue;
+    }
+    const {node, parent} = entry;
     const context = elementContext(node, parent);
     if (node.type === 'BlockComment' || node.type === 'FootnoteRef') continue;
     if (node.type === 'Text') {
@@ -1213,7 +1245,9 @@ function extractText(nodes, inheritedContext = htmlContext) {
       // attribute projection. Ordinary authored text stays literal here. A
       // later edit to Text.val supersedes the retained display value.
       const literal = node[literalText];
-      text += literal && literal.html === node.val ? literal.text : node.val;
+      chunks.push(
+        literal && literal.html === node.val ? literal.text : node.val,
+      );
       continue;
     }
     if (isHtmlImage(node, context)) {
@@ -1221,14 +1255,12 @@ function extractText(nodes, inheritedContext = htmlContext) {
         return asciiLowerCase(attr.name) === 'alt';
       });
       if (alt && typeof alt.val === 'string') {
-        text += alt.val;
+        chunks.push(alt.val);
       }
       continue;
     }
     if (node.type === 'Block' || node.type === 'NamedBlock') {
-      for (let index = node.nodes.length - 1; index >= 0; index--) {
-        pending.push({node: node.nodes[index], parent: context});
-      }
+      scheduleBlock(node, context, pending, chunks);
     } else if (
       node.type === 'Tag' ||
       node.type === 'InterpolatedTag' ||
@@ -1238,7 +1270,7 @@ function extractText(nodes, inheritedContext = htmlContext) {
       pending.push({node: node.block, parent: context});
     }
   }
-  return text;
+  return chunks.join('');
 }
 
 function extractTocText(chunks, context) {
@@ -1347,16 +1379,7 @@ function headingMarkup(body, inheritedContext, hasFootnotes) {
       continue;
     }
     if (entry.segment) {
-      // A parsed footnote Block can also be used by a syntax filter.
-      // Decide which lines survive after projecting each line's children.
-      const segment = entry.segment;
-      const parts = chunks.splice(segment.start);
-      if (parts.some((part) => part === null || hasFootnoteContent(part))) {
-        if (segment.wroteContent) write(' ');
-        for (const part of parts) write(part);
-        segment.wroteContent = true;
-      }
-      segment.start = chunks.length;
+      finishProjectedLine(chunks, entry.segment);
       continue;
     }
     if (entry.comment !== undefined) {
@@ -1379,17 +1402,7 @@ function headingMarkup(body, inheritedContext, hasFootnotes) {
       continue;
     }
     if (node.type === 'Block' || node.type === 'NamedBlock') {
-      const segment =
-        node.type === 'Block' && node.isFootnoteBody
-          ? {start: chunks.length, wroteContent: false}
-          : undefined;
-      if (segment) pending.push({segment});
-      for (let index = node.nodes.length - 1; index >= 0; index--) {
-        const child = node.nodes[index];
-        if (segment && isFootnoteSeparator(child, child.type))
-          pending.push({segment});
-        else pending.push({node: child, parent});
-      }
+      scheduleBlock(node, parent, pending, chunks);
       continue;
     }
     const name = staticElementName(node);

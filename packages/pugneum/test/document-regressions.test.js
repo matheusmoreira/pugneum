@@ -448,6 +448,37 @@ test('TOC labels join only emitted lines of a reused footnote body', () => {
   }
 });
 
+test('reference alternatives join visible footnote lines before TOC extraction', () => {
+  const prefix = 'mixin empty\n  block\nreferences\n  r /r Default\ntoc\n';
+  for (const [line, expected] of [
+    ['Visible', 'Visible'],
+    ['A\n    #(+empty)\n    B', 'A B'],
+    ['<&amp;\n    Again', '<&amp; Again'],
+    ['#(+empty)', 'Default'],
+  ]) {
+    for (const nested of [false, true]) {
+      const source =
+        'footnotes\n  n\n    #(+empty)\n    ' + line + '\n    #(+empty)';
+      function image() {
+        const node = parse(lex('h2#a ![r]')).nodes[0].block.nodes[0];
+        const body = parse(lex(source)).nodes[0].definitions[0].block;
+        node.block = nested ? {type: 'Block', nodes: [body]} : body;
+        return node;
+      }
+      const tree = parse(lex(prefix + 'h2#a'));
+      tree.nodes.at(-1).block.nodes.push(image());
+      const staged = parseDocument(render(link.resolve(tree)));
+      const generated = compile(prefix + 'h2#a\n  :image', {
+        filters: {image: {type: 'syntax', filter: () => [image()]}},
+      });
+      for (const document of [staged, generated.document]) {
+        assert.equal(tags(document, 'img')[0].attribs.alt, expected);
+        assert.deepEqual(tocEntries(document), [['#a', expected]]);
+      }
+    }
+  }
+});
+
 test('TOC comment projection reads only block comment children', () => {
   for (const type of ['Comment', 'BlockComment']) {
     const ast = parse(lex('toc\nh2#title'));

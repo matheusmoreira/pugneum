@@ -572,6 +572,14 @@ function cloneAst(
     // The same source record can be a declaration in one include and an
     // attribute in another. Only a validated carrier edge changes sources.
     const shared = new Map();
+    const children = new WeakMap();
+    const roots = [];
+    function sourceFor(entry, inherited) {
+      return (entry.type === 'Block' || entry.type === 'Mixin') &&
+        carriers.has(entry.node)
+        ? carriers.get(entry.node)
+        : inherited;
+    }
     walk.validate(result, {
       allowRootArray: Array.isArray(result),
       compilationContext: compilation,
@@ -580,16 +588,23 @@ function cloneAst(
         occurrence(entry, role) {
           if (role === 'MixinParameter') return;
           const record = entry.node;
-          const names =
-            (role === 'Block' || role === 'Mixin') && carriers.has(record)
-              ? carriers.get(record)
-              : entry.parent
-              ? entry.parent.names
-              : inheritedNames;
+          const names = sourceFor(
+            entry,
+            entry.parent ? entry.parent.names : inheritedNames,
+          );
           entry.names = names;
-          if (!deferDependencies && ownership.shared.has(record)) {
-            if (!shared.has(record)) shared.set(record, []);
-            shared.get(record).push(entry);
+          if (
+            !deferDependencies &&
+            (entry.parent?.shared || ownership.shared.has(record))
+          ) {
+            entry.shared = true;
+            if (entry.parent?.shared) {
+              if (!entry.parent.children) {
+                entry.parent.children = [];
+                children.set(entry.parent.node, entry.parent.children);
+              }
+              entry.parent.children.push(entry);
+            } else roots.push(entry);
           } else if (names?.has(record.filename)) {
             record.filename = names.get(record.filename);
           }
@@ -604,6 +619,30 @@ function cloneAst(
         add() {},
       },
     });
+    // A reused node was validated only once. Propagate the accepted child
+    // edges to each materialization that can receive a different source.
+    const seen = new WeakMap();
+    function collect(entry, inherited, scope) {
+      const record = entry.node;
+      const names = sourceFor(entry, inherited);
+      if (entry.type === 'Mixin') scope = entry;
+      if (!shared.has(record)) shared.set(record, new Map());
+      const locations = shared.get(record);
+      if (!locations.has(scope))
+        locations.set(scope, names?.get(record.filename) ?? record.filename);
+      if (entry.role) return;
+      const edges = children.get(record);
+      if (!edges) return;
+      if (!seen.has(edges)) seen.set(edges, new Set());
+      if (seen.get(edges).has(scope)) return;
+      seen.get(edges).add(scope);
+      for (const child of edges) collect(child, names, scope);
+    }
+    for (const entry of roots) {
+      let scope = entry.parent;
+      while (scope && scope.type !== 'Mixin') scope = scope.parent;
+      collect(entry, entry.names, scope);
+    }
     projectSharedLocations(
       shared,
       ownership,
@@ -629,15 +668,8 @@ function projectSharedLocations(
   location,
 ) {
   const templates = new Map();
-  for (const [record, entries] of shared) {
+  for (const [record, names] of shared) {
     const original = record.filename;
-    const names = new Map();
-    for (const entry of entries) {
-      let scope = entry;
-      while (scope && scope.type !== 'Mixin') scope = scope.parent;
-      if (!names.has(scope))
-        names.set(scope, entry.names?.get(original) ?? original);
-    }
     const outer = names.has(undefined)
       ? names.get(undefined)
       : names.values().next().value;

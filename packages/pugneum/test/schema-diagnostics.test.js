@@ -795,6 +795,50 @@ test('called mixins retain both the local attribute alias and its source', () =>
   }
 });
 
+test('source projection follows a shared tag through each materialized subtree', () => {
+  for (const reversed of [false, true])
+    for (const shareBlock of [false, true])
+      for (const carriers of [true, false]) {
+        const left = 'mixin x\n  p(title="A") hi\n+x',
+          right = 'mixin y\n  p(title="A") hi\n+y';
+        const first = generatedFragment(left),
+          second = generatedFragment(right);
+        const x = first.nodes[0].nodes[0],
+          y = second.nodes[0].nodes[0],
+          tag = x.block.nodes[0];
+        tag.application = tag.attrs[0];
+        if (carriers) tag.block.nodes.push(generatedFragment('b Inner'));
+        if (shareBlock) y.block = x.block;
+        else y.block.nodes[0] = tag;
+        const out = link.resolve({
+          type: 'Block',
+          nodes: reversed ? [second, first] : [first, second],
+        });
+        const map = filter.sources(out);
+        for (const [i, source] of (reversed
+          ? [right, left]
+          : [left, right]
+        ).entries()) {
+          const t = out.nodes[i].nodes[0].nodes[0];
+          assert.equal(t.application, t.attrs[0]);
+          for (const node of [t, t.attrs[0], t.block, t.block.nodes[0]])
+            assert.equal(map[node.filename], source);
+          if (carriers)
+            assert.equal(map[t.block.nodes[1].nodes[0].filename], 'b Inner');
+        }
+      }
+  const first = generatedFragment('mixin x(v)\n  p(title="#{v}") T\n+x(hi)');
+  const source = 'div\n  p(title="#{v}") T';
+  const second = generatedFragment(source);
+  const local = first.nodes[0].nodes[0].block.nodes[0];
+  second.nodes[0].nodes[0].block.nodes[0] = local;
+  for (const stage of [link.resolve, render])
+    assert.throws(() => stage({type: 'Block', nodes: [first, second]}), {
+      code: 'PUGNEUM:VARIABLE_OUTSIDE_MIXIN',
+      source,
+    });
+});
+
 test('a name collision cannot suppress an alias between two retained positions', () => {
   const first = generatedFragment('p First');
   const second = generatedFragment('p(title="value") Second');

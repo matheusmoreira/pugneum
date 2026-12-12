@@ -636,6 +636,67 @@ test('nested examples after a mixed key leave following brackets with their owne
   }
 });
 
+test('an escaped image leaves literal examples intact inside complete following elements', () => {
+  const refs = 'references\n  r /r\n  k@[x /short\n';
+  const image = '![r \\@[x]';
+  const html = '<img src="/r" alt="\\@[x">';
+  const wrapped = '*(' + image + ')';
+  const strong = '<strong>' + html + '</strong>';
+  for (const [item, tag] of [
+    ['`(]@[)', '<code>]@[</code>'],
+    ['`(] *(@[x))', '<code>] *(@[x)</code>'],
+    ['*(`(]@[))', '<strong><code>]@[</code></strong>'],
+    ['!(pic ] ![x)', '<img src="pic" alt="] ![x">'],
+    ['?(word ] ^[x)', '<abbr title="] ^[x">word</abbr>'],
+    ['#(b(title="]@[") T)', '<b title="]@[">T</b>'],
+  ]) {
+    assertIndependentGroups(refs, [image, item], [html, tag]);
+    assertIndependentGroups(refs, [wrapped, item], [strong, tag]);
+    assertIndependentGroups(
+      refs,
+      ['@[k@[x]', wrapped, item],
+      ['<a href="/short">k@[x</a>', strong, tag],
+    );
+  }
+  // A following tag also keeps its closing parenthesis when the candidate
+  // beginning at the first image can only close inside that tag's head.
+  assertIndependentGroups(
+    refs,
+    [image + ' *(open]', image, '#(i(title="]") foo)'],
+    ['<img src="/r" alt="\\@[x] *(open">', html, '<i title="]">foo</i>'],
+  );
+});
+
+test('reclaiming an escaped bracket through nested labels leaves the next reference intact', () => {
+  const refs = 'references\n  r /r\n';
+  for (const outer of ['@', '!']) {
+    for (const depth of [0, 1, 3]) {
+      const prefix = '@[s '.repeat(depth);
+      const suffix = ' end]'.repeat(depth);
+      const first = outer + '[r ' + prefix + '\\@[y]' + suffix;
+      const label =
+        prefix + (outer === '@' ? '@[y' : '\\@[y') + '] end'.repeat(depth);
+      const html =
+        outer === '@'
+          ? '<a href="/r">' + label + '</a>'
+          : '<img src="/r" alt="' + label + '">';
+      for (const value of [']', ']@[', ']]']) {
+        const attrs = 'title="' + value + '"';
+        assertIndependentGroups(
+          refs,
+          [first, '![r](' + attrs + ')'],
+          [html, '<img src="/r" alt="" ' + attrs + '>'],
+        );
+        assertIndependentGroups(
+          refs,
+          [first, '@[r](' + attrs + ')'],
+          [html, '<a href="/r" ' + attrs + '>r</a>'],
+        );
+      }
+    }
+  }
+});
+
 test('impossible tag heads cannot claim the explicit label of a mixed key', () => {
   for (const head of [
     '1',

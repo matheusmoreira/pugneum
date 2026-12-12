@@ -877,6 +877,9 @@ function outsideBoundary(
     const groups = independent
       ? (probes[current.reserve ? current.key : 'free'] ??= {
           suffixes,
+          // Each probe scans the same suffix. Share resolved key boundaries,
+          // while keeping pending work and escape decisions local.
+          keys: (cache.keys ??= {}),
           probingOutside: true,
           reserve: current.reserve,
           required: current.required,
@@ -1333,8 +1336,15 @@ function finishInlineFrame(str, state, frame, index) {
         !reference.requiredParens
       )
         required = state.cache.required;
-      const free = outsideBoundary(str, state, literal + 1);
-      if (free === -1 || free > index) return {end: -1};
+      // Only a complete element after the alternative image boundary can
+      // own this ')'. An unfinished example within literal text needs no
+      // closer of its own, just as it does in a disputed reference name.
+      if (
+        endsInSibling(str, literal + 1, index + 1, {
+          cache: state.cache ?? state,
+        })
+      )
+        return {end: -1};
       // Only a plain formatting example ending directly at the bracket
       // shares a preceding literal span's reservation. A mandatory outer
       // wrapper can also close after trailing prose.
@@ -1628,6 +1638,19 @@ function hasReferenceCloser(str, start, wordEnd, parent, state) {
   const probes = {keys, probing: true, referenceWord: cache.referenceWord};
   while (work.length) {
     const current = work.at(-1);
+    const suffix = keySuffix(str.length, current.start, current.wordEnd);
+    // Beyond the name, a candidate needs a bracket outside complete groups.
+    // Resolve each group's own escapes first, including for dependent trials.
+    // Only publish the result once the outside scan has finished.
+    if (
+      current.start >= current.wordEnd &&
+      outsideBoundary(str, state, current.start, {bracket: true}) === -1
+    ) {
+      if (cache.pending) return false;
+      current.closers.set(suffix, false);
+      work.pop();
+      continue;
+    }
     const label = bracketFrame(current.rich ? '@' : '!', false, true);
     label.identifier = false;
     const probe = {...current, results: new Map(), cache: probes};
@@ -1646,10 +1669,7 @@ function hasReferenceCloser(str, start, wordEnd, parent, state) {
     // Publish only suffixes independent of a sibling's escape choices.
     for (const [suffix, result] of probe.results)
       current.closers.set(suffix, result);
-    current.closers.set(
-      keySuffix(str.length, current.start, current.wordEnd),
-      found !== -1,
-    );
+    current.closers.set(suffix, found !== -1);
     work.pop();
   }
   return closers.get(position);
@@ -1742,9 +1762,12 @@ function scanInlineContexts(str, state, start) {
     const delimiter = str[i + 2];
     const frame = state.stack[state.stack.length - 1];
 
-    // Any reference still open at a disputed ')' needs a free ']' beyond
-    // it, including references inside a competing formatting marker. Check
-    // before reading a name that would already extend past this boundary.
+    if (!state.literalProbe && i >= frame.siblingLimit) return -1;
+
+    // Every mandatory reference still open at a disputed ')' needs a free
+    // ']' beyond it. An escaped pair may already hold that reference's own
+    // closer, so finish its sibling trial before declaring it unfinished.
+    // Check before reading a name that would extend beyond this boundary.
     if (
       disputedEnd !== undefined &&
       (i >= disputedEnd ||
@@ -1753,13 +1776,13 @@ function scanInlineContexts(str, state, start) {
       for (const open of state.stack)
         if (
           open.kind === 'bracket' &&
+          open.directEscape === undefined &&
+          open.innerBracket === undefined &&
           !hasReferenceCloser(str, disputedEnd, disputedEnd, open, state)
         )
           return -1;
       if (i >= disputedEnd) disputedEnd = undefined;
     }
-
-    if (!state.literalProbe && i >= frame.siblingLimit) return -1;
 
     if (
       ch === ']' &&
@@ -2126,24 +2149,20 @@ function scanInlineContexts(str, state, start) {
     }
 
     if (next === '[' && bracketShorthandBySigil[ch] !== undefined) {
-      // If the previous escape borrowed its parent's closer, this reference
-      // is an independent sibling, with its own label and attribute grammar.
-      const owner =
-        frame.directEscape === undefined ? frame : state.stack.at(-2);
-      // Once outside the wrapper, the image can keep the escaped pair only
-      // with a free bracket beyond the sibling. Use the same suffix cache as
-      // completed siblings instead of replaying the rest of the line for each
-      // undecided escape. Literal and key probes have their own boundaries.
+      // Reclaiming an escaped pair in this label or a nested one can close
+      // the entire reference. It can stay open only with a bracket outside
+      // the following independent groups, even inside another wrapper.
+      const claim = frame.directEscape ?? frame.innerBracket;
       if (
-        owner !== frame &&
-        frame.image &&
+        claim !== undefined &&
         !state.literalProbe &&
         !state.keyProbe &&
-        !state.closedSiblings?.has(frame.directEscape) &&
-        (!frame.requiredParens || followsClosedWrapper(str, frame, i)) &&
+        !state.closedSiblings?.has(claim) &&
         outsideBoundary(str, state, i, {bracket: true}) === -1
       )
         return -1;
+      const owner =
+        frame.directEscape === undefined ? frame : state.stack.at(-2);
       const child = bracketFrame(ch, false, false, owner);
       if (
         state.keyProbe &&

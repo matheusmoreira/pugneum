@@ -2035,24 +2035,32 @@ describe('context-aware reference shorthand boundaries', () => {
     }
   });
 
-  test('literal code after opaque keys shares the remaining bracket scan', () => {
+  test('literal code after keys and images shares the remaining bracket scan', () => {
     const count = 512;
-    for (const [item, codes, budget] of [
+    const image = '![r \\@[x]';
+    const wrapped = '*(' + image + ')';
+    const code = '`(] *(@[x))';
+    for (const [item, codes, budget, first = 7] of [
       ['@[k@[x]`(]@[)', 1, 16],
       ['![k@[x] `(] @[x) ', 1, 16],
       ['![k@[x]`(] *(@[x))`(])', 2, 24],
       ['@[k@[x]`(] *(@[x))![r \\@[x](title="]]") ', 1, 28],
+      [image + code, 1, 20, image.length],
+      [wrapped + code, 1, 28, wrapped.length],
+      ['@[k@[x]' + wrapped + code, 1, 56],
     ]) {
       const line = item.repeat(count);
       const push = Array.prototype.push;
       let frames = 0;
       Array.prototype.push = function (...items) {
         if (items[0]?.kind && ++frames > budget * count)
-          throw new Error(frames + ' frames for ' + count + ' keys');
+          throw new Error(
+            frames + ' frames for ' + count + ' copies of ' + item,
+          );
         return Reflect.apply(push, this, items);
       };
       try {
-        assert.equal(lex.scanInlineGroup(line, 0), 7);
+        assert.equal(lex.scanInlineGroup(line, 0), first);
         assert.equal(
           lex('p ' + line).filter(
             (token) => token.type === 'tag' && token.val === 'code',

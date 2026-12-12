@@ -159,13 +159,21 @@ function copyEntries(
   return target;
 }
 
+function overlaySources(target, registry, names) {
+  copyEntries(target, registry, names);
+  retainPhysicalSources(target, registry);
+  // A loader can deliberately clear an older frame when the original bytes
+  // have no text view. Keep the absence distinct from an explicit empty string.
+  for (const key of physicalNames(registry) || [])
+    if (!Object.hasOwn(registry, key)) Reflect.deleteProperty(target, key);
+}
+
 function merge(...registries) {
   const sources = Object.create(null);
   const origins = Object.create(null);
   const allocations = new Map();
   for (const registry of registries) {
-    copyEntries(sources, registry);
-    retainPhysicalSources(sources, registry);
+    overlaySources(sources, registry);
     const incoming = originsOf(registry);
     const excluded = physicalNames(registry);
     copyEntries(origins, incoming, undefined, false, false, excluded);
@@ -652,9 +660,8 @@ function compose(registries, overlay, authoredNames) {
     if (origins) registryCopies.set(origins, originsOut);
   }
   if (overlay) {
-    retainPhysicalSources(sources, overlay);
     const names = carrierNames.get(overlay);
-    copyEntries(sources, overlay, names);
+    overlaySources(sources, overlay, names);
     const excluded = physicalNames(overlay);
     copyEntries(originsOut, overlayOrigins, names, false, true, excluded);
     for (const key of excluded || [])

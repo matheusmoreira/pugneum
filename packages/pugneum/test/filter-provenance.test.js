@@ -5,6 +5,20 @@ const parse = require('pugneum-parser');
 const load = require('pugneum-loader');
 const filter = require('pugneum-filterer');
 
+const parseAt = (source, filename) =>
+  parse(lex(source, {filename}), {filename});
+
+function publish(source, filename, sources) {
+  return load(parseAt(source, filename), {
+    lex,
+    parse,
+    filename,
+    source,
+    sources,
+    canonicalize: (name) => name,
+  });
+}
+
 test('ordinary filtering and rendering leave unused origin metadata lazy', () => {
   const render = require('pugneum-renderer');
   const pg = require('../');
@@ -226,6 +240,54 @@ test('physical provenance survives registry copies reused as source overlays', (
     const fresh = emit('p fresh', map);
     assert.notEqual(fresh.nodes[0].filename, key);
   }
+});
+
+test('a cleared physical frame overrides a retained copy of the old file', () => {
+  const link = require('pugneum-linker');
+  const {merge} = require('pugneum-error/source-registry');
+  const sources = {};
+  const filename = 'part.pg';
+  const previous = link.assemble(
+    filter(
+      publish(':make', filename, sources),
+      {make: {type: 'pugneum', filter: () => 'p Previous'}},
+      {sources},
+    ),
+  );
+  const bytes = Buffer.from('img(src=picture)');
+  bytes[0] = 0xff;
+  const file = load(parse(lex('include:text bytes.bin')), {
+    lex,
+    parse,
+    sources,
+    resolve: () => filename,
+    read: () => bytes,
+  }).nodes[0].file;
+  file.raw[0] = 0x69;
+  const current = parseAt(file.str, filename);
+  assert.equal(Object.hasOwn(sources, filename), false);
+  for (const frame of [undefined, '', 'current source']) {
+    if (frame !== undefined) sources[filename] = frame;
+    for (const nodes of [
+      [current, previous],
+      [previous, current],
+    ]) {
+      const warnings = [];
+      const result = link.resolve({type: 'Block', nodes}, {sources, warnings});
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.filename, w.source]),
+        [['PUGNEUM:IMG_WITHOUT_ALT', filename, frame ?? '']],
+      );
+      for (const copy of [
+        filter.sources(result),
+        merge(filter.sources(previous), sources),
+      ]) {
+        assert.equal(Object.hasOwn(copy, filename), frame !== undefined);
+        assert.equal(copy[filename], frame);
+      }
+    }
+  }
+  assert.equal(filter.sources(previous)[filename], ':make');
 });
 
 test('filter rollback preserves a nested physical source committed at its generated name', () => {

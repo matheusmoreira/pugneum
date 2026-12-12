@@ -242,9 +242,9 @@ function allocationRecords(registry) {
 // A filter's output coordinates can replace the last visible occurrence
 // of its input filename. Keep that authored claim on the rewritten Block.
 // A call inside a generated fragment uses that fragment's own allocation.
-function rememberFilterInput(block, filename, registry) {
+function rememberFilterInput(record, filename, registry) {
   if (filename && !isGeneratedFilename(registry, filename))
-    Object.defineProperty(block, filterInput, {
+    Object.defineProperty(record, filterInput, {
       configurable: true,
       value: filename,
     });
@@ -289,7 +289,7 @@ function scalarBodyCarrier(saved, carrier) {
 }
 
 function filterInputLocation(node, role, carrier) {
-  if (role === 'Block') {
+  if (role === 'Block' || role === 'Mixin') {
     const filename = Object.getOwnPropertyDescriptor(node, filterInput)?.value;
     if (filename) return {filename, carrier: independentInput};
   } else if (role === 'Text') {

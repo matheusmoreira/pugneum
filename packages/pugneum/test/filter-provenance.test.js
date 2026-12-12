@@ -1245,6 +1245,38 @@ test('a reused entry map preserves active mixin origins during assembly', () => 
   }
 });
 
+test('layout assembly keeps the source of extracted mixin declarations', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  const local = 'mixin local\n  p local';
+  const library = make('mixin library\n  p lib');
+  const filename = library.nodes[0].filename;
+  const source = 'extends layout.pg\n:kid';
+  const sources = {[filename]: source};
+  const root = parseAt(source, filename);
+  root.nodes[0].file.ast = parseAt('p outside', 'layout.pg');
+  filter(
+    root,
+    {kid: {type: 'pugneum', filter: () => local}},
+    {
+      filename,
+      source,
+      sources,
+    },
+  );
+  const assembled = link.assemble(root, {sources});
+  assembled.nodes.push(library);
+  const final = link.assemble(assembled, {sources});
+  for (const stage of [link.resolve, render]) {
+    const warnings = [];
+    stage(final, {filename, warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.source]),
+      [['PUGNEUM:UNUSED_MIXIN', local]],
+    );
+  }
+});
+
 test('assembly reserves authored origins before combining generated roots', () => {
   const link = require('pugneum-linker');
   const render = require('pugneum-renderer');

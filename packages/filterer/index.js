@@ -778,7 +778,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   // terminal authored source even through several generated filter levels.
   writeFilterField(origins, identity, authoredOrigin);
   locations.registerGenerated(identity, authoredOrigin);
-  return {filename: identity, inputFilename};
+  return {filename: identity, inputFilename, authoredOrigin};
 }
 
 // Build the location/source context object shared by every error() call in
@@ -1204,6 +1204,16 @@ function applyFilterResult(
           generated.inputFilename,
           enclosing || options.sources,
         );
+      // Layout assembly extracts declarations from their enclosing Blocks.
+      // Keep the terminal authored name on the declaration that survives,
+      // including when one generated filter invoked another.
+      for (const [record, role] of generatedRecords)
+        if (role === 'Mixin' && !record.call)
+          sourceRegistries.rememberFilterInput(
+            record,
+            generated.authoredOrigin,
+            enclosing || options.sources,
+          );
       if (foreign && !wrap) {
         Object.defineProperty(
           node,
@@ -1285,7 +1295,7 @@ function applyFilterResult(
 function parsePugneum(result, name, node, options, sourceState, mixinContext) {
   const lex = require('pugneum-lexer');
   const parse = require('pugneum-parser');
-  const {filename, inputFilename} = registerGeneratedSource(
+  const {filename, inputFilename, authoredOrigin} = registerGeneratedSource(
     result,
     name,
     node,
@@ -1303,7 +1313,7 @@ function parsePugneum(result, name, node, options, sourceState, mixinContext) {
     source: result,
   });
   const tokens = lex(result, reopts);
-  return {ast: parse(tokens, reopts), filename, inputFilename};
+  return {ast: parse(tokens, reopts), filename, inputFilename, authoredOrigin};
 }
 
 function enterFilter(node, name, options, context) {

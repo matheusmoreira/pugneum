@@ -1846,6 +1846,8 @@ describe('context-aware reference shorthand boundaries', () => {
     const recovered = ' ![r \\@[x] `(])';
     const resource = '*(![r \\@[x] !("" alt])';
     const siblings = ' ![r \\@[x] *(![r \\@[x] *(open]))';
+    const titled = '*(*(![r \\@[x](title="])@()") ![r \\@[x] *(o]))';
+    const wrapped = '*(![r \\@[x](title="]") ![r \\@[x](a])';
     const row = '*(' + Array(count).fill(image).join(' ') + ')';
     for (const [source, expectedEnd, maxFrames] of [
       [row, row.length, 3 * count],
@@ -1871,6 +1873,8 @@ describe('context-aware reference shorthand boundaries', () => {
         5 * count,
       ],
       [Array(count).fill(genuine).join(' '), genuine.length, 16],
+      [Array(count).fill(titled).join(' '), titled.length, 32 * count],
+      [Array(count).fill(wrapped).join(' '), wrapped.length, 16 * count],
       [
         Array(count)
           .fill(resource + siblings)

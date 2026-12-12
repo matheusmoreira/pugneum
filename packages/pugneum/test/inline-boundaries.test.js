@@ -632,6 +632,14 @@ test('a third group cannot supply a closer to either of two earlier images', () 
     bare[0] + ' !("" alt]',
     '<img src="/r" alt="\\@[x] !(&quot;&quot; alt">',
   ];
+  const fragment = strong([
+    bare[0] + ' `(a]',
+    '<img src="/r" alt="\\@[x] `(a">',
+  ]);
+  const attributed = [
+    bare[0] + '(data[y])',
+    '<img src="/r" alt="\\@[x" data[y]>',
+  ];
   const genuine = [open[0] + ')', bare[1] + ' <strong>open]</strong>'];
   for (const groups of [
     [open, bare, code],
@@ -640,12 +648,19 @@ test('a third group cannot supply a closer to either of two earlier images', () 
     [strong(bare), strong(strong(bracket)), code],
     [strong(bracket), bare, paired],
     [strong(resource), bare, strong(genuine)],
-    [strong(bracket), bare, ['@(/x ] T)', '<a href="/x">] T</a>']],
+    [strong(resource), attributed],
+    [strong(bracket), attributed],
     [
-      strong([bare[0] + ' `(a]', '<img src="/r" alt="\\@[x] `(a">']),
-      bare,
-      ['!(a ])', '<img src="a" alt="]">'],
+      strong([
+        bare[0] + '(src=x data[y]',
+        '<img src="/r" alt="\\@[x](src=x data[y">',
+      ]),
+      attributed,
     ],
+    [strong(bracket), bare, ['@(/x ] T)', '<a href="/x">] T</a>']],
+    [fragment, bare, ['!(a ])', '<img src="a" alt="]">']],
+    [fragment, bare, ['@(/x ])', '<a href="/x">]</a>']],
+    [fragment, bare, ['#(b hi])', '<b>hi]</b>']],
   ]) {
     assertIndependentGroups(
       refs,
@@ -666,6 +681,78 @@ test('a later wrapper cannot supply a closer to a recovered image', () => {
       '"></strong>';
     assertIndependentGroups(refs, [group, group], [html, html]);
   }
+});
+
+test('replayed image trials respect every enclosing closer and paired escape', () => {
+  const refs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  for (const [title, tail, depth, after] of [
+    [']', '(a', 1, ''],
+    ['])@()', ' *(o', 2, ''],
+    [']', '(data[y', 2, ''],
+    [']', ' `(a', 2, ' end'],
+    [']', ' !(src', 2, ''],
+    [']', ' `(', 1, ''],
+  ]) {
+    const body = image + '(title="' + title + '") ' + image + tail + ']';
+    const html =
+      '<img src="/r" alt="\\@[x" title="' +
+      title +
+      '"> <img src="/r" alt="\\@[x]' +
+      tail +
+      '">';
+    const group =
+      '*('.repeat(depth) + body + ')' + after + ')'.repeat(depth - 1);
+    const output =
+      '<strong>'.repeat(depth) +
+      html +
+      '</strong>' +
+      after +
+      '</strong>'.repeat(depth - 1);
+    assert.equal(lex.scanInlineGroup(group, 0), group.length, group);
+    assert.equal(pg.render(refs + 'p ' + group), '<p>' + output + '</p>');
+    assertIndependentGroups(refs, [group, group], [output, output]);
+    assertIndependentGroups(
+      refs,
+      [group, '*(\\@[a ) y] end)'],
+      [output, '<strong>@[a ) y] end</strong>'],
+    );
+    assertIndependentGroups(
+      refs,
+      [group, image + '(data[y])'],
+      [output, '<img src="/r" alt="\\@[x" data[y]>'],
+    );
+  }
+});
+
+test('only viable attributes can protect a following image bracket', () => {
+  const refs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  const first = '*(' + image + '(data[y])';
+  for (const attrs of ['src=x', 'Alt=X', 'id=first ID=second']) {
+    const second = image + '(' + attrs + ' data[y])';
+    const shared = first + ' ' + second;
+    assert.equal(lex.scanInlineGroup(shared, 0), shared.length);
+    assert.equal(
+      pg.render(refs + 'p ' + shared),
+      '<p><strong><img src="/r" alt="\\@[x" data[y]> <img src="/r" alt="\\@[x](' +
+        attrs +
+        ' data[y"></strong></p>',
+    );
+    assert.throws(() => pg.render(refs + 'p ' + second), {
+      code: attrs.startsWith('id')
+        ? 'PUGNEUM:DUPLICATE_ID'
+        : 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+    });
+  }
+  assertIndependentGroups(
+    refs,
+    [first, image + '(class=x CLASS=y data[y])'],
+    [
+      '<strong><img src="/r" alt="\\@[x](data[y"></strong>',
+      '<img class="x y" src="/r" alt="\\@[x" data[y]>',
+    ],
+  );
 });
 
 test('a literal image can end a wrapper where a quoted title cannot', () => {

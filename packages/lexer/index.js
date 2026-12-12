@@ -771,10 +771,14 @@ function hasSiblingCloser(str, index, end, required, offsets) {
 // own their internal delimiters. Direct suffix scans share the result for
 // each position reached at the outer depth.
 function outsideClosingParen(str, state, start, required, options) {
+  // The first disputed group must leave the entire outstanding count.
+  // After the first free closer, later groups are independent again.
+  if (options?.reserve) options = {...options, required};
   while (required-- > 0) {
     const end = outsideBoundary(str, state, start, options);
     if (end === -1) return -1;
     start = end + 1;
+    if (options?.reserve) options = {referenceText: options.referenceText};
   }
   return start - 1;
 }
@@ -783,7 +787,7 @@ function outsideBoundary(
   str,
   state,
   start,
-  {limit, referenceText, bracket, reserve} = {},
+  {limit, referenceText, bracket, reserve, required} = {},
 ) {
   const cache = state.cache ?? state;
   if (start >= (limit ?? str.length)) return -1;
@@ -793,7 +797,9 @@ function outsideBoundary(
     ? 'brackets'
     : referenceText
     ? 'referenceParens'
-    : reserve ?? 'parens';
+    : reserve
+    ? reserve + required
+    : 'parens';
   const boundaries = (suffixes[key] ??= new Map());
   const known = boundaries.get(str.length - start);
   if (known !== undefined) return known === -1 ? -1 : str.length - known;
@@ -801,7 +807,7 @@ function outsideBoundary(
   // An independent following group can have its own disputed closing
   // bracket. Resolve its outside prose first without recursing down a line
   // of such groups. Dependencies always start farther to the right.
-  const task = {start, boundaries, bracket, reserve};
+  const task = {start, boundaries, bracket, reserve, required, key};
   const independent = limit === undefined && !referenceText;
   if (independent && cache.probingOutside) {
     cache.pending = task;
@@ -814,10 +820,11 @@ function outsideBoundary(
   while (work.length) {
     const current = work.at(-1);
     const groups = independent
-      ? (probes[current.reserve ?? 'free'] ??= {
+      ? (probes[current.reserve ? current.key : 'free'] ??= {
           suffixes,
           probingOutside: true,
           reserve: current.reserve,
+          required: current.required,
         })
       : undefined;
     const frame = parenFrame('*', false, referenceText);
@@ -849,10 +856,24 @@ function outsideBoundary(
   }
 }
 
-function viableAttributes(str, start, end) {
+function viableAttributes(str, start, end, reference) {
   if (end === -1) return false;
   try {
-    return new Lexer(str.slice(start, end), {}).attrs();
+    const trial = new Lexer(str.slice(start, end), {});
+    if (!trial.attrs()) return false;
+    if (!reference) return true;
+    // When a complete literal reading competes with attached attributes,
+    // only a list accepted by the reference can protect its closing bracket.
+    // The reference supplies its own URL and, for images, alternative text.
+    const names = new Set(reference.image ? ['src', 'alt'] : ['href']);
+    for (const token of trial.tokens) {
+      if (token.type !== 'attribute') continue;
+      const name = token.name.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+      if (name === 'class') continue;
+      if (names.has(name)) return false;
+      names.add(name);
+    }
+    return true;
   } catch (error) {
     if (!error.code?.startsWith('PUGNEUM:')) throw error;
     return false;
@@ -918,6 +939,18 @@ function prospectiveAttributeEnd(str, state, start) {
   return end;
 }
 
+// A disputed candidate inside an earlier trial can use a closing
+// parenthesis only if all enclosing frames still have their own. Count
+// free delimiters after the entire candidate, including for attributes.
+function leavesEnclosingClosers(str, state, parent, start, end) {
+  if (parent.siblingLimit === undefined || start >= parent.siblingLimit)
+    return true;
+  // A limit found for this very trial already counted its own closers.
+  // An inherited limit may leave only some of those closers available.
+  if (!parent.followsBracketEscape && end <= parent.siblingLimit) return true;
+  return outsideClosingParen(str, state, end, parent.requiredParens) !== -1;
+}
+
 function possibleSiblingOpener(str, state, index, opener) {
   if (
     opener === undefined ||
@@ -947,6 +980,11 @@ function possibleSiblingOpener(str, state, index, opener) {
   const start =
     str[index] === '(' ? prospectiveAttributeEnd(str, state, index) : index;
   if (start === -1) return;
+  if (
+    start !== index &&
+    !leavesEnclosingClosers(str, state, parent, index, start)
+  )
+    return;
   if (required === 0 && !cache.reserve) return opener;
   // A complete attribute list or literal span protects its brackets.
   // A following candidate still owes the reserved parenthesis when it
@@ -954,13 +992,14 @@ function possibleSiblingOpener(str, state, index, opener) {
   // we already know that endpoint. Check prose when the trial finishes.
   const protectedContent =
     start !== index
-      ? viableAttributes(str, index, start)
+      ? viableAttributes(str, index, start, parent)
       : !parenFrame(str[index], false).rich;
   const reserve =
     cache.reserve &&
     !parent.followsBracketEscape &&
+    (required || cache.reserve === 'protected' || !protectedContent) &&
     (start === index || str[start - 2] === ']')
-      ? 1
+      ? cache.required
       : 0;
   // A later complete group can satisfy the raw count without leaving a
   // free closer after these attributes. Check the actual suffix as well.
@@ -1001,18 +1040,20 @@ function possibleSiblingOpener(str, state, index, opener) {
     )
       return opener;
     // A literal reference ending immediately before ')' can close its own
-    // wrapper here. Keep an independent following sibling intact. A quoted
-    // attribute that continues beyond ']' still needs its enclosing closer.
+    // wrapper here. Quoted content continuing past ']' cannot. A replay
+    // already reclaimed the earlier image, so later independent elements
+    // keep their own delimiters without another reservation.
     let reservation;
-    if (protectedContent) {
-      if (str[scope.literalEnd - 2] !== ']') reservation = 'protected';
+    if (protectedContent && !scope.recoveredImage) {
+      if (str[scope.literalEnd - 2] !== ']' || start > scope.literalEnd)
+        reservation = 'protected';
       else if (start === index) reservation = 'literal';
       else reservation = 'attributes';
     }
     const end = outsideClosingParen(
       str,
       state,
-      scope.literalEnd,
+      Math.max(start, scope.literalEnd),
       outside + 1 + reserve,
       {
         referenceText: scope.referenceText,
@@ -1089,32 +1130,27 @@ function finishInlineFrame(str, state, frame, index) {
     // Verify that its ')' is available outside the complete groups that
     // would follow the literal image.
     const start = state.end - frame.position;
-    // Lookahead assumed the earlier literal boundary. If this candidate
-    // reached its reserved closer, prove the full outer count after it.
-    if (
-      start < reference.siblingLimit &&
-      index >= reference.siblingLimit &&
-      outsideClosingParen(str, state, index + 1, reference.requiredParens) ===
-        -1
-    )
+    if (!leavesEnclosingClosers(str, state, reference, start, index + 1))
       return {end: -1};
     const literal = literalReferenceEnd(str, state, reference, start, index);
     if (literal !== -1) {
-      // A sibling competing with an earlier protected group needs a spare
-      // closer. An independently complete literal span keeps its own pair
-      // against an earlier literal span, as does a complete sibling after
-      // an image whose literal alternative ended at the wrapper boundary.
-      const reserved = state.cache?.reserve;
       if (
-        reserved &&
+        (str[start] === '@' || str[start] === '!') &&
+        !readLeadingField(str.slice(start + 2, index)).raw
+      )
+        return {end: -1};
+      // A complete literal span still takes priority over a competing
+      // plain formatting marker. A separate tag or resource has its own
+      // head and closing delimiter, even when its label admits rich text.
+      const reserved = state.cache?.reserve;
+      const prose =
+        frame.kind === 'text-paren' && frame.rich && str[start] !== '@';
+      if (
+        (reserved === 'protected' || (reserved === 'literal' && prose)) &&
         !reference.followsBracketEscape &&
         !reference.requiredParens &&
         literal + 1 === index &&
-        (reserved === 'protected' ||
-          (reserved === 'literal' && frame.rich) ||
-          ((str[start] === '@' || str[start] === '!') &&
-            !readLeadingField(str.slice(start + 2, index)).raw)) &&
-        outsideBoundary(str, state, index + 1) === -1
+        outsideClosingParen(str, state, index + 1, state.cache.required) === -1
       )
         return {end: -1};
       const free = outsideBoundary(str, state, literal + 1);
@@ -1191,7 +1227,7 @@ function finishInlineFrame(str, state, frame, index) {
       if (
         end > 0 &&
         str.slice(index + 2, end).includes(']') &&
-        viableAttributes(str, index + 1, end)
+        viableAttributes(str, index + 1, end, parent)
       )
         return finishInlineFrame(str, state, parent, index);
     }
@@ -1321,8 +1357,9 @@ function scanCompleteInline(str, start, frame, cache, keyProbe) {
 }
 
 function escapedBracketOpener(str, state, index, parent) {
-  // A provisional sibling can be replayed at the same position but with
-  // additional enclosing parentheses still owed. Recheck its escapes then.
+  // A provisional sibling can be replayed at the same position and depth
+  // under a different disputed boundary. Compare bounds as suffix offsets
+  // so repeated scans of one input can still share identical decisions.
   const context =
     parent.kind +
     ':' +
@@ -1331,6 +1368,8 @@ function escapedBracketOpener(str, state, index, parent) {
     parent.rich +
     ':' +
     parent.requiredParens +
+    ':' +
+    (parent.siblingLimit === undefined ? '' : state.end - parent.siblingLimit) +
     ':' +
     (parent.scope ?? '');
   // All successive direct scans consume suffixes of one input. A paired

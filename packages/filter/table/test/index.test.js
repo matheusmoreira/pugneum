@@ -867,6 +867,76 @@ describe('section markers', () => {
 });
 
 describe('inline cell contexts', () => {
+  test('ambiguous reference names and adjacent expressions keep their own pipes', () => {
+    // References await document resolution. Compare their public names and
+    // labels here, and render the independent expressions beside them.
+    function contents(tag) {
+      return tag.block.nodes.map((node) =>
+        node.type === 'ReferenceLink' || node.type === 'ReferenceImage'
+          ? [node.type, node.name, render(node.block)]
+          : render(node),
+      );
+    }
+
+    for (const [reference, expected, sibling, html] of [
+      [
+        '@[k@[x]',
+        ['ReferenceLink', 'k@[x', ''],
+        '#(b: :text:verbatim left|right])',
+        '<b>left|right]</b>',
+      ],
+      [
+        '@[k@[x]#(:text(filename=x) left|right]',
+        ['ReferenceLink', 'k@[x]#(:text(filename=x)', 'left|right'],
+        '`(]|code)',
+        '<code>]|code</code>',
+      ],
+      [
+        '![k@[x]',
+        ['ReferenceImage', 'k@[x', ''],
+        '#(b(title="]|title") left|right])',
+        '<b title="]|title">left|right]</b>',
+      ],
+      [
+        '![k@[x]w*(left|right]',
+        ['ReferenceImage', 'k@[x]w*(left|right', ''],
+        '!(icon)(title="]|alt")',
+        '<img src="icon" alt="" title="]|alt">',
+      ],
+    ]) {
+      const body = reference + sibling;
+      const ordinary = contents(applyTableSource('p ' + body).nodes[0]);
+      assert.deepEqual(ordinary, [expected, html], body);
+      const folded = 'p.\r\n  ' + body.replace(': ', ':\r\n    ');
+      assert.deepEqual(
+        contents(applyTableSource(folded).nodes[0]),
+        ordinary,
+        folded,
+      );
+
+      for (const pipe of ['|', '│']) {
+        const row = (...cells) =>
+          ['  ' + pipe, cells.join(' ' + pipe + ' '), pipe].join(' ');
+        const source = [
+          ':table',
+          row(body, 'tail'),
+          row(reference, sibling, 'tail'),
+        ].join('\r\n');
+        const rows = collectNodes(applyTableSource(source), 'Tag')
+          .filter((tag) => tag.name === 'tr')
+          .map((tr) => tr.block.nodes.map(contents));
+        assert.deepEqual(
+          rows,
+          [
+            [ordinary, ['tail']],
+            [[expected], [html], ['tail']],
+          ],
+          source,
+        );
+      }
+    }
+  });
+
   test('word apostrophes preserve quoted and grouped cell boundaries', () => {
     for (const delimiter of ['|', '│']) {
       for (const name of [

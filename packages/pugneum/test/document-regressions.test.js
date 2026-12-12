@@ -479,6 +479,63 @@ test('reference alternatives join visible footnote lines before TOC extraction',
   }
 });
 
+test('mixins preserve deferred joins when inserting label content', () => {
+  for (const [lines, expected] of [
+    ['#(+empty)', 'Default'],
+    ['A\n    #(+empty)\n    B', 'A B'],
+  ]) {
+    for (const placement of ['declaration', 'slot', 'mixed', 'given']) {
+      const slots =
+        placement === 'mixed'
+          ? 'block title\n  block'
+          : placement === 'given'
+          ? 'block title\n  given title\n    p base'
+          : 'block';
+      const doc = parse(
+        lex(
+          'mixin empty\n  block\nmixin label\n  ' +
+            slots +
+            '\nreferences\n  r /r Default\ntoc\nh2#a ![r]',
+        ),
+      );
+      const body = parse(
+        lex('footnotes\n  n\n    #(+empty)\n    ' + lines + '\n    #(+empty)'),
+      ).nodes[0].definitions[0].block;
+      const call = parse(
+        lex(placement === 'given' ? '+label\n  block title' : '+label'),
+      );
+      doc.nodes.at(-1).block.nodes[0].block = call;
+      if (placement === 'declaration') doc.nodes[1].block = body;
+      else if (placement === 'given') doc.nodes[1].block.nodes[1].block = body;
+      else call.nodes[0].block = body;
+
+      const document = parseDocument(render(link.resolve(doc)));
+      assert.equal(tags(document, 'img')[0].attribs.alt, expected, placement);
+      assert.deepEqual(tocEntries(document), [['#a', expected]], placement);
+    }
+  }
+});
+
+test('a marked caller block still supplies named and unnamed slots separately', () => {
+  const doc = parse(
+    lex(
+      'mixin empty\n  block\nmixin label\n  block title\n    p Fallback\n  block\n+label\n  block title\n    p Header',
+    ),
+  );
+  const body = parse(
+    lex('footnotes\n  n\n    #(+empty)\n    A\n    #(+empty)\n    B'),
+  ).nodes[0].definitions[0].block;
+  const call = doc.nodes.at(-1);
+  // A separator inside an ordinary nested Block is literal text. Moving it
+  // up into the footnote body would discard the trailing space.
+  body.nodes.push({type: 'Block', nodes: [{...body.nodes[1]}]});
+  body.nodes.unshift(...call.block.nodes);
+  call.block = body;
+  for (const input of [doc, link.resolve(doc)]) {
+    assert.equal(render(input), '<p>Header</p>A B ');
+  }
+});
+
 test('TOC comment projection reads only block comment children', () => {
   for (const type of ['Comment', 'BlockComment']) {
     const ast = parse(lex('toc\nh2#title'));

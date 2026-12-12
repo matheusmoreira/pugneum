@@ -7,7 +7,8 @@ const cloneGraph = require('pugneum-walker/clone-graph');
 const diagnostics = require('./diagnostics');
 const {
   inspectMixinSlots,
-  callerBlockNodes,
+  callerBlockOccurrences,
+  appendCallerContent,
   createMixinScope,
   resolveMixinBinding,
   selectedParts,
@@ -532,7 +533,8 @@ class MixinExpander {
       namedBlocks = Object.create(null);
       const unnamedNodes = [];
       if (mixin.block) {
-        for (const node of callerBlockNodes(mixin.block)) {
+        for (const part of callerBlockOccurrences(mixin.block)) {
+          const {node} = part;
           if (this.imageAlternative && discardedImageLabelTypes.has(node.type))
             continue;
           if (
@@ -544,7 +546,7 @@ class MixinExpander {
             if (!(node.name in namedBlocks)) namedBlocks[node.name] = [];
             namedBlocks[node.name].push(node);
           } else if (slots.usesUnnamedBlock) {
-            unnamedNodes.push(node);
+            appendCallerContent(unnamedNodes, part);
           } else {
             this.error(
               'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
@@ -578,14 +580,15 @@ class MixinExpander {
       const discarded = slots.usesNamedBlocks
         ? discardedMixinBodies(declared.block, this.callStack.at(-1))
         : undefined;
-      return this.expandBody(
+      const body = this.expandBody(
         this.cloneAst(
           declared.block,
           mixin,
           "materializing mixin '" + mixin.name + "'",
           discarded,
         ),
-      ).nodes;
+      );
+      return mixinContents(body);
     } finally {
       this.mixinScope = callerScope;
       this.callStack.pop();
@@ -631,7 +634,7 @@ class MixinExpander {
       return target
         ? this.expandNodes(
             this.cloneAst(
-              target.type === 'Block' ? target.nodes : [target],
+              mixinContents(target),
               mixinBlock,
               'materializing an unnamed mixin block',
             ),
@@ -648,7 +651,7 @@ class MixinExpander {
     return frame.suppliedBlockNames.has(given.name)
       ? this.expandNodes(
           this.cloneAst(
-            given.block.nodes,
+            mixinContents(given.block),
             given,
             "materializing given block '" + given.name + "'",
           ),
@@ -805,6 +808,12 @@ function collectFootnoteRefs(ast, enqueue) {
     enqueue(node);
     if (documentLeaf(node)) return false;
   });
+}
+
+// An ordinary Block is just a sequence. A parsed footnote body still
+// needs to decide which lines emitted content after mixin expansion.
+function mixinContents(body) {
+  return body.type === 'Block' && !body.isFootnoteBody ? body.nodes : [body];
 }
 
 function appendItems(target, items) {

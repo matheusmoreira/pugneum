@@ -21,13 +21,20 @@ function* callerBlockOccurrences(
   roots,
   carrier,
   childSource,
+  group,
 ) {
   if (!block) return;
   if (typeOf(block) !== 'Block') {
-    yield {node: block, carrier};
+    yield group ? {node: block, carrier, group} : {node: block, carrier};
     return;
   }
   const source = roots?.get(block) || carrier;
+  // Slot discovery looks through every Block. When collecting the actual
+  // unnamed content, keep line boundaries local to their owning body.
+  if (group !== false) {
+    const lines = block.isFootnoteBody;
+    if (lines || group) group = {parent: group, carrier: source, lines};
+  }
   for (const [index, node] of block.nodes.entries())
     yield* callerBlockOccurrences(
       node,
@@ -35,7 +42,30 @@ function* callerBlockOccurrences(
       roots,
       childSource ? childSource(node, source, 'nodes', index) : source,
       childSource,
+      group,
     );
+}
+
+function appendCallerContent(nodes, {node, carrier, group}, sites) {
+  if (group) {
+    // Create a wrapper only if some content remains after slot selection.
+    if (!group.nodes) {
+      group.nodes = [];
+      const block = {type: 'Block', nodes: group.nodes};
+      if (group.lines) block.isFootnoteBody = true;
+      appendCallerContent(
+        nodes,
+        {node: block, carrier: group.carrier, group: group.parent},
+        sites,
+      );
+    }
+    nodes = group.nodes;
+  }
+  if (sites) {
+    if (!sites.has(nodes)) sites.set(nodes, []);
+    sites.get(nodes).push(carrier);
+  }
+  nodes.push(node);
 }
 
 function* callerBlockNodes(block, typeOf) {
@@ -56,7 +86,7 @@ function inspectMixinSlots(
   const isCall = options.isCall || ((node) => node.call);
   const childSite = options.childSite;
   const incomingNodes = (block, site) => [
-    ...callerBlockOccurrences(block, typeOf, undefined, site, childSite),
+    ...callerBlockOccurrences(block, typeOf, undefined, site, childSite, false),
   ];
   function slotFrame(
     scope,
@@ -402,6 +432,7 @@ module.exports = {
   inspectMixinSlots,
   callerBlockNodes,
   callerBlockOccurrences,
+  appendCallerContent,
   createMixinScope,
   resolveMixinBinding,
   selectedParts,

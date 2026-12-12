@@ -16,6 +16,7 @@ const {
   createMixinScope,
   resolveMixinBinding,
   callerBlockOccurrences,
+  appendCallerContent,
 } = require('pugneum-walker/mixin-slots');
 const {readField} = require('pugneum-walker/clone-graph');
 const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
@@ -573,6 +574,7 @@ class Compiler {
   }
 
   renderFootnoteBody(block) {
+    const sources = this.callerSources.get(block.nodes);
     let segmentStart = 0;
     let wroteContent = false;
 
@@ -591,7 +593,8 @@ class Compiler {
           this.visit(
             node,
             block,
-            this.childSite(node, this.currentSite, 'nodes', child),
+            sources?.[child] ||
+              this.childSite(node, this.currentSite, 'nodes', child),
           );
         }
       });
@@ -949,21 +952,26 @@ class Compiler {
         namedBlocks = Object.create(null);
         const unnamedNodes = [];
         if (block) {
-          for (const {node, carrier: site} of callerBlockOccurrences(
+          for (const part of callerBlockOccurrences(
             block,
             this.typeOf,
             undefined,
             blockSite,
             this.childSite,
           )) {
+            const {node, carrier: site} = part;
             const type = this.typeOf(node);
             if ((type === 'Comment' || type === 'BlockComment') && !node.buffer)
               continue;
-            let nodes;
             if (type === 'NamedBlock') {
-              nodes = namedBlocks[node.name] ??= [];
+              const nodes = (namedBlocks[node.name] ??= []);
+              appendCallerContent(
+                nodes,
+                {node, carrier: site},
+                this.callerSources,
+              );
             } else if (slots.usesUnnamedBlock) {
-              nodes = unnamedNodes;
+              appendCallerContent(unnamedNodes, part, this.callerSources);
             } else {
               this.error(
                 'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
@@ -971,10 +979,6 @@ class Compiler {
                 site,
               );
             }
-            if (!this.callerSources.has(nodes))
-              this.callerSources.set(nodes, []);
-            this.callerSources.get(nodes).push(site);
-            nodes.push(node);
           }
         }
         if (unnamedNodes.length > 0) {

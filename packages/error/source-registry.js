@@ -11,6 +11,19 @@ if (!Object.hasOwn(globalThis, readersKey))
   Object.defineProperty(globalThis, readersKey, {value: new WeakMap()});
 const copiedReaders = globalThis[readersKey];
 
+// A nested loader, including one from another installation, can replace a
+// descriptor in place. Check individual registries only after a publication.
+const revisionsKey = Symbol.for('pugneum.sourceRegistry.revisions');
+if (!Object.hasOwn(globalThis, revisionsKey))
+  Object.defineProperty(globalThis, revisionsKey, {
+    value: {current: 0, byRegistry: new WeakMap()},
+  });
+const revisions = globalThis[revisionsKey];
+
+function changed(registry) {
+  revisions.byRegistry.set(registry, ++revisions.current);
+}
+
 // Both source composition and AST graph copies keep a reader bound to the
 // original registry. A subsequent copy can reuse that same bound function.
 function bindReader(getter, receiver, project) {
@@ -118,8 +131,10 @@ function markPhysicalSource(registry, filename) {
   const names = preparePhysicalSources(registry);
   const had = names.has(filename);
   names.add(filename);
+  changed(registry);
   return () => {
     if (physicalNames(registry) !== names) return;
+    changed(registry);
     if (!had) names.delete(filename);
     if (!previous && !names.size)
       Reflect.deleteProperty(registry, physicalNamesKey);
@@ -313,7 +328,17 @@ function trackLocations(
   const pending = [];
   const authored = new Set();
   const generated = new Set();
-  let view, registryCount, authoredCount, outputRegistry;
+  let view, registryCount, authoredCount, outputRegistry, revision;
+
+  function stale() {
+    if (revision === revisions.current) return false;
+    const updated = (registry) => revisions.byRegistry.get(registry) > revision;
+    if (updated(outputRegistry) || updated(overlay)) return true;
+    for (const registry of carriers.registries)
+      if (updated(registry)) return true;
+    revision = revisions.current;
+    return false;
+  }
 
   function add(record, role, parent, fields, trackFilename = true) {
     if (role === 'MixinParameter') return;
@@ -348,13 +373,15 @@ function trackLocations(
       !view ||
       registryCount !== carriers.registries.size ||
       authoredCount !== authored.size ||
-      outputRegistry !== options.sources
+      outputRegistry !== options.sources ||
+      stale()
     ) {
       // Only this pass's new registrations need an additional carrier.
       // The caller's overlay may also contain unrelated physical overrides.
       const output =
         generated.size && !carriers.registries.has(options.sources);
       const selected = overlay || options.sources;
+      revision = revisions.current;
       view = compose(
         output
           ? new Set([options.sources, ...carriers.registries])

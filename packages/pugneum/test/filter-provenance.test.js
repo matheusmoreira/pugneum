@@ -363,6 +363,51 @@ test('the published filter root keeps a physical refresh made during the pass', 
   }
 });
 
+test('a nested load refreshes the next callback on an existing physical source', () => {
+  const filename = 'part.pg';
+  const source = 'p refreshed\n:probe';
+  for (const shared of [true, false]) {
+    for (const lazy of [false, true]) {
+      const sources = {};
+      const root = make('p Earlier', shared ? sources : {});
+      root.nodes.push(...publish(':import', filename, sources).nodes);
+      const seen = [];
+      filter(
+        root,
+        {
+          import: {
+            type: 'syntax',
+            filter(input, attrs, {invocation}) {
+              seen.push(invocation);
+              if (!lazy) return [publish(source, filename, sources)];
+              const file = load(parse(lex('include:text piece.txt')), {
+                lex,
+                parse,
+                sources,
+                resolve: () => filename,
+                read: () => source,
+              }).nodes[0].file;
+              return [parseAt(file.str, filename)];
+            },
+          },
+          probe: {
+            type: 'text',
+            filter(input, attrs, {invocation}) {
+              seen.push(invocation);
+              return input;
+            },
+          },
+        },
+        {sources},
+      );
+      assert.deepEqual(seen, [
+        {filename, line: 1, column: 1, source: ':import'},
+        {filename, line: 2, column: 1, source},
+      ]);
+    }
+  }
+});
+
 test('a cleared physical frame overrides a retained copy of the old file', () => {
   const link = require('pugneum-linker');
   const {merge} = require('pugneum-error/source-registry');

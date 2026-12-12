@@ -1253,6 +1253,24 @@ test('physical source refresh reserves a formerly allocated generated filename',
   }
 });
 
+test('composed locations see physical publication and rollback on an existing name', () => {
+  const {markPhysicalSource, trackLocations} = require('../source-registry');
+  const filename = 'part.pg';
+  const sources = {[filename]: 'original'};
+  markPhysicalSource(sources, filename);
+  const root = {[Symbol.for('pugneum.sourceRegistry')]: sources};
+  const locations = trackLocations(root, {});
+  locations.add(root, 'Block');
+  const frame = () => locations.location({filename}, sources).source;
+  assert.equal(frame(), 'original');
+  const undo = markPhysicalSource(sources, filename);
+  sources[filename] = 'temporary';
+  assert.equal(frame(), 'temporary');
+  sources[filename] = 'original';
+  undo();
+  assert.equal(frame(), 'original');
+});
+
 test('source copies retain provider identity without merging distinct receivers', () => {
   const {compose, merge} = require('../source-registry');
   const origins = Symbol.for('pugneum.generatedSourceOrigins');

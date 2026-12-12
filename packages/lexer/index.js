@@ -394,32 +394,37 @@ const idTokenRe = /^#([\w-]+)/;
 // Use the ordinary token readers on just the bounded candidate. Stop at
 // prose, whose nested groups the boundary scanner has already handled.
 function viableInlineHead(str, start, end) {
-  const source = str.slice(start, end + 1);
-  const trial = new Lexer(source, {}, {originalInput: source});
-  const prose = () =>
-    whitespaceRe.test(trial.input[0]) ||
-    trial.input[0] === '|' ||
-    !!validVariableAt(trial.input, 0);
+  // Pipeless text folds line breaks before child dispatch. Keep the original
+  // indices in the caller for the public scanner's physical source offsets.
+  const source = str.slice(start, end + 1).replace(/(?:\r\n?|\n)[ \t]*/g, ' ');
+  const trial = new Lexer(
+    source,
+    {},
+    {originalInput: source, interpolated: true, boundedText: true},
+  );
+  const text = () =>
+    horizontalWhitespaceRe.test(trial.input[0]) || trial.input[0] === '|';
+  const prose = () => text() || !!validVariableAt(trial.input, 0);
   try {
     for (;;) {
       if (prose()) return true;
       const from = trial.tokens.length;
-      if (trial.input[0] === ':') {
-        if (!trial.filter()) return false;
-      } else {
-        if (
-          !(
-            trial.tag() ||
-            trial.escapedTag() ||
-            trial.call() ||
-            trial.id() ||
-            trial.className()
-          )
-        )
-          return false;
-        while (trial.id() || trial.className() || trial.attrs()) {
-          // Each successful reader advances by one complete suffix.
-        }
+      // Dispatch keywords before ordinary tags, as in a bounded child lexer.
+      trial.advance();
+      const kind = trial.tokens[from]?.type;
+      if (kind === 'filter') {
+        // Each filter owns a separate, case-sensitive set of options.
+        let first = from;
+        do {
+          if (!validAttributeNames(trial.tokens, first, new Set(['filename'])))
+            return false;
+          first = trial.tokens.length;
+        } while (trial.filter());
+        return trial.input === ')' || text();
+      }
+      if (!['tag', 'class', 'id', 'call'].includes(kind)) return false;
+      while (trial.id() || trial.className() || trial.attrs()) {
+        // Each successful reader advances by one complete suffix.
       }
       if (!validAttributeNames(trial.tokens, from, new Set())) return false;
       if (!trial.colon()) return trial.input === ')' || prose();
@@ -907,6 +912,7 @@ function outsideBoundary(
 }
 
 function validAttributeNames(tokens, from, names) {
+  const owner = tokens[from]?.type;
   let list = false;
   for (let i = from; i < tokens.length; i++) {
     const token = tokens[i];
@@ -914,12 +920,21 @@ function validAttributeNames(tokens, from, names) {
       if (list) return false;
       list = true;
     }
-    if (token.type !== 'attribute' && token.type !== 'id') continue;
+    if (
+      token.type !== 'attribute' &&
+      token.type !== 'id' &&
+      token.type !== 'class'
+    )
+      continue;
+    // A mixin call can take arguments, but cannot apply attributes.
+    if (owner === 'call') return false;
     const name =
-      token.type === 'id'
-        ? 'id'
+      token.type !== 'attribute'
+        ? token.type
+        : owner === 'filter'
+        ? token.name
         : token.name.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
-    if (name === 'class') continue;
+    if (owner !== 'filter' && name === 'class') continue;
     if (names.has(name)) return false;
     names.add(name);
   }

@@ -684,6 +684,104 @@ test('impossible tag heads cannot claim the explicit label of a mixed key', () =
   }
 });
 
+test('a disputed inline head uses the grammar of its expression', () => {
+  const defs = 'references\n  k@[x /short\nmixin call\n  i C\n';
+  for (const [key, html] of [
+    ['@[k@[x]', '<a href="/short">k@[x</a>'],
+    ['![k@[x]', '<img src="/short" alt="">'],
+  ]) {
+    for (const [head, expected] of [
+      [':text(a A)', 'hi]'],
+      [':text(a):text(a)', 'hi]'],
+      [':text:verbatim', 'hi]'],
+      ['b: :text:verbatim', '<b>hi]</b>'],
+    ])
+      assertIndependentGroups(
+        defs,
+        [key, '#(' + head + ' hi])'],
+        [html, expected],
+      );
+  }
+  for (const head of [
+    ':text(filename=x)',
+    'mixin',
+    '+call().css',
+    '+call()(id=x)',
+  ]) {
+    const name = 'k@[x]#(' + head;
+    assert.equal(
+      pg.render(
+        'references\n  ' +
+          name +
+          ' /long\nmixin call\n  i C\np (@[' +
+          name +
+          ' hi])',
+        {warnings: []},
+      ),
+      '<p>(<a href="/long">hi</a>)</p>',
+    );
+  }
+});
+
+test('reference lookahead agrees with independent parsing of inline heads', () => {
+  const first = '@[k@[x]';
+  for (const prefix of [
+    'b',
+    'b#x',
+    '.a',
+    'b: :text',
+    ':text',
+    ':text:text',
+    'mixin',
+    'given',
+    'include',
+    'extends',
+  ])
+    for (const suffix of [
+      '',
+      '(a A)',
+      '(class class)',
+      '(filename=name)',
+      '(a a)',
+      '(a):text(a)',
+      ':text',
+      '(a)(b)',
+      '(id=y)',
+      '.foo',
+    ]) {
+      const sibling = '#(' + prefix + suffix + ' hi])';
+      let valid = true;
+      try {
+        parse(lex('p ' + sibling));
+      } catch (error) {
+        assert.match(error.code, /^PUGNEUM:/);
+        valid = false;
+      }
+      assert.equal(
+        lex.scanInlineGroup(first + sibling, 0) === first.length,
+        valid,
+        sibling,
+      );
+    }
+});
+
+test('multiline sibling heads preserve physical offsets after a reference', () => {
+  for (const nl of ['\n', '\r', '\r\n'])
+    for (const key of ['@[k@[x]', '![k@[x]'])
+      for (const head of [
+        'em:' + nl + 'b hi]',
+        '+' + nl + 'show("]")',
+        '+show' + nl + '("]")',
+        'b:' + nl + '  :text:verbatim hi]',
+      ]) {
+        const before = '🌱 ';
+        const line = before + key + '#(' + head + ')';
+        const start = before.length + key.length;
+        assert.equal(lex.scanInlineGroup(line, before.length), start, line);
+        assert.equal(lex.scanInlineGroup(line, start), line.length, line);
+      }
+});
+
 test('a complete inline head after a mixed key keeps its own text', () => {
   const defs = 'references\n  k@[x /short\nmixin call\n  i C\n';
   for (const [head, html] of [

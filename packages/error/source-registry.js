@@ -484,6 +484,27 @@ function trackLocations(
     return false;
   }
 
+  // An inter-stage edit can put a generated declaration before the Block
+  // that supplies its map. Keep the remaining accepted edges in order until
+  // validation discovers all carriers. No second read of AST fields is needed.
+  let deferred;
+  function track(record, role, carrier, fields) {
+    pending.push({record, carrier, fields});
+    const input = filterInputLocation(record, role, carrier);
+    if (input) pending.push(input);
+  }
+
+  function finishValidation() {
+    if (!deferred) return;
+    for (const {record, role, parent, fields} of deferred) {
+      const carrier =
+        carriers.rootFor(record, role) || carriers.owners.get(parent);
+      carriers.owners.set(record, carrier);
+      track(record, role, carrier, fields);
+    }
+    deferred = undefined;
+  }
+
   function add(record, role, parent, fields, trackFilename = true) {
     if (role === 'MixinParameter') return;
     const seen = carriers.owners.has(record);
@@ -491,13 +512,15 @@ function trackLocations(
     carriers.add(record, role, parent, fields);
     const carrier = carriers.owners.get(record);
     if (trackFilename && (!seen || previous !== carrier)) {
-      pending.push({record, carrier, fields});
-      const input = filterInputLocation(record, role, carrier);
-      if (input) pending.push(input);
+      const proposed = role === 'Mixin' && carriers.roots.get(record);
+      if (proposed && !carriers.registries.has(proposed)) deferred ??= [];
+      if (deferred) deferred.push({record, role, parent, fields});
+      else track(record, role, carrier, fields);
     }
   }
 
   function reserveAuthoredNames() {
+    finishValidation();
     for (const {record, filename, carrier, fields} of pending)
       reserve(
         record ? read(record, 'filename', fields) : filename,
@@ -578,6 +601,7 @@ function trackLocations(
 
   return {
     add,
+    finishValidation,
     owners: carriers.owners,
     roots: carriers.roots,
     rootFor: carriers.rootFor,

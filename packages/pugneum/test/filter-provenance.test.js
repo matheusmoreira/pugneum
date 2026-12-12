@@ -1245,6 +1245,42 @@ test('a reused entry map preserves active mixin origins during assembly', () => 
   }
 });
 
+test('refiltering a moved mixin waits for the block that supplies its source', () => {
+  const render = require('pugneum-renderer');
+  const source = 'mixin local\n  :verbatim\n    :probe';
+  for (const before of [true, false]) {
+    for (const syntax of [false, true]) {
+      const generated = make(source);
+      const declaration = generated.nodes[0].nodes.pop();
+      declaration.block = parseAt(
+        declaration.block.nodes[0].val,
+        declaration.filename,
+      );
+      const nodes = before
+        ? [declaration, generated]
+        : [generated, declaration];
+      const doc = parseAt((syntax ? ':bring\n' : '') + '+local', 'host.pg');
+      if (!syntax) doc.nodes.unshift(...nodes);
+      doc.nodes.unshift(make('p Other'));
+      const seen = [];
+      filter(doc, {
+        bring: {type: 'syntax', filter: () => nodes},
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation}) {
+            seen.push([attrs.filename, invocation.source]);
+            return invocation.source ? 'found' : 'missing';
+          },
+        },
+      });
+      assert.deepEqual(seen, [
+        [declaration.filename + ' [fragment 2]', source],
+      ]);
+      assert.equal(render(doc), '<p>Other</p>found');
+    }
+  }
+});
+
 test('a moved generated mixin retains its warning source and origin', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

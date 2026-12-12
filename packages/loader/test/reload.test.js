@@ -441,6 +441,37 @@ test('current lazy revisions refresh shared diagnostics and older views cannot o
   assert.equal(sourceOrigin(sources, 'data.txt'), 'data.txt');
 });
 
+test('pending paths remain reserved for independent filter calls on the same map', () => {
+  const filter = require('pugneum-filterer');
+  const pending = '<filter make output #1 from host.pg:1:1>';
+  const selected = '<filter make output #2 from host.pg:1:1>';
+  for (const binary of [false, true]) {
+    const sources = {};
+    const root = load(parse(lex('include:later data.txt')), {
+      lex,
+      parse,
+      sources,
+      resolve: () => pending,
+      read: () => (binary ? Buffer.from([0xff]) : 'physical'),
+    });
+    const filename = 'host.pg';
+    const fragment = filter(
+      parse(lex(':make', {filename}), {filename}),
+      {make: {type: 'pugneum', filter: () => 'p generated'}},
+      {sources},
+    );
+    assert.equal(fragment.nodes[0].filename, selected);
+    assert.equal(Object.hasOwn(sources, pending), false);
+    filter(
+      root,
+      {later: {type: 'text', binary, filter: () => 'ok'}},
+      {sources},
+    );
+    assert.equal(sources[selected], 'p generated');
+    assert.equal(sources[pending], binary ? undefined : 'physical');
+  }
+});
+
 test('independent loader installations share current source publication and rollback', (t) => {
   const filter = require('pugneum-filterer');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-loader-copies-'));

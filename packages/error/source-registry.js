@@ -11,6 +11,15 @@ if (!Object.hasOwn(globalThis, readersKey))
   Object.defineProperty(globalThis, readersKey, {value: new WeakMap()});
 const copiedReaders = globalThis[readersKey];
 
+// Independently installed loaders can publish into the same caller registry.
+// Their attachment readers and rollback records must share writer authority.
+const lazySourceRevisionsKey = Symbol.for('pugneum.loader.lazySourceRevisions');
+if (!Object.hasOwn(globalThis, lazySourceRevisionsKey))
+  Object.defineProperty(globalThis, lazySourceRevisionsKey, {
+    value: new WeakMap(),
+  });
+const lazySourceRevisions = globalThis[lazySourceRevisionsKey];
+
 // A nested loader, including one from another installation, can replace a
 // descriptor in place. Check individual registries only after a publication.
 const revisionsKey = Symbol.for('pugneum.sourceRegistry.revisions');
@@ -325,6 +334,7 @@ function trackLocations(
   const carriers = trackCarriers((record, fields) =>
     read(record, registryKey, fields),
   );
+  const initialSources = options.sources;
   const pending = [];
   const authored = new Set();
   const priorOrigins = new Set();
@@ -460,7 +470,14 @@ function trackLocations(
     },
     hasAuthoredFilename(filename) {
       reserveAuthoredNames();
-      return authored.has(filename) || priorOrigins.has(filename);
+      // An unrelated filter can share a registry with pending includes.
+      // Check the live attachments without reading the file or its path.
+      return (
+        authored.has(filename) ||
+        priorOrigins.has(filename) ||
+        lazySourceRevisions.get(overlay)?.has(filename) ||
+        lazySourceRevisions.get(initialSources)?.has(filename)
+      );
     },
     reserveOrigins(registry, origins) {
       const current = revisions.byRegistry.get(registry);
@@ -779,6 +796,7 @@ module.exports = {
   copyEntries,
   entryFilename,
   hasPhysicalSource,
+  lazySourceRevisions,
   lookup,
   markChanged,
   markPhysicalSource,

@@ -307,15 +307,35 @@ function acceptGeneratedOutput(
   registries,
 ) {
   let copies;
-  const fields = validateCopy && syntaxProjection(ast, records, schemaFields);
+  let fields = validateCopy && syntaxProjection(ast, records, schemaFields);
+  const {registryCopies, registryOriginals} = context.sourceState;
+  // One registry can arrive on several edges, even in separate callbacks.
+  // Use the copy already owned by the document for every reference to it,
+  // including application aliases and the associated origin table.
+  for (const registry of registries || []) {
+    const owned = registryCopies.get(registry);
+    if (owned && owned !== registry) fields ||= schemaFields;
+    if (owned === registry && Object.hasOwn(registry, generatedSourceOrigins)) {
+      const origins = cloneGraph.readField(
+        registry,
+        generatedSourceOrigins,
+        schemaFields,
+      );
+      if (registries.has(origins)) registryCopies.set(origins, origins);
+    }
+  }
   if (fields) {
     copies = new Map();
     ast = cloneGraph(ast, {
       copies,
+      sharedCopies: registryCopies,
       sourceRegistries: registries,
       copied(original, copy) {
-        if (registries.has(original))
-          context.sourceState.registryOriginals.set(copy, original);
+        if (registries.has(original)) {
+          registryOriginals.set(copy, original);
+          registryCopies.set(original, copy);
+          registryCopies.set(copy, copy);
+        }
       },
       compilationContext: context.compilation,
       location: invocation,
@@ -324,8 +344,9 @@ function acceptGeneratedOutput(
       materialize: (record) => cloneGraph.materializedFields(record, fields),
       property(record, key, descriptor) {
         if (
-          records.get(record) === 'Filter' &&
-          filterFields.Filter.destinations.has(key)
+          (records.get(record) === 'Filter' &&
+            filterFields.Filter.destinations.has(key)) ||
+          (records.get(record) === 'Mixin' && key === sourceRegistry)
         )
           descriptor.configurable = true;
         return true;
@@ -344,6 +365,8 @@ function acceptGeneratedOutput(
         nodeLocation(invocation, context.sourceState.options),
       );
     records = actual;
+  } else if (registries) {
+    for (const registry of registries) registryCopies.set(registry, registry);
   }
   for (const [record, role] of records) {
     context.ownedNodes.add(record);
@@ -373,7 +396,13 @@ function acceptGeneratedOutput(
   return {ast, records};
 }
 
-function createSourceState(options, root, registryOriginals, files) {
+function createSourceState(
+  options,
+  root,
+  registryOriginals,
+  registryCopies,
+  files,
+) {
   // The loader publishes a filtered include's text only on first use. Its
   // resolved path is already a data property, even for undecodable bytes.
   const reserved = new Set();
@@ -386,6 +415,7 @@ function createSourceState(options, root, registryOriginals, files) {
     reserved,
     root,
     registryOriginals,
+    registryCopies,
     options,
     optionsSourcesDescriptor: Object.getOwnPropertyDescriptor(
       options,
@@ -1261,7 +1291,7 @@ function applyFilterResult(
     case 'syntax': {
       validateArrayOutput(result, name, type, node, options);
       const fields = new Map();
-      const registries = new WeakSet();
+      const registries = new Set();
       const validate = (output, schemaFields) =>
         validateGeneratedAst(
           output,
@@ -1581,6 +1611,7 @@ function applyFilters(ast, filters, options, context) {
     const ownedNodes = new WeakSet();
     const files = [];
     const registryOriginals = new WeakMap();
+    const registryCopies = new WeakMap();
     const locations = sourceRegistries.trackLocations(
       ast,
       options,
@@ -1610,6 +1641,8 @@ function applyFilters(ast, filters, options, context) {
             remapRoot && record === ast ? 'Block' : role,
             parent,
           );
+          const registry = locations.roots.get(record);
+          if (registry) registryCopies.set(registry, registry);
           ownedNodes.add(record);
           if (role === 'FileReference') files.push(record);
         },
@@ -1631,6 +1664,7 @@ function applyFilters(ast, filters, options, context) {
         options,
         sourceRoot,
         registryOriginals,
+        registryCopies,
         files,
       ),
       rootProjection: remapRoot && rootSourceProjection(ast, retained, options),

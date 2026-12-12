@@ -1353,6 +1353,65 @@ test('refiltering a moved mixin waits for the block that supplies its source', (
   }
 });
 
+test('owning immutable syntax keeps references to an existing publisher', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const local = 'mixin local\n  p Local';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const before of [true, false]) {
+    const provider = make(local);
+    const registry = filter.sources(provider);
+    const decl = provider.nodes[0].nodes.pop();
+    decl.metadata = {registry, origins: registry[origins]};
+    const doc = parseAt(':bring', 'host.pg');
+    doc.nodes.splice(before ? 0 : 1, 0, provider);
+    filter(doc, {
+      bring: {type: 'syntax', filter: () => [Object.freeze(decl)]},
+    });
+    const owned = doc.nodes[before ? 1 : 0].nodes[0];
+    assert.notEqual(owned, decl);
+    assert.equal(filter.sources(owned), registry);
+    assert.equal(owned.metadata.registry, registry);
+    assert.equal(owned.metadata.origins, registry[origins]);
+    for (const active of [true, false]) {
+      if (!active) delete provider[Symbol.for('pugneum.sourceRegistry')];
+      for (const stage of [render, link.resolve]) {
+        const warnings = [];
+        stage(doc, {filename: 'host.pg', warnings});
+        assert.deepEqual(
+          warnings.map((w) => [w.code, w.source]),
+          active ? [['PUGNEUM:UNUSED_MIXIN', local]] : [],
+        );
+      }
+    }
+  }
+});
+
+test('separate syntax results agree on a newly owned source map', () => {
+  const render = require('pugneum-renderer');
+  const local = 'mixin local\n  p Local';
+  const provider = make(local);
+  const original = filter.sources(provider);
+  const declaration = provider.nodes[0].nodes.pop();
+  declaration.metadata = original;
+  const root = filter(parseAt(':publish\n:bring', 'host.pg'), {
+    publish: {type: 'syntax', filter: () => [Object.freeze(provider)]},
+    bring: {type: 'syntax', filter: () => [declaration]},
+  });
+  const retained = filter.sources(root.nodes[0].nodes[0]);
+  const owned = root.nodes[1].nodes[0];
+  assert.notEqual(retained, original);
+  assert.equal(filter.sources(owned), retained);
+  assert.equal(owned.metadata, retained);
+  assert.equal(declaration.metadata, original);
+  const warnings = [];
+  render(root, {filename: 'host.pg', warnings});
+  assert.deepEqual(
+    warnings.map((w) => w.source),
+    [local],
+  );
+});
+
 test('a standalone mixin cannot publish its former source map', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

@@ -35,7 +35,7 @@ function* callerBlockOccurrences(
   // owns its separators even if only the destination is a marked body.
   if (group !== false) {
     const lines = block.isFootnoteBody;
-    if (lines || nested) group = {parent: group, carrier: source, lines};
+    if (lines || nested) group = {parent: group, carrier: source, lines, block};
   }
   for (const [index, node] of block.nodes.entries())
     yield* callerBlockOccurrences(
@@ -56,6 +56,14 @@ function appendCallerContent(nodes, {node, carrier, group}, sites) {
       group.nodes = [];
       const block = {type: 'Block', nodes: group.nodes};
       if (group.lines) block.isFootnoteBody = true;
+      // Direct rendering uses its captured sites. The linker has an owned
+      // snapshot and needs the original location on the emitted wrapper.
+      if (!sites) {
+        for (const key of ['filename', 'line', 'column']) {
+          const value = group.block[key];
+          if (value !== undefined) block[key] = value;
+        }
+      }
       appendCallerContent(
         nodes,
         {node: block, carrier: group.carrier, group: group.parent},

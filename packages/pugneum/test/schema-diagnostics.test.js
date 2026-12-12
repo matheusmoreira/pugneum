@@ -103,6 +103,28 @@ test('renderer source names include the filename accepted at every attachment', 
   }
 });
 
+test('mixed slots retain the diagnostic location of a generated caller block', () => {
+  const options = {filename: 'host.pg'};
+  for (const mixed of [false, true]) {
+    const source =
+      'mixin m\n  ' + (mixed ? 'block title\n  ' : '') + 'block\n+m\n  :echo';
+    const doc = parse(lex(source, options), options);
+    filter(doc, {echo: {type: 'pugneum', filter: () => '| X'}});
+    const caller = doc.nodes.at(-1).block.nodes[0];
+    const root = link.resolve(doc);
+    assert.equal(render(root), 'X');
+    assert.throws(() => render(root, {compilationLimits: {astNodes: 2}}), {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      resource: 'astNodes',
+      attempted: 3,
+      filename: caller.filename,
+      line: 1,
+      column: 1,
+      source: '| X',
+    });
+  }
+});
+
 test('slot discovery charges the active shared declaration body and helper child', () => {
   for (const body of [true, false])
     for (const shared of [true, false])

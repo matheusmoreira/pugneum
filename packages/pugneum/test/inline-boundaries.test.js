@@ -684,6 +684,11 @@ test('reclaiming an escaped bracket through nested labels leaves the next refere
         const attrs = 'title="' + value + '"';
         assertIndependentGroups(
           refs,
+          [first + '(' + attrs + ')', '`(])'],
+          [html.replace('>', ' ' + attrs + '>'), '<code>]</code>'],
+        );
+        assertIndependentGroups(
+          refs,
           [first, '![r](' + attrs + ')'],
           [html, '<img src="/r" alt="" ' + attrs + '>'],
         );
@@ -1385,6 +1390,58 @@ test('literal image text leaves bare and attributed siblings inside prose pairs'
         [first, image + '(title="]]")'],
         [expected, tag + ' title="]]">'],
       );
+    }
+  }
+});
+
+test('a title and a following reference leave ordinary prose pairs inside their wrapper', () => {
+  const refs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  const titled = image + '(title="]")';
+  const title = '<img src="/r" alt="\\@[x" title="]">';
+  for (const depth of [0, 1, 3]) {
+    const open = '('.repeat(depth);
+    const close = ')'.repeat(depth);
+    for (const [next, html] of [
+      [image, '<img src="/r" alt="\\@[x">'],
+      ['![r @[s \\@[y] end]', '<img src="/r" alt="@[s \\@[y] end">'],
+      ['@[r @[s \\@[y] end]', '<a href="/r">@[s @[y] end</a>'],
+    ]) {
+      const item = '*(' + open + titled + ' ' + next + close + ')';
+      const output =
+        '<strong>' + open + title + ' ' + html + close + '</strong>';
+      for (const text of ['x', ']', ']@['])
+        assertIndependentGroups(
+          refs,
+          [item, '`(' + text + ')'],
+          [output, '<code>' + text + '</code>'],
+        );
+    }
+  }
+});
+
+test('replaying a disputed wrapper protects complete fields in this cell and the next', () => {
+  const refs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  const tag = '<img src="/r" alt="\\@[x';
+  for (const depth of [1, 2]) {
+    const open = '*('.repeat(depth);
+    const close = ')'.repeat(depth);
+    const start = '<strong>'.repeat(depth);
+    const end = '</strong>'.repeat(depth);
+    for (const brackets of [']', ']]']) {
+      const attr = 't="' + brackets + '"';
+      const next = image + '(' + attr + ')';
+      const html = tag + '" ' + attr + '>';
+      const group = open + image + ' ' + image + '(d[y]' + close;
+      const output = start + tag + '"> ' + tag + '](d[y">' + end;
+      assertIndependentGroups(refs, [group, next], [output, html]);
+
+      const rejected =
+        open + image + '(t="]") ' + next + ' ' + image + '(src=x d[y]' + close;
+      const expected =
+        start + tag + '" t="]"> ' + html + ' ' + tag + '](src=x d[y">' + end;
+      assertIndependentGroups(refs, [rejected, next], [expected, html]);
     }
   }
 });

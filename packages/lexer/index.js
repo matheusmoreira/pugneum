@@ -1062,9 +1062,9 @@ function leavesEnclosingClosers(str, state, parent, start, end) {
 
 // The enclosing prose can already have closed after the disputed ']'.
 // In that case a later independent element owes it no parenthesis.
-function followsClosedWrapper(str, parent, index) {
+function followsClosedWrapper(str, parent, index, reserve) {
   return (
-    parent?.requiredParens &&
+    (parent.requiredParens || reserve) &&
     parent.escapeEnd < index &&
     str.slice(parent.escapeEnd, index).includes(')') &&
     outsideBoundary(str, {}, parent.escapeEnd, {limit: index}) !== -1
@@ -1083,7 +1083,7 @@ function possibleSiblingOpener(str, state, index, opener) {
   const offsets = (cache.parenOffsets ??= []);
   const parent = state.stack.at(-1);
   const required = parent.requiredParens;
-  if (followsClosedWrapper(str, parent, index)) {
+  if (followsClosedWrapper(str, parent, index, cache.reserve)) {
     // Once the independent sibling completes, recover the known outer
     // boundary without probing the rest of the line for more brackets.
     parent.siblingLimit = index;
@@ -1152,7 +1152,7 @@ function possibleSiblingOpener(str, state, index, opener) {
     const stack = state.stack.slice(enclosing).map((frame) => ({...frame}));
     stack[0].stop = true;
     stack[0].afterEscape = undefined;
-    const probe = {stack, end: state.end, literalProbe: true};
+    const probe = {stack, end: state.end, literalProbe: true, enclosing: state};
     boundary = scanInlineContexts(str, probe, index) + 1;
     scope.literalEnd = boundary;
   }
@@ -1333,6 +1333,7 @@ function finishInlineFrame(str, state, frame, index) {
       if (
         (reserved === 'protected' || (reserved === 'literal' && prose)) &&
         !reference.followsBracketEscape &&
+        reference.siblingLimit === undefined &&
         !reference.requiredParens
       )
         required = state.cache.required;
@@ -1392,6 +1393,7 @@ function finishInlineFrame(str, state, frame, index) {
   const ownsEscapes =
     (state.keyProbe || frame.followsBracketEscape) &&
     frame.escapedOpener === undefined;
+  let claim;
   if (parent && !ownsEscapes) {
     if (frame.keyEscape) parent.keyEscape = true;
     if (frame.recoveredImage) parent.recoveredImage = true;
@@ -1399,9 +1401,15 @@ function finishInlineFrame(str, state, frame, index) {
     // parent remains open, try its own closer before disturbing a sibling.
     if (parent.kind === 'bracket' && frame.kind === 'bracket') {
       if (frame.escapedOpener !== undefined) {
-        parent.directEscape = frame.escapedOpener;
-        parent.escapeEnd = index + 1;
-      } else parent.innerBracket ??= frame.directEscape ?? frame.innerBracket;
+        claim = frame.escapedOpener;
+        parent.directEscape = claim;
+      } else if (parent.innerBracket === undefined) {
+        // Giving back a nested pair also frees this frame's closing
+        // bracket. Its parent can take a suffix at exactly that position.
+        parent.innerBracket = frame.directEscape ?? frame.innerBracket;
+        if (parent.directEscape === undefined) claim = parent.innerBracket;
+      }
+      if (claim !== undefined) parent.escapeEnd = index + 1;
     } else if (frame.swallowedParen) {
       parent.directEscape = frame.escapedOpener;
     }
@@ -1414,23 +1422,15 @@ function finishInlineFrame(str, state, frame, index) {
   if (frame.stop) return {end: index};
   if (str[index + 1] === '(') {
     const possibleSibling = parent?.attributes
-      ? possibleSiblingOpener(str, state, index + 1, frame.escapedOpener)
+      ? possibleSiblingOpener(str, state, index + 1, claim)
       : undefined;
     // An independent reference in a probe may also have borrowed its
     // closing bracket. A valid attached attribute group owns its internal
     // brackets and final parenthesis, even during literal lookahead.
     if (
-      frame.escapedOpener !== undefined &&
+      claim !== undefined &&
       parent?.trailingAttributes &&
-      (state.literalProbe ||
-        state.keyProbe ||
-        (parent.followsBracketEscape &&
-          (possibleSibling !== undefined ||
-            followsClosedWrapper(
-              str,
-              state.stack.at(-2),
-              state.end - parent.position,
-            ))))
+      (state.literalProbe || state.keyProbe || parent.followsBracketEscape)
     ) {
       const end = scanExpressionGroup(str, index + 1);
       if (
@@ -2141,7 +2141,12 @@ function scanInlineContexts(str, state, start) {
     if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
       const possibleSibling = frame.rich
         ? undefined
-        : possibleSiblingOpener(str, state, i, frame.directEscape);
+        : possibleSiblingOpener(
+            str,
+            state,
+            i,
+            frame.directEscape ?? frame.innerBracket,
+          );
       if (frame.rich || possibleSibling !== undefined) {
         const referenceText =
           possibleSibling === undefined
@@ -2189,6 +2194,26 @@ function scanInlineContexts(str, state, start) {
       continue;
     }
 
+    // A later reference in a literal trial can already have its own ']'.
+    // Before pairing its escape into the next group, see whether the prose
+    // after that bracket can close the whole current scope. Repeat the same
+    // check when counting available closers in the bounded prefix.
+    if (
+      ch === ')' &&
+      (state.enclosing || (state.outside && state.limit !== undefined)) &&
+      frame.escapeEnd > start
+    ) {
+      const scope = state.stack[0];
+      const free = outsideClosingParen(
+        str,
+        state.enclosing ?? state,
+        frame.escapeEnd,
+        frame.requiredParens - (scope.ancestorParens ?? 0),
+        {referenceText: scope.referenceText},
+      );
+      if (state.enclosing?.cache?.pending) return -1;
+      if (free >= i) return free;
+    }
     if (ch === ')' && frame.escapedOpener !== undefined)
       frame.swallowedParen = true;
     if (ch === ']') {

@@ -1854,6 +1854,12 @@ describe('context-aware reference shorthand boundaries', () => {
     const fragment = '*(![r \\@[x] `(a])';
     const rich = fragment + ' | ![r \\@[x] | *(#(b hi)])';
     const trailing = '*(![r \\@[x](data[y] ![r \\@[x])';
+    const bare = '![r \\@[x]';
+    const quoted = bare + '(t="]]")';
+    const pair = '*(' + bare + ' ' + bare + '(d[y])';
+    const prose = '*((' + bare + '(t="]") ' + bare + '))';
+    const rejected =
+      '*(' + bare + '(t="]") ' + quoted + ' ' + bare + '(src=x d[y])';
     const row = '*(' + Array(count).fill(image).join(' ') + ')';
     for (const [source, expectedEnd, maxFrames] of [
       [row, row.length, 3 * count],
@@ -1884,6 +1890,21 @@ describe('context-aware reference shorthand boundaries', () => {
       [Array(count).fill(escaped).join(' '), escaped.length, 32 * count],
       [Array(count).fill(middle).join(' '), middle.length, 16 * count],
       [Array(count).fill(rich).join(' '), fragment.length, 24 * count],
+      [
+        Array(count)
+          .fill(pair + ' | ' + quoted)
+          .join(' '),
+        pair.length,
+        32 * count,
+      ],
+      [
+        Array(count)
+          .fill(prose + ' `(])')
+          .join(' '),
+        prose.length,
+        32 * count,
+      ],
+      [Array(count).fill(rejected).join(' '), rejected.length, 72 * count],
       [
         Array(count)
           .fill(trailing + ' ![r \\@[x](data[y])')

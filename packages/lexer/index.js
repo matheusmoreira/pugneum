@@ -1032,8 +1032,10 @@ function pushInlineFrame(state, frame, index) {
   state.stack.push(frame);
 }
 
-function popInlineFrame(state, frame) {
+function popInlineFrame(state, frame, index) {
   state.stack.pop();
+  if (state.keyProbe && state.stack.length === 1)
+    state.stack[0].keyBoundary = index + 1;
   if (frame.afterEscape !== undefined) {
     // A completed sibling keeps its span even if a later candidate fails.
     // Its ')' might still belong to an enclosing frame on replay.
@@ -1079,7 +1081,7 @@ function finishInlineFrame(str, state, frame, index) {
   if (state.keyProbe && !frame.keyEscape && frame.keySuffixes)
     for (const position of frame.keySuffixes)
       state.keyProbe.results.set(position, true);
-  popInlineFrame(state, frame);
+  popInlineFrame(state, frame, index);
   const parent = state.stack.at(-1);
   if (
     state.keyProbe &&
@@ -1427,15 +1429,22 @@ function scanInlineContexts(str, state, start) {
 
     if (!state.literalProbe && i >= frame.siblingLimit) return -1;
 
-    if (
-      state.keyProbe &&
-      state.stack.length === 1 &&
-      !frame.directEscape &&
-      i > state.keyProbe.start &&
-      (str[i - 1] === ')' || str[i - 1] === ']')
-    ) {
-      const known = state.keyProbe.closers.get(state.end - i);
-      if (known !== undefined) return known ? i : -1;
+    if (state.keyProbe && state.stack.length === 1) {
+      if (i === frame.keyBoundary && !frame.directEscape) {
+        const known = state.keyProbe.closers.get(state.end - i);
+        if (known !== undefined) return known ? i : -1;
+      }
+      if (
+        i < state.keyProbe.wordEnd &&
+        ch !== ']' &&
+        (ch === '\\' || (i > state.keyProbe.start && i !== frame.keyBoundary))
+      ) {
+        // Only a completed group can start a new sibling inside the word.
+        // Leave punctuation and escaped markers joined to key characters
+        // to referenceIdentifierEnd, which bounds them by the word itself.
+        i += ch === '\\' && i + 1 < state.keyProbe.wordEnd ? 2 : 1;
+        continue;
+      }
     }
 
     if (state.outside && state.stack.length === 1 && frame.depth === 1) {
@@ -1603,7 +1612,7 @@ function scanInlineContexts(str, state, start) {
       } else if (ch === ')') {
         frame.depth--;
         if (frame.depth === 0) {
-          popInlineFrame(state, frame);
+          popInlineFrame(state, frame, i);
           // Outside prose begins after the attached attributes. Replaying
           // them as prose would change how quotes and backslashes bind.
           if (frame.afterEscape !== undefined) {
@@ -1708,23 +1717,6 @@ function scanInlineContexts(str, state, start) {
 
     if (ch === '\\') {
       i += next === undefined ? 1 : 2;
-      continue;
-    }
-
-    // A marker joined to key characters can itself be an incomplete
-    // spelling in the same opaque word. Only referenceIdentifierEnd can
-    // promote it to a complete group, bounded by the word itself.
-    if (
-      state.keyProbe &&
-      state.stack.length === 1 &&
-      i > state.keyProbe.start &&
-      i < state.keyProbe.wordEnd &&
-      str[i - 1] !== ']' &&
-      str[i - 1] !== ')' &&
-      ((next === '(' && parenShorthandBySigil[ch] !== undefined) ||
-        (next === '[' && bracketShorthandBySigil[ch] !== undefined))
-    ) {
-      i += 2;
       continue;
     }
 

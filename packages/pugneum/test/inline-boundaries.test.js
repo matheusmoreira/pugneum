@@ -407,6 +407,34 @@ test('unfinished parenthesized fragments in mixed keys stop at the key boundary'
   );
 });
 
+test('escapes and ordinary parentheses stay opaque in a mixed reference name', () => {
+  const sibling = '@[r \\@[x](title="]")';
+  for (const name of [
+    'k@[x]w\\*(a',
+    'k@[x]\\*(a',
+    'k@[x]x(y)*(a',
+    'k@[x]x(y)\\*(a',
+  ]) {
+    const refs = 'references\n  k@[x /short\n  ' + name + ' /A\n  r /r\n';
+    for (const [sigil, html] of [
+      ['@', '<a href="/A">' + name + '</a>'],
+      ['!', '<img src="/A" alt="">'],
+    ]) {
+      const item = sigil + '[' + name + ']';
+      assert.equal(lex.scanInlineGroup(item, 0), item.length);
+      assert.equal(
+        pg.render(refs + 'p ' + item, {warnings: []}),
+        '<p>' + html + '</p>',
+      );
+      assertIndependentGroups(
+        refs,
+        [item, sibling],
+        [html, '<a href="/r" title="]">@[x</a>'],
+      );
+    }
+  }
+});
+
 test('complete siblings retain their own reference keys, escapes and enclosing delimiters', () => {
   const refs = 'references\n  doc@[draft /docs\n  r /r\n';
   const key = '@[doc@[draft]';

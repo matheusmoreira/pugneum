@@ -572,6 +572,46 @@ test('generated names reserve authored filenames supplied through the scalar ent
   }
 });
 
+test('generated filenames leave room for pending filtered include paths', () => {
+  const pg = require('../');
+  const filename = 'host.pg';
+  const pending = '<filter make output #1 from host.pg:1:1>';
+  const selected = '<filter make output #2 from host.pg:1:1>';
+  const generated = 'mixin helper\n  p unused\nimg(src=x)';
+  for (const name of ['text', 'verbatim', 'bytes']) {
+    const warnings = [];
+    const sources = {};
+    const binary = name === 'bytes';
+    const html = pg.render(':make\ninclude:' + name + ' data.txt', {
+      filename,
+      sources,
+      warnings,
+      allowUncontainedPathsForTrustedInput: true,
+      resolve: () => pending,
+      read: () => (binary ? Buffer.from([0xff]) : 'physical'),
+      filters: {
+        make: {
+          type: 'pugneum',
+          filter() {
+            assert.equal(Object.hasOwn(sources, pending), false);
+            return generated;
+          },
+        },
+        bytes: {type: 'text', binary: true, filter: () => 'physical'},
+      },
+    });
+    assert.equal(html, '<img src="x">physical');
+    assert.equal(sources[pending], binary ? undefined : 'physical');
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.filename, w.source]),
+      [
+        ['PUGNEUM:IMG_WITHOUT_ALT', selected, generated],
+        ['PUGNEUM:UNUSED_MIXIN', selected, generated],
+      ],
+    );
+  }
+});
+
 test('each include filter uses its own token location throughout execution', () => {
   const filename = '/virtual/entry.pg';
   const source = 'include:outer:inner data.txt';

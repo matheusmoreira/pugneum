@@ -369,9 +369,17 @@ function acceptGeneratedOutput(
   return ast;
 }
 
-function createSourceState(options, root, registryOriginals) {
+function createSourceState(options, root, registryOriginals, files) {
+  // The loader publishes a filtered include's text only on first use. Its
+  // resolved path is already a data property, even for undecodable bytes.
+  const reserved = new Set();
+  for (const file of files) {
+    const path = Object.getOwnPropertyDescriptor(file, 'fullPath')?.value;
+    if (typeof path === 'string') reserved.add(path);
+  }
   return {
     next: 1,
+    reserved,
     root,
     registryOriginals,
     options,
@@ -722,6 +730,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   do {
     identity = `<filter ${name} output #${state.next++} from ${origin}:${line}:${column}>`;
   } while (
+    state.reserved.has(identity) ||
     locations.hasAuthoredFilename(identity) ||
     sourceRegistries.hasPhysicalSource(retained, identity) ||
     Object.prototype.hasOwnProperty.call(sources, identity) ||
@@ -1511,7 +1520,7 @@ function applyFilters(ast, filters, options, context) {
         normalizeMixinContext(options.mixinContext),
       ),
       ownedNodes,
-      sourceState: createSourceState(options, ast, registryOriginals),
+      sourceState: createSourceState(options, ast, registryOriginals, files),
       rootProjection: remapRoot && rootSourceProjection(ast, retained, options),
       rollback: {
         nodes: [],

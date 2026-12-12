@@ -20,7 +20,7 @@ if (!Object.hasOwn(globalThis, revisionsKey))
   });
 const revisions = globalThis[revisionsKey];
 
-function changed(registry) {
+function markChanged(registry) {
   revisions.byRegistry.set(registry, ++revisions.current);
 }
 
@@ -131,10 +131,10 @@ function markPhysicalSource(registry, filename) {
   const names = preparePhysicalSources(registry);
   const had = names.has(filename);
   names.add(filename);
-  changed(registry);
+  markChanged(registry);
   return () => {
     if (physicalNames(registry) !== names) return;
-    changed(registry);
+    markChanged(registry);
     if (!had) names.delete(filename);
     if (!previous && !names.size)
       Reflect.deleteProperty(registry, physicalNamesKey);
@@ -327,8 +327,10 @@ function trackLocations(
   );
   const pending = [];
   const authored = new Set();
+  const priorOrigins = new Set();
   const generated = new Set();
   let view, registryCount, authoredCount, outputRegistry, revision;
+  let indexedRegistry, indexedRevision;
 
   function stale() {
     if (revision === revisions.current) return false;
@@ -458,9 +460,20 @@ function trackLocations(
     },
     hasAuthoredFilename(filename) {
       reserveAuthoredNames();
-      return authored.has(filename);
+      return authored.has(filename) || priorOrigins.has(filename);
     },
-    registerGenerated(filename) {
+    reserveOrigins(registry, origins) {
+      const current = revisions.byRegistry.get(registry);
+      if (registry === indexedRegistry && current === indexedRevision) return;
+      reserveAuthoredOrigins(priorOrigins, registry, origins);
+      indexedRegistry = registry;
+      indexedRevision = current;
+    },
+    registerGenerated(filename, origin) {
+      markChanged(options.sources);
+      if (indexedRegistry === options.sources)
+        indexedRevision = revisions.byRegistry.get(options.sources);
+      if (typeof origin === 'string') priorOrigins.add(origin);
       generated.add(filename);
       view = undefined;
     },
@@ -489,6 +502,19 @@ function reserveFilename(authored, filename, registry) {
   }
   const origins = originsOf(registry);
   if (!origins || !Object.hasOwn(origins, filename)) authored.add(filename);
+}
+
+// A previous pass may know the authored file only as a terminal origin. Its
+// own data entry survives copies and disappears on rollback. Keep any lazy
+// origin providers unread, including superseded entries in a reused map.
+function reserveAuthoredOrigins(authored, registry, origins) {
+  if (!origins) return;
+  for (const key of Object.getOwnPropertyNames(origins)) {
+    if (hasPhysicalSource(registry, key)) continue;
+    const origin = Object.getOwnPropertyDescriptor(origins, key)?.value;
+    if (typeof origin === 'string' && !Object.hasOwn(origins, origin))
+      authored.add(origin);
+  }
 }
 
 // Index physical providers without reading them or comparing every pair of
@@ -744,6 +770,7 @@ module.exports = {
   entryFilename,
   hasPhysicalSource,
   lookup,
+  markChanged,
   markPhysicalSource,
   merge,
   originsOf,

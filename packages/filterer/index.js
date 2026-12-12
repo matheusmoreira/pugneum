@@ -463,6 +463,7 @@ function restoreSourceState(state) {
     if (!sourceRegistries.hasPhysicalSource(entry.sources, entry.identity))
       Reflect.deleteProperty(entry.sources, entry.identity);
     Reflect.deleteProperty(entry.origins, entry.identity);
+    sourceRegistries.markChanged(entry.sources);
   }
   for (let index = state.originDescriptors.length - 1; index >= 0; index--) {
     const record = state.originDescriptors[index];
@@ -722,6 +723,10 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   const locations = options[filterLocations];
   const carrier = locations.owners.get(invocation);
   const retained = locations.sources(invocation.filename, carrier).sources;
+  const retainedOrigins = sourceRegistries.originsOf(retained);
+  const inputOrigins = retainedOrigins || origins;
+  const inputRegistry = retainedOrigins ? retained : sources;
+  locations.reserveOrigins(inputRegistry, inputOrigins);
   const filename = nodeLocation(invocation, options).filename;
   const origin = filename || '<anonymous>';
   const line = invocation.line == null ? '?' : invocation.line;
@@ -740,9 +745,6 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   state.entries.push({sources, origins, identity});
   writeFilterField(sources, identity, result);
   let authoredOrigin = filename || invocation.filename;
-  const retainedOrigins = sourceRegistries.originsOf(retained);
-  const inputOrigins = retainedOrigins || origins;
-  const inputRegistry = retainedOrigins ? retained : sources;
   const seen = new Set();
   while (
     typeof authoredOrigin === 'string' &&
@@ -756,7 +758,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   // Identity retains the immediate invocation; warning ownership uses the
   // terminal authored source even through several generated filter levels.
   writeFilterField(origins, identity, authoredOrigin);
-  locations.registerGenerated(identity);
+  locations.registerGenerated(identity, authoredOrigin);
   return identity;
 }
 

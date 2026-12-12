@@ -736,6 +736,98 @@ test('generated names reserve authored filenames supplied through the scalar ent
   }
 });
 
+test('later filter calls respect a scalar entry recorded only as a generated origin', () => {
+  const link = require('pugneum-linker');
+  const walk = require('pugneum-walker');
+  const {
+    merge,
+    originsOf,
+    sourceOrigin,
+  } = require('pugneum-error/source-registry');
+  const filename = '<filter make output #1 from host.pg:1:1>';
+  const selected = '<filter make output #2 from host.pg:1:1>';
+  const declaration = 'mixin local\n  p unused';
+  const sources = {};
+  const kid = {type: 'pugneum', filter: () => declaration};
+  const entry = filter(
+    parseAt(':kid', filename),
+    {kid},
+    {
+      filename,
+      source: ':kid',
+      sources,
+    },
+  );
+  Object.defineProperty(originsOf(sources), 'other.pg', {
+    get() {
+      assert.fail('unrelated origin read');
+    },
+  });
+  const copies = [
+    merge(sources),
+    filter.sources(link.assemble(entry)),
+    filter.sources(walk(entry, null, {clone: true})),
+    Object.freeze(merge(sources)),
+    sources,
+  ];
+  for (const map of copies) {
+    const result = make('p unrelated', map);
+    assert.equal(result.nodes[0].filename, selected);
+    assert.equal(sourceOrigin(filter.sources(result), filename), filename);
+    assert.equal(Object.hasOwn(map, filename), false);
+  }
+  const warnings = [];
+  link.resolve(entry, {filename, warnings});
+  assert.deepEqual(
+    warnings.map((w) => [w.code, w.source]),
+    [['PUGNEUM:UNUSED_MIXIN', declaration]],
+  );
+
+  const failed = {};
+  assert.throws(
+    () =>
+      filter(
+        parseAt(':kid\n:bad', filename),
+        {kid, bad: null},
+        {
+          filename,
+          source: ':kid\n:bad',
+          sources: failed,
+        },
+      ),
+    {code: 'PUGNEUM:INVALID_FILTER_DESCRIPTOR'},
+  );
+  assert.equal(make('p retry', failed).nodes[0].filename, filename);
+});
+
+test('a nested successful filter can reserve a later generated filename', () => {
+  const sources = {};
+  const filename = '<filter make output #2 from host.pg:2:1>';
+  const result = filter(
+    parseAt(':start\n:make', 'host.pg'),
+    {
+      start: {type: 'pugneum', filter: () => 'p first'},
+      make: {
+        type: 'pugneum',
+        filter() {
+          filter(
+            parseAt(':kid', filename),
+            {kid: {type: 'pugneum', filter: () => 'p nested'}},
+            {filename, source: ':kid', sources},
+          );
+          return 'p after';
+        },
+      },
+    },
+    {sources},
+  );
+  assert.equal(
+    result.nodes[1].filename,
+    '<filter make output #3 from host.pg:2:1>',
+  );
+  assert.equal(Object.hasOwn(sources, filename), false);
+});
+
 test('generated filenames leave room for pending filtered include paths', () => {
   const pg = require('../');
   const filename = 'host.pg';

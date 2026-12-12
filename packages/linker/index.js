@@ -401,10 +401,12 @@ function prepareLink(ast, options) {
       // can also supply a different filename for this attachment's diagnostics.
       const owned = readField(entry.node, 'filename', fields);
       reserve(owned, registry);
-      reserve(
-        sourceRegistry.filterInputFilename(entry.node, entry.type),
+      const input = sourceRegistry.filterInputLocation(
+        entry.node,
+        entry.type,
         registry,
       );
+      if (input) reserve(input.filename, input.carrier);
       if (entry.coordinates?.filename !== owned)
         reserve(entry.coordinates?.filename, registry);
     }

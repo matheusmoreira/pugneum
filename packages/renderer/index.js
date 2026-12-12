@@ -94,10 +94,12 @@ function reserveOccurrenceFilenames(entries, start, locations, compilation) {
   const pending = [];
   function reserve(entry, carrier) {
     locations.reserve(entry.coordinates?.filename, carrier);
-    locations.reserve(
-      sourceRegistry.filterInputFilename(entry.node, entry.type),
+    const input = sourceRegistry.filterInputLocation(
+      entry.node,
+      entry.type,
       carrier,
     );
+    if (input) locations.reserve(input.filename, input.carrier);
   }
   function revisit(entry, carrier) {
     const expanded = entry.children ? entry : entry.reusedFrom;

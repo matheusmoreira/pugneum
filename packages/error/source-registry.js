@@ -248,17 +248,34 @@ function rememberFilterInput(block, filename, registry) {
     });
 }
 
-function filterInputFilename(node, role) {
-  if (role === 'Block')
-    return Object.getOwnPropertyDescriptor(node, filterInput)?.value;
-  if (role === 'Text')
-    return Object.getOwnPropertyDescriptor(node, scalarBody)?.value?.filename;
+// An input whose provider was consumed by an identity filter is no
+// longer part of the surrounding carrier. Reserve its spelling there like
+// an authored name, even if the receiving tree uses it for generated text.
+const independentInput = Object.freeze(Object.create(null));
+
+function scalarBodyCarrier(saved, carrier) {
+  return saved.local ? carrier : independentInput;
+}
+
+function filterInputLocation(node, role, carrier) {
+  if (role === 'Block') {
+    const filename = Object.getOwnPropertyDescriptor(node, filterInput)?.value;
+    if (filename) return {filename, carrier: independentInput};
+  } else if (role === 'Text') {
+    const saved = Object.getOwnPropertyDescriptor(node, scalarBody)?.value;
+    if (saved?.filename)
+      return {
+        filename: saved.filename,
+        carrier: scalarBodyCarrier(saved, carrier),
+      };
+  }
 }
 
 // Move the saved local key, leaving the immutable callback snapshot alone.
 function remappedScalarBody(node, names) {
   const saved = Object.getOwnPropertyDescriptor(node, scalarBody)?.value;
-  const filename = names.get(saved?.filename);
+  if (!saved?.local) return;
+  const filename = names.get(saved.filename);
   if (filename !== undefined) return {...saved, filename};
 }
 
@@ -401,8 +418,8 @@ function trackLocations(
     const carrier = carriers.owners.get(record);
     if (trackFilename && (!seen || previous !== carrier)) {
       pending.push({record, carrier, fields});
-      const filename = filterInputFilename(record, role);
-      if (filename) pending.push({filename, carrier});
+      const input = filterInputLocation(record, role, carrier);
+      if (input) pending.push(input);
     }
   }
 
@@ -510,6 +527,12 @@ function trackLocations(
               hasPhysicalSource(current, name) ||
               !Object.hasOwn(other, name)),
         )
+      );
+    },
+    generatedHere(filename, carrier) {
+      return isGeneratedFilename(
+        carrier || (generated ? options.sources : undefined),
+        filename,
       );
     },
     hasAuthoredFilename(filename) {
@@ -875,7 +898,7 @@ module.exports = {
   compose,
   copyEntries,
   entryFilename,
-  filterInputFilename,
+  filterInputLocation,
   hasPhysicalSource,
   lazySourceRevisions,
   lookup,
@@ -887,6 +910,7 @@ module.exports = {
   remappedScalarBody,
   rememberFilterInput,
   reserveFilename,
+  scalarBodyCarrier,
   sourceOrigin,
   trackCarriers,
   trackFilenames,

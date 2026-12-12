@@ -867,6 +867,45 @@ test('saved scalar filenames stay reserved for assembly and new output', () => {
   }
 });
 
+test('an identity input keeps its source after consuming a separate root', () => {
+  const link = require('pugneum-linker');
+  const source = ':text\n  caption First';
+  const generate = (text) =>
+    filter(parseAt(':make', 'host.pg').nodes[0], {
+      make: {type: 'pugneum', filter: () => text},
+    });
+  const filename = generate(source).filename;
+  for (const stage of [(tree) => tree, link.assemble, link.resolve]) {
+    for (const mode of ['sibling', 'parent', 'authored']) {
+      for (const override of [undefined, '', 'current']) {
+        const root = parseAt(':text', 'holder.pg');
+        root.nodes[0].block =
+          mode === 'authored'
+            ? filter(parseAt(source, filename), {}, {filename, source})
+            : generate(source);
+        filter(root, {});
+        const other = generate('p unrelated');
+        if (mode !== 'sibling') other.nodes.unshift(root);
+        const doc = stage(
+          mode === 'sibling' ? {type: 'Block', nodes: [root, other]} : other,
+        );
+        const table = parseAt(':table', 'report.pg').nodes[0];
+        table.block = doc.nodes[0];
+        doc.nodes[0] = table;
+        const sources =
+          override === undefined ? undefined : {[filename]: override};
+        assert.throws(() => filter(doc, {}, {sources}), {
+          code: 'PUGNEUM:TABLE_WITHOUT_ROWS',
+          filename,
+          source: override ?? source,
+          line: 2,
+          column: 3,
+        });
+      }
+    }
+  }
+});
+
 test('identity bodies follow their own fragment through composition and copying', () => {
   const link = require('pugneum-linker');
   const walk = require('pugneum-walker');

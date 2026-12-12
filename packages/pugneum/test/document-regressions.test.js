@@ -476,6 +476,8 @@ test('TOC comment projection reads only block comment children', () => {
 test('footnote boundaries are invisible even inside an alternative or CDATA', () => {
   for (const [body, expected] of [
     ["<img src=x alt='A^[n]B'>", 'AB'],
+    ['<img src=x alt=A^[n]B>', 'AB'],
+    ['<img src=x alt="\ue000^[n]&#xe001;^[n]&#xe000;">', '\ue000\ue001\ue000'],
     [String.raw`<svg><text><\![CDATA[A^[n]B]]></text></svg>`, 'AB'],
     ['&am^[n]p;', '&amp;'],
     ["<img src=x alt='&am^[n]p;'>", '&amp;'],

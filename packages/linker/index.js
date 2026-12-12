@@ -1237,21 +1237,21 @@ function extractTocText(chunks, context) {
   if (!chunks.includes(null))
     return escapeText(headingText(chunks.join(''), context));
 
-  // A marker breaks the HTML stream, even in a partial entity. Usually a
-  // comment does that invisibly. In quoted attributes and CDATA it becomes
-  // literal text. Change only the generated comments, at equal width, to
-  // distinguish those positions from identical authored or decoded text.
-  function project(comment) {
+  // A marker interrupts an entity without opening or closing HTML syntax,
+  // even inside an unquoted alternative. Tokenize with two private-use
+  // characters that have identical HTML behavior. Only the generated
+  // positions change, so literal and entity-encoded copies survive.
+  function project(marker) {
     return headingText(
-      chunks.map((chunk) => chunk ?? comment).join(''),
+      chunks.map((chunk) => chunk ?? marker).join(''),
       context,
     );
   }
-  let text = project('<!--a-->');
-  if (text.includes('<!--a-->')) {
-    const alternate = project('<!--b-->');
-    text = text.replaceAll('<!--a-->', (match, offset) =>
-      alternate.startsWith('<!--b-->', offset) ? '' : match,
+  let text = project('\ue000');
+  if (text.includes('\ue000')) {
+    const alternate = project('\ue001');
+    text = text.replaceAll('\ue000', (match, offset) =>
+      alternate[offset] === '\ue001' ? '' : match,
     );
   }
   return escapeText(text);

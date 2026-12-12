@@ -906,6 +906,39 @@ test('an identity input keeps its source after consuming a separate root', () =>
   }
 });
 
+test('a moved Text input does not take its new parent’s generated source', () => {
+  const link = require('pugneum-linker');
+  const walk = require('pugneum-walker');
+  const source = ':text\n  caption Original';
+  const generate = (value) =>
+    filter(parseAt(':make', 'host.pg').nodes[0], {
+      make: {type: 'pugneum', filter: () => value},
+    });
+  for (const stage of [(doc) => doc, link.assemble, link.resolve]) {
+    for (const clone of [false, true]) {
+      for (const override of [undefined, 'current']) {
+        const original = generate(source);
+        const filename = original.filename;
+        const other = generate('p unrelated');
+        const table = parseAt(':table', 'holder.pg').nodes[0];
+        table.block = {type: 'Block', nodes: [original.nodes[0]]};
+        other.nodes.unshift(table);
+        const result = stage(other);
+        const input = clone ? walk(result, null, {clone: true}) : result;
+        const sources =
+          override === undefined ? undefined : {[filename]: override};
+        assert.throws(() => filter(input, {}, {sources}), {
+          code: 'PUGNEUM:TABLE_WITHOUT_ROWS',
+          filename,
+          source: override ?? source,
+          line: 2,
+          column: 3,
+        });
+      }
+    }
+  }
+});
+
 test('identity bodies follow their own fragment through composition and copying', () => {
   const link = require('pugneum-linker');
   const walk = require('pugneum-walker');

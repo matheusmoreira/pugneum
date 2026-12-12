@@ -31,6 +31,7 @@ if (!Object.hasOwn(globalThis, revisionsKey))
   });
 const revisions = globalThis[revisionsKey];
 const publications = (revisions.physical ??= new WeakMap());
+const scalarInputs = (revisions.scalarInputs ??= new WeakMap());
 
 function markChanged(registry) {
   revisions.byRegistry.set(registry, ++revisions.current);
@@ -169,6 +170,7 @@ function copyEntries(
   excluded,
 ) {
   if (registry == null) return target;
+  copyScalarInputs(target, registry, names);
   const project =
     remapValues && names?.size ? projectOrigins(names) : undefined;
   for (const key of Object.getOwnPropertyNames(registry)) {
@@ -253,8 +255,37 @@ function rememberFilterInput(block, filename, registry) {
 // an authored name, even if the receiving tree uses it for generated text.
 const independentInput = Object.freeze(Object.create(null));
 
+// A Text node may move without its generating Block. Match its input
+// to its provider because another tree can use the same synthetic name.
+// Tokens survive graph copies without holding the original registry alive.
+function inputTokens(registry, filename) {
+  let entries = scalarInputs.get(registry);
+  if (!entries) scalarInputs.set(registry, (entries = new Map()));
+  if (!entries.has(filename)) entries.set(filename, new Set());
+  return entries.get(filename);
+}
+
+function copyScalarInputs(target, registry, names) {
+  const entries = scalarInputs.get(registry);
+  if (!entries) return;
+  // The later coordinate pass receives the original carrier's rename map.
+  if (names?.size) scalarInputs.set(names, entries);
+  for (const [key, tokens] of entries) {
+    const copied = inputTokens(target, names?.get(key) ?? key);
+    // Identical providers may have been coalesced into one output entry.
+    for (const token of tokens) copied.add(token);
+  }
+}
+
+function forgetScalarInput(registry, filename) {
+  scalarInputs.get(registry)?.delete(filename);
+}
+
 function scalarBodyCarrier(saved, carrier) {
-  return saved.local ? carrier : independentInput;
+  return saved.inputToken &&
+    scalarInputs.get(carrier)?.get(saved.filename)?.has(saved.inputToken)
+    ? carrier
+    : independentInput;
 }
 
 function filterInputLocation(node, role, carrier) {
@@ -274,7 +305,7 @@ function filterInputLocation(node, role, carrier) {
 // Move the saved local key, leaving the immutable callback snapshot alone.
 function remappedScalarBody(node, names) {
   const saved = Object.getOwnPropertyDescriptor(node, scalarBody)?.value;
-  if (!saved?.local) return;
+  if (!saved?.inputToken || scalarBodyCarrier(saved, names) !== names) return;
   const filename = names.get(saved.filename);
   if (filename !== undefined) return {...saved, filename};
 }
@@ -529,11 +560,16 @@ function trackLocations(
         )
       );
     },
-    generatedHere(filename, carrier) {
-      return isGeneratedFilename(
-        carrier || (generated ? options.sources : undefined),
-        filename,
-      );
+    inputToken(filename, carrier) {
+      const registry = carrier || (generated ? options.sources : undefined);
+      if (!isGeneratedFilename(registry, filename)) return;
+      const tokens = inputTokens(registry, filename);
+      if (!tokens.size) {
+        tokens.add(Symbol());
+        // A retained projection must include this new input's identity.
+        view = undefined;
+      }
+      return tokens.values().next().value;
     },
     hasAuthoredFilename(filename) {
       reserveAuthoredNames();
@@ -897,8 +933,10 @@ module.exports = {
   bindReader,
   compose,
   copyEntries,
+  copyScalarInputs,
   entryFilename,
   filterInputLocation,
+  forgetScalarInput,
   hasPhysicalSource,
   lazySourceRevisions,
   lookup,

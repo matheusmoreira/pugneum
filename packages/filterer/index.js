@@ -480,6 +480,7 @@ function restoreSourceState(state) {
     if (!sourceRegistries.hasPhysicalSource(entry.sources, entry.identity))
       Reflect.deleteProperty(entry.sources, entry.identity);
     Reflect.deleteProperty(entry.origins, entry.identity);
+    sourceRegistries.forgetScalarInput(entry.sources, entry.identity);
     sourceRegistries.markChanged(entry.sources);
   }
   for (let index = state.originDescriptors.length - 1; index >= 0; index--) {
@@ -833,7 +834,7 @@ function firstBodyLocation(node) {
 // plugin cannot alter diagnostics observed by a later stage.
 function createFilterContext(node, options, context, input) {
   const invocation = Object.freeze({...nodeLocation(node, options)});
-  let body, filename, local;
+  let body, filename, inputToken;
   if (node && node.block) {
     const children = node.block.nodes;
     const locations = options[filterLocations];
@@ -843,7 +844,7 @@ function createFilterContext(node, options, context, input) {
     if (inherited && inherited.value === input && inherited.origin) {
       owner = locations.owners.get(children[0]);
       filename = inherited.filename;
-      local = inherited.local;
+      inputToken = inherited.inputToken;
       let origin = inherited.origin;
       // A finalized scalar crosses a pass boundary. Re-resolve authored
       // input in the child's current carrier, including explicit overrides.
@@ -870,7 +871,7 @@ function createFilterContext(node, options, context, input) {
         owner = locations.owners.get(start);
         const coordinates = nodeCoordinates(start);
         filename = coordinates.filename;
-        local = filename && locations.generatedHere(filename, owner);
+        if (filename) inputToken = locations.inputToken(filename, owner);
         body = Object.freeze({...locations.location(coordinates, owner)});
       }
     }
@@ -888,10 +889,10 @@ function createFilterContext(node, options, context, input) {
     // boundary, the consuming node inherits the projected name instead.
     if (filename !== undefined && owner !== locations.owners.get(node)) {
       filename = body.filename;
-      local = false;
+      inputToken = undefined;
     }
   }
-  return {callback: Object.freeze({invocation, body}), filename, local};
+  return {callback: Object.freeze({invocation, body}), filename, inputToken};
 }
 
 function thrownCode(value) {
@@ -1618,7 +1619,7 @@ function applyFilters(ast, filters, options, context) {
             mixinContext,
           );
           const text = transitionFilterInput(body, resolved.type);
-          const {callback, filename, local} = createFilterContext(
+          const {callback, filename, inputToken} = createFilterContext(
             node,
             options,
             context,
@@ -1649,7 +1650,7 @@ function applyFilters(ast, filters, options, context) {
               value: result,
               origin: result === text ? callback.body : undefined,
               filename,
-              local,
+              inputToken,
             });
           }
         } else if (node.type === 'RawInclude' && node.filters.length) {

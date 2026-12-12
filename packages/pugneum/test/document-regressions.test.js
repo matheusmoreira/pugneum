@@ -415,6 +415,8 @@ test('TOC labels keep text contiguous across discarded source and empty yields',
     '//- discarded',
     '//- discarded\n    i Hidden',
     'yield',
+    'footnotes\n    note Unused',
+    'references\n    r /unused',
   ]) {
     for (const [before, after, expected] of [
       ['&am', 'p;', '&'],

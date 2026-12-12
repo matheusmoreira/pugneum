@@ -1147,7 +1147,12 @@ function resolveToc(ast, sources, warnings, reachableFootnotes, pendingLabels) {
   for (const heading of headings) {
     const body = heading.node.block?.nodes;
     heading.text =
-      (body && extractTocText(body, heading.context)) || escapeText(heading.id);
+      (body &&
+        extractTocText(
+          headingMarkup(body, heading.context, reachableFootnotes.length > 0),
+          heading.context,
+        )) ||
+      escapeText(heading.id);
   }
 
   const replacements = new Map();
@@ -1230,7 +1235,7 @@ function extractText(nodes, inheritedContext = htmlContext) {
 // each start tag, before it decides whether a title contains text or markup.
 // Keep the same element contexts as the rest of the linker, including foreign
 // br and img elements, rather than applying HTML tree repair to the AST.
-function extractTocText(children, inheritedContext) {
+function extractTocText(markup, inheritedContext) {
   let text = '';
   const contexts = [inheritedContext];
   function characters(token) {
@@ -1290,14 +1295,14 @@ function extractTocText(children, inheritedContext) {
       },
     },
   );
-  tokenizer.write(headingMarkup(children, inheritedContext), true);
+  tokenizer.write(markup, true);
   return escapeText(text);
 }
 
 // Raw markup may leave the tokenizer inside a quoted attribute when a
 // structured element starts. Preserve the original tag spelling and every
 // attribute, including class coalescing and boolean attributes.
-function headingMarkup(children, inheritedContext) {
+function headingMarkup(children, inheritedContext, hasFootnotes) {
   const chunks = [];
   const write = (value) => chunks.push(value);
   const pending = children
@@ -1315,7 +1320,6 @@ function headingMarkup(children, inheritedContext) {
       continue;
     }
     const {node, parent} = entry;
-    if (node.type === 'YieldBlock') continue;
     if (node.type === 'Comment' || node.type === 'BlockComment') {
       if (node.buffer) {
         pending.push({comment: chunks.length});
@@ -1360,7 +1364,7 @@ function headingMarkup(children, inheritedContext) {
       node.type === 'ReferenceImage'
     ) {
       pending.push({node: node.block, parent});
-    } else {
+    } else if (hasLabelContent(node, hasFootnotes)) {
       // Rendered markers whose text is omitted still separate HTML tokens.
       write('<!---->');
     }

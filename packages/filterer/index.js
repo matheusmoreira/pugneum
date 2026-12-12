@@ -190,7 +190,6 @@ function validateGeneratedAst(
         },
       },
     });
-    locations.finishValidation();
     // Accessor-backed syntax is inspected on its owned projection below.
     // Revalidating caller records would read accepted scalar providers twice.
     if (!fields?.size)
@@ -1648,7 +1647,6 @@ function applyFilters(ast, filters, options, context) {
         },
       },
     });
-    locations.finishValidation();
     context = {
       baseDepth: 0,
       compilation,

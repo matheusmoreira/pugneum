@@ -484,25 +484,37 @@ function trackLocations(
     return false;
   }
 
-  // An inter-stage edit can put a generated declaration before the Block
-  // that supplies its map. Keep the remaining accepted edges in order until
-  // validation discovers all carriers. No second read of AST fields is needed.
-  let deferred;
-  function track(record, role, carrier, fields) {
-    pending.push({record, carrier, fields});
+  // A publisher can arrive in a later syntax result. Keep only the accepted
+  // edges whose inherited source still depends on such a declaration.
+  const waiting = new Map();
+  const deferred = new Map();
+  let provisional;
+  function track(record, role, carrier, fields, cached) {
+    if (cached && Object.hasOwn(cached, 'filename'))
+      pending.push({filename: cached.filename, carrier});
+    else pending.push({record, carrier, fields});
     const input = filterInputLocation(record, role, carrier);
     if (input) pending.push(input);
   }
 
-  function finishValidation() {
-    if (!deferred) return;
-    for (const {record, role, parent, fields} of deferred) {
-      const carrier =
-        carriers.rootFor(record, role) || carriers.owners.get(parent);
+  function activate(registry) {
+    const ready = waiting.get(registry);
+    if (!ready) return;
+    waiting.delete(registry);
+    provisional = view = undefined;
+    while (ready.length) {
+      const entry = ready.pop();
+      const {record, role, parent} = entry;
+      if (!deferred.has(record)) continue;
+      const own = carriers.rootFor(record, role);
+      const carrier = own || carriers.owners.get(parent);
       carriers.owners.set(record, carrier);
-      track(record, role, carrier, fields);
+      if (own || (!deferred.has(parent) && !entry.proposed)) {
+        deferred.delete(record);
+        track(record, role, carrier, entry.fields, entry);
+      }
+      if (entry.children) for (const child of entry.children) ready.push(child);
     }
-    deferred = undefined;
   }
 
   function add(record, role, parent, fields, trackFilename = true) {
@@ -511,23 +523,47 @@ function trackLocations(
     const previous = carriers.owners.get(record);
     carriers.add(record, role, parent, fields);
     const carrier = carriers.owners.get(record);
+    if (role === 'Block' && waiting.size) activate(carriers.roots.get(record));
     if (trackFilename && (!seen || previous !== carrier)) {
-      const proposed = role === 'Mixin' && carriers.roots.get(record);
-      if (proposed && !carriers.registries.has(proposed)) deferred ??= [];
-      if (deferred) deferred.push({record, role, parent, fields});
-      else track(record, role, carrier, fields);
+      const own = carriers.rootFor(record, role);
+      const proposed = !own && role === 'Mixin' && carriers.roots.get(record);
+      const ancestor = !own && deferred.get(parent);
+      if (proposed || ancestor) {
+        const entry = {record, role, parent, fields, proposed};
+        deferred.set(record, entry);
+        if (proposed) {
+          if (!waiting.has(proposed)) waiting.set(proposed, []);
+          waiting.get(proposed).push(entry);
+        }
+        if (ancestor) (ancestor.children ??= []).push(entry);
+        provisional = view = undefined;
+      } else track(record, role, carrier, fields);
     }
   }
 
   function reserveAuthoredNames() {
-    finishValidation();
     for (const {record, filename, carrier, fields} of pending)
       reserve(
         record ? read(record, 'filename', fields) : filename,
         carrier || options.sources,
       );
     pending.length = 0;
-    reserve(options.filename, carriers.owners.get(root) || options.sources);
+    // An inactive reference still reserves an authored spelling. Keep these
+    // claims reversible until the corresponding Block actually publishes.
+    if (!provisional && deferred.size) {
+      provisional = trackFilenames(overlay);
+      for (const entry of deferred.values()) {
+        const {record, role, fields} = entry;
+        if (!Object.hasOwn(entry, 'filename'))
+          entry.filename = read(record, 'filename', fields);
+        const carrier = carriers.owners.get(record);
+        provisional.reserve(entry.filename, carrier || options.sources);
+        const input = filterInputLocation(record, role, carrier);
+        if (input) provisional.reserve(input.filename, input.carrier);
+      }
+    }
+    const reserveRoot = deferred.has(root) ? provisional.reserve : reserve;
+    reserveRoot(options.filename, carriers.owners.get(root) || options.sources);
   }
 
   function sources(filename, carrier) {
@@ -540,7 +576,10 @@ function trackLocations(
     )
       return {sources: options.sources};
     reserveAuthoredNames();
-    reserve(filename, carrier || options.sources);
+    // Looking up a waiting declaration must not make its temporary claim
+    // permanent. Independently accepted uses are already reserved above.
+    if (!provisional?.authored.has(filename))
+      reserve(filename, carrier || options.sources);
     const count = authored.size + (active?.size ?? 0);
     if (
       !view ||
@@ -558,8 +597,8 @@ function trackLocations(
           ? new Set([options.sources, ...carriers.registries])
           : carriers.registries,
         overlay,
-        authored,
-        active,
+        provisional ? authored.union(provisional.authored) : authored,
+        provisional && active ? active.union(provisional.active) : active,
       );
       registryCount = carriers.registries.size;
       nameCount = count;
@@ -601,7 +640,6 @@ function trackLocations(
 
   return {
     add,
-    finishValidation,
     owners: carriers.owners,
     roots: carriers.roots,
     rootFor: carriers.rootFor,
@@ -673,6 +711,7 @@ function trackLocations(
           (name) =>
             !hasPhysicalSource(previous, name) &&
             !authored.has(name) &&
+            !provisional?.authored.has(name) &&
             (!other ||
               hasPhysicalSource(current, name) ||
               !Object.hasOwn(other, name)),
@@ -696,6 +735,7 @@ function trackLocations(
       // Check the live attachments without reading the file or its path.
       return (
         authored.has(filename) ||
+        provisional?.authored.has(filename) ||
         priorOrigins.has(filename) ||
         lazySourceRevisions.get(overlay)?.has(filename) ||
         lazySourceRevisions.get(initialSources)?.has(filename)

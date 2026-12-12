@@ -1353,6 +1353,84 @@ test('refiltering a moved mixin waits for the block that supplies its source', (
   }
 });
 
+test('a syntax publisher activates waiting declarations before their callbacks', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const source = 'mixin local\n  :verbatim\n    :probe\n      hello';
+  for (const frozen of [false, true]) {
+    for (const placement of ['sibling', 'nested', 'missing']) {
+      const provider = make(source);
+      const declaration = provider.nodes[0].nodes.pop();
+      const filename = declaration.filename;
+      declaration.block = parseAt(declaration.block.nodes[0].val, filename);
+      const doc = parseAt(':publish\n+local', 'host.pg');
+      // Force source allocation before the matching publisher arrives.
+      const other = filter(parseAt(':other', 'other.pg'), {
+        other: {type: 'pugneum', filter: () => ''},
+      });
+      doc.nodes.unshift(other);
+      const nested = placement === 'nested';
+      const destination = nested ? make('') : declaration;
+      if (nested) destination.nodes.push(declaration);
+      doc.nodes.splice(2, 0, destination);
+      const seen = [];
+      filter(doc, {
+        publish: {
+          type: 'syntax',
+          filter: () =>
+            placement === 'missing'
+              ? []
+              : [frozen ? Object.freeze(provider) : provider],
+        },
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation, body}) {
+            seen.push([attrs.filename, invocation.source, body.source]);
+            return invocation.source ? 'found' : 'missing';
+          },
+        },
+      });
+      const expected = placement === 'missing' ? '' : source;
+      assert.deepEqual(seen, [
+        [nested ? filename + ' [fragment 2]' : filename, expected, expected],
+      ]);
+      assert.equal(render(link.resolve(doc)), expected ? 'found' : 'missing');
+    }
+  }
+});
+
+test('a lookup before publication leaves a temporary filename claim', () => {
+  const source = 'mixin local\n  p Original';
+  const provider = make(source);
+  const declaration = provider.nodes[0].nodes.pop();
+  const filename = declaration.filename;
+  declaration.block = parseAt(':first\n:publish\n:last', filename);
+  const doc = parseAt('+local', 'host.pg');
+  doc.nodes.unshift(
+    filter(parseAt(':other', 'other.pg'), {
+      other: {type: 'pugneum', filter: () => ''},
+    }),
+    declaration,
+  );
+  const seen = [];
+  const probe = {
+    type: 'text',
+    filter(_, attrs, {invocation}) {
+      seen.push([attrs.filename, invocation.source]);
+      return '';
+    },
+  };
+  filter(doc, {
+    first: probe,
+    publish: {type: 'syntax', filter: () => [provider]},
+    last: probe,
+  });
+  assert.deepEqual(seen, [
+    [filename, ''],
+    [filename, source],
+  ]);
+});
+
 test('owning immutable syntax keeps references to an existing publisher', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

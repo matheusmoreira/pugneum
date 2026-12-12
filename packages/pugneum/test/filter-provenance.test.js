@@ -300,7 +300,7 @@ test('new output in an explicit map stays separate from a later returned fragmen
     if (physical) publish('p physical', key, sources);
     fragment.nodes[0].nodes = parseAt(':inspect', key).nodes;
     const seen = [];
-    filter(
+    const root = filter(
       parseAt(':make\n:import', 'host.pg'),
       {
         make: {type: 'pugneum', filter: () => 'p current'},
@@ -319,6 +319,122 @@ test('new output in an explicit map stays separate from a later returned fragmen
       seen,
       physical ? [[key, 'p physical']] : [[key + ' [fragment 2]', 'p foreign']],
     );
+    const resolved = require('pugneum-linker').resolve(root, {sources});
+    assert.equal(
+      filter.sources(resolved)[key],
+      physical ? 'p physical' : 'p current',
+    );
+    assert.equal(filter.sources(resolved)[seen[0][0]], seen[0][1]);
+  }
+});
+
+test('an explicit override survives output generated beside or inside a returned fragment', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  const source = 'br foreign';
+  for (const kind of ['physical', 'plain', 'empty', 'generated', 'absent']) {
+    for (const frozen of [false, true]) {
+      for (const position of [
+        'before',
+        'after',
+        'inside',
+        'sibling',
+        'authored',
+      ]) {
+        const fragment = make(source);
+        const key = fragment.nodes[0].filename;
+        const sources = {};
+        if (kind === 'physical') publish('p physical', key, sources);
+        if (kind === 'plain') sources[key] = 'plain';
+        if (kind === 'generated') make('p previous', sources);
+        if (kind === 'empty')
+          Object.defineProperty(sources, key, {
+            get() {
+              assert.equal(this, sources);
+              return '';
+            },
+          });
+        const inspections =
+          position === 'inside' ? ':probe\n:extra\n:probe' : ':probe';
+        fragment.nodes[0].nodes.unshift(...parseAt(inspections, key).nodes);
+        const seen = [];
+        const filters = {
+          import: {type: 'syntax', filter: () => [fragment]},
+          extra: {type: 'pugneum', filter: () => 'p more'},
+          probe: {
+            type: 'text',
+            filter(input, attrs, {invocation}) {
+              seen.push([
+                attrs.filename,
+                invocation.filename,
+                invocation.source,
+              ]);
+              return input;
+            },
+          },
+        };
+        const main =
+          position === 'before'
+            ? ':extra\n:import'
+            : position === 'after'
+            ? ':import\n:extra'
+            : ':import';
+        const root = parseAt(main, 'main.pg');
+        const authored = position === 'authored';
+        if (authored || position === 'sibling')
+          root.nodes.unshift(
+            filter(parseAt(':extra', authored ? key : 'other.pg'), filters, {
+              sources: authored && kind === 'generated' ? {} : sources,
+            }),
+          );
+        if (frozen) Object.freeze(sources);
+        const options = {sources};
+        filter(root, filters, options);
+        const filename = authored ? key + ' [fragment 2]' : key;
+        const expected = authored ? source : sources[key] ?? source;
+        const probe = [filename, filename, expected];
+        assert.deepEqual(
+          seen,
+          position === 'inside' ? [probe, probe] : [probe],
+        );
+        for (const downstream of [options, {sources: {[key]: 'later'}}, {}]) {
+          const separate =
+            authored || (!downstream.sources && kind !== 'absent');
+          const name = separate ? key + ' [fragment 2]' : key;
+          const frame = separate ? source : downstream.sources?.[key] ?? source;
+          fragment.nodes[0].nodes.unshift(...parseAt(':probe', key).nodes);
+          filter(root, filters, downstream);
+          assert.deepEqual(seen.at(-1), [name, name, frame]);
+          const resolved = link.resolve(root, downstream);
+          for (const input of [root, resolved])
+            assert.throws(() => render(input, downstream), {
+              code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+              filename: name,
+              source: frame,
+            });
+        }
+      }
+    }
+  }
+});
+
+test('extra filter output preserves physical override ownership in the facade', () => {
+  const pg = require('../');
+  for (const source of [':import', ':extra\n:import', ':import\n:extra']) {
+    const fragment = make('mixin helper\n  i unused');
+    const sources = {};
+    publish('p physical', fragment.nodes[0].filename, sources);
+    const warnings = [];
+    pg.render(source, {
+      filename: 'host.pg',
+      sources,
+      warnings,
+      filters: {
+        import: {type: 'syntax', filter: () => [fragment]},
+        extra: {type: 'pugneum', filter: () => 'p more'},
+      },
+    });
+    assert.deepEqual(warnings, []);
   }
 });
 

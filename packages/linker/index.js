@@ -389,13 +389,13 @@ function prepareLink(ast, options) {
   let failedCarrier;
   function composeSources(failed, carrier, charge = false) {
     if (!carriers.registries.size) return;
-    const authored = new Set();
+    const {
+      authored,
+      active,
+      reserve: reserveName,
+    } = sourceRegistry.trackFilenames(options.sources);
     const reserve = (name, registry) =>
-      sourceRegistry.reserveFilename(
-        authored,
-        name,
-        registry || options.sources,
-      );
+      reserveName(name, registry || options.sources);
     function reserveOccurrence(entry, registry) {
       // Ownership copies keep the record's first accepted filename. An alias
       // can also supply a different filename for this attachment's diagnostics.
@@ -421,6 +421,7 @@ function prepareLink(ast, options) {
               carriers.registries,
               options.sources,
               authored,
+              active,
             );
             const original = coordinates.filename;
             location = diagnostics.context(
@@ -456,6 +457,7 @@ function prepareLink(ast, options) {
       carriers.registries,
       options.sources,
       authored,
+      active,
     );
     normalized.sources = composed.sources;
     return composed;

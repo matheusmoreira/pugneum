@@ -257,13 +257,13 @@ function entryFilename(filename, rootFilename, carrier, carrierNames) {
   return carrierNames?.get(carrier)?.get(filename) ?? filename;
 }
 
-function mergeAllocations(allocations, registry, origins) {
+function mergeAllocations(allocations, registry, origins, active) {
   const retained = allocationRecords(registry);
   const excluded = physicalNames(registry);
   for (const key of excluded || []) allocations.delete(key);
   if (!origins || (!allocations.size && !retained?.size)) return;
   for (const key of Object.getOwnPropertyNames(origins)) {
-    if (excluded?.has(key)) continue;
+    if (excluded?.has(key) || active?.has(key)) continue;
     if (retained?.has(key)) allocations.set(key, retained.get(key));
     else allocations.delete(key);
   }
@@ -358,11 +358,11 @@ function trackLocations(
   );
   const initialSources = options.sources;
   const pending = [];
-  const authored = new Set();
+  const {authored, active, reserve} = trackFilenames(overlay);
   const priorOrigins = new Set();
-  const generated = new Set();
+  let generated = false;
   const initialPublication = publications.get(overlay);
-  let view, registryCount, authoredCount, outputRegistry, revision;
+  let view, registryCount, nameCount, outputRegistry, revision;
   let indexedRegistry, indexedRevision;
 
   function stale() {
@@ -387,46 +387,40 @@ function trackLocations(
 
   function reserveAuthoredNames() {
     for (const {record, filename, carrier, fields} of pending)
-      reserveFilename(
-        authored,
+      reserve(
         record ? read(record, 'filename', fields) : filename,
         carrier || options.sources,
       );
     pending.length = 0;
-    reserveFilename(
-      authored,
-      options.filename,
-      carriers.owners.get(root) || options.sources,
-    );
+    reserve(options.filename, carriers.owners.get(root) || options.sources);
   }
 
   function sources(filename, carrier) {
     if (!carriers.registries.size) return {sources: options.sources};
     reserveAuthoredNames();
-    reserveFilename(authored, filename, carrier || options.sources);
+    reserve(filename, carrier || options.sources);
+    const count = authored.size + (active?.size ?? 0);
     if (
       !view ||
       registryCount !== carriers.registries.size ||
-      authoredCount !== authored.size ||
+      nameCount !== count ||
       outputRegistry !== options.sources ||
       stale()
     ) {
       // Only this pass's new registrations need an additional carrier.
       // The caller's overlay may also contain unrelated physical overrides.
-      const output =
-        generated.size && !carriers.registries.has(options.sources);
-      const selected = overlay || options.sources;
+      const output = generated && !carriers.registries.has(options.sources);
       revision = revisions.current;
       view = compose(
         output
           ? new Set([options.sources, ...carriers.registries])
           : carriers.registries,
-        selected,
+        overlay,
         authored,
-        output && selected === options.sources ? generated : undefined,
+        active,
       );
       registryCount = carriers.registries.size;
-      authoredCount = authored.size;
+      nameCount = count;
       outputRegistry = options.sources;
     }
     return view;
@@ -520,7 +514,8 @@ function trackLocations(
       if (indexedRegistry === options.sources)
         indexedRevision = revisions.byRegistry.get(options.sources);
       if (typeof origin === 'string') priorOrigins.add(origin);
-      generated.add(filename);
+      generated = true;
+      if (overlay === options.sources) active.add(filename);
       view = undefined;
     },
     location,
@@ -534,6 +529,21 @@ function trackLocations(
           (parent ? carriers.owners.get(parent) : carriers.owners.get(record))
         );
       });
+    },
+  };
+}
+
+// A caller's overlay can also be a carrier. Only its generated files used
+// by this tree compete with other fragments for an allocated name.
+function trackFilenames(overlay) {
+  const authored = new Set();
+  const active = overlay ? new Set() : undefined;
+  return {
+    authored,
+    active,
+    reserve(filename, registry) {
+      if (filename && registry === overlay) active?.add(filename);
+      reserveFilename(authored, filename, registry);
     },
   };
 }
@@ -602,16 +612,26 @@ function allocateNames(
   overlayOrigins,
   authoredNames,
   identify,
-  overlayOutput,
+  active,
 ) {
   const generated = new Map();
   const authored = new Set(authoredNames);
-  for (const registry of registries) {
-    if (overlayOutput && registry === overlay) continue;
-    for (const name of physicalNames(registry) || []) authored.add(name);
+  function isOverride(name) {
+    return (
+      overlay &&
+      Object.hasOwn(overlay, name) &&
+      (!registries.has(overlay) ||
+        (active && !active.has(name)) ||
+        hasPhysicalSource(overlay, name) ||
+        !overlayOrigins ||
+        !Object.hasOwn(overlayOrigins, name))
+    );
   }
-  // An overlay with text deliberately overrides its selected filename. A
-  // marker without text instead reserves the physical name for diagnostics.
+  for (const registry of registries) {
+    for (const name of physicalNames(registry) || [])
+      if (!isOverride(name)) authored.add(name);
+  }
+  // A marker without text still reserves its physical name for diagnostics.
   for (const name of physicalNames(overlay) || [])
     if (!Object.hasOwn(overlay, name)) authored.add(name);
   const terminals = new Set();
@@ -629,32 +649,25 @@ function allocateNames(
     const entries = [];
     carriers.push({registry, origins, entries, names: new Map()});
     for (const key of Object.getOwnPropertyNames(registry)) {
-      if (overlayOutput && registry === overlay && !overlayOutput.has(key))
-        continue;
-      reserved.add(key);
+      if (registry === overlay && active && !active.has(key)) continue;
       if (
         !origins ||
         hasPhysicalSource(registry, key) ||
         !Object.hasOwn(origins, key)
       ) {
-        authored.add(key);
+        // A map used for new output can also carry a diagnostic override.
+        // Actual authored occurrences still reserve their own coordinates.
+        if (!isOverride(key)) authored.add(key);
         continue;
       }
+      reserved.add(key);
       const record = records?.get(key);
       const base = record?.base ?? key;
       let group = generated.get(base);
       if (!group) {
-        const overridden =
-          overlay &&
-          Object.hasOwn(overlay, base) &&
-          (!registries.has(overlay) ||
-            (overlayOutput && !overlayOutput.has(base)) ||
-            hasPhysicalSource(overlay, base) ||
-            !overlayOrigins ||
-            !Object.hasOwn(overlayOrigins, base));
         group = {
           base,
-          overridden,
+          overridden: isOverride(base),
           providers: new Map(),
           next: 2,
           disambiguated: false,
@@ -752,7 +765,7 @@ function rememberOrigin(record, field, origins, key) {
   );
 }
 
-function compose(registries, overlay, authoredNames, overlayOutput) {
+function compose(registries, overlay, authoredNames, active) {
   const sources = merge();
   const originsOut = sources[originsKey];
   const registryCopies = new Map([
@@ -770,7 +783,7 @@ function compose(registries, overlay, authoredNames, overlayOutput) {
     overlayOrigins,
     authoredNames,
     identify,
-    overlayOutput,
+    active,
   );
   for (const {registry, origins, entries, names} of carriers) {
     if (names.size) carrierNames.set(registry, names);
@@ -814,8 +827,15 @@ function compose(registries, overlay, authoredNames, overlayOutput) {
     copyEntries(originsOut, overlayOrigins, names, false, true, excluded);
     for (const key of excluded || [])
       Reflect.deleteProperty(originsOut, names?.get(key) ?? key);
-    if (!registries.has(overlay))
-      mergeAllocations(allocations, overlay, overlayOrigins);
+    // Active carrier allocations were just recomputed. Keep earlier ones
+    // from the rest of the overlay as in a plain registry copy.
+    if (!registries.has(overlay) || active)
+      mergeAllocations(
+        allocations,
+        overlay,
+        overlayOrigins,
+        registries.has(overlay) ? active : undefined,
+      );
     registryCopies.set(overlay, sources);
     if (overlayOrigins) registryCopies.set(overlayOrigins, originsOut);
   }
@@ -845,5 +865,6 @@ module.exports = {
   reserveFilename,
   sourceOrigin,
   trackCarriers,
+  trackFilenames,
   trackLocations,
 };

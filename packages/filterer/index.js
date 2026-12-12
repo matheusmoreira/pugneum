@@ -1513,7 +1513,9 @@ function applyFilters(ast, filters, options, context) {
           ? registryOriginals.get(value) || value
           : value;
       },
-      overlay,
+      // Reusing a retained map for output does not make it an explicit
+      // downstream override of independently retained fragments.
+      overlay ?? null,
     );
     Object.defineProperty(options, filterLocations, {value: locations});
     walk.validate(ast, {

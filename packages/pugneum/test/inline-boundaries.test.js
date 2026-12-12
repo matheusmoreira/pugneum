@@ -365,6 +365,72 @@ test('opaque reference keys keep the closers of independent elements separate', 
   }
 });
 
+test('complete siblings retain their own reference keys, escapes and enclosing delimiters', () => {
+  const refs = 'references\n  doc@[draft /docs\n  r /r\n';
+  const key = '@[doc@[draft]';
+  const image = '![r \\@[x] *(open]';
+  const bare = '![r \\@[open]';
+  for (const [first, second] of [
+    [key, '*(\\@[x ) d] end)'],
+    [key, '#(i \\@[x ) d] end)'],
+    [key, '*(![doc@[draft])'],
+    [image, '*(\\@[x ) d] end)'],
+    ['*(' + bare + ')', '`(])'],
+    ['#(i ' + bare + ')', '#(b ])'],
+    [bare, '*(' + image + ')'],
+    ['*(' + bare + ')', '!(/i)(title="]")'],
+    ['@[r \\@[x]', '![r](title="]")'],
+    [bare, '@[r `(])]'],
+    [bare, '![r \\@[y] o](title="]")'],
+    ['![r \\@[x](data[y]', "Here's `(it's)"],
+    ["![r \\@[x](don't]", "`(don't)"],
+  ]) {
+    const markup = (part) =>
+      pg.render(refs + 'p ' + part, {warnings: []}).slice(3, -4);
+    const left = markup(first);
+    const right = markup(second);
+    for (const space of ['', ' ']) {
+      const line = first + space + second;
+      assert.equal(lex.scanInlineGroup(line, 0), first.length, line);
+      assert.equal(
+        pg.render(refs + 'p ' + line, {warnings: []}),
+        '<p>' + left + space + right + '</p>',
+        line,
+      );
+    }
+    assert.equal(
+      pg.render(refs + 'p.\r\n  ' + first + '\r\n  ' + second, {warnings: []}),
+      '<p>' + left + '\n' + right + '</p>',
+    );
+    assert.equal(
+      pg.render(refs + ':table\n  | ' + first + ' | ' + second + ' |', {
+        warnings: [],
+      }),
+      '<table><tbody><tr><td>' +
+        left +
+        '</td><td>' +
+        right +
+        '</td></tr></tbody></table>',
+    );
+  }
+});
+
+test('unquoted attribute backslashes remain literal after a disputed bracket', () => {
+  const refs = 'references\n  r /r\n';
+  for (const [sigil, tag] of [
+    ['!', 'img'],
+    ['@', 'a'],
+  ]) {
+    for (const attrs of ['data[y]=C:\\', 'title="]" data-root=C:\\']) {
+      const source = sigil + '[r \\@[x](' + attrs + ')';
+      assert.equal(lex.scanInlineGroup(source, 0), source.length);
+      const html = pg.render(refs + 'p ' + source);
+      assert.ok(html.startsWith('<p><' + tag + ' '));
+      assert.ok(html.includes('="C:\\">'), html);
+    }
+  }
+});
+
 test('later references own the paired escapes in their labels after an opaque key', () => {
   const definitions = 'references\n  doc@[draft /docs\n  r /r\n';
   for (const [sigil, firstHtml] of [

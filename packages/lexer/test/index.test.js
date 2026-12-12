@@ -1947,6 +1947,12 @@ describe('context-aware reference shorthand boundaries', () => {
     );
   });
 
+  test('opaque keys in adjacent rich elements share suffix scans without recursion', () => {
+    const first = '@[doc@[draft]';
+    const line = first + '*(![doc@[draft])'.repeat(2048);
+    assert.equal(lex.scanInlineGroup(line, 0), first.length);
+  });
+
   test('repeated references bound their own paired and unpaired escapes after opaque keys', () => {
     const count = 256;
     const source =

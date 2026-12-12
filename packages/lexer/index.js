@@ -821,16 +821,27 @@ function prospectiveAttributeEnd(str, state, start) {
   const literalEnd = scanInlineContexts(str, probe, start);
   if (literalEnd === -1) return end;
 
+  // Only a viable attribute group can shield a subsequent element with
+  // quotes. Otherwise an apostrophe in prose must stay ordinary text.
+  const candidate = str.slice(start, end);
+  let attributes = true;
+  if (/['"]/.test(candidate)) {
+    try {
+      new Lexer(candidate, {}).attrs();
+    } catch (error) {
+      if (!error.code?.startsWith('PUGNEUM:')) throw error;
+      attributes = false;
+    }
+  }
   let quote = null;
-  for (let i = start + 1; i < end - 1; ) {
+  for (let i = attributes ? start + 1 : literalEnd + 1; i < end - 1; ) {
     const ch = str[i];
-    if (quote || ch === '"' || ch === "'") {
+    if (attributes && (quote || ch === '"' || ch === "'")) {
       ({i, quote} = scanChar(str, i, quote));
       continue;
     }
     if (i > literalEnd) {
       if (ch === '\\') {
-        if (i + 1 === end - 1) return -1;
         i += 2;
         continue;
       }
@@ -856,7 +867,17 @@ function possibleSiblingOpener(str, state, index, opener) {
     return;
   const cache = state.cache ?? state;
   const offsets = (cache.parenOffsets ??= []);
-  const required = state.stack.at(-1).requiredParens;
+  const parent = state.stack.at(-1);
+  const required = parent.requiredParens;
+  // The enclosing prose can already have closed after the disputed ']'.
+  // In that case a later independent element owes it no parenthesis.
+  if (
+    required &&
+    parent.escapeEnd < index &&
+    str.slice(parent.escapeEnd, index).includes(')') &&
+    outsideClosingParen(str, {}, parent.escapeEnd, 1, false, index) !== -1
+  )
+    return opener;
   if (!hasSiblingCloser(str, index, str.length, required, offsets)) return;
   const start =
     str[index] === '(' ? prospectiveAttributeEnd(str, state, index) : index;
@@ -878,7 +899,7 @@ function possibleSiblingOpener(str, state, index, opener) {
     scope.literalEnd = scanInlineContexts(str, probe, index) + 1;
   }
   if (index < scope.literalEnd) {
-    const outside = state.stack[enclosing - 1]?.requiredParens ?? 0;
+    const outside = scope.ancestorParens ?? 0;
     // Only closers outside the candidate sibling, escapes and balanced groups
     // can close these enclosing frames before their known literal boundary.
     if (
@@ -919,9 +940,6 @@ function pushInlineFrame(state, frame, index) {
     frame.imageClosingOffset = state.cache?.imageClosingOffset?.(
       frame.position,
     );
-  frame.requiredParens =
-    parent.requiredParens +
-    (frame.kind !== 'bracket' && frame.afterEscape === undefined ? 1 : 0);
   // A later sibling can contain its own contested image. Its decisions belong
   // to that sibling while we test whether an earlier image can end here.
   const separateScope =
@@ -929,6 +947,11 @@ function pushInlineFrame(state, frame, index) {
     (frame.afterEscape !== undefined ||
       (parent.recoveredImage && frame.kind !== 'bracket'));
   frame.scope = separateScope ? frame.position : parent.scope;
+  // A prospective sibling needs its own closing parenthesis even if the
+  // parent ultimately abandons it. Use the same count on replay.
+  frame.ancestorParens = separateScope ? 0 : parent.requiredParens;
+  frame.requiredParens =
+    frame.ancestorParens + (frame.kind === 'bracket' ? 0 : 1);
   state.stack.push(frame);
 }
 
@@ -970,11 +993,10 @@ function finishInlineFrame(str, state, frame, index) {
   ) {
     (parent.keySuffixes ??= []).push(state.end - index - 1);
   }
-  // A complete following reference owns its paired escapes. A speculative
-  // outer key cannot shorten that reference to obtain one more bracket.
+  // A complete following element owns its paired escapes. A speculative
+  // outer key or image cannot shorten that element to obtain another closer.
   const ownsEscapes =
     (state.keyProbe || frame.followsBracketEscape) &&
-    frame.kind === 'bracket' &&
     frame.escapedOpener === undefined;
   if (parent && !ownsEscapes) {
     if (frame.keyEscape) parent.keyEscape = true;
@@ -982,9 +1004,10 @@ function finishInlineFrame(str, state, frame, index) {
     // An escaped child can claim its parent's ']', or hide its ')'. If that
     // parent remains open, try its own closer before disturbing a sibling.
     if (parent.kind === 'bracket' && frame.kind === 'bracket') {
-      if (frame.escapedOpener !== undefined)
+      if (frame.escapedOpener !== undefined) {
         parent.directEscape = frame.escapedOpener;
-      else parent.innerBracket ??= frame.directEscape ?? frame.innerBracket;
+        parent.escapeEnd = index + 1;
+      } else parent.innerBracket ??= frame.directEscape ?? frame.innerBracket;
     } else if (frame.swallowedParen) {
       parent.directEscape = frame.escapedOpener;
     }
@@ -1097,6 +1120,7 @@ function scanCompleteInline(str, start, frame, cache, keyProbe) {
     ];
     state.images = undefined;
     const end = scanInlineContexts(str, state, start);
+    if (cache?.pending || keyProbe?.cache.pending) return -1;
     if (end !== -1) {
       if (state.images)
         for (const [position, span] of state.images)
@@ -1158,20 +1182,49 @@ function hasReferenceCloser(str, start, wordEnd, parent, state) {
     const attributes = scanExpressionGroup(str, start);
     if (attributes !== -1) start = attributes;
   }
+  // Bare closing parentheses are plain text in this bracket probe. A
+  // parenthesized sibling ending here can reuse the same suffix result.
+  while (str[start] === ')') start++;
   const cache = state.cache ?? state;
-  const key = parent.rich ? 'richKeyClosers' : 'literalKeyClosers';
-  const closers = (cache[key] ??= new Map());
+  const keys = (cache.keys ??= {rich: new Map(), literal: new Map()});
+  const closers = parent.rich ? keys.rich : keys.literal;
   const position = str.length - start;
   if (closers.has(position)) return closers.get(position);
-  const label = bracketFrame(parent.rich ? '@' : '!', false, true);
-  label.identifier = false;
-  const probe = {rich: parent.rich, start, wordEnd, results: new Map()};
-  const found = scanCompleteInline(str, start, label, undefined, probe) !== -1;
-  // Completed references keep their own escape decisions. Only publish probe
-  // results from frames whose own suffixes were independent of those choices.
-  for (const [suffix, result] of probe.results) closers.set(suffix, result);
-  closers.set(position, found);
-  return found;
+
+  // An adjacent element can itself contain an opaque reference. Resolve its
+  // suffix first, without recursive scans down the rest of the line. Each
+  // dependency starts strictly farther to the right than the one awaiting it.
+  const task = {rich: parent.rich, start, wordEnd, closers};
+  if (cache.probing) {
+    cache.pending = task;
+    return false;
+  }
+  const work = [task];
+  const probes = {keys, probing: true};
+  while (work.length) {
+    const current = work.at(-1);
+    const label = bracketFrame(current.rich ? '@' : '!', false, true);
+    label.identifier = false;
+    const probe = {...current, results: new Map(), cache: probes};
+    const found = scanCompleteInline(
+      str,
+      current.start,
+      label,
+      undefined,
+      probe,
+    );
+    if (probes.pending) {
+      work.push(probes.pending);
+      probes.pending = undefined;
+      continue;
+    }
+    // Publish only suffixes independent of a sibling's escape choices.
+    for (const [suffix, result] of probe.results)
+      current.closers.set(suffix, result);
+    current.closers.set(str.length - current.start, found !== -1);
+    work.pop();
+  }
+  return closers.get(position);
 }
 
 // A reference key is one opaque word. A complete group wholly inside the key
@@ -1258,6 +1311,17 @@ function scanInlineContexts(str, state, start) {
 
     if (!state.literalProbe && i >= frame.siblingLimit) return -1;
 
+    if (
+      state.keyProbe &&
+      state.stack.length === 1 &&
+      !frame.directEscape &&
+      i > state.keyProbe.start &&
+      (str[i - 1] === ')' || str[i - 1] === ']')
+    ) {
+      const known = state.keyProbe.closers.get(state.end - i);
+      if (known !== undefined) return known ? i : -1;
+    }
+
     if (state.outside && state.stack.length === 1 && frame.depth === 1) {
       const position = state.end - i;
       const result = state.outside.boundaries.get(position);
@@ -1273,6 +1337,7 @@ function scanInlineContexts(str, state, start) {
     if (frame.identifier) {
       frame.identifier = false;
       i = referenceIdentifierEnd(str, i, frame, state);
+      if (state.cache?.pending) return -1;
       continue;
     }
 
@@ -1517,9 +1582,11 @@ function scanInlineContexts(str, state, start) {
       next === '(' &&
       parenShorthandBySigil[ch] !== undefined
     ) {
-      const child = parenFrame(ch, false, true);
+      // An independent sibling can contain references with opaque keys.
+      const child = parenFrame(ch, false);
       child.stop = true;
-      const end = scanCompleteInline(str, i + 2, child);
+      const end = scanCompleteInline(str, i + 2, child, state.keyProbe.cache);
+      if (state.keyProbe.cache.pending) return -1;
       if (end !== -1) {
         child.stop = false;
         pushInlineFrame(state, child, i);
@@ -1562,7 +1629,11 @@ function scanInlineContexts(str, state, start) {
         i += 2;
         continue;
       }
-      const child = bracketFrame(ch, false, false, frame);
+      // If the previous escape borrowed its parent's closer, this reference
+      // is an independent sibling, with its own label and attribute grammar.
+      const owner =
+        frame.directEscape === undefined ? frame : state.stack.at(-2);
+      const child = bracketFrame(ch, false, false, owner);
       if (state.keyProbe && child.attributes) child.trailingAttributes = true;
       pushInlineFrame(state, child, i);
       i += 2;

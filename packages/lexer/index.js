@@ -887,21 +887,22 @@ function prospectiveAttributeEnd(str, state, start) {
   );
   if (literalEnd === -1) return end;
 
-  // Only a viable attribute group can shield a subsequent element with
-  // quotes. Otherwise an apostrophe in prose must stay ordinary text.
-  const attributes = viableAttributes(str, start, end);
+  // A rejected expression cannot decide which parenthesis is free. From
+  // the literal reference boundary, prose owns escapes, nested pairs and
+  // complete following elements.
+  if (!viableAttributes(str, start, end))
+    return outsideBoundary(str, state, literalEnd + 1) === end - 1 ? end : -1;
+
+  // Quotes and unquoted backslashes in attributes keep expression rules.
   let quote = null;
-  for (let i = attributes ? start + 1 : literalEnd + 1; i < end - 1; ) {
+  for (let i = start + 1; i < end - 1; ) {
     const ch = str[i];
-    if (attributes && (quote || ch === '"' || ch === "'")) {
+    if (quote || ch === '"' || ch === "'") {
       ({i, quote} = scanChar(str, i, quote));
       continue;
     }
     if (i > literalEnd) {
       if (ch === '\\') {
-        // A final unquoted backslash is attribute data. In prose the
-        // backslash protects the parenthesis from this rejected group.
-        if (!attributes && i + 1 === end - 1) return -1;
         i += 2;
         continue;
       }

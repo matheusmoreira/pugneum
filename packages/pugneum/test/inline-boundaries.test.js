@@ -498,6 +498,12 @@ test('outside prose respects both complete attributes and escaped parentheses', 
       ],
       ['(title="(")', '<img src="/r" alt="\\@[x" title="(">'],
       ['(a] \\)', '<img src="/r" alt="\\@[x](a"> )'],
+      ['(a] (hi \\))', '<img src="/r" alt="\\@[x](a"> (hi ))'],
+      ['(a] (one (two \\)))', '<img src="/r" alt="\\@[x](a"> (one (two )))'],
+      [
+        '(a] (hi \\) `(x))',
+        '<img src="/r" alt="\\@[x](a"> (hi ) <code>x</code>)',
+      ],
     ]) {
       const first = opening + '![r \\@[x]' + tail + ')';
       const result = '<' + tag + '>' + html + '</' + tag + '>';
@@ -510,6 +516,7 @@ test('outside prose respects both complete attributes and escaped parentheses', 
   }
   const image = '![r \\@[x](a]';
   assert.equal(lex.scanInlineGroup(image + ' \\)', 0), image.length);
+  assert.equal(lex.scanInlineGroup(image + ' (hi \\))', 0), image.length);
 });
 
 test('a recovered reference leaves the full enclosing depth for later siblings', () => {

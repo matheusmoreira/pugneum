@@ -2,7 +2,9 @@ const {
   asciiLowerCase,
   compactSvg,
   emitAttributes,
+  hasFootnoteContent,
   htmlVoid,
+  isFootnoteSeparator,
   sanitizeCommentContent,
   svgHtmlIntegrationPoint,
 } = require('./markup');
@@ -569,7 +571,7 @@ class Compiler {
       const node = block.nodes[index];
       if (
         index < block.nodes.length &&
-        (this.typeOf(node) !== 'Text' || node.isFootnoteSeparator !== true)
+        !isFootnoteSeparator(node, this.typeOf(node))
       ) {
         continue;
       }
@@ -585,10 +587,7 @@ class Compiler {
         }
       });
 
-      // Source indentation and blank definition lines are not footnote
-      // content. Preserve every non-ASCII-whitespace code point, including a
-      // deliberate non-breaking space.
-      if (/[^ \t\r\n\f]/.test(rendered)) {
+      if (hasFootnoteContent(rendered)) {
         if (wroteContent) this.buffer(' ');
         this.buffer(rendered);
         wroteContent = true;

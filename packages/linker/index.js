@@ -3,7 +3,9 @@ const {Tokenizer, TokenizerMode} = require('parse5');
 const {
   compactSvg,
   emitAttributes,
+  hasFootnoteContent,
   htmlVoid,
+  isFootnoteSeparator,
   sanitizeCommentContent,
 } = require('pugneum-renderer/markup');
 const {readField} = require('pugneum-walker/clone-graph');
@@ -1145,7 +1147,7 @@ function resolveToc(ast, sources, warnings, reachableFootnotes, pendingLabels) {
     headings.length > 0,
   );
   for (const heading of headings) {
-    const body = heading.node.block?.nodes;
+    const body = heading.node.block;
     heading.text =
       (body &&
         extractTocText(
@@ -1326,16 +1328,27 @@ function headingText(markup, inheritedContext) {
 // Raw markup may leave the tokenizer inside a quoted attribute when a
 // structured element starts. Preserve the original tag spelling and every
 // attribute, including class coalescing and boolean attributes.
-function headingMarkup(children, inheritedContext, hasFootnotes) {
+function headingMarkup(body, inheritedContext, hasFootnotes) {
   const chunks = [];
   const write = (value) => chunks.push(value);
-  const pending = children
-    .map((node) => ({node, parent: inheritedContext}))
-    .reverse();
+  const pending = [{node: body, parent: inheritedContext}];
   while (pending.length) {
     const entry = pending.pop();
     if (entry.close) {
       write(entry.close);
+      continue;
+    }
+    if (entry.segment) {
+      // A parsed footnote Block can also be used by a syntax filter.
+      // Decide which lines survive after projecting each line's children.
+      const segment = entry.segment;
+      const parts = chunks.splice(segment.start);
+      if (parts.some((part) => part === null || hasFootnoteContent(part))) {
+        if (segment.wroteContent) write(' ');
+        for (const part of parts) write(part);
+        segment.wroteContent = true;
+      }
+      segment.start = chunks.length;
       continue;
     }
     if (entry.comment !== undefined) {
@@ -1357,8 +1370,17 @@ function headingMarkup(children, inheritedContext, hasFootnotes) {
       continue;
     }
     if (node.type === 'Block' || node.type === 'NamedBlock') {
-      for (let index = node.nodes.length - 1; index >= 0; index--)
-        pending.push({node: node.nodes[index], parent});
+      const segment =
+        node.type === 'Block' && node.isFootnoteBody
+          ? {start: chunks.length, wroteContent: false}
+          : undefined;
+      if (segment) pending.push({segment});
+      for (let index = node.nodes.length - 1; index >= 0; index--) {
+        const child = node.nodes[index];
+        if (segment && isFootnoteSeparator(child, child.type))
+          pending.push({segment});
+        else pending.push({node: child, parent});
+      }
       continue;
     }
     const name = staticElementName(node);
@@ -1375,7 +1397,10 @@ function headingMarkup(children, inheritedContext, hasFootnotes) {
         context.namespace === 'svg' &&
         (node.selfClosing || compactSvg[name]) &&
         (!node.block ||
-          (node.block.type === 'Block' && !node.block.nodes.length))
+          (node.block.type === 'Block' &&
+            node.block.nodes.every(
+              (child) => child.type === 'Footnotes' && !hasFootnotes,
+            )))
       ) {
         write(' />');
         continue;

@@ -68,6 +68,16 @@ const compactSvg = nameSet(
 );
 const svgHtmlIntegrationPoint = nameSet('foreignobject, desc, title');
 
+function isFootnoteSeparator(node, type) {
+  return type === 'Text' && node.isFootnoteSeparator === true;
+}
+
+// Indentation and blank definition lines contribute no output. Preserve
+// non-ASCII whitespace such as a deliberate non-breaking space.
+function hasFootnoteContent(value) {
+  return /[^ \t\r\n\f]/.test(value);
+}
+
 function emitAttributes(attrs, resolve, write) {
   const classes = [];
   const others = [];
@@ -119,7 +129,9 @@ module.exports = {
   asciiLowerCase,
   compactSvg,
   emitAttributes,
+  hasFootnoteContent,
   htmlVoid,
+  isFootnoteSeparator,
   sanitizeCommentContent,
   svgHtmlIntegrationPoint,
 };

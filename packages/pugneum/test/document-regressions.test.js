@@ -410,6 +410,44 @@ test('equivalent raw and structured markup in an alternative gives the same TOC 
   assert.equal(mixed.html, raw.html);
 });
 
+test('compact SVG in a TOC alternative follows the final child list', () => {
+  for (const [child, path] of [
+    ['footnotes\n        n Unused', '<path />'],
+    ['yield', '<path></path>'],
+    ['//- invisible', '<path></path>'],
+  ]) {
+    const {html, document} = compile(
+      "toc\nh2#a\n  | <img src=x alt='\n  svg\n    path\n      " +
+        child +
+        "\n  | '>",
+    );
+    const label = '<svg>' + path + '</svg>';
+    assert.ok(html.includes("alt='" + label + "'"), html);
+    assert.deepEqual(tocEntries(document), [['#a', label]]);
+  }
+});
+
+test('TOC labels join only emitted lines of a reused footnote body', () => {
+  for (const [line, expected] of [
+    ['#(+empty)', 'a'],
+    ['Visible', 'Visible'],
+    ['Visible\n    Again', 'Visible Again'],
+  ]) {
+    const source =
+      'footnotes\n  n\n    #(+empty)\n    ' + line + '\n    #(+empty)';
+    const body = parse(lex(source)).nodes[0].definitions[0].block;
+    const result = compile('mixin empty\n  block\ntoc\nh2#a\n  :body', {
+      filters: {body: {type: 'syntax', filter: () => [body]}},
+    });
+    assert.deepEqual(tocEntries(result.document), [['#a', expected]]);
+    const ast = parse(lex('mixin empty\n  block\ntoc\nh2#a'));
+    ast.nodes.at(-1).block = body;
+    assert.deepEqual(tocEntries(parseDocument(render(link.resolve(ast)))), [
+      ['#a', expected],
+    ]);
+  }
+});
+
 test('footnote boundaries are invisible even inside an alternative or CDATA', () => {
   for (const [body, expected] of [
     ["<img src=x alt='A^[n]B'>", 'AB'],

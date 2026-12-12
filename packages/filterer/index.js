@@ -343,9 +343,9 @@ function acceptGeneratedOutput(
         'Syntax filter structural fields changed while taking ownership of its output',
         nodeLocation(invocation, context.sourceState.options),
       );
+    records = actual;
   }
-  for (const original of records.keys()) {
-    const record = copies ? copies.get(original) : original;
+  for (const [record, role] of records) {
     context.ownedNodes.add(record);
     const location = nodeLocation(record, undefined, invocation);
     for (const field of locationFields) {
@@ -367,13 +367,10 @@ function acceptGeneratedOutput(
     }
     // Fresh syntax text has no authored body. A previously finalized
     // scalar retains its own origin, subject to the usual value check.
-    if (
-      validateCopy &&
-      !(records.get(original) === 'Text' && Object.hasOwn(record, scalarBody))
-    )
+    if (validateCopy && !(role === 'Text' && Object.hasOwn(record, scalarBody)))
       context.inputOrigins.set(record, null);
   }
-  return ast;
+  return {ast, records};
 }
 
 function createSourceState(options, root, registryOriginals, files) {
@@ -395,6 +392,7 @@ function createSourceState(options, root, registryOriginals, files) {
       'sources',
     ),
     entries: [],
+    completedSources: new Set(),
     originDescriptors: [],
   };
 }
@@ -464,12 +462,33 @@ function rootSourceProjection(root, retained, options) {
   };
 }
 
+function canCarrySources(node) {
+  const carrier = Object.getOwnPropertyDescriptor(node, sourceRegistry);
+  return carrier
+    ? carrier.configurable || carrier.writable
+    : Object.isExtensible(node);
+}
+
+function retainBlockSources(node, sources, locations) {
+  const descriptor = Object.getOwnPropertyDescriptor(node, sourceRegistry);
+  Object.defineProperty(
+    node,
+    sourceRegistry,
+    descriptor && !descriptor.configurable
+      ? {value: sources}
+      : {
+          configurable: true,
+          writable: true,
+          enumerable: descriptor?.enumerable ?? false,
+          value: sources,
+        },
+  );
+  locations.add(node, 'Block');
+}
+
 function assertCanRetainSources(root, node, options) {
-  const carrier = Object.getOwnPropertyDescriptor(root, sourceRegistry);
   if (
-    (carrier
-      ? carrier.configurable || carrier.writable
-      : Object.isExtensible(root)) ||
+    canCarrySources(root) ||
     (Object.isExtensible(options.sources) &&
       root[sourceRegistry] === options.sources)
   )
@@ -1163,6 +1182,7 @@ function applyFilterResult(
         mixinContext,
       );
       const ast = generated.ast;
+      context.enteredFilters.get(node).generated = generated.filename;
       const locations = options[filterLocations];
       const enclosing = locations.owners.get(node);
       // A declaration root cannot publish a registry. Keep fresh output on
@@ -1206,13 +1226,7 @@ function applyFilterResult(
       // A newly parsed source belongs to this pass's registry, even inside
       // independently retained syntax. Keep the carrier on the rewritten
       // Block, or on the parser's own Block if the invocation cannot hold it.
-      const descriptor =
-        foreign && Object.getOwnPropertyDescriptor(node, sourceRegistry);
-      const wrap =
-        foreign &&
-        (descriptor
-          ? !descriptor.configurable && !descriptor.writable
-          : !Object.isExtensible(node));
+      const wrap = foreign && !canCarrySources(node);
       rewriteFilter(
         node,
         type,
@@ -1240,21 +1254,8 @@ function applyFilterResult(
           enclosing || options.sources,
         );
       }
-      if (foreign && !wrap) {
-        Object.defineProperty(
-          node,
-          sourceRegistry,
-          descriptor && !descriptor.configurable
-            ? {value: options.sources}
-            : {
-                configurable: true,
-                writable: true,
-                enumerable: descriptor?.enumerable ?? false,
-                value: options.sources,
-              },
-        );
-        locations.add(node, 'Block');
-      }
+      if (foreign && !wrap)
+        retainBlockSources(node, options.sources, locations);
       break;
     }
     case 'syntax': {
@@ -1281,7 +1282,7 @@ function applyFilterResult(
         nodeLocation(node, options),
         `accepting AST output from filter '${name}'`,
       );
-      const accepted = acceptGeneratedOutput(
+      const {ast, records} = acceptGeneratedOutput(
         result,
         generatedRecords,
         node,
@@ -1290,7 +1291,20 @@ function applyFilterResult(
         fields,
         registries,
       );
-      rewriteFilter(node, type, accepted, context);
+      const locations = options[filterLocations];
+      const sources = locations.syntaxSources(
+        node,
+        records,
+        context.sourceState.completedSources,
+      );
+      const wrap =
+        sources &&
+        (node === context.sourceState.root || !canCarrySources(node));
+      const block = wrap
+        ? {type: 'Block', nodes: ast, ...nodeCoordinates(node)}
+        : node;
+      rewriteFilter(node, type, wrap ? [block] : ast, context);
+      if (sources) retainBlockSources(block, sources, locations);
       break;
     }
     default:
@@ -1403,6 +1417,9 @@ function leaveFilter(node, context) {
   const entry = context.enteredFilters.get(node);
   if (!entry) return;
   context.enteredFilters.delete(node);
+  // A syntax result can still refer to any active generated ancestor.
+  if (entry.generated)
+    context.sourceState.completedSources.add(entry.generated);
   const removed = context.filterStack.pop();
   if (removed !== entry) {
     throw new Error('Internal filter expansion stack mismatch');

@@ -615,6 +615,50 @@ function trackLocations(
     reserve(filename, carrier) {
       if (filename) pending.push({filename, carrier});
     },
+    // A late syntax result can introduce a new, independently authored
+    // filename already used by an earlier filter. Its Block must keep that
+    // distinction during this pass and when a later stage reads the tree.
+    syntaxSources(invocation, records, completed) {
+      if (!completed.size) return;
+      const inherited = carriers.owners.get(invocation);
+      if (inherited && inherited !== options.sources) return;
+      const inherits = (record, role) =>
+        role !== 'MixinParameter' && carriers.owners.get(record) === inherited;
+      let local;
+      for (const [record, role] of records) {
+        if (!inherits(record, role)) continue;
+        const filename = record.filename;
+        if (
+          !completed.has(filename) ||
+          filename === invocation.filename ||
+          hasPhysicalSource(options.sources, filename)
+        )
+          continue;
+        // Defaulted positions can still inherit a generated ancestor. Keep
+        // its provider while separating outputs whose expansion has ended.
+        if (
+          inherited ||
+          isGeneratedFilename(options.sources, invocation.filename)
+        ) {
+          local = merge(options.sources);
+          const origins = originsOf(local);
+          for (const name of completed) {
+            if (hasPhysicalSource(local, name)) continue;
+            Reflect.deleteProperty(local, name);
+            Reflect.deleteProperty(origins, name);
+            forgetScalarInput(local, name);
+          }
+        } else local = Object.create(null);
+        break;
+      }
+      if (!local) return;
+      for (const [record, role] of records) {
+        if (!inherits(record, role)) continue;
+        carriers.owners.set(record, local);
+        track(record, role, local);
+      }
+      return local;
+    },
     mayExposeAuthoredName(previous, current) {
       reserveAuthoredNames();
       previous ||= options.sources;

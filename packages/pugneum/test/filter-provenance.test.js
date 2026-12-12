@@ -1438,6 +1438,107 @@ test('a moved generated mixin retains its warning source and origin', () => {
   }
 });
 
+test('fresh syntax keeps its own origin when an earlier output used its filename', () => {
+  const pg = require('../');
+  const foreign = make('p Library').nodes[0].filename;
+  const local = 'mixin local\n  p Local';
+  const emit = (source) => ({type: 'pugneum', filter: () => source});
+  for (const nested of [false, true]) {
+    for (const override of [undefined, '', 'explicit']) {
+      const warnings = [];
+      const sources = override === undefined ? {} : {[foreign]: override};
+      const seen = [];
+      const html = pg.render(':make\n:bring', {
+        filename: 'host.pg',
+        sources,
+        warnings,
+        filters: {
+          make: emit('p Library'),
+          bring: {type: 'syntax', filter: () => [parseAt(':kid', foreign)]},
+          kid: {
+            type: 'pugneum',
+            filter(_, attrs, {invocation}) {
+              seen.push([attrs.filename, invocation.source]);
+              return nested ? ':inner' : local;
+            },
+          },
+          inner: emit(local),
+        },
+      });
+      assert.equal(html, '<p>Library</p>');
+      assert.deepEqual(seen, [[foreign, override ?? '']]);
+      assert.deepEqual(warnings, []);
+    }
+  }
+});
+
+test('late syntax keeps authored filenames through rendering and resolution', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  const foreign = make('p Library').nodes[0].filename;
+  for (const wrapped of [false, true]) {
+    for (const nested of [false, true]) {
+      const root = parseAt(':make\n:bring', 'host.pg');
+      const part = parseAt(nested ? ':kid\n  hello' : 'br bad', foreign);
+      if (wrapped) Object.freeze(part);
+      filter(root, {
+        make: {type: 'pugneum', filter: () => 'p Library'},
+        bring: {type: 'syntax', filter: () => (wrapped ? [part] : part.nodes)},
+        kid: {type: 'syntax', filter: () => parseAt('br bad', foreign).nodes},
+      });
+      for (const tree of [root, link.assemble(root), link.resolve(root)]) {
+        for (const override of [undefined, '', 'explicit']) {
+          const sources =
+            override === undefined ? undefined : {[foreign]: override};
+          assert.throws(() => render(tree, {sources}), {
+            code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+            filename: foreign,
+            source: override ?? '',
+          });
+        }
+      }
+    }
+  }
+});
+
+test('syntax with its invocation filename retains a generated ancestor', () => {
+  const pg = require('../');
+  const foreign = make('p Library').nodes[0].filename;
+  const source = ':bring';
+  const local = 'mixin local\n  p Local';
+  for (const explicit of [false, true]) {
+    const warnings = [];
+    const seen = [];
+    pg.render(':make\n:outer', {
+      filename: 'host.pg',
+      warnings,
+      filters: {
+        make: {type: 'pugneum', filter: () => 'p Library'},
+        outer: {type: 'pugneum', filter: () => source},
+        bring: {
+          type: 'syntax',
+          filter: (_, attrs) => [
+            parseAt('p Foreign', foreign),
+            parseAt(':kid', explicit ? attrs.filename : undefined),
+          ],
+        },
+        kid: {
+          type: 'pugneum',
+          filter(_, attrs, {invocation}) {
+            seen.push(invocation.source);
+            return local;
+          },
+        },
+      },
+    });
+    assert.deepEqual(seen, [source]);
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.source]),
+      [['PUGNEUM:UNUSED_MIXIN', local]],
+    );
+  }
+});
+
 test('late generated declarations keep colliding authored origins after allocation', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

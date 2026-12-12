@@ -1440,8 +1440,15 @@ function finishInlineFrame(str, state, frame, index) {
       )
         return finishInlineFrame(str, state, parent, index);
     }
-    if (!frame.trailingAttributes && possibleSibling === undefined)
-      return {next: index + 1};
+    // A proposed reference in key lookahead might instead be suppressed
+    // text in a real label. Only a complete attribute list switches out of
+    // that inherited grammar. Ordinary references diagnose their own lists.
+    const attached =
+      frame.trailingAttributes &&
+      (!state.keyProbe ||
+        !frame.attributes ||
+        viableAttributes(str, index + 1, scanExpressionGroup(str, index + 1)));
+    if (!attached && possibleSibling === undefined) return {next: index + 1};
     const attributes = expressionFrame();
     attributes.afterEscape = possibleSibling;
     pushInlineFrame(state, attributes, index + 1);

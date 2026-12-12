@@ -697,6 +697,36 @@ test('reclaiming an escaped bracket through nested labels leaves the next refere
   }
 });
 
+test('a mixed key keeps inherited label grammar when proposed attributes fail', () => {
+  const refs = 'references\n  k@[x /short\n  k@[x] /actual\n  r /r\n';
+  for (const outer of ['@', '!']) {
+    const key = outer + '[k@[x]';
+    for (const inner of ['@', '!', '^']) {
+      const label = 'see ' + inner + "[draft](don't) here";
+      const item = key + ' ' + label + ']';
+      const html =
+        outer === '@'
+          ? '<a href="/actual">' + label + '</a>'
+          : '<img src="/actual" alt="' + label + '">';
+      assertIndependentGroups(
+        refs,
+        [item, '*(end)'],
+        [html, '<strong>end</strong>'],
+      );
+    }
+    assertIndependentGroups(
+      refs,
+      [key, '![r \\@[x](title="]]")'],
+      [
+        outer === '@'
+          ? '<a href="/short">k@[x</a>'
+          : '<img src="/short" alt="">',
+        '<img src="/r" alt="\\@[x" title="]]">',
+      ],
+    );
+  }
+});
+
 test('impossible tag heads cannot claim the explicit label of a mixed key', () => {
   for (const head of [
     '1',

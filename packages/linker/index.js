@@ -514,6 +514,12 @@ function prepareLink(ast, options) {
     const ownership = assemble.syntaxOwnership(roles, fields);
     const composed = composeSources(undefined, undefined, true);
     if (composed) {
+      normalized.filename = sourceRegistry.entryFilename(
+        options.filename,
+        readField(ast, 'filename', fields),
+        carriers.owners.get(ast),
+        composed.carrierNames,
+      );
       ownership.registryCopies = composed.registryCopies;
       if (composed.carrierNames.size)
         ownership.carrierNames = composed.carrierNames;

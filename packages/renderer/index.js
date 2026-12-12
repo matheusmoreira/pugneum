@@ -296,12 +296,17 @@ class Compiler {
   // Only flag mixins defined in the entry file: mixins from included files are
   // typically reusable library definitions that a given page may not call.
   warnUnusedMixins() {
-    const entry = this.options.filename;
     for (const [identity, {mixin, site}] of this.mixinDeclarations) {
       if (this.usedMixinDeclarations.has(identity)) continue;
       const filename = this.locate(site).filename;
+      const {sources, carrierNames} = this.locations.sources();
+      const entry = sourceRegistry.entryFilename(
+        this.options.filename,
+        this.rootOccurrence.coordinates?.filename,
+        this.locations.roots.get(this.node),
+        carrierNames,
+      );
       if (filename !== entry) {
-        const {sources} = this.locations.sources();
         if (
           sourceRegistry.sourceOrigin(sources, filename) !==
           sourceRegistry.sourceOrigin(sources, entry)

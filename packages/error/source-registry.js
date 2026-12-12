@@ -199,6 +199,18 @@ function allocationRecords(registry) {
   );
 }
 
+// The entry follows the root's own allocation, including an earlier assembly
+// that already moved this root away from its original synthetic filename.
+function entryFilename(filename, rootFilename, carrier, carrierNames) {
+  if (!filename || !carrier) return filename;
+  if (
+    allocationRecords(carrier)?.get(rootFilename)?.base === filename &&
+    !hasPhysicalSource(carrier, rootFilename)
+  )
+    filename = rootFilename;
+  return carrierNames?.get(carrier)?.get(filename) ?? filename;
+}
+
 function mergeAllocations(allocations, registry, origins) {
   const retained = allocationRecords(registry);
   const excluded = physicalNames(registry);
@@ -684,6 +696,7 @@ module.exports = {
   bindReader,
   compose,
   copyEntries,
+  entryFilename,
   hasPhysicalSource,
   lookup,
   markPhysicalSource,

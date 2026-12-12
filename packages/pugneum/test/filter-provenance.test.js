@@ -451,6 +451,41 @@ test('refiltering preserves a retained generated source against a physical name 
   assert.deepEqual(Object.getOwnPropertyNames(originalSources), [key]);
 });
 
+test('a renamed generated entry keeps its own unused mixin warning', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  const source = 'mixin main\n  i x';
+  const root = filter(parseAt(':make', 'host.pg').nodes[0], {
+    make: {type: 'pugneum', filter: () => source},
+  });
+  const filename = root.filename;
+  const sources = {};
+  const dependency = publish('mixin library\n  i y\n:extra', filename, sources);
+  root.nodes.push(
+    filter(
+      dependency,
+      {extra: {type: 'pugneum', filter: () => 'p dep'}},
+      {sources},
+    ),
+  );
+  const selected = filename + ' [fragment 2]';
+  const assembled = link.assemble(root, {filename});
+  assert.equal(assembled.filename, selected);
+  for (const input of [root, assembled]) {
+    for (const stage of [link, link.resolve, render]) {
+      const warnings = [];
+      const options = {filename, warnings};
+      stage(input, options);
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.filename, w.source]),
+        [['PUGNEUM:UNUSED_MIXIN', selected, source]],
+      );
+      assert.equal(options.filename, filename);
+    }
+  }
+  assert.equal(root.filename, filename);
+});
+
 test('entry-file mixin usage does not read irrelevant source origins', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

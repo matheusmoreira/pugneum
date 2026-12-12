@@ -959,6 +959,33 @@ test('intervening elements leave the outer closer for a literal image', () => {
   }
 });
 
+test('closing inner wrappers leaves each remaining outer closer reserved', () => {
+  const refs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  for (const depth of [1, 2, 4]) {
+    const first = '*('.repeat(depth) + image + '(data[y])' + ')'.repeat(depth);
+    const nested =
+      '<strong>'.repeat(depth) +
+      '<img src="/r" alt="\\@[x" data[y]>' +
+      '</strong>'.repeat(depth);
+    for (const [middle, html] of [
+      ['', ''],
+      ['#(b M) ', '<b>M</b> '],
+    ]) {
+      const group = '*(' + first + ' ' + middle + image + '(src=x data[y])';
+      const expected =
+        '<strong>' +
+        nested +
+        ' ' +
+        html +
+        '<img src="/r" alt="\\@[x](src=x data[y"></strong>';
+      assert.equal(lex.scanInlineGroup(group, 0), group.length);
+      assert.equal(pg.render(refs + 'p ' + group), '<p>' + expected + '</p>');
+      assertIndependentGroups(refs, [group, group], [expected, expected]);
+    }
+  }
+});
+
 test('only viable attributes can protect a following image bracket', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';

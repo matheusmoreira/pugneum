@@ -794,13 +794,17 @@ function hasSiblingCloser(str, index, end, required, offsets) {
 // own their internal delimiters. Direct suffix scans share the result for
 // each position reached at the outer depth.
 function outsideClosingParen(str, state, start, required, options) {
-  // Intervening groups keep their own delimiters. Only a free parenthesis
-  // can discharge the current reservation.
+  // Each free parenthesis closes one ancestor. Keep the remaining depth
+  // across intervening groups without including earlier speculative trials.
   while (required-- > 0) {
     const end = outsideBoundary(str, state, start, options);
     if (end === -1) return -1;
     start = end + 1;
-    if (options?.reserve) options = {referenceText: options.referenceText};
+    if (options?.reserve)
+      options =
+        options.required > 1
+          ? {...options, required: options.required - 1}
+          : {referenceText: options.referenceText};
   }
   return start - 1;
 }

@@ -839,6 +839,95 @@ test('source projection follows a shared tag through each materialized subtree',
     });
 });
 
+test('source projection keeps each independently selected slot contribution', () => {
+  for (const mode of ['replace', 'prepend', 'append', 'unnamed']) {
+    const source =
+      'mixin x\n  block a\n  block\n+x\n  block a\n    p first\n' +
+      (mode === 'unnamed' ? '  p second' : '  block a\n    p second');
+    for (const bad of [false, true]) {
+      const doc = parse(lex(source));
+      const left = 'p(title="' + (bad ? '#{bad}' : 'ok') + '") First',
+        right = left.replace('First', 'Second');
+      const first = generatedFragment(left),
+        second = generatedFragment(right);
+      const a = first.nodes[0].nodes[0],
+        b = second.nodes[0].nodes[0];
+      a.application = b.application = b.attrs[0] = Object.freeze(a.attrs[0]);
+      const caller = doc.nodes[1].block.nodes;
+      caller[0].nodes = [first];
+      if (mode === 'unnamed') caller[1] = second;
+      else {
+        caller[1].mode = mode;
+        caller[1].nodes = [second];
+      }
+      const order =
+        mode === 'replace'
+          ? [right]
+          : mode === 'prepend'
+          ? [right, left]
+          : [left, right];
+      if (bad) {
+        for (const stage of [link.resolve, render])
+          assert.throws(() => stage(doc), {
+            code: 'PUGNEUM:VARIABLE_OUTSIDE_MIXIN',
+            source: order[0],
+          });
+      } else {
+        const out = link.resolve(doc),
+          map = filter.sources(out),
+          sources = [];
+        walk(out, (node) => {
+          if (node.type !== 'Tag') return;
+          assert.equal(node.attrs[0], node.application);
+          sources.push(map[node.attrs[0].filename]);
+        });
+        assert.deepEqual(sources, order);
+      }
+    }
+  }
+});
+
+test('source projection keeps in-place slot defaults under the same ownership check', () => {
+  for (const name of ['a', 'b'])
+    for (const mode of ['replace', 'append', 'none']) {
+      const template = 'mixin x\n  block a\n    p A\n  block b\n    p B\n+x';
+      const doc = parse(
+        lex(
+          template +
+            (mode === 'none' ? '' : '\n  block ' + name + '\n    | new'),
+        ),
+      );
+      if (mode === 'append') doc.nodes[1].block.nodes[0].mode = mode;
+      const [x, y] = doc.nodes[0].block.nodes;
+      const left = 'p(title="x") A',
+        right = 'p(title="x") B';
+      const a = generatedFragment(left),
+        b = generatedFragment(right);
+      b.nodes[0].nodes[0].attrs[0] = Object.freeze(
+        a.nodes[0].nodes[0].attrs[0],
+      );
+      x.nodes = [a];
+      y.nodes = [b];
+      if (mode === 'none') {
+        assert.throws(() => link.resolve(doc), {
+          code: 'INVALID_AST',
+          kind: 'alias',
+        });
+        continue;
+      }
+      const out = link.resolve(doc),
+        map = filter.sources(out),
+        sources = [];
+      walk(out, (node) => {
+        if (node.type === 'Tag') sources.push(map[node.attrs[0].filename]);
+      });
+      assert.deepEqual(
+        sources,
+        mode === 'append' ? [left, right] : [name === 'a' ? right : left],
+      );
+    }
+});
+
 test('a name collision cannot suppress an alias between two retained positions', () => {
   const first = generatedFragment('p First');
   const second = generatedFragment('p(title="value") Second');

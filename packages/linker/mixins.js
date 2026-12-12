@@ -83,7 +83,7 @@ class MixinExpander {
   constructor(options, isolateCommentBlock) {
     this.options = options;
     const ownership = options[Symbol.for('pugneum.linkerOwnership')];
-    this.nodeTypes = ownership.types;
+    this.ownership = ownership;
     this.compilation = makeError.getCompilationContext(options);
     this.isolateCommentBlock = isolateCommentBlock;
     this.mixinIdentities = ownership.mixinIdentities;
@@ -582,15 +582,19 @@ class MixinExpander {
     });
     this.mixinScope = calleeScope;
     try {
-      const discarded = slots.usesNamedBlocks
-        ? discardedMixinBodies(declared.block, this.callStack.at(-1))
+      const selection = slots.usesNamedBlocks
+        ? selectMixinBodies(
+            declared.block,
+            this.callStack.at(-1),
+            this.ownership.slotSites,
+          )
         : undefined;
       const body = this.expandBody(
         this.cloneAst(
           declared.block,
           mixin,
           "materializing mixin '" + mixin.name + "'",
-          discarded,
+          selection,
         ),
       );
       return mixinContents(body);
@@ -600,7 +604,7 @@ class MixinExpander {
     }
   }
 
-  cloneAst(value, node, detail, discarded) {
+  cloneAst(value, node, detail, selection) {
     return cloneAst(
       value,
       undefined,
@@ -608,8 +612,8 @@ class MixinExpander {
       this.compilation,
       this.locate(node),
       detail,
-      discarded,
-      this.nodeTypes,
+      selection,
+      this.ownership,
     );
   }
 
@@ -686,6 +690,7 @@ class MixinExpander {
           this.expandFragment(
             {
               nodes: part.nodes,
+              locations: this.ownership.slotSites.get(part)?.locations,
               scope: part === namedBlock ? 'callee' : 'caller',
             },
             namedBlock,
@@ -702,6 +707,7 @@ class MixinExpander {
       fragment.nodes,
       namedBlock,
       "materializing named mixin block '" + namedBlock.name + "'",
+      fragment,
     );
     if (fragment.scope !== 'caller') return this.expandNodes(nodes);
     return this.withCallerScope(() => this.expandNodes(nodes));
@@ -828,7 +834,8 @@ function appendItems(target, items) {
 // Select defaults before making per-call owned copies. Capability discovery
 // still sees the complete declaration. Nested calls/declarations and deferred
 // footnotes select their own bodies when they execute in their lexical scope.
-function discardedMixinBodies(block, frame) {
+function selectMixinBodies(block, frame, slotSites) {
+  let locations;
   const discarded = new WeakSet();
   const activeSlots = new Set();
   function inspect(node) {
@@ -855,6 +862,14 @@ function discardedMixinBodies(block, frame) {
       return;
     }
     if (contributions) activeSlots.add(node.name);
+    else if (node.type === 'NamedBlock') {
+      // Unmodified defaults are expanded in this call's own copy.
+      const defaults = slotSites.get(node)?.locations;
+      if (defaults) {
+        locations ??= new Map();
+        for (const [site, name] of defaults) locations.set(site, name);
+      }
+    }
     if (node.type === 'Block' || node.type === 'NamedBlock') {
       for (const child of node.nodes) inspect(child);
     } else if (
@@ -873,7 +888,7 @@ function discardedMixinBodies(block, frame) {
     if (contributions) activeSlots.delete(node.name);
   }
   inspect(block);
-  return discarded;
+  return {discarded, locations};
 }
 
 // Deferred bodies retain the bindings visible at registration. Copy scope
@@ -977,8 +992,8 @@ function cloneAst(
   compilation,
   location,
   detail,
-  discarded,
-  nodeTypes,
+  {discarded, locations} = {},
+  {types: nodeTypes, slotSites},
 ) {
   return cloneGraph(value, {
     copies,
@@ -993,10 +1008,13 @@ function cloneAst(
     copied(source, copy) {
       const type = nodeTypes.get(source);
       if (nodeTypes.has(source)) nodeTypes.set(copy, type);
+      if (slotSites.has(source)) slotSites.set(copy, slotSites.get(source));
       if (type === 'Mixin' && source.call === false)
         mixinIdentities.set(copy, mixinIdentity(mixinIdentities, source));
     },
     property(source, key, descriptor) {
+      if (key === 'filename' && locations?.has(slotSites.get(source)))
+        descriptor.value = locations.get(slotSites.get(source));
       if (discarded && key === 'nodes' && discarded.has(source))
         descriptor.value = [];
       return true;

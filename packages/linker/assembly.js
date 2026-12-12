@@ -101,6 +101,7 @@ function syntaxOwnership(roles, fields, shared) {
     structuredFiles,
     shared,
     mixinIdentities: new WeakMap(),
+    slotSites: new WeakMap(),
     dependencies: new WeakMap(),
   };
 }
@@ -593,6 +594,16 @@ function cloneAst(
             entry.parent ? entry.parent.names : inheritedNames,
           );
           entry.names = names;
+          // A call's named contributions and a declaration's slot defaults
+          // can be selected separately from ordinary content. The same
+          // applies to the conditional body of a supplied slot.
+          const parentScope = entry.parent?.scope;
+          entry.scope =
+            entry.type === 'Mixin' ||
+            (parentScope &&
+              (entry.type === 'NamedBlock' || entry.type === 'Given'))
+              ? entry
+              : parentScope;
           if (
             !deferDependencies &&
             (entry.parent?.shared || ownership.shared.has(record))
@@ -625,7 +636,7 @@ function cloneAst(
     function collect(entry, inherited, scope) {
       const record = entry.node;
       const names = sourceFor(entry, inherited);
-      if (entry.type === 'Mixin') scope = entry;
+      if (entry.scope === entry) scope = entry;
       if (!shared.has(record)) shared.set(record, new Map());
       const locations = shared.get(record);
       if (!locations.has(scope))
@@ -638,11 +649,7 @@ function cloneAst(
       seen.get(edges).add(scope);
       for (const child of edges) collect(child, names, scope);
     }
-    for (const entry of roots) {
-      let scope = entry.parent;
-      while (scope && scope.type !== 'Mixin') scope = scope.parent;
-      collect(entry, entry.names, scope);
-    }
+    for (const entry of roots) collect(entry, entry.names, entry.scope);
     projectSharedLocations(
       shared,
       ownership,
@@ -659,7 +666,7 @@ function cloneAst(
 // Resolution removes mixin declarations and calls, materializing their
 // contents independently. Keep all aliases within each such scope, including
 // application metadata and the structural aliases the walker must reject.
-// A conflicting location needs a separate copy only at the mixin boundary.
+// Keep conflicting locations independent at mixin and slot boundaries.
 function projectSharedLocations(
   shared,
   ownership,
@@ -668,21 +675,36 @@ function projectSharedLocations(
   location,
 ) {
   const templates = new Map();
+  function site(record) {
+    if (!slotSites.has(record)) slotSites.set(record, {});
+    return slotSites.get(record);
+  }
+  const {types, mixinIdentities, slotSites} = ownership;
   for (const [record, names] of shared) {
     const original = record.filename;
     const outer = names.has(undefined)
       ? names.get(undefined)
       : names.values().next().value;
     if (outer !== original) record.filename = outer;
+    if ([...names.values()].every((name) => name === outer)) continue;
+    // Give each contribution its effective names before an enclosing copy
+    // can replace a shared record. A nested scope can need the outer name
+    // again even when its immediate enclosing mixin has a different one.
     for (const [scope, filename] of names) {
-      if (filename === outer) continue;
+      if (!scope) continue;
+      // A named default may be discarded, selected independently or
+      // expanded in place. Let the actual slot copy apply its locations.
+      if (scope.type === 'NamedBlock') {
+        const locations = (site(scope.node).locations ??= new Map());
+        locations.set(site(record), filename);
+        continue;
+      }
       if (!templates.has(scope)) templates.set(scope, new Map());
       templates.get(scope).set(record, filename);
     }
   }
   // Copy nested templates first so any enclosing copy includes their remaps.
   const copiedLists = new WeakSet();
-  const {types, mixinIdentities} = ownership;
   for (const [entry, names] of [...templates].sort(
     ([a], [b]) => b.depth - a.depth,
   )) {
@@ -695,6 +717,7 @@ function projectSharedLocations(
       copied(source, copy) {
         const type = types.get(source);
         if (type) types.set(copy, type);
+        if (slotSites.has(source)) slotSites.set(copy, slotSites.get(source));
         if (type === 'Mixin' && source.call === false)
           mixinIdentities.set(
             copy,

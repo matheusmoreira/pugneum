@@ -1609,6 +1609,105 @@ test('fresh syntax keeps its own origin when an earlier output used its filename
   }
 });
 
+test('fresh syntax stays independent of output retained from a previous pass', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  for (const frozen of [false, true]) {
+    for (const override of [undefined, '', 'explicit']) {
+      const root = make('p Library');
+      const filename = root.nodes[0].filename;
+      if (frozen) Object.freeze(filter.sources(root));
+      root.nodes.push(...parseAt(':bring', 'host.pg').nodes);
+      const seen = [];
+      const sources =
+        override === undefined ? undefined : {[filename]: override};
+      filter(
+        root,
+        {
+          bring: {
+            type: 'syntax',
+            filter: () => parseAt(':kid\nbr bad', filename).nodes,
+          },
+          kid: {
+            type: 'pugneum',
+            filter(_, attrs, {invocation}) {
+              seen.push([attrs.filename, invocation.source]);
+              return 'mixin local\n  p Local';
+            },
+          },
+        },
+        {sources},
+      );
+      assert.deepEqual(seen, [[filename, override ?? '']]);
+      const warnings = [];
+      const resolved = link.resolve(root, {filename: 'host.pg', warnings});
+      assert.deepEqual(warnings, []);
+      for (const tree of [root, link.assemble(root), resolved]) {
+        assert.throws(() => render(tree), {
+          code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+          filename,
+          source: override ?? '',
+        });
+      }
+    }
+  }
+});
+
+test('a new syntax map retains explicit text without further generated output', () => {
+  const render = require('pugneum-renderer');
+  const root = make('p Library');
+  const filename = root.nodes[0].filename;
+  root.nodes.push(...parseAt(':bring', 'host.pg').nodes);
+  let reads = 0;
+  const sources = Object.freeze(
+    Object.defineProperty({}, filename, {
+      get() {
+        assert.equal(this, sources);
+        reads++;
+        return 'explicit';
+      },
+    }),
+  );
+  filter(
+    root,
+    {
+      bring: {type: 'syntax', filter: () => parseAt('br bad', filename).nodes},
+    },
+    {sources},
+  );
+  assert.equal(reads, 0);
+  assert.throws(() => render(root), {
+    code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+    filename,
+    source: 'explicit',
+  });
+  assert.equal(reads, 1);
+  assert.throws(() => render(root, {sources: {[filename]: ''}}), {
+    code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+    source: '',
+  });
+  assert.equal(reads, 1);
+});
+
+test('fresh syntax can still refer to an enclosing generated Block after refiltering', () => {
+  const outer = 'p Outer';
+  const root = make(outer);
+  const filename = root.nodes[0].filename;
+  root.nodes[0].nodes.push(...parseAt(':bring', 'host.pg').nodes);
+  const seen = [];
+  filter(root, {
+    bring: {type: 'syntax', filter: () => parseAt(':kid', filename).nodes},
+    kid: {
+      type: 'text',
+      filter(_, attrs, {invocation}) {
+        seen.push([attrs.filename, invocation.source]);
+        return '';
+      },
+    },
+  });
+  assert.deepEqual(seen, [[filename, outer]]);
+});
+
 test('late syntax keeps authored filenames through rendering and resolution', () => {
   const link = require('pugneum-linker');
   const render = require('pugneum-renderer');

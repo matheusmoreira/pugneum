@@ -484,15 +484,22 @@ function trackLocations(
     return false;
   }
 
-  // A publisher can arrive in a later syntax result. Keep only the accepted
-  // edges whose inherited source still depends on such a declaration.
+  // Keep the accepted path for syntax output. Index declarations waiting
+  // for a later publisher separately from edges with a settled source.
   const waiting = new Map();
   const deferred = new Map();
+  const edges = new WeakMap();
   let provisional;
-  function track(record, role, carrier, fields, cached) {
-    if (cached && Object.hasOwn(cached, 'filename'))
-      pending.push({filename: cached.filename, carrier});
-    else pending.push({record, carrier, fields});
+  function filenameOf(entry) {
+    if (!Object.hasOwn(entry, 'filename'))
+      entry.filename = read(entry.record, 'filename', entry.fields);
+    return entry.filename;
+  }
+
+  function track(entry, carrier) {
+    const {record, role} = entry;
+    entry.carrier = carrier;
+    pending.push(entry);
     const input = filterInputLocation(record, role, carrier);
     if (input) pending.push(input);
   }
@@ -511,7 +518,7 @@ function trackLocations(
       carriers.owners.set(record, carrier);
       if (own || (!deferred.has(parent) && !entry.proposed)) {
         deferred.delete(record);
-        track(record, role, carrier, entry.fields, entry);
+        track(entry, carrier);
       }
       if (entry.children) for (const child of entry.children) ready.push(child);
     }
@@ -528,8 +535,9 @@ function trackLocations(
       const own = carriers.rootFor(record, role);
       const proposed = !own && role === 'Mixin' && carriers.roots.get(record);
       const ancestor = !own && deferred.get(parent);
+      const entry = {record, role, parent, fields, proposed};
+      edges.set(record, entry);
       if (proposed || ancestor) {
-        const entry = {record, role, parent, fields, proposed};
         deferred.set(record, entry);
         if (proposed) {
           if (!waiting.has(proposed)) waiting.set(proposed, []);
@@ -537,27 +545,22 @@ function trackLocations(
         }
         if (ancestor) (ancestor.children ??= []).push(entry);
         provisional = view = undefined;
-      } else track(record, role, carrier, fields);
+      } else track(entry, carrier);
     }
   }
 
   function reserveAuthoredNames() {
-    for (const {record, filename, carrier, fields} of pending)
-      reserve(
-        record ? read(record, 'filename', fields) : filename,
-        carrier || options.sources,
-      );
+    for (const entry of pending)
+      reserve(filenameOf(entry), entry.carrier || options.sources);
     pending.length = 0;
     // An inactive reference still reserves an authored spelling. Keep these
     // claims reversible until the corresponding Block actually publishes.
     if (!provisional && deferred.size) {
       provisional = trackFilenames(overlay);
       for (const entry of deferred.values()) {
-        const {record, role, fields} = entry;
-        if (!Object.hasOwn(entry, 'filename'))
-          entry.filename = read(record, 'filename', fields);
+        const {record, role} = entry;
         const carrier = carriers.owners.get(record);
-        provisional.reserve(entry.filename, carrier || options.sources);
+        provisional.reserve(filenameOf(entry), carrier || options.sources);
         const input = filterInputLocation(record, role, carrier);
         if (input) provisional.reserve(input.filename, input.carrier);
       }
@@ -657,43 +660,70 @@ function trackLocations(
     // filename already used by an earlier filter. Its Block must keep that
     // distinction during this pass and when a later stage reads the tree.
     syntaxSources(invocation, records, completed) {
-      if (!completed.size) return;
       const inherited = carriers.owners.get(invocation);
-      if (inherited && inherited !== options.sources) return;
-      const inherits = (record, role) =>
-        role !== 'MixinParameter' && carriers.owners.get(record) === inherited;
-      let local;
+      if (!inherited && !completed.size) return;
+      const registry = inherited || options.sources;
+      const scope = new Set();
+      const independent = new Set();
+      let ancestors;
       for (const [record, role] of records) {
-        if (!inherits(record, role)) continue;
-        const filename = record.filename;
+        if (role === 'MixinParameter') continue;
+        const parent = edges.get(record)?.parent;
         if (
-          !completed.has(filename) ||
-          filename === invocation.filename ||
-          hasPhysicalSource(options.sources, filename)
+          carriers.rootFor(record, role) ||
+          (records.has(parent) && !scope.has(parent))
         )
           continue;
-        // Defaulted positions can still inherit a generated ancestor. Keep
-        // its provider while separating outputs whose expansion has ended.
+        scope.add(record);
+        const filename = record.filename;
         if (
-          inherited ||
-          isGeneratedFilename(options.sources, invocation.filename)
-        ) {
-          local = merge(options.sources);
-          const origins = originsOf(local);
-          for (const name of completed) {
-            if (hasPhysicalSource(local, name)) continue;
-            Reflect.deleteProperty(local, name);
-            Reflect.deleteProperty(origins, name);
-            forgetScalarInput(local, name);
+          !filename ||
+          filename === invocation.filename ||
+          (!inherited && !completed.has(filename)) ||
+          !isGeneratedFilename(registry, filename)
+        )
+          continue;
+        // A previous pass may have published both the invoking ancestor and
+        // unrelated siblings. Only the accepted path can distinguish them.
+        if (!ancestors) {
+          ancestors = new Set([invocation.filename]);
+          for (
+            let edge = edges.get(invocation);
+            edge;
+            edge = edges.get(edge.parent)
+          ) {
+            if (carriers.owners.get(edge.record) !== inherited) break;
+            if (edge.role === 'Block' || edge.role === 'Mixin')
+              ancestors.add(filenameOf(edge));
+            if (carriers.rootFor(edge.record, edge.role)) break;
           }
-        } else local = Object.create(null);
-        break;
+        }
+        if (!ancestors.has(filename)) independent.add(filename);
       }
-      if (!local) return;
-      for (const [record, role] of records) {
-        if (!inherits(record, role)) continue;
+      if (!independent.size) return;
+      const local = merge(registry);
+      const origins = originsOf(local);
+      for (const name of Object.getOwnPropertyNames(origins)) {
+        if (ancestors.has(name)) continue;
+        Reflect.deleteProperty(local, name);
+        Reflect.deleteProperty(origins, name);
+        allocationRecords(local)?.delete(name);
+        forgetScalarInput(local, name);
+      }
+      // This is a newly published map. Keep explicit text supplied for its
+      // new authored inputs even if no subsequent filter generates source.
+      if (overlay && overlay !== registry) {
+        for (const name of independent) {
+          const entry = Object.getOwnPropertyDescriptor(overlay, name);
+          if (!entry) continue;
+          if (entry.get) entry.get = bindReader(entry.get, overlay);
+          Object.defineProperty(local, name, entry);
+        }
+      }
+      for (const record of scope) {
         carriers.owners.set(record, local);
-        track(record, role, local);
+        if (deferred.has(record)) provisional = view = undefined;
+        else track(edges.get(record), local);
       }
       return local;
     },

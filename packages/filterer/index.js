@@ -1165,7 +1165,11 @@ function applyFilterResult(
       const ast = generated.ast;
       const locations = options[filterLocations];
       const enclosing = locations.owners.get(node);
-      const foreign = enclosing && enclosing !== options.sources;
+      // A declaration root cannot publish a registry. Keep fresh output on
+      // its own Block unless an enclosing Block already publishes this map.
+      const foreign = enclosing
+        ? enclosing !== options.sources
+        : !context.sourceState.root;
       if (foreign)
         Object.defineProperty(ast, sourceRegistry, {
           configurable: true,
@@ -1538,7 +1542,10 @@ function applyFilters(ast, filters, options, context) {
     options = Object.assign({}, options || {});
     if (options.filename === undefined && ast) options.filename = ast.filename;
     const overlay = options.sources;
-    const retained = ast && ast[sourceRegistry];
+    // A mixin's registry is a reference to a Block elsewhere in this tree.
+    // Resolve it through the validated edges, even for a standalone mixin.
+    const sourceRoot = ast?.type === 'Mixin' ? undefined : ast;
+    const retained = sourceRoot && sourceRoot[sourceRegistry];
     const remapRoot =
       retained &&
       ((overlay && retained !== overlay) || !Object.isExtensible(retained));
@@ -1562,7 +1569,7 @@ function applyFilters(ast, filters, options, context) {
       options,
       (record, key, fields) => {
         const value =
-          record === ast && key === sourceRegistry
+          record === sourceRoot && key === sourceRegistry
             ? retained
             : cloneGraph.readField(record, key, fields);
         return key === sourceRegistry
@@ -1603,7 +1610,12 @@ function applyFilters(ast, filters, options, context) {
         normalizeMixinContext(options.mixinContext),
       ),
       ownedNodes,
-      sourceState: createSourceState(options, ast, registryOriginals, files),
+      sourceState: createSourceState(
+        options,
+        sourceRoot,
+        registryOriginals,
+        files,
+      ),
       rootProjection: remapRoot && rootSourceProjection(ast, retained, options),
       rollback: {
         nodes: [],
@@ -1645,7 +1657,7 @@ function applyFilters(ast, filters, options, context) {
           const resolved = resolveFilter(node.name, filters, node, options);
           validateFilterType(resolved, node.name, node, options);
           assertCanRewrite(node, resolved.type, options);
-          if (resolved.type === 'pugneum')
+          if (resolved.type === 'pugneum' && context.sourceState.root)
             assertCanRetainSources(context.sourceState.root, node, options);
           const body = getBodyAsTypedValue(
             node,
@@ -1765,6 +1777,7 @@ function applyFilters(ast, filters, options, context) {
       for (const node of context.typedOutputs)
         finalizeTypedFilterOutput(node, context);
       if (
+        context.sourceState.root &&
         (context.sourceState.entries.length ||
           (context.rootProjection &&
             options[filterLocations].physicalOverlayChanged())) &&

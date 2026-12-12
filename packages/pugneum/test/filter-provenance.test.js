@@ -1353,6 +1353,47 @@ test('refiltering a moved mixin waits for the block that supplies its source', (
   }
 });
 
+test('a standalone mixin cannot publish its former source map', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const source = 'mixin local\n  :verbatim\n    :probe';
+  for (const active of [false, true]) {
+    for (const override of [undefined, '', 'explicit']) {
+      const generated = make(source);
+      const declaration = generated.nodes[0].nodes.pop();
+      const original = filter.sources(generated);
+      const filename = declaration.filename;
+      declaration.block = parseAt(declaration.block.nodes[0].val, filename);
+      if (active) declaration.block.nodes.push(generated);
+      else delete generated[Symbol.for('pugneum.sourceRegistry')];
+      const seen = [];
+      const probe = {
+        type: 'pugneum',
+        filter(_, attrs, {invocation}) {
+          seen.push(invocation.source);
+          return 'br bad';
+        },
+      };
+      const sources =
+        override === undefined
+          ? undefined
+          : Object.freeze({[filename]: override});
+      filter(declaration, {probe}, {filename, source: ':probe', sources});
+      assert.deepEqual(seen, [override ?? (active ? source : ':probe')]);
+      assert.deepEqual({...original}, {[filename]: source});
+      assert.equal(filter.sources(declaration), original);
+      const doc = parseAt('+local', 'host.pg');
+      doc.nodes.unshift(declaration);
+      for (const tree of [doc, link.resolve(doc)]) {
+        assert.throws(() => render(tree), {
+          code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+          source: 'br bad',
+        });
+      }
+    }
+  }
+});
+
 test('a moved generated mixin retains its warning source and origin', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

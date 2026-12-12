@@ -554,10 +554,9 @@ function cloneAst(
     },
   });
   if (remap) {
-    if (inheritedNames && !carriers.has(result))
-      carriers.set(result, inheritedNames);
-    // A physical source can be included twice. Follow its owned occurrence
-    // and stop inheriting names at the next independent source carrier.
+    // The same source record can be a declaration in one include and an
+    // attribute in another. Only a validated carrier edge changes sources.
+    const active = new WeakMap();
     walk.validate(result, {
       allowRootArray: Array.isArray(result),
       compilationContext: compilation,
@@ -565,11 +564,14 @@ function cloneAst(
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         add(record, role, parent) {
           if (role === 'MixinParameter') return;
-          const names = carriers.has(record)
-            ? carriers.get(record)
-            : carriers.get(parent);
+          const names =
+            (role === 'Block' || role === 'Mixin') && carriers.has(record)
+              ? carriers.get(record)
+              : record === result
+              ? inheritedNames
+              : active.get(parent);
           if (!names) return;
-          carriers.set(record, names);
+          active.set(record, names);
           const dependency = ownership.dependencies.get(record);
           if (dependency) dependency.names = names;
           if (role === 'Text') {

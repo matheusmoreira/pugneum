@@ -629,6 +629,36 @@ test('memoized syntax validates fresh coordinate readings before rendering', () 
   }
 });
 
+test('an included attribute inherits its tag source when reused as a source carrier', () => {
+  const source = 'p(title="#{missing}") second';
+  for (const role of ['Block', 'Mixin']) {
+    const left = generatedFragment('mixin title\n  i first');
+    const right = generatedFragment(source);
+    const attr = right.nodes[0].nodes[0].attrs[0];
+    const record = role === 'Block' ? left : left.nodes[0].nodes[0];
+    Object.assign(record, {
+      name: attr.name,
+      val: attr.val,
+      filename: attr.filename,
+      line: attr.line,
+      column: attr.column,
+    });
+    right.nodes[0].nodes[0].attrs[0] = record;
+    const doc = parse(lex('include a.pg\ninclude b.pg'));
+    doc.nodes[0].file.ast = left;
+    doc.nodes[1].file.ast = right;
+    const owned = link.assemble(doc);
+    walk.validate(owned, {allowAliases: false});
+    for (const run of [() => render(owned), () => link(doc)]) {
+      assert.throws(run, {
+        code: 'PUGNEUM:VARIABLE_OUTSIDE_MIXIN',
+        filename: attr.filename + ' [fragment 2]',
+        source,
+      });
+    }
+  }
+});
+
 test('a Block reused as an attribute inherits the active tag source', () => {
   const fragment = (source) =>
     filter(parse(lex(':emit')), {

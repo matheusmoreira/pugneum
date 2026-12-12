@@ -386,6 +386,7 @@ function prepareLink(ast, options) {
   normalized.compilationContext = compilation;
   normalized.warnings = compilation.wrapWarnings(options.warnings);
   const roles = new Map();
+  const shared = new WeakSet();
   const carriers = sourceRegistry.trackCarriers((record) =>
     readField(record, retainedSources, fields),
   );
@@ -511,7 +512,10 @@ function prepareLink(ast, options) {
       maxDepth: walk.MAX_AST_DEPTH,
       [Symbol.for('pugneum.collectCloneFields')]: fields,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
-        occurrence: carriers.occurrence,
+        occurrence(entry, role) {
+          if (roles.has(entry.node)) shared.add(entry.node);
+          carriers.occurrence(entry, role);
+        },
         invalid(failure, entry) {
           failedCarrier = carriers.atFailure(entry);
         },
@@ -525,7 +529,7 @@ function prepareLink(ast, options) {
         },
       },
     });
-    const ownership = assemble.syntaxOwnership(roles, fields);
+    const ownership = assemble.syntaxOwnership(roles, fields, shared);
     const composed = composeSources(undefined, undefined, true);
     if (composed) {
       normalized.filename = sourceRegistry.entryFilename(

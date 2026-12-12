@@ -58,10 +58,9 @@ const recordRoles = new Set([
   'ReferenceDefinition',
 ]);
 
-function syntaxOwnership(roles, fields) {
+function syntaxOwnership(roles, fields, shared) {
   const types = new WeakMap();
   const structuredFiles = new WeakSet();
-  const sharedMixins = new WeakSet();
   function remember(source, key, value) {
     if (!fields.has(source)) fields.set(source, new Map());
     fields.get(source).set(key, value);
@@ -87,16 +86,13 @@ function syntaxOwnership(roles, fields) {
   }
   for (const [record, role] of roles) {
     if (typeof role === 'string') collect(record, role);
-    else {
-      if (role.has('Mixin') && role.has('Attribute')) sharedMixins.add(record);
-      for (const item of role) collect(record, item);
-    }
+    else for (const item of role) collect(record, item);
   }
   return {
     types,
     fields,
     structuredFiles,
-    sharedMixins,
+    shared,
     dependencies: new WeakMap(),
   };
 }
@@ -468,7 +464,7 @@ function cloneAst(
   const carriers = carrierNames && new WeakMap();
   let remap = Boolean(inheritedNames);
   const copies = new Map();
-  const fixedCoordinates = [];
+  const fixedCoordinates = new Set();
   const result = cloneGraph(value, {
     copies,
     sharedCopies: ownership.registryCopies,
@@ -488,7 +484,7 @@ function cloneAst(
         !descriptor.writable
       ) {
         descriptor.writable = true;
-        fixedCoordinates.push(copies.get(source));
+        fixedCoordinates.add(copies.get(source));
       }
       // The surrounding physical tree cannot inspect an unmaterialized child's
       // providers. Its Include/Extends retrieves the child when the edge is followed.
@@ -524,7 +520,7 @@ function cloneAst(
       nodeTypes.get(source) === 'FileReference',
     copied(source, copy) {
       if (nodeTypes.has(source)) nodeTypes.set(copy, nodeTypes.get(source));
-      if (ownership.sharedMixins.has(source)) ownership.sharedMixins.add(copy);
+      if (ownership.shared.has(source)) ownership.shared.add(copy);
       if (
         carriers &&
         (nodeTypes.get(source) === 'Block' ||
@@ -567,7 +563,6 @@ function cloneAst(
   if (remap) {
     // The same source record can be a declaration in one include and an
     // attribute in another. Only a validated carrier edge changes sources.
-    const active = new WeakMap();
     const shared = new Map();
     walk.validate(result, {
       allowRootArray: Array.isArray(result),
@@ -575,24 +570,21 @@ function cloneAst(
       locate: () => location,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         occurrence(entry, role) {
-          const record = entry.node;
-          if (role !== 'Mixin' && role !== 'Attribute') return;
-          if (!ownership.sharedMixins.has(record)) return;
-          if (!shared.has(record)) shared.set(record, {mixins: []});
-          if (role === 'Mixin') shared.get(record).mixins.push(entry);
-        },
-        add(record, role, parent) {
           if (role === 'MixinParameter') return;
+          const record = entry.node;
           const names =
             (role === 'Block' || role === 'Mixin') && carriers.has(record)
               ? carriers.get(record)
-              : record === result
-              ? inheritedNames
-              : active.get(parent);
-          const uses = shared.get(record);
-          if (uses && (role === 'Mixin' || role === 'Attribute'))
-            uses[role] = names?.get(record.filename) ?? record.filename;
-          if (role !== 'Attribute') active.set(record, names);
+              : entry.parent
+              ? entry.parent.names
+              : inheritedNames;
+          entry.names = names;
+          if (!deferDependencies && ownership.shared.has(record)) {
+            if (!shared.has(record)) shared.set(record, []);
+            shared.get(record).push(entry);
+          } else if (names?.has(record.filename)) {
+            record.filename = names.get(record.filename);
+          }
           if (!names) return;
           const dependency = ownership.dependencies.get(record);
           if (dependency) dependency.names = names;
@@ -600,38 +592,87 @@ function cloneAst(
             const body = remappedScalarBody(record, names);
             if (body) Object.defineProperty(record, scalarBody, {value: body});
           }
-          if (!uses && names.has(record.filename))
-            record.filename = names.get(record.filename);
         },
+        add() {},
       },
     });
-    // Expansion removes the mixin but keeps the attribute, including any
-    // application metadata pointing to it. Give only the disappearing edge
-    // its own location if the same physical copy needs two different names.
-    const copiedLists = new WeakSet();
-    for (const [record, uses] of shared) {
-      const name = uses.Attribute ?? uses.Mixin;
-      if (name !== record.filename) record.filename = name;
-      if (!uses.mixins.length || name === uses.Mixin) continue;
-      const descriptors = Object.getOwnPropertyDescriptors(record);
-      descriptors.filename.value = uses.Mixin;
-      const mixin = Object.create(Object.getPrototypeOf(record), descriptors);
-      nodeTypes.set(mixin, 'Mixin');
-      for (const {parent, field, index} of uses.mixins) {
-        if (index === undefined) parent.node[field] = mixin;
-        else {
-          if (!copiedLists.has(parent.node)) {
-            parent.node[field] = Array.from(parent.node[field]);
-            copiedLists.add(parent.node);
-          }
-          parent.node[field][index] = mixin;
-        }
-      }
-    }
+    projectSharedLocations(
+      shared,
+      ownership,
+      fixedCoordinates,
+      compilation,
+      location,
+    );
   }
   for (const record of fixedCoordinates)
     Object.defineProperty(record, 'filename', {writable: false});
   return result;
+}
+
+// Resolution removes mixin declarations and calls, materializing their
+// contents independently. Keep all aliases within each such scope, including
+// application metadata and the structural aliases the walker must reject.
+// A conflicting location needs a separate copy only at the mixin boundary.
+function projectSharedLocations(
+  shared,
+  ownership,
+  fixedCoordinates,
+  compilation,
+  location,
+) {
+  const templates = new Map();
+  for (const [record, entries] of shared) {
+    const original = record.filename;
+    const names = new Map();
+    for (const entry of entries) {
+      let scope = entry;
+      while (scope && scope.type !== 'Mixin') scope = scope.parent;
+      if (!names.has(scope))
+        names.set(scope, entry.names?.get(original) ?? original);
+    }
+    const outer = names.has(undefined)
+      ? names.get(undefined)
+      : names.values().next().value;
+    if (outer !== original) record.filename = outer;
+    for (const [scope, filename] of names) {
+      if (filename === outer) continue;
+      if (!templates.has(scope)) templates.set(scope, new Map());
+      templates.get(scope).set(record, filename);
+    }
+  }
+  // Copy nested templates first so any enclosing copy includes their remaps.
+  const copiedLists = new WeakSet();
+  const types = ownership.types;
+  for (const [entry, names] of [...templates].sort(
+    ([a], [b]) => b.depth - a.depth,
+  )) {
+    const template = cloneGraph(entry.node, {
+      compilationContext: compilation,
+      location,
+      detail: 'materializing a mixin with distinct source locations',
+      sharedCopies: ownership.registryCopies,
+      extensible: (source) => types.has(source),
+      copied(source, copy) {
+        if (types.has(source)) types.set(copy, types.get(source));
+      },
+      property(source, key, descriptor) {
+        if (key === 'filename') {
+          if (names.has(source)) descriptor.value = names.get(source);
+          if (fixedCoordinates.has(source)) descriptor.writable = false;
+        }
+        return true;
+      },
+    });
+    const {parent, field, index} = entry;
+    if (index === undefined) parent.node[field] = template;
+    else {
+      if (!copiedLists.has(parent.node[field])) {
+        parent.node[field] = Array.from(parent.node[field]);
+        copiedLists.add(parent.node[field]);
+      }
+      parent.node[field][index] = template;
+    }
+  }
 }
 
 // Clone one physical syntax tree while retaining dependency ASTs as deferred

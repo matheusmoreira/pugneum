@@ -667,6 +667,10 @@ test('one record can describe an attribute and a disappearing mixin in different
         nodes: reversed ? [second, first] : [first, second],
       };
       const filename = declaration.filename;
+      // Assembly runs a single-owner walk before any declaration disappears.
+      for (const stage of [link.assemble, link]) {
+        assert.throws(() => stage(root), {code: 'INVALID_AST', kind: 'alias'});
+      }
       const warnings = [];
       const options = {filename: 'host.pg', warnings};
       if (value === 'plain') {
@@ -691,6 +695,87 @@ test('one record can describe an attribute and a disappearing mixin in different
       assert.equal(declaration.filename, filename);
     }
   }
+});
+
+test('a mixin body and a surviving attribute keep their own source locations', () => {
+  const body = 'mixin title\n  | left';
+  const source = 'p(title="#{missing}") Second';
+  for (const reversed of [false, true]) {
+    for (const role of ['Block', 'Text', 'Attribute']) {
+      const first = generatedFragment(
+        role === 'Attribute' ? 'mixin title\n  p(title="plain") left' : body,
+      );
+      const second = generatedFragment(source);
+      const declaration = first.nodes[0].nodes[0];
+      const text = declaration.block.nodes[0];
+      const shared =
+        role === 'Attribute'
+          ? text.attrs[0]
+          : role === 'Block'
+          ? declaration.block
+          : text;
+      const tag = second.nodes[0].nodes[0];
+      Object.assign(shared, tag.attrs[0]);
+      tag.application = tag.attrs[0] = shared;
+      const root = {
+        type: 'Block',
+        nodes: reversed ? [second, first] : [first, second],
+      };
+      assert.throws(() => link.resolve(root), {
+        code: 'PUGNEUM:VARIABLE_OUTSIDE_MIXIN',
+        source,
+      });
+      shared.val = 'plain';
+      Object.freeze(shared);
+      const out = link.resolve(root);
+      const result = out.nodes[reversed ? 0 : 1].nodes[0].nodes[0];
+      assert.equal(result.attrs[0], result.application);
+      assert.equal(filter.sources(out)[result.attrs[0].filename], source);
+      assert.equal(render(out), '<p title="plain">Second</p>');
+    }
+  }
+});
+
+test('called mixins retain both the local attribute alias and its source', () => {
+  const left = 'mixin x\n  p(title="text") First\n+x';
+  const right = 'p(title="text") Second';
+  for (const reversed of [false, true]) {
+    const first = generatedFragment(left);
+    const second = generatedFragment(right);
+    const local = first.nodes[0].nodes[0].block.nodes[0];
+    const outside = second.nodes[0].nodes[0];
+    const shared = Object.freeze(local.attrs[0]);
+    for (const tag of [local, outside]) {
+      tag.application = tag.attrs[0] = shared;
+      Object.freeze(tag.attrs);
+    }
+    const out = link.resolve({
+      type: 'Block',
+      nodes: reversed ? [second, first] : [first, second],
+    });
+    const expected = reversed ? [right, left] : [left, right];
+    assert.deepEqual(
+      out.nodes.map((block) => {
+        const tag = block.nodes[0].nodes[0];
+        assert.equal(tag.attrs[0], tag.application);
+        return filter.sources(out)[tag.attrs[0].filename];
+      }),
+      expected,
+    );
+  }
+});
+
+test('a name collision cannot suppress an alias between two retained positions', () => {
+  const first = generatedFragment('p First');
+  const second = generatedFragment('p(title="value") Second');
+  const text = first.nodes[0].nodes[0].block.nodes[0];
+  const tag = second.nodes[0].nodes[0];
+  Object.assign(text, tag.attrs[0]);
+  tag.attrs[0] = text;
+  assert.throws(() => link.resolve({type: 'Block', nodes: [first, second]}), {
+    code: 'INVALID_AST',
+    kind: 'alias',
+  });
 });
 
 test('an included attribute inherits its tag source when reused as a source carrier', () => {

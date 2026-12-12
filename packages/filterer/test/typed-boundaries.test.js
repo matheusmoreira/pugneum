@@ -918,6 +918,54 @@ test('scalar bodies retain accurate origins across separate filter passes', () =
       }
 });
 
+test('reused anonymous bodies retain their own source in a named document', () => {
+  const source = ':text\n  caption Original';
+  const tree = parseSource(':table', {filename: 'holder.pg'});
+  tree.nodes[0].block = applyFilters(parseSource(source), {}, {source});
+  assert.throws(
+    () => applyFilters(tree, {}, {filename: 'holder.pg', source: ':table'}),
+    {code: 'PUGNEUM:TABLE_WITHOUT_ROWS', source, line: 2, column: 3},
+  );
+});
+
+test('syntax results retain unchanged identity inputs across ownership copies', () => {
+  const filename = 'input.pg';
+  const source = ':text\n  caption Original';
+  const sources = {[filename]: source + '\n// Refreshed'};
+  for (const frozen of [false, true])
+    for (const mode of ['identity', 'edited', 'generated']) {
+      const tree = parseSource(':table', {filename: 'holder.pg'});
+      const block =
+        mode === 'generated'
+          ? parseSource('p caption Original', {filename}).nodes[0].block
+          : applyFilters(
+              parseSource(source, {filename}),
+              {},
+              {
+                filename,
+                source,
+              },
+            );
+      if (mode === 'edited') block.nodes[0].val = 'caption Edited';
+      tree.nodes[0].block = block;
+      if (frozen) Object.freeze(tree.nodes[0]);
+      const bring = {type: 'syntax', filter: () => [tree]};
+      const frame =
+        mode === 'identity'
+          ? {filename, source: sources[filename], line: 2, column: 3}
+          : {
+              filename: '<filter table input from holder.pg:1:1>',
+              source: mode === 'edited' ? 'caption Edited' : 'caption Original',
+              line: 1,
+              column: 1,
+            };
+      assert.throws(
+        () => applyFilters(parseSource(':bring'), {bring}, {sources}),
+        {code: 'PUGNEUM:TABLE_WITHOUT_ROWS', ...frame},
+      );
+    }
+});
+
 test('reused identity bodies resolve the current source and retain a fallback', () => {
   const filename = 'inner.pg';
   const source = ':inner\n  value';

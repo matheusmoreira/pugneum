@@ -364,7 +364,13 @@ function acceptGeneratedOutput(
         });
       }
     }
-    if (validateCopy) context.inputOrigins.set(record, null);
+    // Fresh syntax text has no authored body. A previously finalized
+    // scalar retains its own origin, subject to the usual value check.
+    if (
+      validateCopy &&
+      !(records.get(original) === 'Text' && Object.hasOwn(record, scalarBody))
+    )
+      context.inputOrigins.set(record, null);
   }
   return ast;
 }
@@ -839,7 +845,8 @@ function createFilterContext(node, options, context, input) {
       let origin = inherited.origin;
       // A finalized scalar crosses a pass boundary. Re-resolve authored
       // input in the child's current carrier, including explicit overrides.
-      if (filename !== undefined && Object.hasOwn(inherited, 'html'))
+      // Anonymous bodies have no lookup key in the receiving document.
+      if (filename && Object.hasOwn(inherited, 'html'))
         origin = locations.location(
           {...origin, filename},
           owner,

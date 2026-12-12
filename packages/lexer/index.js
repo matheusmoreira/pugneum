@@ -802,6 +802,16 @@ function outsideClosingParen(
   return start - 1;
 }
 
+function viableAttributes(str, start, end) {
+  if (end === -1) return false;
+  try {
+    return new Lexer(str.slice(start, end), {}).attrs();
+  } catch (error) {
+    if (!error.code?.startsWith('PUGNEUM:')) throw error;
+    return false;
+  }
+}
+
 // After a paired escaped bracket, '(' may be literal reference text or an
 // attribute group on a reference that closed earlier. The latter cannot use
 // the closing parenthesis of a complete element following the literal text.
@@ -823,16 +833,7 @@ function prospectiveAttributeEnd(str, state, start) {
 
   // Only a viable attribute group can shield a subsequent element with
   // quotes. Otherwise an apostrophe in prose must stay ordinary text.
-  const candidate = str.slice(start, end);
-  let attributes = true;
-  if (/['"]/.test(candidate)) {
-    try {
-      new Lexer(candidate, {}).attrs();
-    } catch (error) {
-      if (!error.code?.startsWith('PUGNEUM:')) throw error;
-      attributes = false;
-    }
-  }
+  const attributes = viableAttributes(str, start, end);
   let quote = null;
   for (let i = attributes ? start + 1 : literalEnd + 1; i < end - 1; ) {
     const ch = str[i];
@@ -957,12 +958,9 @@ function pushInlineFrame(state, frame, index) {
 
 function popInlineFrame(state, frame) {
   state.stack.pop();
-  if (
-    frame.afterEscape !== undefined &&
-    state.stack.at(-1).requiredParens > 0
-  ) {
-    // This sibling closed, but its ')' might belong to an enclosing frame.
-    // Keep the literal-image interpretation while that scope remains open.
+  if (frame.afterEscape !== undefined) {
+    // A completed sibling keeps its span even if a later candidate fails.
+    // Its ')' might still belong to an enclosing frame on replay.
     state.closedSiblings ??= new Map();
     state.closedSiblings.set(frame.afterEscape, state.stack.at(-1).scope);
   }
@@ -1019,6 +1017,22 @@ function finishInlineFrame(str, state, frame, index) {
   }
   if (frame.stop) return {end: index};
   if (str[index + 1] === '(') {
+    // An independent reference in a probe may also have borrowed its
+    // closing bracket. A valid attached attribute group owns its internal
+    // brackets and final parenthesis, even during literal lookahead.
+    if (
+      frame.escapedOpener !== undefined &&
+      parent?.trailingAttributes &&
+      (state.outside || parent.followsBracketEscape)
+    ) {
+      const end = scanExpressionGroup(str, index + 1);
+      if (
+        end > 0 &&
+        str.slice(index + 2, end).includes(']') &&
+        viableAttributes(str, index + 1, end)
+      )
+        return finishInlineFrame(str, state, parent, index);
+    }
     const possibleSibling = parent?.attributes
       ? possibleSiblingOpener(str, state, index + 1, frame.escapedOpener)
       : undefined;

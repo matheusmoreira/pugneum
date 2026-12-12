@@ -586,7 +586,7 @@ class MixinExpander {
         ? selectMixinBodies(
             declared.block,
             this.callStack.at(-1),
-            this.ownership.slotSites,
+            this.ownership.slotLocations,
           )
         : undefined;
       const body = this.expandBody(
@@ -690,7 +690,7 @@ class MixinExpander {
           this.expandFragment(
             {
               nodes: part.nodes,
-              locations: this.ownership.slotSites.get(part)?.locations,
+              locations: this.ownership.slotLocations.get(part),
               scope: part === namedBlock ? 'callee' : 'caller',
             },
             namedBlock,
@@ -834,7 +834,7 @@ function appendItems(target, items) {
 // Select defaults before making per-call owned copies. Capability discovery
 // still sees the complete declaration. Nested calls/declarations and deferred
 // footnotes select their own bodies when they execute in their lexical scope.
-function selectMixinBodies(block, frame, slotSites) {
+function selectMixinBodies(block, frame, slotLocations) {
   let locations;
   const discarded = new WeakSet();
   const activeSlots = new Set();
@@ -864,7 +864,7 @@ function selectMixinBodies(block, frame, slotSites) {
     if (contributions) activeSlots.add(node.name);
     else if (node.type === 'NamedBlock') {
       // Unmodified defaults are expanded in this call's own copy.
-      const defaults = slotSites.get(node)?.locations;
+      const defaults = slotLocations.get(node);
       if (defaults) {
         locations ??= new Map();
         for (const [site, name] of defaults) locations.set(site, name);
@@ -993,7 +993,7 @@ function cloneAst(
   location,
   detail,
   {discarded, locations} = {},
-  {types: nodeTypes, slotSites},
+  {types: nodeTypes, slotSites, slotLocations},
 ) {
   return cloneGraph(value, {
     copies,
@@ -1009,6 +1009,8 @@ function cloneAst(
       const type = nodeTypes.get(source);
       if (nodeTypes.has(source)) nodeTypes.set(copy, type);
       if (slotSites.has(source)) slotSites.set(copy, slotSites.get(source));
+      if (slotLocations.has(source))
+        slotLocations.set(copy, slotLocations.get(source));
       if (type === 'Mixin' && source.call === false)
         mixinIdentities.set(copy, mixinIdentity(mixinIdentities, source));
     },

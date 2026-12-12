@@ -102,6 +102,7 @@ function syntaxOwnership(roles, fields, shared) {
     shared,
     mixinIdentities: new WeakMap(),
     slotSites: new WeakMap(),
+    slotLocations: new WeakMap(),
     dependencies: new WeakMap(),
   };
 }
@@ -604,6 +605,7 @@ function cloneAst(
               (entry.type === 'NamedBlock' || entry.type === 'Given'))
               ? entry
               : parentScope;
+          if (entry.scope === entry) entry.outer = parentScope;
           if (
             !deferDependencies &&
             (entry.parent?.shared || ownership.shared.has(record))
@@ -636,7 +638,17 @@ function cloneAst(
     function collect(entry, inherited, scope) {
       const record = entry.node;
       const names = sourceFor(entry, inherited);
-      if (entry.scope === entry) scope = entry;
+      // The same validated child edge can be reached in different
+      // declarations. Nest its scope under the actual incoming instance.
+      if (entry.scope === entry && scope !== entry) {
+        if (scope === entry.outer) scope = entry;
+        else {
+          const instances = (entry.instances ??= new Map());
+          if (!instances.has(scope))
+            instances.set(scope, {...entry, outer: scope});
+          scope = instances.get(scope);
+        }
+      }
       if (!shared.has(record)) shared.set(record, new Map());
       const locations = shared.get(record);
       if (!locations.has(scope))
@@ -679,7 +691,24 @@ function projectSharedLocations(
     if (!slotSites.has(record)) slotSites.set(record, {});
     return slotSites.get(record);
   }
-  const {types, mixinIdentities, slotSites} = ownership;
+  const {types, mixinIdentities, slotSites, slotLocations} = ownership;
+  // Each independently materialized template has its own copy of the
+  // contained slots. Build the parent first so nested copies are installed
+  // on that instance, without changing another path to the shared body.
+  function plan(scope) {
+    while (scope?.type === 'NamedBlock') scope = scope.outer;
+    if (!scope) return;
+    if (!templates.has(scope)) {
+      const parent = plan(scope.outer);
+      templates.set(scope, {
+        parent,
+        names: new Map(),
+        slots: new Map(),
+        copies: new Map(),
+      });
+    }
+    return templates.get(scope);
+  }
   for (const [record, names] of shared) {
     const original = record.filename;
     const outer = names.has(undefined)
@@ -687,28 +716,22 @@ function projectSharedLocations(
       : names.values().next().value;
     if (outer !== original) record.filename = outer;
     if ([...names.values()].every((name) => name === outer)) continue;
-    // Give each contribution its effective names before an enclosing copy
-    // can replace a shared record. A nested scope can need the outer name
-    // again even when its immediate enclosing mixin has a different one.
+    // Even the outer name can be needed again inside another materialization.
     for (const [scope, filename] of names) {
       if (!scope) continue;
       // A named default may be discarded, selected independently or
       // expanded in place. Let the actual slot copy apply its locations.
+      const {names, slots} = plan(scope);
       if (scope.type === 'NamedBlock') {
-        const locations = (site(scope.node).locations ??= new Map());
-        locations.set(site(record), filename);
-        continue;
-      }
-      if (!templates.has(scope)) templates.set(scope, new Map());
-      templates.get(scope).set(record, filename);
+        if (!slots.has(scope.node)) slots.set(scope.node, new Map());
+        slots.get(scope.node).set(site(record), filename);
+      } else names.set(record, filename);
     }
   }
-  // Copy nested templates first so any enclosing copy includes their remaps.
   const copiedLists = new WeakSet();
-  for (const [entry, names] of [...templates].sort(
-    ([a], [b]) => b.depth - a.depth,
-  )) {
+  for (const [entry, {names, slots, copies, parent}] of templates) {
     const template = cloneGraph(entry.node, {
+      copies,
       compilationContext: compilation,
       location,
       detail: 'materializing a mixin with distinct source locations',
@@ -718,6 +741,7 @@ function projectSharedLocations(
         const type = types.get(source);
         if (type) types.set(copy, type);
         if (slotSites.has(source)) slotSites.set(copy, slotSites.get(source));
+        if (slots.has(source)) slotLocations.set(copy, slots.get(source));
         if (type === 'Mixin' && source.call === false)
           mixinIdentities.set(
             copy,
@@ -732,14 +756,17 @@ function projectSharedLocations(
         return true;
       },
     });
-    const {parent, field, index} = entry;
-    if (index === undefined) parent.node[field] = template;
+    const {field, index} = entry;
+    const target = parent
+      ? parent.copies.get(entry.parent.node)
+      : entry.parent.node;
+    if (index === undefined) target[field] = template;
     else {
-      if (!copiedLists.has(parent.node[field])) {
-        parent.node[field] = Array.from(parent.node[field]);
-        copiedLists.add(parent.node[field]);
+      if (!copiedLists.has(target[field])) {
+        target[field] = Array.from(target[field]);
+        copiedLists.add(target[field]);
       }
-      parent.node[field][index] = template;
+      target[field][index] = template;
     }
   }
 }

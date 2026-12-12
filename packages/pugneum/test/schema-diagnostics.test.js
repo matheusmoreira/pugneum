@@ -839,6 +839,40 @@ test('source projection follows a shared tag through each materialized subtree',
     });
 });
 
+test('a shared body selects nested sources in the active declaration', () => {
+  for (const body of [
+    'block a\n    br bad',
+    'block a\n    block b\n      br bad',
+    'block a\n  given a\n    br bad',
+  ]) {
+    for (const shared of ['none', 'body', 'children']) {
+      for (const reversed of [false, true]) {
+        for (const called of ['x', 'y']) {
+          const call =
+            '\n+' +
+            called +
+            (body.includes('given') ? '\n  block a\n    | ok' : '');
+          const source = (name) =>
+            'mixin ' + name + '\n  ' + body + (called === name ? call : '');
+          const x = generatedFragment(source('x'));
+          const y = generatedFragment(source('y'));
+          const first = x.nodes[0].nodes[0],
+            second = y.nodes[0].nodes[0];
+          if (shared === 'body') second.block = first.block;
+          if (shared === 'children')
+            second.block.nodes = first.block.nodes.slice();
+          const root = {type: 'Block', nodes: reversed ? [y, x] : [x, y]};
+          for (const stage of [render, (doc) => render(link.resolve(doc))])
+            assert.throws(() => stage(root), {
+              code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+              source: source(called),
+            });
+        }
+      }
+    }
+  }
+});
+
 test('source projection keeps each independently selected slot contribution', () => {
   for (const mode of ['replace', 'prepend', 'append', 'unnamed']) {
     const source =

@@ -515,21 +515,31 @@ test('outside prose respects both complete attributes and escaped parentheses', 
 test('a recovered reference leaves the full enclosing depth for later siblings', () => {
   const refs = 'references\n  r /r\n';
   for (const attrs of ['title="]"', 'data[y]']) {
-    const link = '@[r \\@[x](' + attrs + ')';
-    const html = '<a href="/r" ' + attrs + '>@[x</a>';
-    for (const tail of ['(a', ' *(open']) {
-      const child = '*(![r \\@[x]' + tail + '])';
-      const group = '*(' + link + ' ' + child + ')';
-      const image = '<img src="/r" alt="\\@[x]' + tail + '">';
-      const result =
-        '<strong>' + html + ' <strong>' + image + '</strong></strong>';
-      assert.equal(lex.scanInlineGroup(group, 0), group.length);
-      assert.equal(pg.render(refs + 'p ' + group), '<p>' + result + '</p>');
-      assertIndependentGroups(
-        refs,
-        [group, '`(])'],
-        [result, '<code>]</code>'],
-      );
+    for (const [sigil, html] of [
+      ['@', '<a href="/r" ' + attrs + '>@[x</a>'],
+      ['!', '<img src="/r" alt="\\@[x" ' + attrs + '>'],
+    ]) {
+      const first = sigil + '[r \\@[x](' + attrs + ')';
+      for (const tail of [
+        '(a',
+        ' *(open',
+        '(src=x data[y',
+        ' #(b(attr',
+        ' `(open',
+      ]) {
+        const child = '*(![r \\@[x]' + tail + '])';
+        const group = '*(' + first + ' ' + child + ')';
+        const image = '<img src="/r" alt="\\@[x]' + tail + '">';
+        const result =
+          '<strong>' + html + ' <strong>' + image + '</strong></strong>';
+        assert.equal(lex.scanInlineGroup(group, 0), group.length);
+        assert.equal(pg.render(refs + 'p ' + group), '<p>' + result + '</p>');
+        assertIndependentGroups(
+          refs,
+          [group, '`(])'],
+          [result, '<code>]</code>'],
+        );
+      }
     }
   }
 });
@@ -551,6 +561,32 @@ test('proposed image siblings leave following code and rich references intact', 
   // An unclaimed later bracket still completes a genuinely paired example.
   const paired = image + '`(]) @[r inner] tail]';
   assert.equal(lex.scanInlineGroup(paired, 0), paired.length);
+
+  const tag = '*(' + image + '#(b(title="]") hi))';
+  assert.equal(lex.scanInlineGroup(tag, 0), tag.length);
+  assert.equal(
+    pg.render(refs + 'p ' + tag),
+    '<p><strong><img src="/r" alt="\\@[x"> <b title="]">hi</b></strong></p>',
+  );
+});
+
+test('an unfinished code span cannot use the closer reserved by a preceding image', () => {
+  const refs = 'references\n  r /r\n';
+  const first = '![r \\@[x](title="] !()")';
+  const second = '![r \\@[x] `(a]';
+  const group = '*(' + first + ' ' + second + ')';
+  const expected =
+    '<strong><img src="/r" alt="\\@[x" title="] !()"> <img src="/r" alt="\\@[x] `(a"></strong>';
+  assert.equal(lex.scanInlineGroup(group, 0), group.length);
+  assert.equal(pg.render(refs + 'p ' + group), '<p>' + expected + '</p>');
+  assert.equal(
+    pg.render(refs + 'p.\r\n  *(' + first + '\r\n    ' + second + ')'),
+    '<p>' + expected + '</p>',
+  );
+  assert.equal(
+    pg.render(refs + ':table\n  | ' + group + ' |'),
+    '<table><tbody><tr><td>' + expected + '</td></tr></tbody></table>',
+  );
 });
 
 test('a third group cannot supply a closer to either of two earlier images', () => {
@@ -564,12 +600,24 @@ test('a third group cannot supply a closer to either of two earlier images', () 
   ];
   const code = ['`(])', '<code>]</code>'];
   const paired = ['*(\\@[x ) d] end)', '<strong>@[x ) d] end</strong>'];
+  const resource = [
+    bare[0] + ' !("" alt]',
+    '<img src="/r" alt="\\@[x] !(&quot;&quot; alt">',
+  ];
+  const genuine = [open[0] + ')', bare[1] + ' <strong>open]</strong>'];
   for (const groups of [
     [open, bare, code],
     [strong(open), bare, code],
     [bare, strong(bracket), code],
     [strong(bare), strong(strong(bracket)), code],
     [strong(bracket), bare, paired],
+    [strong(resource), bare, strong(genuine)],
+    [strong(bracket), bare, ['@(/x ] T)', '<a href="/x">] T</a>']],
+    [
+      strong([bare[0] + ' `(a]', '<img src="/r" alt="\\@[x] `(a">']),
+      bare,
+      ['!(a ])', '<img src="a" alt="]">'],
+    ],
   ]) {
     assertIndependentGroups(
       refs,
@@ -577,6 +625,48 @@ test('a third group cannot supply a closer to either of two earlier images', () 
       groups.map(([, html]) => html),
     );
   }
+});
+
+test('a literal image can end a wrapper where a quoted title cannot', () => {
+  const refs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  const first = '*(' + image + '(data[y])';
+  const quoted = '*(' + image + '(title="] !()")';
+  for (const [last, html] of [
+    ['`(])', '<code>]</code>'],
+    ['`(data])', '<code>data]</code>'],
+    ['*(])', '<strong>]</strong>'],
+    ['*(data])', '<strong>data]</strong>'],
+    ['@(/x ])', '<a href="/x">]</a>'],
+    ['!(pic ])', '<img src="pic" alt="]">'],
+    ['#(b hi])', '<b>hi]</b>'],
+  ]) {
+    assertIndependentGroups(
+      refs,
+      [first, image, last],
+      [
+        '<strong><img src="/r" alt="\\@[x](data[y"></strong>',
+        '<img src="/r" alt="\\@[x">',
+        html,
+      ],
+    );
+    const shared = quoted + ' ' + image + ' ' + last;
+    assert.equal(lex.scanInlineGroup(shared, 0), shared.length, shared);
+    assert.equal(
+      pg.render(refs + 'p ' + shared),
+      '<p><strong><img src="/r" alt="\\@[x" title="] !()"> <img src="/r" alt="\\@[x] ' +
+        last.slice(0, -2) +
+        '"></strong></p>',
+    );
+  }
+
+  // An empty source cannot make the third element an independent image.
+  const shared = first + ' ' + image + ' !("" alt])';
+  assert.equal(lex.scanInlineGroup(shared, 0), shared.length);
+  assert.equal(
+    pg.render(refs + 'p ' + shared),
+    '<p><strong><img src="/r" alt="\\@[x" data[y]> <img src="/r" alt="\\@[x] !(&quot;&quot; alt"></strong></p>',
+  );
 });
 
 test('later references own the paired escapes in their labels after an opaque key', () => {

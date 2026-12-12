@@ -793,9 +793,7 @@ function outsideBoundary(
     ? 'brackets'
     : referenceText
     ? 'referenceParens'
-    : reserve
-    ? 'reservedParens'
-    : 'parens';
+    : reserve ?? 'parens';
   const boundaries = (suffixes[key] ??= new Map());
   const known = boundaries.get(str.length - start);
   if (known !== undefined) return known === -1 ? -1 : str.length - known;
@@ -810,17 +808,18 @@ function outsideBoundary(
     return -1;
   }
   // Escape decisions are reusable only under the same outstanding parent
-  // requirement. The suffix maps are shared by both modes.
-  const probes = independent
-    ? {
-        free: {suffixes, probingOutside: true},
-        reserved: {suffixes, probingOutside: true, reserve: true},
-      }
-    : undefined;
+  // requirement. The suffix maps are shared by all probes.
+  const probes = {};
   const work = [task];
   while (work.length) {
     const current = work.at(-1);
-    const groups = current.reserve ? probes?.reserved : probes?.free;
+    const groups = independent
+      ? (probes[current.reserve ?? 'free'] ??= {
+          suffixes,
+          probingOutside: true,
+          reserve: current.reserve,
+        })
+      : undefined;
     const frame = parenFrame('*', false, referenceText);
     frame.stop = true;
     frame.requiredParens = 1;
@@ -949,15 +948,22 @@ function possibleSiblingOpener(str, state, index, opener) {
   if (start === -1) return;
   if (required === 0 && !cache.reserve) return opener;
   // A complete attribute list or literal span protects its brackets.
-  // While finding its enclosing closer, a later tentative prose opener
-  // needs a spare ')' beyond the ones owed to its own ancestors.
+  // A following candidate still owes the reserved parenthesis when it
+  // could end the literal image immediately before its ')'. For attributes
+  // we already know that endpoint. Check prose when the trial finishes.
   const protectedContent =
     start !== index
       ? viableAttributes(str, index, start)
       : !parenFrame(str[index], false).rich;
-  const reserve = cache.reserve && !protectedContent ? 1 : 0;
+  const reserve =
+    cache.reserve &&
+    !parent.followsBracketEscape &&
+    (start === index || str[start - 2] === ']')
+      ? 1
+      : 0;
   if (
     reserve &&
+    (required || start !== index) &&
     !hasSiblingCloser(str, index, str.length, required + reserve, offsets)
   )
     return;
@@ -989,12 +995,24 @@ function possibleSiblingOpener(str, state, index, opener) {
       }) !== -1
     )
       return opener;
+    // A literal reference ending immediately before ')' can close its own
+    // wrapper here. Keep an independent following sibling intact. A quoted
+    // attribute that continues beyond ']' still needs its enclosing closer.
+    let reservation;
+    if (protectedContent) {
+      if (str[scope.literalEnd - 2] !== ']') reservation = 'protected';
+      else if (start === index) reservation = 'literal';
+      else reservation = 'attributes';
+    }
     const end = outsideClosingParen(
       str,
       state,
       scope.literalEnd,
       outside + 1 + reserve,
-      {referenceText: scope.referenceText, reserve: protectedContent},
+      {
+        referenceText: scope.referenceText,
+        reserve: reservation,
+      },
     );
     if (end === -1) return;
     // If the image remains open at this available enclosing closer, recover
@@ -1062,8 +1080,34 @@ function finishInlineFrame(str, state, frame, index) {
     // Verify that its ')' is available outside the complete groups that
     // would follow the literal image.
     const start = state.end - frame.position;
+    // Lookahead assumed the earlier literal boundary. If this candidate
+    // reached its reserved closer, prove the full outer count after it.
+    if (
+      start < reference.siblingLimit &&
+      index >= reference.siblingLimit &&
+      outsideClosingParen(str, state, index + 1, reference.requiredParens) ===
+        -1
+    )
+      return {end: -1};
     const literal = literalReferenceEnd(str, state, reference, start, index);
     if (literal !== -1) {
+      // A sibling competing with an earlier protected group needs a spare
+      // closer. An independently complete literal span keeps its own pair
+      // against an earlier literal span, as does a complete sibling after
+      // an image whose literal alternative ended at the wrapper boundary.
+      const reserved = state.cache?.reserve;
+      if (
+        reserved &&
+        !reference.followsBracketEscape &&
+        !reference.requiredParens &&
+        literal + 1 === index &&
+        (reserved === 'protected' ||
+          (reserved === 'literal' && frame.rich) ||
+          ((str[start] === '@' || str[start] === '!') &&
+            !readLeadingField(str.slice(start + 2, index)).raw)) &&
+        outsideBoundary(str, state, index + 1) === -1
+      )
+        return {end: -1};
       const free = outsideBoundary(str, state, literal + 1);
       if (free === -1 || free > index) return {end: -1};
       limitSibling(str, state, reference, index + 1);
@@ -1265,12 +1309,16 @@ function scanCompleteInline(str, start, frame, cache, keyProbe) {
 }
 
 function escapedBracketOpener(str, state, index, parent) {
+  // A provisional sibling can be replayed at the same position but with
+  // additional enclosing parentheses still owed. Recheck its escapes then.
   const context =
     parent.kind +
     ':' +
     parent.referenceText +
     ':' +
     parent.rich +
+    ':' +
+    parent.requiredParens +
     ':' +
     (parent.scope ?? '');
   // All successive direct scans consume suffixes of one input. A paired
@@ -1456,6 +1504,11 @@ function scanInlineContexts(str, state, start) {
         const group = scanInlineGroupAt(str, i, state.outside.groups);
         if (state.outside.groups.pending !== undefined) return -1;
         if (group !== -1) {
+          // A disputed boundary in the first group can return a closer.
+          // Once that group is complete, scan the remaining siblings with
+          // their own obligations and the ordinary suffix cache.
+          if (state.outside.groups.reserve)
+            return outsideBoundary(str, state.outside.groups, group);
           i = group;
           continue;
         }
@@ -1657,6 +1710,14 @@ function scanInlineContexts(str, state, start) {
         }
         if (ch === '(') {
           const call = frame.head === 'call-name' || frame.head === 'call-args';
+          // A malformed attribute list cannot make a provisional inline
+          // tag complete by taking a literal image's closing bracket.
+          if (
+            !call &&
+            frame.afterEscape !== undefined &&
+            !viableAttributes(str, i, scanExpressionGroup(str, i))
+          )
+            return -1;
           frame.head = 'tag';
           pushInlineFrame(
             state,

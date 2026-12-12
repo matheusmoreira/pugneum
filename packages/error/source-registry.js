@@ -465,7 +465,14 @@ function trackLocations(
   }
 
   function sources(filename, carrier) {
-    if (!carriers.registries.size) return {sources: options.sources};
+    // Syntax output can introduce an independent input after a filter has
+    // already generated the same name. Include that output in allocation
+    // even when the input's original registry was consumed.
+    if (
+      !carriers.registries.size &&
+      !(generated && carrier === independentInput)
+    )
+      return {sources: options.sources};
     reserveAuthoredNames();
     reserve(filename, carrier || options.sources);
     const count = authored.size + (active?.size ?? 0);

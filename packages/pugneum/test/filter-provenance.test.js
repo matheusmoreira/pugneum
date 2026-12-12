@@ -906,6 +906,37 @@ test('an identity input keeps its source after consuming a separate root', () =>
   }
 });
 
+test('a late syntax input stays independent of output from the current pass', () => {
+  const source = ':text\n  caption Original';
+  const generate = (value) => ({type: 'pugneum', filter: () => value});
+  for (const override of [undefined, '', 'updated']) {
+    const child = filter(parseAt(':make', 'host.pg').nodes[0], {
+      make: generate(source),
+    });
+    const filename = child.filename;
+    const saved = parseAt(':text', 'holder.pg');
+    saved.nodes[0].block = child;
+    filter(saved, {});
+    const table = parseAt(':table', 'out.pg').nodes[0];
+    table.block = saved;
+    const filters = {
+      make: generate('p unrelated'),
+      bring: {type: 'syntax', filter: () => [table]},
+    };
+    const sources = override === undefined ? undefined : {[filename]: override};
+    assert.throws(
+      () => filter(parseAt(':make\n:bring', 'host.pg'), filters, {sources}),
+      {
+        code: 'PUGNEUM:TABLE_WITHOUT_ROWS',
+        filename,
+        source: override ?? source,
+        line: 2,
+        column: 3,
+      },
+    );
+  }
+});
+
 test('a moved Text input does not take its new parent’s generated source', () => {
   const link = require('pugneum-linker');
   const walk = require('pugneum-walker');

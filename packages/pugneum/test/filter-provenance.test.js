@@ -1245,6 +1245,30 @@ test('a reused entry map preserves active mixin origins during assembly', () => 
   }
 });
 
+test('a moved declaration rejoins its root when refiltering replaces the map', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const local = 'mixin local\n  p Local';
+  for (const replacement of [undefined, '', 'explicit']) {
+    const root = make(local);
+    const other = make('mixin foreign\n  p Other');
+    const declaration = root.nodes[0].nodes.pop();
+    other.nodes.push(declaration);
+    root.nodes.push(other, ...parseAt(':more', 'host.pg').nodes);
+    const sources =
+      replacement === undefined ? {} : {[declaration.filename]: replacement};
+    filter(root, {more: {type: 'pugneum', filter: () => 'p extra'}}, {sources});
+    for (const stage of [render, link.resolve]) {
+      const warnings = [];
+      stage(root, {filename: 'host.pg', warnings});
+      assert.deepEqual(
+        warnings.map((w) => w.source),
+        ['mixin foreign\n  p Other', replacement ?? local],
+      );
+    }
+  }
+});
+
 test('refiltering a moved mixin waits for the block that supplies its source', () => {
   const render = require('pugneum-renderer');
   const source = 'mixin local\n  :verbatim\n    :probe';

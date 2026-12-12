@@ -431,9 +431,12 @@ function rootSourceProjection(root, retained, options) {
     occurrence(entry, role) {
       if (role === 'MixinParameter') return;
       if (entry.node !== root) {
-        if (!inherited.has(entry.parent)) return;
-        const own = locations.roots.get(entry.node);
-        if (own && !(role === 'Mixin' && own === retained)) return;
+        // A moved declaration can carry this root's source back into an
+        // independent subtree. Ordinary descendants inherit their parent.
+        const own = locations.rootFor(entry.node, role);
+        if (own) {
+          if (role !== 'Mixin' || own !== retained) return;
+        } else if (!inherited.has(entry.parent)) return;
       }
       inherited.add(entry);
       occurrences.push(entry);

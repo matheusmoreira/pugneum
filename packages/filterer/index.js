@@ -137,6 +137,11 @@ function inspectGeneratedAst(root, inheritedMixinContext, compilation, locate) {
   return unsupported;
 }
 
+function registerSyntaxLocations(records, parents, locations, fields) {
+  for (const [record, role] of records)
+    locations.add(record, role, parents.get(record), fields);
+}
+
 function validateGeneratedAst(
   ast,
   name,
@@ -161,12 +166,18 @@ function validateGeneratedAst(
     : ast;
   const records = new Map();
   const locations = options[filterLocations];
+  // A failed preflight still needs the providers seen up to the failure.
+  // Successful validation leaves the candidate unpublished until acceptance.
+  const prepare =
+    syntaxParents &&
+    (() => registerSyntaxLocations(records, syntaxParents, locations, fields));
   const locate = (record, coordinates, parent) =>
     locations.preflight(
       record,
       nodeCoordinates(coordinates, invocation),
       parent || invocation,
       fields,
+      prepare,
     );
   let unsupported;
   try {
@@ -1330,8 +1341,7 @@ function applyFilterResult(
         registries,
       );
       const locations = options[filterLocations];
-      for (const [record, role] of records)
-        locations.add(record, role, parents.get(record));
+      registerSyntaxLocations(records, parents, locations);
       const sources = locations.syntaxSources(
         node,
         records,

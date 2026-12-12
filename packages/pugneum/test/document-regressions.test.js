@@ -448,6 +448,31 @@ test('TOC labels join only emitted lines of a reused footnote body', () => {
   }
 });
 
+test('TOC comment projection reads only block comment children', () => {
+  for (const type of ['Comment', 'BlockComment']) {
+    const ast = parse(lex('toc\nh2#title'));
+    const comment = {type, buffer: true, val: 'kept'};
+    if (type === 'BlockComment')
+      comment.block = {type: 'Block', nodes: [{type: 'Text', val: ' child'}]};
+    else
+      Object.defineProperty(comment, 'block', {
+        get() {
+          assert.fail('leaf metadata');
+        },
+      });
+    ast.nodes[1].block.nodes = [
+      {type: 'Text', val: "<img alt='L"},
+      comment,
+      {type: 'Text', val: "R'>"},
+    ];
+    const html = render(link.resolve(ast));
+    const text = type === 'BlockComment' ? 'kept child' : 'kept';
+    const label = 'L<!--' + text + '-->R';
+    assert.ok(html.includes("alt='" + label + "'"));
+    assert.deepEqual(tocEntries(parseDocument(html)), [['#title', label]]);
+  }
+});
+
 test('footnote boundaries are invisible even inside an alternative or CDATA', () => {
   for (const [body, expected] of [
     ["<img src=x alt='A^[n]B'>", 'AB'],

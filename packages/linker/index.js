@@ -1361,7 +1361,8 @@ function headingMarkup(body, inheritedContext, hasFootnotes) {
       if (node.buffer) {
         pending.push({comment: chunks.length});
         write(node.val || '');
-        if (node.block) pending.push({node: node.block, parent});
+        if (node.type === 'BlockComment' && node.block)
+          pending.push({node: node.block, parent});
       }
       continue;
     }

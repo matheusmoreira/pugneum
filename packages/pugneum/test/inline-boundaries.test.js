@@ -1124,6 +1124,13 @@ test('literal image text leaves bare and attributed siblings inside prose pairs'
   const image = '![r \\@[x]';
   const attributed = image + '(data[y])';
   const tag = '<img src="/r" alt="\\@[x"';
+  // An actual free bracket beyond a complete sibling still closes the image.
+  const paired = '*(' + image + ' ) then @[r inner] tail])';
+  assert.equal(lex.scanInlineGroup(paired, 0), paired.length);
+  assert.equal(
+    pg.render(refs + 'p ' + paired),
+    '<p><strong><img src="/r" alt="\\@[x] ) then @[r inner] tail"></strong></p>',
+  );
   for (const depth of [0, 1, 2]) {
     const open = '('.repeat(depth);
     const close = ')'.repeat(depth);

@@ -2083,6 +2083,20 @@ function scanInlineContexts(str, state, start) {
       // is an independent sibling, with its own label and attribute grammar.
       const owner =
         frame.directEscape === undefined ? frame : state.stack.at(-2);
+      // Once outside the wrapper, the image can keep the escaped pair only
+      // with a free bracket beyond the sibling. Use the same suffix cache as
+      // completed siblings instead of replaying the rest of the line for each
+      // undecided escape. Literal and key probes have their own boundaries.
+      if (
+        owner !== frame &&
+        frame.image &&
+        !state.literalProbe &&
+        !state.keyProbe &&
+        !state.closedSiblings?.has(frame.directEscape) &&
+        (!frame.requiredParens || followsClosedWrapper(str, frame, i)) &&
+        outsideBoundary(str, state, i, {bracket: true}) === -1
+      )
+        return -1;
       const child = bracketFrame(ch, false, false, owner);
       if (state.keyProbe && child.attributes) {
         // A possible sibling owns its attributes under its own reference

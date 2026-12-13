@@ -659,6 +659,25 @@ test('independently accepted providers stay distinct across a split', () => {
   }
 });
 
+test('the accepted provider outranks sibling overrides in either order', () => {
+  for (const reverse of [false, true]) {
+    const source = 'img(src=x)';
+    const original = link.assemble(block(make('p First'), make(source)));
+    const key = original.nodes[0].nodes[0].filename;
+    const item = original.nodes[1].nodes.pop();
+    const branches = ['p A', 'p B'].map((value) =>
+      link.assemble(original, {sources: {[item.filename]: value}}),
+    );
+    branches.push(original);
+    if (reverse) branches.reverse();
+    const doc = link.assemble(block(...branches));
+    reuseAllocation(doc, doc.nodes[reverse ? 0 : 2].nodes[1], item, [
+      key + (reverse ? ' [fragment 2]' : ' [fragment 4]'),
+      source,
+    ]);
+  }
+});
+
 test('reintroduced syntax publishes only its current registry', () => {
   const registry = Symbol.for('pugneum.sourceRegistry');
   for (const split of [true, false]) {

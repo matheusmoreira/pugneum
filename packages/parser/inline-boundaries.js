@@ -339,6 +339,13 @@ module.exports = function createBoundaries(viableGroup) {
     return start - 1;
   }
 
+  function enclosingEnd(str, state, start, required) {
+    return outsideClosingParen(str, state, start, required, {
+      reserve: 'enclosing',
+      required,
+    });
+  }
+
   function outsideBoundary(
     str,
     state,
@@ -1187,7 +1194,16 @@ module.exports = function createBoundaries(viableGroup) {
             ? new InlineReading(start - 2)
             : undefined;
         state.stack = [
-          {...frame, reading, requiredParens: frame.kind === 'bracket' ? 0 : 1},
+          // A fresh group normally owes only its own closer. A shared
+          // parent remains open across both independently complete children.
+          {
+            ...frame,
+            reading,
+            requiredParens:
+              frame.kind === 'bracket'
+                ? 0
+                : 1 + (cache?.reserve === 'enclosing' ? cache.required : 0),
+          },
         ];
       }
       state.exhausted = false;
@@ -1507,30 +1523,39 @@ module.exports = function createBoundaries(viableGroup) {
     // continuation grammar can tell us which ')' is free there. The
     // image reader then decides whether that prefix is actually viable.
     const bounds = new Set();
+    let shared;
     for (
       let at = str.indexOf(']', start);
-      at !== -1;
+      at !== -1 && (!shared || at < shared.limit);
       at = str.indexOf(']', at + 1)
     ) {
       const limit = outsideBoundary(str, state, at + 1);
       if (state.cache?.pending) return -1;
       if (limit === -1 || bounds.has(limit)) continue;
       bounds.add(limit);
-      if (
-        required > 1 &&
-        outsideClosingParen(str, state, limit + 1, required - 1) === -1
-      ) {
-        if (state.cache?.pending) return -1;
-        continue;
-      }
       const close = scanCompleteInline(
         str.slice(0, limit),
         start,
         bracketFrame('!', false, true),
         prefixCache(state, str.length - limit),
       );
-      if (close !== -1) return close;
+      if (close === -1) continue;
+      if (
+        required <= 1 ||
+        outsideClosingParen(str, state, limit + 1, required - 1) !== -1
+      )
+        return close;
+      if (state.cache?.pending) return -1;
+      // This prefix can close the immediate wrapper. Prefer a reading
+      // that also closes its ancestors independently, but never search
+      // inside a later wrapper for a different image label.
+      if (!shared || shared.limit > limit) shared = {limit, close};
     }
+    if (
+      shared &&
+      enclosingEnd(str, state, shared.limit + 1, required - 1) !== -1
+    )
+      return shared.close;
     return -1;
   }
 

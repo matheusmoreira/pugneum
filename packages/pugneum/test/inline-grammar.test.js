@@ -1101,6 +1101,107 @@ test('a complete child of an unfinished proposal cannot escape its parent', () =
   }
 });
 
+test('reclaiming a field bracket starts an independent continuation', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /full\n  r /r\n';
+  const render = (body) =>
+    pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
+  for (const image of ['![r word ', '![k@[x] ', '![r \\@[x] ']) {
+    for (const value of ['\\@[x]', '![r \\@[x] a]']) {
+      for (const head of ['!("', '!(pic)(t="', '@[r](t="', '#(i(t="']) {
+        const line = image + head + value + '"';
+        const end = line.lastIndexOf(']') + 1;
+        const expected = render(line);
+        assert.equal(parse.scanInlineGroup(line, 0), end, line);
+        const complete = line + (head.startsWith('#') ? '))' : ')');
+        if (!image.includes('word'))
+          assert.equal(
+            parse.scanInlineGroup(complete, 0),
+            image.length - 1,
+            complete,
+          );
+        const next = '#(b ok])';
+        const input = line + ' ' + next;
+        assert.equal(parse.scanInlineGroup(input, 0), end, input);
+        const tokens = lex('p ' + input);
+        const expanded = parse.expandInline(tokens);
+        assert.equal(
+          expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
+          end + 2,
+        );
+        assert.deepEqual(parse(tokens), parse(expanded));
+        assert.equal(render(input), expected + ' <b>ok]</b>', input);
+        assert.equal(
+          pg.render(defs + 'p.\r\n  ' + line + '\r\n  ' + next, {warnings: []}),
+          '<p>' + expected + '\n<b>ok]</b></p>',
+        );
+        assert.equal(
+          pg.render(defs + ':table\n  | ' + line + ' | ' + next + ' |', {
+            warnings: [],
+          }),
+          '<table><tbody><tr><td>' +
+            expected +
+            '</td><td><b>ok]</b></td></tr></tbody></table>',
+        );
+      }
+    }
+  }
+});
+
+test('balanced prose and escaped examples keep their own closing parentheses', () => {
+  checkImageWrapperContinuations([
+    '(ok)',
+    '(a (b) c)',
+    '\\@[)]',
+    '\\![a )]',
+    '*(ok)',
+  ]);
+});
+
+test('two independent wrappers retain their own image decisions when joined', () => {
+  checkImageWrapperContinuations([
+    '*(![r \\@[x] !(pic ]))',
+    '*(![k@[x] !(pic ]))',
+    '#(b ![r \\@[x] !(pic ]))',
+  ]);
+});
+
+function checkImageWrapperContinuations(rights) {
+  const defs = 'references\n  k@[x /short\n  k@[x] /full\n  r /r\n';
+  const render = (body) =>
+    pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
+  for (const [image, url] of [
+    ['![k@[x]', '/full'],
+    ['![r \\@[x]', '/r'],
+  ]) {
+    for (const [open, close] of [
+      ['*(', ')'],
+      ['#(b ', ')'],
+      ['*(#(b ', '))'],
+    ]) {
+      const left = open + image + ' *(open]' + close;
+      const html = render(left);
+      assert.equal(parse.scanInlineGroup(left, 0), left.length, left);
+      assert.ok(html.includes('src="' + url + '"'), left);
+      for (const right of rights) {
+        const input = left + ' ' + right;
+        const other = render(right);
+        if (lex.isInlineStart(right, 0))
+          assert.equal(parse.scanInlineGroup(right, 0), right.length, right);
+        assert.equal(parse.scanInlineGroup(input, 0), left.length, input);
+        const tokens = lex('p ' + input);
+        const expanded = parse.expandInline(tokens);
+        assert.equal(
+          expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
+          left.lastIndexOf(']') + 3,
+          input,
+        );
+        assert.deepEqual(parse(tokens), parse(expanded));
+        checkNeighbors(defs, left, right, html, other);
+      }
+    }
+  }
+}
+
 test('a disputed image leaves the surrounding prose its required closers', () => {
   const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
   const render = (body) =>

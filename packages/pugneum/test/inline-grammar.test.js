@@ -830,6 +830,76 @@ test('each intervening group keeps only its own delimiters during image recovery
   }
 });
 
+test('the chosen image label keeps delimiters protected during name lookup', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /full\n  r /r\n';
+  const render = (source) => pg.render(defs + source, {warnings: []});
+  for (const first of [
+    '#(b hi])',
+    '#(:text @[)',
+    '*(hi])',
+    '@[r](title="]")',
+    '!(pic alt])',
+    '#(i(title="]")) *(x)',
+  ]) {
+    for (const [prefix, url, alt] of [
+      ['![k@[x]', '/full', ''],
+      ['![r \\@[x]', '/r', '\\@[x] '],
+    ]) {
+      for (const suffix of [' after]', ' #(i(a A) hi])']) {
+        const text = first + suffix;
+        const body = prefix + ' ' + text;
+        const close = body.lastIndexOf(']');
+        const value = alt + text.slice(0, text.lastIndexOf(']'));
+        const expected =
+          '<img src="' +
+          url +
+          '" alt="' +
+          value.replace(/"/g, '&quot;') +
+          '">' +
+          body.slice(close + 1);
+        assert.equal(parse.scanInlineGroup(body, 0), close + 1, body);
+        const expanded = parse.expandInline(lex('p ' + body));
+        assert.equal(
+          expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
+          close + 3,
+        );
+        assert.equal(paragraph(body).nodes[0].block.nodes[0].val, value);
+        assert.equal(render('p ' + body), '<p>' + expected + '</p>', body);
+        assert.equal(
+          render('p.\r\n  ' + prefix + '\r\n    ' + text),
+          '<p>' + expected + '</p>',
+          body,
+        );
+        assert.equal(
+          render(':table\n  | ' + body + ' | next |'),
+          '<table><tbody><tr><td>' +
+            expected +
+            '</td><td>next</td></tr></tbody></table>',
+          body,
+        );
+      }
+      for (const suffix of ['', ' #(i(a b) hi])']) {
+        const rest = first + suffix;
+        const body = prefix + ' ' + rest;
+        assert.equal(parse.scanInlineGroup(body, 0), prefix.length, body);
+        assert.equal(
+          render('p ' + body),
+          render('p ' + prefix).slice(0, -4) +
+            ' ' +
+            render('p ' + rest).slice(3),
+          body,
+        );
+      }
+    }
+  }
+  // A closer still inside the word belongs to the opaque name scanner.
+  for (const name of ['doc@[a]s@[b]', 'doc@[a]s#(cat])', 'doc@[a]e@[b]end']) {
+    const body = '![' + name + ' Label]';
+    assert.equal(parse.scanInlineGroup(body, 0), body.length);
+    assert.equal(paragraph(body).nodes[0].name, name);
+  }
+});
+
 test('an accepted field does not decide the next bracketed proposal', () => {
   const defs = 'references\n  r /r\n';
   const left = '![r \\@[x]';

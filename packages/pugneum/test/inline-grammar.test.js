@@ -1446,6 +1446,38 @@ test('every proposed sibling keeps its attached fields in the same reading', () 
   }
 });
 
+test('a common parent keeps complete children in both orders', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  // The closing parenthesis of the parent can complete a longer reading
+  // of either child. It must stay with the parent when both are complete.
+  const children = new Map();
+  for (const image of ['![r \\@[x]', '![k@[x]'])
+    for (const suffix of [
+      '*(ok]',
+      '*(ok])',
+      '#(i x])',
+      '!(p ])',
+      '@[r](d[y]',
+    ]) {
+      const child = '*(' + image + ' ' + suffix + ')';
+      assert.equal(parse.scanInlineGroup(child, 0), child.length, child);
+      children.set(child, render(child));
+    }
+  for (const [left, first] of children)
+    for (const [right, second] of children) {
+      const pair = left + ' ' + right;
+      const source = '*(' + pair + ')';
+      assert.equal(parse.scanInlineGroup(pair, 0), left.length, pair);
+      assert.equal(parse.scanInlineGroup(source, 0), source.length, source);
+      assert.equal(
+        render(source),
+        '<strong>' + first + ' ' + second + '</strong>',
+        source,
+      );
+    }
+});
+
 test('independent image wrappers keep their common parent open', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const render = (value) => pg.render(defs + value, {warnings: []});

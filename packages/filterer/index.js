@@ -138,6 +138,32 @@ function inspectGeneratedAst(root, inheritedMixinContext, compilation, locate) {
   return unsupported;
 }
 
+// Validation rejects structural aliases, so every live record has one
+// incoming attachment. Keep its outgoing records separate from the rollback
+// snapshots, which must survive even after the attachment is consumed.
+function ownRecord(owned, record, parent) {
+  owned.set(record, null);
+  if (!parent) return;
+  const children = owned.get(parent);
+  if (children) children.push(record);
+  else owned.set(parent, [record]);
+}
+
+function consumeFilterInputs(node, options, context) {
+  options[filterLocations].consumeInputs(node);
+  const {ownedNodes, inputOrigins} = context;
+  const pending = ownedNodes.get(node);
+  if (!pending) return;
+  ownedNodes.set(node, null);
+  while (pending.length) {
+    const record = pending.pop();
+    const children = ownedNodes.get(record);
+    if (children) for (const child of children) pending.push(child);
+    ownedNodes.delete(record);
+    inputOrigins.delete(record);
+  }
+}
+
 function validateGeneratedAst(
   ast,
   name,
@@ -205,7 +231,10 @@ function validateGeneratedAst(
           if (syntaxParents) {
             if (record !== root)
               syntaxParents.set(record, parent === root ? invocation : parent);
-          } else locations.add(record, role, parent || invocation, fields);
+          } else {
+            locations.add(record, role, parent || invocation, fields);
+            ownRecord(context.ownedNodes, record, parent || invocation);
+          }
           if (record !== root) records.set(record, role);
         },
       },
@@ -317,7 +346,7 @@ function acceptGeneratedOutput(
   invocation,
   context,
   validateCopy,
-  {fields: schemaFields, registries, bindings, attachments} = {},
+  {fields: schemaFields, registries, bindings, attachments, parents} = {},
 ) {
   let copies;
   let fields =
@@ -453,7 +482,7 @@ function acceptGeneratedOutput(
     }
   }
   for (const [record, role] of records) {
-    context.ownedNodes.add(record);
+    if (parents) ownRecord(context.ownedNodes, record, parents.get(record));
     // A mutable syntax result transfers the invocation itself. Its metadata
     // can still belong to a private graph from an earlier public pass.
     if (validateCopy && !copies && filterFields[role]?.outputs)
@@ -1557,6 +1586,7 @@ function applyFilterResult(
       const block = wrap
         ? {type: 'Block', nodes: ast, ...nodeCoordinates(node)}
         : node;
+      if (wrap) ownRecord(context.ownedNodes, block, node);
       rewriteFilter(node, type, wrap ? [block] : ast, context);
       if (sources)
         retainBlockSources(block, sources, locations, wrap ? node : undefined);
@@ -1843,7 +1873,7 @@ function applyFilters(ast, filters, options, context) {
     if (options.warnings !== undefined) {
       options.warnings = compilation.wrapWarnings(options.warnings);
     }
-    const ownedNodes = new WeakSet();
+    const ownedNodes = new WeakMap();
     const files = [];
     const ownedRegistries = new WeakMap();
     const locations = sourceRegistries.trackLocations(
@@ -1894,7 +1924,7 @@ function applyFilters(ast, filters, options, context) {
             if (table && typeof table === 'object')
               ownedRegistries.set(table, table);
           }
-          ownedNodes.add(record);
+          ownRecord(ownedNodes, record, parent);
           if (filterFields[role]?.outputs) rootProjection?.fixed.add(record);
           if (role === 'FileReference') files.push(record);
         },
@@ -1979,7 +2009,7 @@ function applyFilters(ast, filters, options, context) {
             options,
             callback,
           );
-          options[filterLocations].consumeInputs(node);
+          consumeFilterInputs(node, options, context);
           applyFilterResult(
             node,
             resolved.type,
@@ -2060,7 +2090,7 @@ function applyFilters(ast, filters, options, context) {
               context,
             );
           }
-          options[filterLocations].consumeInputs(node);
+          consumeFilterInputs(node, options, context);
           rewriteFilter(node, typed.type, typed.value, context);
           options[filterLocations].rewritten(node);
           context.inputOrigins.set(node, {value: typed.value});
@@ -2209,8 +2239,9 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
     const literal = !type && targetType === 'text' && child[literalText];
     // Previously finalized scalar output still has its original display text.
     // An edited node or a structure-to-HTML boundary keeps the current value.
-    Reflect.deleteProperty(child, filterOutputType);
-    context.typedOutputs.delete(child);
+    // The edge consumes the original typed value. A subsequent syntax
+    // callback can transfer this same record back into the document.
+    if (type) finalizeTypedFilterOutput(child, context);
     return {
       type,
       value: literal && literal.html === html ? literal.text : html,

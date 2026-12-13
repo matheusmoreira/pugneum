@@ -383,3 +383,130 @@ test('reintroduced syntax publishes only its current registry', () => {
     }
   }
 });
+
+for (const [label, copy] of [
+  ['assembly', link.assemble],
+  ['resolution', link.resolve],
+  ['linking', link],
+]) {
+  test(`a publisher copied by ${label} can still supply a detached declaration`, () => {
+    const source = 'mixin local\n  p X';
+    for (const mode of [
+      'independent',
+      'edited',
+      'origin',
+      'extra',
+      'override',
+      'matching',
+      'restored',
+      'lazy',
+      'missing',
+      'empty',
+      'transitive',
+      'related',
+    ]) {
+      const publisher = make(source);
+      const declaration = publisher.nodes[0].nodes.pop();
+      const key = declaration.filename;
+      const original = filter.sources(publisher);
+      let input = publisher;
+      if (mode === 'independent') {
+        input = make(source);
+        input.nodes[0].nodes.pop();
+      }
+      if (mode === 'missing') delete original[key];
+      if (mode === 'empty') original[key] = '';
+      let reads = 0;
+      if (mode === 'lazy')
+        for (const [receiver, value] of [
+          [original, source],
+          [original[origins], 'host.pg'],
+        ])
+          Object.defineProperty(receiver, key, {
+            get() {
+              assert.equal(this, receiver);
+              reads++;
+              return value;
+            },
+          });
+      if (mode === 'related')
+        input = block(input, walk(input, null, {clone: true}));
+      const overlay =
+        mode === 'override' || mode === 'restored' ? {[key]: 'p Other'} : {};
+      let active = copy(input, {sources: overlay});
+      if (mode === 'transitive')
+        active = link.assemble(walk(active, null, {clone: true}));
+      const retained = filter.sources(active);
+      assert.notEqual(retained, original);
+      assert.equal(reads, 0);
+      if (mode === 'edited') retained[key] = 'p Changed';
+      if (mode === 'origin') retained[origins][key] = 'other.pg';
+      if (mode === 'extra') retained['added.pg'] = 'p Added';
+      if (mode === 'restored') retained[key] = source;
+      const live = ![
+        'independent',
+        'edited',
+        'origin',
+        'extra',
+        'override',
+      ].includes(mode);
+      const frame = live ? original[key] ?? '' : '';
+      const doc = block(active, declaration);
+      declaration.block = parseAt(':probe', key);
+      const seen = [];
+      filter(doc, {
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation}) {
+            seen.push([invocation.filename, invocation.source]);
+            return invocation.source || 'missing';
+          },
+        },
+      });
+      assert.deepEqual(seen, [[key, frame]], mode);
+      assert.equal(filter.sources(declaration), original);
+      const assembled = link.assemble(doc);
+      assert.equal(
+        filter.sources(assembled.nodes[1]) === filter.sources(assembled),
+        live,
+        mode,
+      );
+      for (const stage of [render, link.resolve]) {
+        const warnings = [];
+        stage(doc, {filename: 'host.pg', warnings});
+        assert.deepEqual(
+          warnings.map((w) => [w.filename, w.source]),
+          live ? [[key, frame]] : [],
+          mode,
+        );
+      }
+      doc.nodes.push(...parseAt('+local').nodes);
+      for (const tree of [doc, link.resolve(doc)])
+        assert.equal(render(tree), frame || 'missing', mode);
+    }
+  });
+}
+
+test('a new generation in a related registry cannot publish an independent declaration', () => {
+  for (const missing of [true, false]) {
+    const first = make('p First');
+    const other = walk(first, null, {clone: true});
+    function declare(part) {
+      const [node] = parseAt(':next').nodes;
+      part.nodes.push(node);
+      filter(part, {
+        next: {type: 'pugneum', filter: () => 'mixin local\n  p X'},
+      });
+      if (missing) delete filter.sources(part)[node.filename];
+      return node.nodes.pop();
+    }
+    const item = declare(first);
+    declare(other);
+    const warnings = [];
+    render(block(other, item), {filename: 'host.pg', warnings});
+    assert.deepEqual(
+      warnings.map((w) => w.source),
+      [],
+    );
+  }
+});

@@ -34,6 +34,7 @@ const publications = (revisions.physical ??= new WeakMap());
 const scalarInputs = (revisions.scalarInputs ??= new WeakMap());
 const terminalOrigins = (revisions.terminalOrigins ??= new WeakMap());
 const syntaxCopies = (revisions.syntaxCopies ??= new WeakMap());
+const syntaxOwners = (revisions.syntaxOwners ??= new WeakMap());
 const publishedAliases = new WeakMap();
 
 // An ownership copy can outlive the filtering call that made it. A token
@@ -66,6 +67,10 @@ function isTerminal(origins, name, value) {
 function copySourceIdentities(copy, original) {
   copyScalarInputs(copy, original);
   if (syntaxCopies.has(original)) rememberSyntaxCopy(copy, original);
+  // The declaration and its privately owned metadata can be cloned between
+  // filter passes. Preserve the boundary without holding any graph alive.
+  if (syntaxOwners.has(original))
+    syntaxOwners.set(copy, syntaxOwners.get(original));
   const entries = terminalOrigins.get(original);
   if (entries) terminalOrigins.set(copy, new Map(entries));
 }
@@ -1317,6 +1322,7 @@ module.exports = {
   compose,
   copyEntries,
   copySourceIdentities,
+  syntaxOwners,
   rememberSyntaxCopy,
   isTerminal,
   rememberTerminal,

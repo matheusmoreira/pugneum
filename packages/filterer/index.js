@@ -10,10 +10,7 @@ module.exports = applyFilters;
 const packagePrefix = 'pugneum-filter-';
 const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const sourceRegistry = Symbol.for('pugneum.sourceRegistry');
-// Keep the boundary of each privately owned syntax graph across passes.
-// Its metadata may contain immutable aliases to a later replaced registry.
-const syntaxOwners = new WeakMap();
-const syntaxOutputs = new WeakSet();
+const {syntaxOwners} = sourceRegistries;
 const filterLocations = Symbol('filterLocations');
 const readLazySource = Symbol.for('pugneum.readLazySource');
 const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
@@ -429,7 +426,6 @@ function acceptGeneratedOutput(
       );
     if (registries.size) {
       const owner = {};
-      syntaxOutputs.add(ast);
       for (const [original, copy] of copies) {
         if (registries.has(original)) continue;
         syntaxOwners.set(copy, owner);
@@ -512,7 +508,8 @@ function rootSourceProjection(root, retained, options) {
   const locations = options[filterLocations];
   const inherited = new WeakSet();
   const occurrences = [];
-  const outputs = [];
+  const fields = new WeakMap();
+  const owned = [];
   const affected = new Set();
   function remap(node, key, value, context) {
     if (value === undefined) return;
@@ -543,12 +540,32 @@ function rootSourceProjection(root, retained, options) {
     const removed = new Map(
       context.rollback.nodes.map(({node, remove}) => [node, remove]),
     );
-    for (const {block, nodes} of outputs.reverse()) {
-      const owner = syntaxOwners.get(nodes);
-      if (!affected.has(owner)) continue;
-      const shared = (value) =>
-        aliases.has(value) || syntaxOwners.get(value) !== owner;
-      const projected = cloneGraph(nodes, {
+    // A caller may rebuild a list or move a declaration to another parent.
+    // Find the current incoming fields, including fresh lists between two
+    // owned records. Copy each affected graph once, leaving other children
+    // shared even when both arrive through the same list.
+    const projects = (value) =>
+      value !== root && affected.has(syntaxOwners.get(value));
+    const incoming = new Map();
+    for (const entry of owned) {
+      if (!projects(entry.node)) continue;
+      const parent = entry.definition || entry.parent.node;
+      // Definition bodies and dependency roots have dedicated validator
+      // edges. Parameter and definition records belong to a collection.
+      let key = entry.field;
+      if (entry.definition) key = 'block';
+      else if (entry.dependencyFile) key = 'ast';
+      else if (!key)
+        key = entry.role === 'MixinParameter' ? 'args' : 'definitions';
+      const value = cloneGraph.readField(parent, key, fields);
+      if (!projects(parent) || !projects(value))
+        incoming.set(value, {parent, key});
+    }
+    const shared = (value) =>
+      aliases.has(value) || (!incoming.has(value) && !projects(value));
+    for (const [value, {parent}] of incoming) {
+      if (copies.has(value)) continue;
+      cloneGraph(value, {
         copies,
         sharedCopies: {
           has: shared,
@@ -556,31 +573,23 @@ function rootSourceProjection(root, retained, options) {
             aliases.get(value) || (shared(value) ? value : undefined),
         },
         compilationContext: context.compilation,
-        location: nodeLocation(block, options),
+        location: nodeLocation(parent, options),
         detail: 'publishing syntax source aliases',
         property: (record, key) => !removed.get(record)?.includes(key),
-        copied(original, copy) {
-          syntaxOwners.set(copy, owner);
-        },
+        materialize: (record) => cloneGraph.materializedFields(record, fields),
       });
-      syntaxOutputs.add(projected);
-      remap(block, 'nodes', projected, context);
     }
+    for (const [value, {parent, key}] of incoming)
+      if (!copies.has(parent)) remap(parent, key, copies.get(value), context);
     return copies;
   }
   return {
-    // The validator captures coordinates on occurrences after reporting each
-    // record and its schema; only those occurrence frames are needed here.
+    fields,
+    // The validator captures coordinates and incoming fields on occurrences.
     add() {},
     occurrence(entry, role) {
+      if (entry.parent && syntaxOwners.has(entry.node)) owned.push(entry);
       if (role === 'MixinParameter') return;
-      if (role === 'Block') {
-        const nodes = Object.getOwnPropertyDescriptor(
-          entry.node,
-          'nodes',
-        )?.value;
-        if (syntaxOutputs.has(nodes)) outputs.push({block: entry.node, nodes});
-      }
       if (entry.node !== root) {
         // A moved declaration can carry this root's source back into an
         // independent subtree. Ordinary descendants inherit their parent.
@@ -1728,8 +1737,10 @@ function transformFilterTree(
   }
 
   visit(ast);
-  if (projection)
+  if (projection) {
     validation[Symbol.for('pugneum.collectValidatedObjects')] = projection;
+    validation[Symbol.for('pugneum.collectCloneFields')] = projection.fields;
+  }
   walk.validate(ast, validation);
 }
 

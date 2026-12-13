@@ -1252,7 +1252,15 @@ function allocateNames(
     const records = allocationRecords(registry);
     const entries = [];
     carriers.push({registry, origins, entries, names: new Map()});
-    for (const key of Object.getOwnPropertyNames(registry)) {
+    // A generated coordinate survives the loss of its source text. Allocate
+    // its origin even when there is no source entry to copy, so a different
+    // fragment cannot supply the missing frame.
+    const keys = Object.getOwnPropertyNames(registry);
+    if (origins)
+      for (const key of Object.getOwnPropertyNames(origins))
+        if (!Object.hasOwn(registry, key) && !hasPhysicalSource(registry, key))
+          keys.push(key);
+    for (const key of keys) {
       if (registry === overlay && active && !active.has(key)) continue;
       if (
         !origins ||

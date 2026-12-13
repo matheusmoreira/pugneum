@@ -217,6 +217,27 @@ class InlineReader extends Lexer {
     this.imageClosingOffsets = childContext.imageClosingOffsets || new Map();
     this.depth = childContext.depth || 0;
     this.childSpan = childContext.childSpan;
+    this.inlineMarkers = childContext.inlineMarkers;
+    if (this.inlineMarkers) this.onBinding = this.recordInlineMarker;
+  }
+
+  recordInlineMarker(offset, escaped = '\\#{') {
+    const location = this.sourceLocation(this.lineno, this.colno + offset);
+    this.inlineMarkers.set(location.column - 1, escaped);
+  }
+
+  recordInlineBindings(value, offset) {
+    for (const marker of variableMarkers(value))
+      this.recordInlineMarker(offset + marker);
+  }
+
+  emitVariable() {
+    if (!this.inlineMarkers) return super.emitVariable();
+    // Generated text needs a text introducer at an expression head. It
+    // supplies no visible bytes, including immediately after a tag name.
+    this.recordInlineMarker(0, '| \\#{');
+    this.consume(2);
+    this.incrementColumn(2);
   }
 
   addText(type, value, prefix, escaped) {

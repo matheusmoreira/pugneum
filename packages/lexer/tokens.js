@@ -755,7 +755,6 @@ class Lexer {
     this.warnings = options.warnings === undefined ? [] : options.warnings;
     this.interpolated = childContext.interpolated || false;
     this.boundedText = childContext.boundedText || false;
-    this.inlineMarkers = childContext.inlineMarkers;
     this.lineno = 1;
     this.colno = 1;
     this.indentStack = [0];
@@ -1263,16 +1262,6 @@ class Lexer {
     this.tokens.push(this.tokEnd(token));
   }
 
-  recordInlineMarker(offset, escaped = '\\#{') {
-    const location = this.sourceLocation(this.lineno, this.colno + offset);
-    this.inlineMarkers.set(location.column - 1, escaped);
-  }
-
-  recordInlineBindings(value, offset) {
-    for (const marker of variableMarkers(value))
-      this.recordInlineMarker(offset + marker);
-  }
-
   text() {
     const tok =
       this.scan(/^(?:\|[ \t]?|[ \t])([^\n]+)/, 'text') ||
@@ -1470,23 +1459,19 @@ class Lexer {
     );
   }
 
+  emitVariable() {
+    const variable = parseVariableAt(this.input, 0);
+    if (variable.error) this.raiseVariableError(variable);
+    const tok = this.tok('variable', variable.name);
+    this.tokens.push(tok);
+    this.incrementColumn(variable.length);
+    this.consume(variable.length);
+    this.tokEnd(tok);
+  }
+
   variable() {
     if (!this.input.startsWith('#{')) return;
-    if (this.inlineMarkers) {
-      // Generated text needs a text introducer at an expression head. It
-      // supplies no visible bytes, including immediately after a tag name.
-      this.recordInlineMarker(0, '| \\#{');
-      this.consume(2);
-      this.incrementColumn(2);
-    } else {
-      const variable = parseVariableAt(this.input, 0);
-      if (variable.error) this.raiseVariableError(variable);
-      const tok = this.tok('variable', variable.name);
-      this.tokens.push(tok);
-      this.incrementColumn(variable.length);
-      this.consume(variable.length);
-      this.tokEnd(tok);
-    }
+    this.emitVariable();
 
     // A bare variable claims its remaining physical line as inline text.
     const newline = this.input.indexOf('\n');
@@ -1550,8 +1535,10 @@ class Lexer {
             'End of source reached with no closing ) for mixin call arguments.',
           );
         }
-        if (this.inlineMarkers)
-          this.recordInlineBindings(this.input.slice(0, end + 1), 0);
+        // Report raw binding offsets before argument decoding changes them.
+        if (this.onBinding)
+          for (const offset of variableMarkers(this.input.slice(0, end + 1)))
+            this.onBinding(offset);
         this.advanceLocation(this.input.slice(0, end + 1));
         this.consume(end + 1);
       }
@@ -2051,8 +2038,7 @@ class Lexer {
 
       // start looping through the value
       for (; i < str.length; i++) {
-        if (this.inlineMarkers && validVariableAt(str, i))
-          this.recordInlineMarker(0);
+        if (this.onBinding && validVariableAt(str, i)) this.onBinding(0);
         const run = backslashRun(str, i);
         if (run) {
           if (run.variable) {

@@ -119,6 +119,254 @@ test('a reference ends before an expression accepted on its own', () => {
     }
 });
 
+test('inline filters choose literal input before scanning the body', () => {
+  for (const [item, html] of [
+    ['#(:text @[x)', '@[x'],
+    ['#(:text ]@[)', ']@['],
+    ['#(:text (unfinished @[x))', '(unfinished @[x)'],
+    ['#(b: :text:verbatim @[x)', '<b>@[x</b>'],
+    ['#(b: :"text" ]@[)', '<b>]@[</b>'],
+  ]) {
+    assert.equal(parse.scanInlineGroup(item + ' *(more)', 0), item.length);
+    assert.equal(pg.render('p ' + item), '<p>' + html + '</p>');
+    const source = 'p.\n  ' + item + '\n  Next';
+    assert.equal(pg.render(source), '<p>' + html + '\nNext</p>');
+    const raw = JSON.parse(JSON.stringify(lex(source)));
+    const expanded = parse.expandInline(raw, {source});
+    assert.deepEqual(parse(raw, {source}), parse(expanded, {source}));
+    assert.equal(
+      pg.render(':table\n  | ' + item + ' | next |'),
+      '<table><tbody><tr><td>' +
+        html +
+        '</td><td>next</td></tr></tbody></table>',
+    );
+  }
+  const key = '@[k@[x]';
+  const pair = key + '#(:text ]@[)';
+  assert.equal(parse.scanInlineGroup(pair, 0), key.length);
+  assert.equal(
+    pg.render('references\n  k@[x /s\np ' + pair),
+    '<p><a href="/s">k@[x</a>]@[</p>',
+  );
+  assert.equal(parse.scanInlineGroup('#(b @[x)', 0), -1);
+  assert.throws(() => paragraph('#(b @[x)'), {code: 'PUGNEUM:NO_END_BRACKET'});
+});
+
+test('a disputed expression must also accept its active children', () => {
+  const image = '![k@[x]';
+  const samples = [
+    '#(i(a A) x)',
+    '#(i(a z) x)',
+    '#(i: b(a A) x)',
+    '#(+call.css)',
+    '#(em #(i(a A)))',
+    '?(a #(i(a A)))',
+    '`(#(i(a A)))',
+    '#(:text #(i(a A)))',
+    '*(#(i(a A)))',
+    '#{bad name}',
+    '#{}',
+    '#{a}',
+    '^[a+]',
+    '^[x]',
+    '@[r](href=x)',
+    '![r](src=x)',
+    '!(foo hi)(alt=y)',
+    '@(foo #(i(a A)))',
+    '![r #(i(a A))]',
+    '@[r #(i(a A))]',
+    '![]',
+    '@[]',
+    '!()',
+    '@()',
+    '?()',
+    '@["]',
+    '@[r](x X)',
+    '@[r](x z)',
+    '\\#(b hi)',
+    '\\@[x]',
+    '#(a#b#c text)',
+  ];
+  for (const child of samples)
+    for (const body of [child, '#(em ' + child + ')', '*(' + child + ')']) {
+      const candidate = '#(b ' + body + ' hi])';
+      const source = image + candidate;
+      const short = independentExpression(candidate);
+      assert.equal(
+        parse.scanInlineGroup(source, 0),
+        short ? image.length : source.length - 1,
+        source,
+      );
+      const node = paragraph('(' + source).nodes[1];
+      assert.equal(node.name, short ? 'k@[x' : 'k@[x]#(b', source);
+    }
+
+  const defs = 'references\n  k@[x /s\n  k@[x]#(b /long\n';
+  for (const [child, html] of [
+    ['#(i(a A) bad)', '(<img src="/long" alt="#(i(a A) bad) hi">)'],
+    ['#(i(a z) bad)', '(<img src="/s" alt=""><b><i a z>bad</i> hi]</b>'],
+    [
+      '#(:text #(i(a A) bad))',
+      '(<img src="/s" alt=""><b>#(i(a A) bad) hi]</b>',
+    ],
+  ]) {
+    const pair = '(' + image + '#(b ' + child + ' hi])';
+    assert.equal(
+      pg.render(defs + 'p ' + pair, {warnings: []}),
+      '<p>' + html + '</p>',
+    );
+  }
+  assert.throws(() => paragraph('#(b #(i(a A) bad) hi])'), {
+    code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+  });
+});
+
+test('nested candidate validation reuses completed child boundaries', () => {
+  const depth = 12;
+  let source = 'ok';
+  for (let i = 0; i < depth; i++) source = '@[k@[x]#(b ' + source + '])';
+  let frames = 0;
+  const push = Array.prototype.push;
+  Array.prototype.push = function (...items) {
+    if (items[0]?.kind && ++frames > 4 * depth * depth)
+      assert.fail('nested trials repeatedly scanned completed children');
+    return Reflect.apply(push, this, items);
+  };
+  try {
+    assert.equal(parse.scanInlineGroup(source, 0), 7);
+  } finally {
+    Array.prototype.push = push;
+  }
+});
+
+function checkNeighbors(defs, first, second, left, right) {
+  const ordinary = first + ' ' + second;
+  assert.equal(parse.scanInlineGroup(ordinary, 0), first.length);
+  const outputs = [
+    ['p ' + ordinary, '<p>' + left + ' ' + right + '</p>'],
+    ['p.\n  ' + first + '\n  ' + second, '<p>' + left + '\n' + right + '</p>'],
+    [
+      ':table\n  | ' + first + ' | ' + second + ' |',
+      '<table><tbody><tr><td>' +
+        left +
+        '</td><td>' +
+        right +
+        '</td></tr></tbody></table>',
+    ],
+  ];
+  for (const [input, html] of outputs)
+    assert.equal(pg.render(defs + input, {warnings: []}), html, input);
+}
+
+test('a literal image owns its complete attributes during sibling recovery', () => {
+  for (const value of ['xx', '@[', '![', '^[']) {
+    checkNeighbors(
+      'references\n  r /r\n',
+      '![r \\@[x] ?(](t="' + value + '")',
+      '*(\\@[)])',
+      '<img src="/r" alt="\\@[x] ?(" t="' + value + '">',
+      '<strong>@[)]</strong>',
+    );
+  }
+});
+
+test('one wrapper cannot spend the closing parenthesis of the next', () => {
+  const defs = 'references\n  r /r\n';
+  const left = '*(![r \\@[x](d[y])';
+  const first = '<strong><img src="/r" alt="\\@[x](d[y"></strong>';
+  for (const alt of ['ok', ']']) {
+    const right = '*(![r \\@[x] !(pic ' + alt + '))';
+    const second =
+      '<strong><img src="/r" alt="\\@[x"> <img src="pic" alt="' +
+      alt +
+      '"></strong>';
+    for (const [group, html] of [
+      [left, first],
+      [right, second],
+    ]) {
+      assert.equal(parse.scanInlineGroup(group, 0), group.length);
+      assert.equal(pg.render(defs + 'p ' + group), '<p>' + html + '</p>');
+    }
+    checkNeighbors(defs, left, right, first, second);
+  }
+});
+
+test('only attributes accepted by the proposed reference can hide a bracket', () => {
+  const definitions = 'references\n  k@[x /s\n  k@[x] /full\n  r /r\n';
+  for (const [suffix, code] of [
+    ['(x=])', 'INCORRECT_NESTING'],
+    ['(href=x data[y])', 'DUPLICATE_ATTRIBUTE'],
+    ['(lang=x LANG=y data[y])', 'DUPLICATE_ATTRIBUTE'],
+  ]) {
+    assert.throws(() => paragraph('@[r]' + suffix), {code: 'PUGNEUM:' + code});
+    const body = 'see @[r]' + suffix;
+    const item = '@[k@[x] ' + body;
+    assert.equal(parse.scanInlineGroup(item, 0), item.length - 1);
+    assert.equal(
+      pg.render(definitions + 'p (' + item, {warnings: []}),
+      '<p>(<a href="/full">' + body.slice(0, -2) + '</a>)</p>',
+    );
+  }
+  const pair = '@[k@[x] see @[r](lang=x data[y])';
+  assert.equal(parse.scanInlineGroup(pair, 0), 7);
+  assert.equal(
+    pg.render(definitions + 'p ' + pair, {warnings: []}),
+    '<p><a href="/s">k@[x</a> see <a href="/r" lang="x" data[y]>r</a></p>',
+  );
+  for (const word of ["it's", 'its']) {
+    checkNeighbors(
+      definitions,
+      "@[k@[x] see @[draft](don't) here]",
+      '*(' + word + ' fine)',
+      '<a href="/full">see @[draft](don\'t) here</a>',
+      '<strong>' + word + ' fine</strong>',
+    );
+  }
+});
+
+test('head and attribute trials see the same folding as the committed group', () => {
+  const key = '@[k@[x]';
+  for (const newline of ['\r\n', '\n', '\r'])
+    for (const indent of ['', '  ', '\t'])
+      for (const tag of [true, false]) {
+        const next = newline + '  ' + indent;
+        const fields = '(a=x\\' + next + 'A=x title="]")';
+        const body = key + (tag ? '#(i' + fields + next + 'text])' : fields);
+        const input = '🌱 ' + body;
+        const source =
+          'references' +
+          newline +
+          '  k@[x /ok' +
+          newline +
+          'p.' +
+          newline +
+          '  ' +
+          input +
+          newline +
+          '  Next';
+        assert.equal(
+          parse.scanInlineGroup(input + newline + '  Next', 3),
+          tag ? 3 + key.length : input.length,
+        );
+        if (tag)
+          assert.equal(
+            parse.scanInlineGroup(input, 3 + key.length),
+            input.length,
+          );
+        const expected = tag
+          ? '<a href="/ok">k@[x</a><i a="x A=x" title="]">text]</i>'
+          : '<a href="/ok" a="x A=x" title="]">k@[x</a>';
+        assert.equal(pg.render(source), '<p>🌱 ' + expected + '\nNext</p>');
+        const tokens = JSON.parse(JSON.stringify(lex(source)));
+        const expanded = parse.expandInline(tokens, {source});
+        assert.deepEqual(parse(tokens, {source}), parse(expanded, {source}));
+        const title = expanded.find(
+          (t) => t.type === 'attribute' && t.name === 'title',
+        );
+        assert.deepEqual(title.loc.start, {line: 5, column: 7 + indent.length});
+      }
+});
+
 test('a mixin call can take arguments but never extra HTML attributes', () => {
   const defs = 'mixin call\n  i C\nreferences\n  k@[x /short\n';
   for (const head of ['+call', '+call()']) {

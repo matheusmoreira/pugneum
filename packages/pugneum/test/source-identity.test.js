@@ -1303,3 +1303,34 @@ test('an unchanged projection also rejects a later unaccepted provider edit', ()
     }
   }
 });
+
+test('independent registrations follow their shared provider through a split', () => {
+  for (const index of [1, 0]) {
+    for (const reverse of [false, true]) {
+      const source = 'img(src=x)';
+      const branches = [0, 1].map(() => link.assemble(make(source)));
+      const item = branches[index].nodes.pop();
+      const name = item.filename;
+      const merged = link.assemble(block(...branches));
+      const copy = walk(merged, null, {clone: true});
+      const fork = link.assemble(copy, {sources: {[name]: 'p Override'}});
+      const parts = reverse ? [fork, copy] : [copy, fork];
+      const doc = link.assemble(block(...parts));
+      const images = parts.map((part, i) => [
+        i ? name + ' [fragment 2]' : name,
+        part === copy ? source : 'p Override',
+      ]);
+      const expected = images[reverse ? 1 : 0];
+      reuseAllocation(doc, doc, item, expected, [...images, expected]);
+    }
+  }
+});
+
+test('a projected singleton checks its original publisher on return', () => {
+  const original = make('img(src=x)');
+  const item = link.assemble(original).nodes.pop();
+  const name = item.filename;
+  filter.sources(original)[name] = 'p Edited';
+  original.nodes.pop();
+  reuseAllocation(original, original, item, [name, '']);
+});

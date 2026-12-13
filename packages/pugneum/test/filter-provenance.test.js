@@ -2071,6 +2071,57 @@ test('a returned publisher keeps its exact sources ahead of older equivalent cop
   }
 });
 
+test('a live publisher exposes source edits even when its identity stays the same', () => {
+  const render = require('pugneum-renderer');
+  for (const ownership of ['exact', 'related']) {
+    const provider = make('mixin local\n  p Original');
+    const declaration = provider.nodes[0].nodes.pop();
+    const original = filter.sources(provider);
+    const filename = declaration.filename;
+    Object.defineProperty(original, 'unused', {
+      get() {
+        assert.fail('unrelated source reader evaluated');
+      },
+    });
+    const active =
+      ownership === 'exact'
+        ? provider
+        : filter(parseAt(':publish', 'host.pg'), {
+            publish: {type: 'syntax', filter: () => [Object.freeze(provider)]},
+          }).nodes[0].nodes[0];
+    const registry = filter.sources(active);
+    assert.equal(registry === original, ownership === 'exact');
+    declaration.block = parseAt(':probe\n  input', filename);
+    const doc = parseAt(':edit', 'host.pg');
+    doc.nodes.unshift(active);
+    doc.nodes.push(declaration);
+    const seen = [];
+    filter(doc, {
+      edit: {
+        type: 'text',
+        filter() {
+          original[filename] = registry[filename] = 'p Edited';
+          return '';
+        },
+      },
+      probe: {
+        type: 'text',
+        filter(_, attrs, {invocation, body}) {
+          seen.push(invocation.source, body.source);
+          return '';
+        },
+      },
+    });
+    const warnings = [];
+    render(doc, {filename: 'host.pg', warnings});
+    assert.deepEqual(
+      warnings.map((warning) => warning.source),
+      ['p Edited'],
+    );
+    assert.deepEqual(seen, ['p Edited', 'p Edited'], ownership);
+  }
+});
+
 test('nested source publications reselect a moved declaration’s live provider', () => {
   const render = require('pugneum-renderer');
   const source = 'mixin local\n  p Local';

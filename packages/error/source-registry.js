@@ -1005,6 +1005,9 @@ function trackLocations(
     reserveOrigins(registry, origins) {
       const current = revisions.byRegistry.get(registry);
       if (registry === indexedRegistry && current === indexedRevision) return;
+      // A newly composed registry already contains every surviving terminal
+      // origin. Claims held only by a withdrawn publisher expire with it.
+      priorOrigins.clear();
       reserveAuthoredOrigins(priorOrigins, registry, origins);
       indexedRegistry = registry;
       indexedRevision = current;

@@ -1200,7 +1200,7 @@ function firstBodyLocation(node) {
 // :filter token; `body` identifies line 1 / column 1 of the callback's string
 // input when it came from an indented block. Both snapshots are immutable so a
 // plugin cannot alter diagnostics observed by a later stage.
-function createFilterContext(node, options, context, input) {
+function createFilterContext(node, options, context, input, serialized) {
   const invocation = Object.freeze({...nodeLocation(node, options)});
   let body, filename, inputToken;
   if (node && node.block) {
@@ -1228,6 +1228,7 @@ function createFilterContext(node, options, context, input) {
       }
       body = Object.freeze({...origin});
     } else if (
+      !serialized &&
       children.every(
         (child) =>
           child.type === 'Text' &&
@@ -2014,6 +2015,7 @@ function applyFilters(ast, filters, options, context) {
     // A saved input belongs to the Text value accepted at preflight.
     // Keep this snapshot separate from the final, rewritten graph.
     const fields = new WeakMap();
+    const bodyFields = new WeakMap();
     walk.validate(ast, {
       allowAliases: false,
       compilationContext: compilation,
@@ -2042,6 +2044,7 @@ function applyFilters(ast, filters, options, context) {
               ownedRegistries.set(table, table);
           }
           ownRecord(ownedNodes, record, parent);
+          if (role === 'Filter') bodyFields.set(record, fields);
           if (filterFields[role]?.outputs) rootProjection?.fixed.add(record);
           if (role === 'FileReference') files.push(record);
         },
@@ -2049,6 +2052,7 @@ function applyFilters(ast, filters, options, context) {
     });
     context = {
       baseDepth: 0,
+      bodyFields,
       compilation,
       enteredFilters: new WeakMap(),
       filterStack: [],
@@ -2115,6 +2119,7 @@ function applyFilters(ast, filters, options, context) {
             options,
             context,
             text,
+            body.serialized,
           );
           enterFilter(node, node.name, options, context);
           const result = runFilter(
@@ -2341,6 +2346,10 @@ function appendTypedValue(segments, value) {
 }
 
 function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
+  // Direct inputs retain the flags accepted at preflight. Generated syntax
+  // already owns its validated fields, including a reused invocation.
+  const fields = context.bodyFields.get(node);
+  context.bodyFields.delete(node);
   if (!node.block) return {type: null, value: ''};
   function takeText(child) {
     const type = child[filterOutputType] || null;
@@ -2362,14 +2371,25 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
       value: literal && literal.html === html ? literal.text : html,
     };
   }
-  if (node.block.nodes.some((child) => child.type !== 'Text')) {
+  const isFootnoteBody = cloneGraph.readField(
+    node.block,
+    'isFootnoteBody',
+    fields,
+  );
+  if (
+    isFootnoteBody ||
+    node.block.nodes.some((child) => child.type !== 'Text')
+  ) {
     // Siblings share one lexical scope. Consume top-level text at its typed
-    // edge first, then render the complete sequence with one compiler.
+    // edge first. Even an all-Text footnote needs the renderer's line handling.
     const nodes = node.block.nodes.map((child) => {
       if (child.type !== 'Text') return child;
       return {
         type: 'Text',
         val: transitionFilterInput(takeText(child), targetType),
+        isFootnoteSeparator:
+          isFootnoteBody &&
+          cloneGraph.readField(child, 'isFootnoteSeparator', fields),
         filename: child.filename,
         line: child.line,
         column: child.column,
@@ -2378,6 +2398,7 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
     const body = {
       type: 'Block',
       nodes,
+      isFootnoteBody,
       filename: node.block.filename ?? node.filename,
       line: node.block.line ?? node.line,
       column: node.block.column ?? node.column,
@@ -2499,6 +2520,7 @@ function serializeFilterBody(node, invocation, options, context, mixinContext) {
   const render = require('pugneum-renderer');
   return {
     type: 'html',
+    serialized: true,
     value: render(node, {
       // No enclosing bindings are needed at this point, but escaped call
       // arguments still follow their eventual mixin evaluation context.

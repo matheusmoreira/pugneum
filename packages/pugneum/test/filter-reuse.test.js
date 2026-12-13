@@ -1227,17 +1227,41 @@ test('a renamed declaration keeps its source when its former publisher returns',
       doc.nodes.push(call);
       if (frozen) Object.freeze(item);
       const original = item.nodes[0];
+      const origins = Symbol.for('pugneum.generatedSourceOrigins');
+      const registry = filter.sources(second);
+      original.metadata = Object.freeze({registry, origins: registry[origins]});
       const before = Object.getOwnPropertyDescriptors(original);
       const expected = standalone
         ? [name, '']
         : [name + ' [fragment 2]', source];
-      filter(doc, {
+      const filters = {
         reuse: {type: 'syntax', filter: () => [item]},
         publish: {type: 'syntax', filter: () => [second]},
-      });
+        late: {
+          type: 'text',
+          filter() {
+            throw Error('late');
+          },
+        },
+      };
+      if (order === 'last') {
+        doc.nodes.push(...parseAt(':late').nodes);
+        assert.throws(() => filter(doc, filters), {
+          code: 'PUGNEUM:FILTER_ERROR',
+          message: /late/,
+        });
+        assert.deepEqual(Object.getOwnPropertyDescriptors(original), before);
+        assert.equal(original.block.filename, name);
+        doc.nodes.pop();
+      }
+      filter(doc, filters);
       assert.deepEqual(imageWarnings(doc), [expected], order);
       if (order === 'later pass') doc.nodes.push(second);
       const declaration = reuse.nodes[0].nodes[0];
+      const retained = filter.sources(declaration);
+      assert.equal(declaration.metadata.registry, retained);
+      assert.equal(declaration.metadata.origins, retained[origins]);
+      assert.equal(retained[declaration.filename], source, order);
       declaration.block.nodes.push(
         ...parseAt(':probe', declaration.filename).nodes,
       );

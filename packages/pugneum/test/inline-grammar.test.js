@@ -1186,6 +1186,43 @@ test('a mixin call can take arguments but never extra HTML attributes', () => {
   }
 });
 
+test('reported coordinates never identify an inline group', () => {
+  // A stream producer can map several spans to one origin. Equal locations
+  // do not imply equal text, even within one folded expression.
+  function oneOrigin(tokens) {
+    return tokens.map((token) => ({
+      ...token,
+      loc: {
+        ...token.loc,
+        start: {...token.loc.start, line: 1},
+        end: {...token.loc.end, line: 1},
+      },
+    }));
+  }
+  for (const source of [
+    'p *(![r x])\np a ![r qrst] tail',
+    'p *(![r abcdefg])\np a ![r q] tail',
+    'p *(![r x])\np *(![r qrst])',
+    'p.\r\n  *(![r x])\r\n  a ![r qrst] tail',
+    'p.\r\n  *(![r x]\r\n    ![r longer])',
+    'p.\n  #(i ![r abcdefg]\n      ![r y])',
+  ]) {
+    const tokens = lex(source);
+    const mapped = oneOrigin(tokens);
+    const expected = oneOrigin(parse.expandInline(tokens));
+    assert.deepEqual(parse.expandInline(mapped), expected, source);
+    assert.deepEqual(parse(mapped), parse(expected), source);
+  }
+  const incomplete = oneOrigin(lex('p *(![r x])\np a ![orphan'));
+  for (const read of [parse, parse.expandInline]) {
+    assert.throws(() => read(incomplete), {
+      code: 'PUGNEUM:NO_END_BRACKET',
+      line: 1,
+      column: 5,
+    });
+  }
+});
+
 test('rich references retain physical coordinates when transported as tokens', () => {
   for (const newline of ['\r\n', '\n', '\r']) {
     const source = [

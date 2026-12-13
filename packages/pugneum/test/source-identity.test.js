@@ -4,9 +4,13 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const parse = require('pugneum-parser');
+const walk = require('pugneum-walker');
 const filter = require('pugneum-filterer');
 const link = require('pugneum-linker');
 const render = require('pugneum-renderer');
+const pg = require('../');
+
+const origins = Symbol.for('pugneum.generatedSourceOrigins');
 
 const block = (...nodes) => ({type: 'Block', nodes});
 const parseAt = (source, filename = 'host.pg') =>
@@ -229,4 +233,113 @@ test('a publisher visited in a prior sibling is live at validation failure', () 
       });
     }
   }
+});
+
+test('a missing generated frame joins only copies with the same live origin', () => {
+  const source = 'img(src=two)';
+  for (const mode of [
+    'present',
+    'empty',
+    'other',
+    'changed',
+    'independent',
+    'deleted',
+    'later',
+  ]) {
+    const item = make(source);
+    const key = item.nodes[0].filename;
+    const registry = filter.sources(item);
+    if (mode === 'empty') registry[key] = '';
+    if (!['present', 'empty', 'later'].includes(mode)) delete registry[key];
+    const copy =
+      mode === 'independent' ? make(source) : walk(item, null, {clone: true});
+    const copied = filter.sources(copy);
+    if (mode === 'later') delete registry[key];
+    if (mode === 'later' || mode === 'independent') delete copied[key];
+    if (mode === 'other') copied[key] = '';
+    if (mode === 'changed') copied[origins][key] = 'other.pg';
+    const same = ['present', 'empty', 'deleted', 'later'].includes(mode);
+    for (const nodes of [
+      [item, copy],
+      [copy, item],
+    ]) {
+      const warnings = pg.createWarningCollector();
+      const result = link.resolve(block(...nodes), {warnings});
+      const names = same ? [key] : [key, key + ' [fragment 2]'];
+      assert.deepEqual(
+        warnings.map((w) => w.filename),
+        names,
+        mode,
+      );
+      assert.deepEqual(
+        Object.getOwnPropertyNames(filter.sources(result)[origins]),
+        names,
+      );
+      assert.equal(
+        Object.hasOwn(filter.sources(result), key),
+        Object.hasOwn(filter.sources(nodes[0]), key),
+      );
+    }
+  }
+});
+
+test('copies of an allocated missing frame keep the same suffix override', () => {
+  for (const lazy of [false, true]) {
+    const item = make('img(src=two)');
+    const key = item.nodes[0].filename;
+    const name = key + ' [fragment 2]';
+    const registry = filter.sources(item);
+    delete registry[key];
+    const table = registry[origins];
+    if (lazy)
+      Object.defineProperty(table, key, {
+        get() {
+          assert.fail('source allocation evaluated the origin');
+        },
+      });
+    const assembly = link.assemble(block(make('p First'), item));
+    for (const copy of [assembly, walk(assembly, null, {clone: true})]) {
+      for (const nodes of [
+        [copy, item],
+        [item, copy],
+      ]) {
+        for (const override of ['override', undefined]) {
+          const warnings = pg.createWarningCollector();
+          const doc = link.resolve(block(...nodes), {
+            warnings,
+            sources: override === undefined ? undefined : {[name]: override},
+          });
+          assert.deepEqual(
+            warnings.map((w) => [w.filename, w.source]),
+            [[name, override ?? '']],
+          );
+          const retained = filter.sources(doc);
+          assert.equal(Object.hasOwn(retained, name), override !== undefined);
+          assert.deepEqual(
+            Object.getOwnPropertyNames(retained[origins]).sort(),
+            [key, name],
+          );
+        }
+      }
+    }
+  }
+});
+
+test('new entries generated separately in related registries have distinct missing frames', () => {
+  const original = make('p Shared');
+  const copy = walk(original, null, {clone: true});
+  let name;
+  for (const part of [original, copy]) {
+    const [invocation] = parseAt(':next').nodes;
+    part.nodes.push(invocation);
+    filter(part, {next: {type: 'pugneum', filter: () => 'img(src=next)'}});
+    name = invocation.filename;
+    delete filter.sources(part)[name];
+  }
+  const warnings = pg.createWarningCollector();
+  link.resolve(block(original, copy), {warnings});
+  assert.deepEqual(
+    warnings.map((w) => w.filename),
+    [name, name + ' [fragment 2]'],
+  );
 });

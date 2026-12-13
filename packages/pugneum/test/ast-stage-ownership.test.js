@@ -2600,3 +2600,19 @@ test('flattening mixin caller blocks keeps each supplied fragment source', () =>
     source: 'p Second',
   });
 });
+
+test('independent walkers retain the identity of a missing source frame', (t) => {
+  const other = independentWalker(t);
+  const item = filter(parse(lex(':make')), {
+    make: {type: 'pugneum', filter: () => 'img(src=two)'},
+  });
+  const name = item.nodes[0].filename;
+  delete filter.sources(item)[name];
+  const copy = other(item, null, {clone: true});
+  const warnings = pg.createWarningCollector();
+  link.resolve(block(item, load(copy, {lex, parse})), {warnings});
+  assert.deepEqual(
+    warnings.map((w) => [w.filename, w.source]),
+    [[name, '']],
+  );
+});

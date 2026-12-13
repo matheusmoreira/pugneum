@@ -995,6 +995,77 @@ test('a moved Text input does not take its new parent’s generated source', () 
   }
 });
 
+test('each identity callback resolves its body in the current source view', () => {
+  const source = ':outer:inner\n  input';
+  for (const split of [false, true]) {
+    for (const mode of ['authored', 'collision', 'empty', 'transformed']) {
+      const target = make('p Seed');
+      const other = make('p Seed');
+      const collision = mode === 'collision';
+      const key = collision ? target.nodes[0].filename : 'host.pg';
+      const current = mode === 'empty' ? '' : source + '\n//- updated';
+      const sources = collision ? filter.sources(target) : {};
+      sources[key] = source;
+      filter.sources(other)[key] = source;
+      const body = parseAt(source, key);
+      const outer = body.nodes[0];
+      const doc = collision ? {type: 'Block', nodes: [other, target]} : body;
+      if (collision) target.nodes[0].nodes = body.nodes;
+      const options = collision ? {} : {sources};
+      const frames = [];
+      const filters = {
+        inner: {
+          type: 'text',
+          filter(input, attrs, context) {
+            frames.push(context);
+            sources[key] = current;
+            return mode === 'transformed' ? 'changed' : input;
+          },
+        },
+        outer: {
+          type: 'text',
+          filter(input, attrs, context) {
+            frames.push(context);
+            return input;
+          },
+        },
+      };
+      if (split) {
+        body.nodes[0] = outer.block;
+        filter(doc, filters, options);
+        body.nodes[0] = outer;
+      }
+      filter(doc, filters, options);
+      const [before, after] = frames;
+      const filename = collision ? key + ' [fragment 2]' : key;
+      assert.ok(Object.isFrozen(before.body));
+      assert.deepEqual(before.body, {
+        filename: key,
+        source,
+        line: 2,
+        column: 3,
+      });
+      assert.deepEqual(after.invocation, {
+        filename,
+        source: current,
+        line: 1,
+        column: 1,
+      });
+      assert.deepEqual(
+        after.body,
+        mode === 'transformed'
+          ? {
+              filename: '<filter outer input from host.pg:1:1>',
+              source: 'changed',
+              line: 1,
+              column: 1,
+            }
+          : {filename, source: current, line: 2, column: 3},
+      );
+    }
+  }
+});
+
 test('identity bodies follow their own fragment through composition and copying', () => {
   const link = require('pugneum-linker');
   const walk = require('pugneum-walker');
@@ -1600,6 +1671,72 @@ test('serialized syntax releases authored filenames while surviving claims still
   }
 });
 
+test('a rewrite releases consumed options and include attachments', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const source = 'mixin local\n  p Target';
+  for (const mode of [
+    'option',
+    'include option',
+    'include',
+    'file',
+    'unrelated',
+    'surviving',
+  ]) {
+    for (const split of [false, true]) {
+      for (const override of ['p Override', '']) {
+        const target = make(source);
+        const declaration = target.nodes[0].nodes[0];
+        const key = declaration.filename;
+        const include = mode.startsWith('include') || mode === 'file';
+        const doc = parseAt(
+          include ? 'include:text(k=v):text data.txt' : ':text(k=v)\n  Scalar',
+          'host.pg',
+        );
+        const first = doc.nodes[0];
+        if (include) {
+          Object.assign(first.file, {fullPath: 'data.txt', str: 'Scalar'});
+          if (mode === 'include option')
+            first.filters[0].attrs[0].filename = key;
+          if (mode === 'include') first.filters[0].filename = key;
+          if (mode === 'file') first.file.filename = key;
+        } else if (mode !== 'unrelated') first.attrs[0].filename = key;
+        if (mode === 'surviving') doc.nodes.push(parseAt('', key));
+        doc.nodes.push(target);
+        const options = {filename: 'host.pg', sources: {[key]: override}};
+        let seen;
+        const filters = {
+          probe: {
+            type: 'text',
+            filter(_, attrs, {invocation}) {
+              seen = invocation;
+              return invocation.source;
+            },
+          },
+        };
+        if (split) filter(doc, filters, options);
+        declaration.block = parseAt(':probe', key);
+        filter(doc, filters, options);
+        const retained = mode === 'surviving';
+        const expected = retained ? source : override;
+        const name = retained ? key + ' [fragment 2]' : key;
+        assert.equal(seen.filename, name, mode);
+        assert.equal(seen.source, expected, mode);
+        for (const stage of [render, link.resolve]) {
+          const warnings = [];
+          stage(doc, {...options, warnings});
+          assert.deepEqual(
+            warnings.map((w) => [w.filename, w.source]),
+            [[name, expected]],
+          );
+        }
+        doc.nodes.push(...parseAt('+local', 'host.pg').nodes);
+        assert.equal(render(doc, options), 'Scalar' + expected);
+      }
+    }
+  }
+});
+
 test('a scalar keeps its consumed filename only while it retains the input', () => {
   for (const split of [true, false]) {
     for (const identity of [true, false]) {
@@ -1908,6 +2045,99 @@ test('a separately owned declaration projects aliases only through a matching pu
   }
 });
 
+test('replacing the root map preserves aliases on surviving syntax siblings', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const replace of ['registry', 'origins']) {
+    for (const remove of [true, false]) {
+      const root = make('mixin local\n  p Local');
+      const registry = filter.sources(root);
+      Object.freeze(replace === 'registry' ? registry : registry[origins]);
+      const decl = root.nodes[0].nodes.pop();
+      const unrelated = filter.sources(make('p Other'));
+      const data = Object.freeze({
+        registry,
+        origins: registry[origins],
+        unrelated,
+        get unread() {
+          assert.fail('metadata getter evaluated');
+        },
+      });
+      decl.metadata = data;
+      root.nodes.push(...parseAt(':bring', 'host.pg').nodes);
+      filter(root, {
+        bring: {
+          type: 'syntax',
+          filter: () => [
+            Object.freeze(decl),
+            {type: 'Text', val: 'Bar', metadata: data},
+          ],
+        },
+      });
+      const part = root.nodes[1];
+      const before = part.nodes[1].metadata;
+      assert.equal(before, part.nodes[0].metadata);
+      if (remove) part.nodes.shift();
+      const more = parseAt(':more', 'host.pg').nodes[0];
+      root.nodes.push(more);
+      filter(root, {more: {type: 'pugneum', filter: () => 'p More'}});
+      const retained = part.nodes.at(-1).metadata;
+      assert.equal(retained.registry, filter.sources(root));
+      assert.equal(retained.origins, filter.sources(root)[origins]);
+      assert.equal(retained.registry[more.filename], 'p More');
+      assert.equal(retained.origins[more.filename], 'host.pg');
+      assert.equal(retained.unrelated[more.filename], undefined);
+      assert.ok(Object.isFrozen(retained));
+      assert.equal(data.registry, registry);
+      assert.equal(data.origins[more.filename], undefined);
+      if (!remove) assert.equal(retained, part.nodes[0].metadata);
+    }
+  }
+});
+
+test('a nested publisher keeps its registry and coordinates together during recomposition', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  for (const together of [true, false]) {
+    const root = make('mixin local\n  p Local');
+    const original = filter.sources(root);
+    const child = make('br bad', original);
+    const key = child.nodes[0].filename;
+    const declaration = root.nodes[0].nodes.pop();
+    declaration.metadata = Object.freeze({registry: original});
+    Object.freeze(original);
+    root.nodes.push(...parseAt(':bring', 'host.pg').nodes);
+    filter(root, {
+      bring: {
+        type: 'syntax',
+        filter: () => [
+          Object.freeze(declaration),
+          ...(together ? [child] : []),
+        ],
+      },
+    });
+    const wrap = root.nodes[1];
+    wrap.nodes = wrap.nodes.slice();
+    if (!together) wrap.nodes.push(child);
+    root.nodes.push(
+      make('p Authored', {[key]: 'p Physical'}),
+      ...parseAt(':more', 'host.pg').nodes,
+    );
+    filter(root, {more: {type: 'pugneum', filter: () => 'p More'}});
+    const [owned, nested] = wrap.nodes;
+    assert.equal(owned.metadata.registry, filter.sources(root));
+    assert.equal(filter.sources(nested)[nested.nodes[0].filename], 'br bad');
+    assert.equal(filter.sources(child), original);
+    assert.equal(child.nodes[0].filename, key);
+    if (!together) assert.equal(nested, child);
+    for (const tree of [root, link.resolve(root)])
+      assert.throws(() => render(tree), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        source: 'br bad',
+        filename: key + ' [fragment 2]',
+      });
+  }
+});
+
 test('an owned syntax alias follows a replaced origin table in a mutable registry', () => {
   const origins = Symbol.for('pugneum.generatedSourceOrigins');
   for (const first of [true, false]) {
@@ -2144,6 +2374,175 @@ test('a returned publisher keeps its exact sources ahead of older equivalent cop
       warnings.map((w) => w.source),
       [source],
     );
+  }
+});
+
+test('a newly accepted publisher supplies its own current text and origin', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = 'mixin local\n  p Original';
+  for (const split of [false, true]) {
+    for (const frozen of [true, false]) {
+      for (const edit of ['donor', 'accepted', 'both', 'origin']) {
+        const provider = make(source);
+        const original = filter.sources(provider);
+        const declaration = provider.nodes[0].nodes[0];
+        const key = declaration.filename;
+        Object.defineProperty(original, 'unused', {
+          get() {
+            assert.fail('unrelated source reader evaluated');
+          },
+        });
+        const doc = parseAt(':publish', 'host.pg');
+        const accepted = () => doc.nodes[0].nodes[0];
+        let seen;
+        const filters = {
+          publish: {
+            type: 'syntax',
+            filter: () => [frozen ? Object.freeze(provider) : provider],
+          },
+          edit: {
+            type: 'text',
+            filter() {
+              const current = filter.sources(accepted());
+              if (edit === 'origin') current[origins][key] = 'other.pg';
+              else {
+                if (edit !== 'accepted') original[key] = 'p Donor';
+                if (edit !== 'donor') current[key] = 'p Edited';
+              }
+              return '';
+            },
+          },
+          probe: {
+            type: 'text',
+            filter(_, attrs, {invocation}) {
+              seen = invocation;
+              return invocation.source;
+            },
+          },
+        };
+        if (split) filter(doc, filters);
+        const owner = split ? accepted().nodes[0].nodes[0] : declaration;
+        owner.block = parseAt(':edit\n:probe', key);
+        filter(doc, filters);
+        const current = filter.sources(accepted());
+        assert.equal(current !== original, frozen);
+        assert.equal(filter.sources(accepted().nodes[0].nodes[0]), current);
+        const expected = current[key];
+        assert.equal(seen.source, expected, edit);
+        for (const stage of [render, link.resolve]) {
+          const warnings = [];
+          stage(doc, {filename: 'host.pg', warnings});
+          assert.deepEqual(
+            warnings.map((warning) => warning.source),
+            edit === 'origin' ? [] : [expected],
+          );
+        }
+        doc.nodes.push(...parseAt('+local', 'host.pg').nodes);
+        assert.equal(render(doc), expected);
+        assert.equal(render(link.resolve(doc)), expected);
+      }
+    }
+  }
+});
+
+test('returning a declaration after its publisher was copied requires a live match', () => {
+  const source = 'mixin local\n  p Original';
+  for (const split of [false, true]) {
+    for (const edit of ['donor', 'accepted', 'none']) {
+      const provider = make(source);
+      const original = filter.sources(provider);
+      const declaration = provider.nodes[0].nodes.pop();
+      declaration.block = parseAt(':probe', declaration.filename);
+      const doc = parseAt(':publish', 'host.pg');
+      const filters = {
+        publish: {type: 'syntax', filter: () => [Object.freeze(provider)]},
+        bring: {
+          type: 'syntax',
+          filter() {
+            const current = filter.sources(doc.nodes[0].nodes[0]);
+            if (edit === 'accepted') current[declaration.filename] = 'p Edited';
+            if (edit === 'donor') original[declaration.filename] = 'p Edited';
+            return [declaration];
+          },
+        },
+        probe: {
+          type: 'text',
+          filter: (_, attrs, {invocation}) => invocation.source || 'missing',
+        },
+      };
+      if (split) filter(doc, filters);
+      doc.nodes.push(...parseAt(':bring', 'host.pg').nodes);
+      filter(doc, filters);
+      const returned = doc.nodes[1].nodes[0];
+      assert.equal(
+        returned.block.nodes[0].val,
+        edit === 'none' ? source : 'missing',
+      );
+    }
+  }
+});
+
+test('a publisher and its first related copy can meet during a callback', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const source = 'mixin local\n  p Original';
+  for (const during of [false, true]) {
+    for (const copied of ['declaration', 'publisher']) {
+      for (const mode of ['active', 'edited', 'consumed']) {
+        const provider = make(source);
+        const decl = provider.nodes[0].nodes.pop();
+        function own() {
+          const part = copied === 'declaration' ? decl : provider;
+          const copy = filter(parseAt(':own', 'host.pg'), {
+            own: {type: 'syntax', filter: () => [Object.freeze(part)]},
+          }).nodes[0].nodes[0];
+          if (mode === 'edited')
+            filter.sources(copy)[decl.filename] = 'p Edited';
+          return copy;
+        }
+        const prior = during ? undefined : own();
+        const doc = parseAt(':bring', 'host.pg');
+        if (copied === 'declaration') {
+          if (mode === 'consumed') {
+            const holder = parseAt(':text', 'host.pg').nodes[0];
+            holder.block = provider;
+            doc.nodes.unshift(holder);
+          } else doc.nodes.unshift(provider);
+        } else {
+          if (mode === 'consumed')
+            doc.nodes = parseAt(':text:bring', 'host.pg').nodes;
+          decl.block = parseAt(':probe', decl.filename);
+          doc.nodes.push(decl);
+        }
+        filter(doc, {
+          bring: {
+            type: 'syntax',
+            filter() {
+              const copy = prior || own();
+              if (copied === 'declaration')
+                copy.block = parseAt(':probe', decl.filename);
+              return [copy];
+            },
+          },
+          probe: {
+            type: 'text',
+            filter: (_, attrs, {invocation}) => invocation.source || 'missing',
+          },
+        });
+        const active = mode === 'active';
+        const warnings = [];
+        render(doc, {filename: 'host.pg', warnings});
+        assert.deepEqual(
+          warnings.map((w) => w.source),
+          active ? [source] : [],
+        );
+        doc.nodes.push(...parseAt('+local', 'host.pg').nodes);
+        for (const tree of [doc, link.resolve(doc)])
+          assert.equal(render(tree), active ? source : 'missing', copied);
+      }
+    }
   }
 });
 
@@ -2815,6 +3214,75 @@ test('a projected invocation filename inherits just the missing coordinates', ()
         assert.equal(returned.line, partial.line);
         assert.equal(returned.column, partial.column);
       }
+    }
+  }
+});
+
+test('matching local names inherit coordinates only in the invoking source', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  for (const mode of ['same name', 'different name', 'local']) {
+    for (const frozen of [true, false]) {
+      const target = make('article\n  p Target');
+      const key = target.nodes[0].filename;
+      const source = 'article\n  :bring';
+      filter.sources(target)[key] = source;
+      target.nodes[0].nodes = parseAt(source, key).nodes;
+      const local = mode === 'local';
+      const foreign = make(
+        'br bad',
+        mode === 'different name' ? {[key]: 'other'} : undefined,
+      );
+      const filename = local ? key : foreign.nodes[0].filename;
+      const part = local ? parseAt('br bad', key) : foreign;
+      const block = local ? part : part.nodes[0];
+      const br = block.nodes[0];
+      delete br.line;
+      delete br.column;
+      const probes = [{}, {line: 5}, {column: 9}, {line: 7, column: 11}];
+      for (const coordinates of probes)
+        block.nodes.unshift({
+          type: 'Filter',
+          name: 'probe',
+          attrs: [],
+          block: {type: 'Block', nodes: []},
+          filename,
+          ...coordinates,
+        });
+      const seen = [];
+      filter(target, {
+        bring: {
+          type: 'syntax',
+          filter: () => [frozen ? Object.freeze(part) : part],
+        },
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation}) {
+            seen.push(invocation);
+            return '';
+          },
+        },
+      });
+      const expected = {
+        filename: mode === 'same name' ? key + ' [fragment 2]' : filename,
+        source: local ? source : 'br bad',
+        line: local ? 2 : undefined,
+        column: local ? 3 : undefined,
+      };
+      assert.deepEqual(
+        seen,
+        probes.reverse().map((coords) => ({...expected, ...coords})),
+      );
+      for (const tree of [target, link.resolve(target)])
+        assert.throws(
+          () => render(tree),
+          (err) => {
+            assert.equal(err.code, 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT');
+            for (const field of Object.keys(expected))
+              assert.equal(err[field], expected[field], field);
+            return true;
+          },
+        );
     }
   }
 });

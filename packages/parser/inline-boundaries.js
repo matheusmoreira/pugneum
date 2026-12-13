@@ -1050,7 +1050,14 @@ module.exports = function createBoundaries(viableGroup) {
     return true;
   }
 
-  function scanCompleteInline(str, start, frame, cache, keyProbe) {
+  function scanCompleteInline(
+    str,
+    start,
+    frame,
+    cache,
+    keyProbe,
+    reserveClosers = false,
+  ) {
     // The supplied span runs from the two-character opener to the closer.
     const span = cache?.childSpan?.(str.length - start + 2);
     if (span !== undefined) return start + span - 2;
@@ -1058,6 +1065,7 @@ module.exports = function createBoundaries(viableGroup) {
       cache,
       end: str.length,
       keyProbe,
+      reserveClosers,
       literalProbe: frame.literalProbe,
     };
     do {
@@ -1082,6 +1090,17 @@ module.exports = function createBoundaries(viableGroup) {
         return end;
       }
     } while (recoverEscapedBrackets(state));
+    // An image can have spent the last parenthesis of a required wrapper
+    // on a following group. After ordinary escape recovery fails, give the
+    // enclosing prose one reading with its required closers reserved.
+    if (
+      !reserveClosers &&
+      state.enclosedImage &&
+      !keyProbe &&
+      !frame.literalProbe &&
+      frame.kind !== 'bracket'
+    )
+      return scanCompleteInline(str, start, frame, cache, keyProbe, true);
     // A trial that reached the end consumed its whole input. Its children
     // cannot stand alone. If an enclosing delimiter blocked the trial first,
     // only the tag head or quoted resource is known to belong to this field.
@@ -1339,6 +1358,23 @@ module.exports = function createBoundaries(viableGroup) {
     return str.length;
   }
 
+  // This is an upper bound on the image, not a choice of the wrapper's
+  // actual end. The wrapper still checks the following prose and fields.
+  // Bound every part of the image grammar, including name lookahead, to
+  // the same prefix, with its own cache of suffix positions.
+  function enclosedImageEnd(str, state, start, required) {
+    const offsets = (state.parenOffsets ??= []);
+    if (!hasSiblingCloser(str, start, str.length, required - 1, offsets))
+      return -1;
+    const distance = offsets[required - 1];
+    return scanCompleteInline(
+      str.slice(0, str.length - distance),
+      start,
+      bracketFrame('!', false, true),
+      prefixCache(state, distance),
+    );
+  }
+
   function scanInlineContexts(str, state, start) {
     let i = state.resume ?? start;
     state.resume = undefined;
@@ -1453,6 +1489,16 @@ module.exports = function createBoundaries(viableGroup) {
       }
       if (frame.identifier) {
         frame.identifier = false;
+        if (frame.image && frame.requiredParens) {
+          state.enclosedImage = true;
+          if (state.reserveClosers) {
+            const close = enclosedImageEnd(str, state, i, frame.requiredParens);
+            if (close !== -1) {
+              i = close;
+              continue;
+            }
+          }
+        }
         i = referenceIdentifierEnd(str, i, frame, state);
         continue;
       }

@@ -306,6 +306,13 @@ test('a missing argument quote consumes the remaining source with any allowed pa
 
 test('balanced punctuation in a reference name cannot silently change its target', () => {
   for (const name of [
+    ...['@', '!', '?', '#', '*', '_', '~', '^', '&', '%', ',', '`'].flatMap(
+      (sigil) => [
+        'doc' + sigil + "('a]b)",
+        'doc*(' + sigil + '("a]b))',
+        'doc@[' + sigil + '("a]b)]',
+      ],
+    ),
     'doc#(a]b)',
     'doc*(a]b)',
     'doc*(#(a]b))',

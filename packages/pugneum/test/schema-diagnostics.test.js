@@ -216,6 +216,49 @@ test('slot discovery preserves caller sources across transparent blocks and repe
   }
 });
 
+test('private syntax scopes participate in preflight display name allocation', () => {
+  const options = {filename: 'host.pg'};
+  const parsed = (text, filename) => parse(lex(text, {filename}), {filename});
+  for (const collision of [true, false]) {
+    const source = 'img(src=b)';
+    const first = generatedFragment('p First');
+    const second = filter(parsed(':gen\n:other', options.filename), {
+      gen: {type: 'pugneum', filter: () => source},
+      other: {type: 'pugneum', filter: () => 'p Other'},
+    });
+    const [item, other] = second.nodes.splice(0);
+    const key = item.filename;
+    if (collision) item.nodes.unshift(parsed('p Fresh', other.filename));
+    const original = Object.getOwnPropertyDescriptors(item);
+    const reuse = parsed(':reuse', options.filename).nodes[0];
+    second.nodes.push(reuse);
+    const doc = {type: 'Block', nodes: [first, second]};
+    const filters = {reuse: {type: 'syntax', filter: () => [item]}};
+    const frame = {filename: key + ' [fragment 2]', source, line: 1, column: 1};
+    const charges = collision ? [34, 35, 79, 105] : [27, 28, 50];
+    for (const astNodes of charges) {
+      assert.throws(
+        () => filter(doc, filters, {compilationLimits: {astNodes}}),
+        {
+          code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+          resource: 'astNodes',
+          ...frame,
+        },
+        String(astNodes),
+      );
+      assert.equal(reuse.type, 'Filter');
+      assert.deepEqual(Object.getOwnPropertyDescriptors(item), original);
+      assert.equal(item.nodes.at(-1).filename, key);
+    }
+    filter(doc, filters);
+    const warnings = [];
+    link.resolve(doc, {warnings});
+    assert.equal(warnings.length, 1);
+    const [{filename, source: actual, line, column}] = warnings;
+    assert.deepEqual({filename, source: actual, line, column}, frame);
+  }
+});
+
 test('preflight and traversal agree on the source of returned syntax', () => {
   const opts = {filename: 'host.pg'};
   for (const kind of ['attached', 'returning', 'independent']) {

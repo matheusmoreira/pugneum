@@ -38,7 +38,7 @@ function inlineHead(str, start) {
   }
 }
 
-module.exports = function createBoundaries(viableInlineHead) {
+module.exports = function createBoundaries(viableExpression) {
   // Ordinary consumers need the complete structural extent for diagnostics.
   // A competing sibling can claim a delimiter only with a valid suffix.
   function scanInlineGroupAt(
@@ -455,6 +455,9 @@ module.exports = function createBoundaries(viableInlineHead) {
         stack,
         end: state.end,
         literalProbe: true,
+        // The alternate reading inherits the completed prefix, then records
+        // its own child boundaries without affecting the original trial.
+        children: state.children && new Map(state.children),
         enclosing: state,
       };
       boundary = scanInlineContexts(str, probe, index) + 1;
@@ -697,6 +700,12 @@ module.exports = function createBoundaries(viableInlineHead) {
     if (state.keyProbe && !frame.keyEscape && frame.keySuffixes)
       for (const position of frame.keySuffixes)
         state.keyProbe.results.set(position, true);
+    // A trial can replay a completed child at its own opener. Keep these
+    // spans private to this reading, including when an escape is retried.
+    if (state.children && frame.position !== undefined && !frame.escaped) {
+      const opener = state.end - frame.position;
+      state.children.set(opener, index - opener);
+    }
     popInlineFrame(str, state, frame, index);
     const parent = state.stack.at(-1);
     // An escaped opener is literal, but live children in its rich payload
@@ -858,6 +867,9 @@ module.exports = function createBoundaries(viableInlineHead) {
   }
 
   function scanCompleteInline(str, start, frame, cache, keyProbe) {
+    // The supplied span runs from the two-character opener to the closer.
+    const span = cache?.childSpan?.(str.length - start + 2);
+    if (span !== undefined) return start + span - 2;
     const state = {cache, end: str.length, keyProbe};
     do {
       keyProbe?.results.clear();
@@ -865,6 +877,7 @@ module.exports = function createBoundaries(viableInlineHead) {
         {...frame, requiredParens: frame.kind === 'bracket' ? 0 : 1},
       ];
       state.images = undefined;
+      state.children = undefined;
       const end = scanInlineContexts(str, state, start);
       if (cache?.pending || keyProbe?.cache.pending) return -1;
       if (end !== -1) {
@@ -1191,6 +1204,8 @@ module.exports = function createBoundaries(viableInlineHead) {
         const head = inlineHead(str, i);
         if (!head) return -1;
         frame.headStart = i;
+        if (frame.afterEscape !== undefined || frame.keyCandidate)
+          state.children ??= new Map();
         frame.rich = head.rich;
         i = head.body;
         continue;
@@ -1382,7 +1397,16 @@ module.exports = function createBoundaries(viableInlineHead) {
             frame.requiredParens--;
             i++;
           } else {
-            if (provisional && !viableInlineHead(str, frame.headStart, i))
+            if (
+              provisional &&
+              !viableExpression(
+                str,
+                frame.headStart,
+                i,
+                frame.referenceText,
+                state.children,
+              )
+            )
               return -1;
             const finished = finishInlineFrame(str, state, frame, i);
             if (finished.end !== undefined) return finished.end;

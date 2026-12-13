@@ -27,28 +27,31 @@ const {
   parseBracketContent,
   parseTextUntil,
   scanInlineGroupAt,
-} = require('./inline-boundaries')(viableInlineHead);
+} = require('./inline-boundaries')(viableExpression);
 
 const {MAX_PARSE_DEPTH, Parser} = require('./parser');
 const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
 
-// A candidate already has a delimited body. Tokenize its head once, keeping
-// the prose opaque. The ordinary expression parser consumes those tokens, so
-// shorthand, tag and filter policies have one implementation. Re-entering the
-// full inline parser here would rescan every nested body on each trial.
-function viableInlineHead(str, start, end) {
+// A disputed expression must parse on its own. Use the ordinary child
+// reader and parser with private diagnostics. The scanner has already
+// reduced its nested constructs, so the reader can reuse those boundaries.
+function viableExpression(str, start, end, referenceText, children) {
   const source = str.slice(start, end + 1);
-  const trial = new Lexer(
+  const trial = new InlineReader(
     source,
     {},
-    {originalInput: source, interpolated: true, boundedText: true},
+    {
+      originalInput: source,
+      interpolated: true,
+      boundedText: true,
+      referenceText,
+      childSpan: (column) => children.get(start + column - 1),
+    },
   );
   try {
     const open = trial.tokEnd(trial.tok('start-interpolation'));
     const tokens = trial.getTokens();
     if (trial.input) return false;
-    for (const token of tokens)
-      if (token.type === 'inline-source') token.type = 'text';
     tokens.unshift(open);
     tokens.push(
       trial.tokEnd(trial.tok('end-interpolation')),
@@ -213,6 +216,7 @@ class InlineReader extends Lexer {
     this.literalBindings = childContext.literalBindings || false;
     this.imageClosingOffsets = childContext.imageClosingOffsets || new Map();
     this.depth = childContext.depth || 0;
+    this.childSpan = childContext.childSpan;
   }
 
   addText(type, value, prefix, escaped) {
@@ -224,6 +228,12 @@ class InlineReader extends Lexer {
     // image boundary at its physical opener so reparsing cannot spend an
     // ordinary parenthesis the enclosing scan has already assigned.
     this.inlineBoundaryCache = {
+      childSpan:
+        this.childSpan &&
+        ((distance) =>
+          this.childSpan(
+            this.sourceLocation(line, endColumn - distance).column,
+          )),
       imageClosingOffset: (distance, span) => {
         const at = this.sourceLocation(line, endColumn - distance);
         const key = at.line + ':' + at.column;
@@ -476,6 +486,7 @@ class InlineReader extends Lexer {
         literalBindings: options.literalBindings,
         inlineMarkers: this.inlineMarkers,
         imageClosingOffsets: this.imageClosingOffsets,
+        childSpan: this.childSpan,
         referenceText:
           options.referenceText === undefined
             ? this.referenceText

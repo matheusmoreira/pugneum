@@ -214,6 +214,24 @@ test('a disputed expression must also accept its active children', () => {
   });
 });
 
+test('alternate readings inherit completed children and keep their own suffix', () => {
+  const defs = 'references\n  k@[x /short\n  r /rec\n';
+  const image = '![k@[x]';
+  const expected = '<img src="/short" alt="">';
+  for (const prefix of ['', '#(em x) '])
+    for (const next of ['*(ok])', '#(b ok])', '!(pic ])']) {
+      const sibling =
+        '#(b ' + prefix + '![r \\@[x] *(open] ![r \\@[x] ' + next + ' hi])';
+      const standalone = pg.render(defs + 'p ' + sibling, {warnings: []});
+      const pair = image + sibling;
+      assert.equal(parse.scanInlineGroup(pair, 0), image.length);
+      assert.equal(
+        pg.render(defs + 'p ' + pair),
+        '<p>' + expected + standalone.slice(3),
+      );
+    }
+});
+
 test('nested candidate validation reuses completed child boundaries', () => {
   const depth = 12;
   let source = 'ok';

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const parse = require('pugneum-parser');
+const load = require('pugneum-loader');
 const walk = require('pugneum-walker');
 const filter = require('pugneum-filterer');
 const link = require('pugneum-linker');
@@ -507,6 +508,45 @@ test('a new generation in a related registry cannot publish an independent decla
     assert.deepEqual(
       warnings.map((w) => w.source),
       [],
+    );
+  }
+});
+
+test('publisher matching ignores origins superseded by the same physical file', () => {
+  const source = 'mixin local\n  p X';
+  for (const before of [false, true]) {
+    const publisher = make(source);
+    const declaration = publisher.nodes[0].nodes.pop();
+    publisher.nodes.push(...parseAt(':extra').nodes);
+    const physical = 'p File';
+    filter(publisher, {extra: {type: 'pugneum', filter: () => physical}});
+    const filename = publisher.nodes.pop().filename;
+    const original = filter.sources(publisher);
+    function replace(sources) {
+      load(parseAt(physical, filename), {
+        lex,
+        parse,
+        sources,
+        filename,
+        source: physical,
+        canonicalize: (name) => name,
+      });
+    }
+    if (before) {
+      Object.defineProperty(original[origins], filename, {
+        get() {
+          assert.fail('read superseded origin');
+        },
+      });
+      replace(original);
+    }
+    const copy = link.assemble(publisher);
+    if (!before) replace(filter.sources(copy));
+    const warnings = [];
+    link.resolve(block(copy, declaration), {filename: 'host.pg', warnings});
+    assert.deepEqual(
+      warnings.map((w) => w.source),
+      before ? [source] : [],
     );
   }
 });

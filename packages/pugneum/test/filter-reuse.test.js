@@ -879,3 +879,61 @@ test('a verified generated parent cannot publish a nested independent result', (
     }
   }
 });
+
+test('a returning registration requires an unambiguous live allocation', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = 'img(src=x)';
+  for (const mode of [
+    'edited',
+    'origin',
+    'lazy',
+    'diverged',
+    'ambiguous',
+    'twice',
+  ]) {
+    const second = generate(source);
+    const item = second.nodes.pop();
+    const key = item.filename;
+    const original = filter.sources(second);
+    const copy = mode === 'diverged' || mode === 'ambiguous';
+    const first = copy
+      ? walk(second, null, {clone: true})
+      : generate('p First');
+    if (copy) filter.sources(first)[key] = 'p Changed';
+    if (mode === 'ambiguous') original[key] = 'p Also changed';
+    let reads = 0;
+    if (mode === 'lazy')
+      Object.defineProperty(original, key, {
+        get() {
+          assert.equal(this, original);
+          reads++;
+          return source;
+        },
+      });
+    let doc = link.assemble({type: 'Block', nodes: [first, second]});
+    let current = key + ' [fragment 2]';
+    if (mode === 'twice') {
+      doc = link.assemble({
+        type: 'Block',
+        nodes: [parseAt('p Reserve', current), doc],
+      });
+      current = key + ' [fragment 3]';
+    }
+    const registry = filter.sources(doc);
+    if (mode === 'edited') registry[current] = 'p Edited';
+    if (mode === 'origin') registry[origins][current] = 'different.pg';
+    const live = ['lazy', 'diverged', 'twice'].includes(mode);
+    const expected = live ? [current, source] : [key, ''];
+    assert.equal(reads, 0);
+    const seen = [];
+    item.nodes.push(...parseAt(':probe', key).nodes);
+    doc.nodes.push(...parseAt(':reuse').nodes);
+    filter(doc, {
+      reuse: {type: 'syntax', filter: () => [item]},
+      probe: probeSource(seen),
+    });
+    assert.equal(reads, mode === 'lazy' ? 1 : 0);
+    assert.deepEqual(seen, [expected], mode);
+    assert.deepEqual(imageWarnings(doc), [expected], mode);
+  }
+});

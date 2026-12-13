@@ -461,7 +461,7 @@ module.exports = function createBoundaries(viableGroup) {
       start,
       end,
     );
-    if (!literalRef) return {end};
+    if (!literalRef) return {end, fixed: true};
     const {after} = literalRef;
 
     // A rejected expression cannot decide which parenthesis is free. From
@@ -578,41 +578,38 @@ module.exports = function createBoundaries(viableGroup) {
     )
       return;
     const start = attributes?.end ?? index;
+    // No literal bracket inside this field can end the reference.
+    // A complete following wrapper keeps all its brackets as well.
+    if (
+      attributes?.fixed &&
+      required &&
+      viableAttributes(str, index, start, parent)
+    )
+      limitSibling(str, state, parent, start);
     if (
       start !== index &&
       !leavesEnclosingClosers(str, state, parent, index, start)
     )
       return;
-    if (required === 0 && !cache.reserve) return opener;
-    // A complete attribute list or literal span protects its brackets.
-    // A following candidate still owes the reserved parenthesis when it
-    // could independently end the literal image and wrapper. For attributes
-    // we already know that endpoint. Check other groups when the trial finishes.
-    const protectedContent =
-      start !== index
-        ? viableAttributes(str, index, start, parent)
-        : !parenFrame(str[index], false).rich;
-    // Only a mandatory earlier reading can reserve a closer before the
-    // candidate is complete. Attribute lists already have a known extent.
-    // For elements the completed body determines whether it is plain text.
-    const reserve =
-      cache.reserve &&
-      !parent.followsBracketEscape &&
-      (cache.reserve === 'protected' || (attributes && !protectedContent)) &&
-      (!attributes || attributes.literal)
-        ? cache.required
-        : 0;
-    // A later complete group can satisfy the raw count without leaving a
-    // free closer after these attributes. Check the actual suffix as well.
-    if (
-      reserve &&
-      (required || start !== index) &&
-      (!hasSiblingCloser(str, index, str.length, required + reserve, offsets) ||
-        (start !== index &&
-          outsideClosingParen(str, state, start, required + reserve) === -1))
-    )
-      return;
-    if (required === 0) return opener;
+    // An independent wrapper pays for its own contents. An earlier
+    // reservation can affect only an unwrapped alternative here.
+    if (!required) {
+      if (
+        attributes?.literal &&
+        cache.reserve &&
+        !parent.followsBracketEscape &&
+        (cache.reserve === 'protected' ||
+          !viableAttributes(str, index, start, parent)) &&
+        (!hasSiblingCloser(str, index, str.length, cache.required, offsets) ||
+          outsideClosingParen(str, state, start, cache.required) === -1)
+      )
+        return;
+      return opener;
+    }
+    const child = attributes ? undefined : parenFrame(str[index], false);
+    const protectedContent = attributes
+      ? viableAttributes(str, index, start, parent)
+      : !child.rich;
 
     const enclosing = state.stack.findLastIndex(
       (frame) => frame.kind === 'text-paren' || frame.kind === 'interpolation',
@@ -683,7 +680,7 @@ module.exports = function createBoundaries(viableGroup) {
         str,
         state,
         Math.max(start, boundary),
-        remaining + reserve,
+        remaining,
         {
           referenceText: scope.referenceText,
           reserve: reservation,
@@ -692,7 +689,9 @@ module.exports = function createBoundaries(viableGroup) {
           required: remaining,
         },
       );
-      if (end === -1) return;
+      // A primary group may still take a trailing field. Its full
+      // extent and the literal alternative are checked on completion.
+      if (end === -1) return child?.trailingAttributes ? opener : undefined;
       // If the image remains open at this available enclosing closer, recover
       // its own bracket before attempting to read the following element.
       state.stack.at(-1).siblingLimit = end;
@@ -839,34 +838,34 @@ module.exports = function createBoundaries(viableGroup) {
       const start = state.end - frame.position;
       if (!leavesEnclosingClosers(str, state, reference, start, after))
         return {end: -1};
-      const literal = literalReference(str, state, reference, start, index);
+      const literal = literalReference(str, state, reference, start, after - 1);
       if (literal) {
         // A complete literal span still takes priority over a competing
         // plain formatting marker. Tags, resources and formatting with
         // nested markup each have independent structure to preserve.
         const reserved = state.cache?.reserve;
         const plain = frame.kind === 'text-paren' && !frame.hasMarkup;
+        // An earlier limit counted the primary closer only. Attached
+        // fields can extend this candidate past that boundary.
+        const extended = start < reference.siblingLimit && after > index + 1;
         let required =
-          reference.siblingLimit === undefined ? reference.requiredParens : 0;
-        if (reserved && !reference.followsBracketEscape) {
-          // Plain examples can belong to the same enclosing wrapper. A
-          // structured sibling owns its own closers. An earlier proposal
-          // cannot make its children pay for another level of nesting.
-          if (reference.requiredParens) {
-            if (plain && reserved !== 'protected')
-              required = reference.requiredParens + state.cache.required;
-          } else if (
-            reference.siblingLimit === undefined &&
-            (reserved === 'protected' ||
-              (reserved === 'literal' && plain && frame.rich))
-          )
-            required = state.cache.required;
-        }
+          reference.siblingLimit === undefined || extended
+            ? reference.requiredParens
+            : 0;
+        if (
+          !reference.requiredParens &&
+          reserved &&
+          !reference.followsBracketEscape &&
+          reference.siblingLimit === undefined &&
+          (reserved === 'protected' ||
+            (reserved === 'literal' && plain && frame.rich))
+        )
+          required = state.cache.required;
         // Only a complete element after the alternative image boundary can
         // own this ')'. An unfinished example within literal text needs no
         // closer of its own, just as it does in a disputed reference name.
         if (
-          endsInSibling(str, literal.after, index + 1, {
+          endsInSibling(str, literal.after, after, {
             cache: state.cache ?? state,
           })
         )
@@ -889,6 +888,24 @@ module.exports = function createBoundaries(viableGroup) {
       // free, even when nested elements shielded every ']' in this sibling.
       if (literal || !reference.requiredParens)
         limitSibling(str, state, reference, after);
+    }
+    // Check a competing short name before a later complete wrapper
+    // inherits its outstanding closers. Otherwise that wrapper could
+    // lose a child to satisfy the earlier, still speculative reading.
+    if (
+      frame.disputedName &&
+      frame.image &&
+      frame.requiredParens &&
+      !state.literalProbe &&
+      !state.reserveClosers &&
+      !state.keyProbe
+    ) {
+      const resume = acceptedAttributeEnd(str, index + 1, frame);
+      if (
+        str.indexOf(')', resume) === -1 ||
+        outsideClosingParen(str, state, resume, frame.requiredParens) === -1
+      )
+        return {end: -1};
     }
     if (
       frame.image &&
@@ -1415,6 +1432,9 @@ module.exports = function createBoundaries(viableGroup) {
               i = start + end + 1;
               continue;
             }
+            // The short key would release the rest of this word into
+            // prose. Its continuation still has to close the wrapper.
+            parent.disputedName = true;
           }
         }
       }
@@ -1428,31 +1448,36 @@ module.exports = function createBoundaries(viableGroup) {
   // Bound every part of the image grammar, including name lookahead, to
   // the same prefix, with its own cache of suffix positions.
   function enclosedImageEnd(str, state, start, required) {
-    // The first ')' could already end the image's wrapper. Beyond that
-    // point complete siblings keep their delimiters. A plain opening
-    // parenthesis can still be image text, including in unfinished fields.
-    const first = str.indexOf(')', start);
-    if (first === -1) return -1;
-    // Later images on the same reading can reuse the tail whenever
-    // their first candidate was outside the same complete groups.
-    let free = state.freeClosers;
-    if (!free?.available.has(first)) {
-      const positions = [first];
-      let at = first;
-      while ((at = outsideBoundary(str, state, at + 1, {literal: ')'})) !== -1)
-        positions.push(at);
+    if (str.indexOf(')', start) === -1) return -1;
+    // Each ']' suggests where outside prose could resume. Only the
+    // continuation grammar can tell us which ')' is free there. The
+    // image reader then decides whether that prefix is actually viable.
+    const bounds = new Set();
+    for (
+      let at = str.indexOf(']', start);
+      at !== -1;
+      at = str.indexOf(']', at + 1)
+    ) {
+      const limit = outsideBoundary(str, state, at + 1);
       if (state.cache?.pending) return -1;
-      state.freeClosers = free = {positions, available: new Set(positions)};
+      if (limit === -1 || bounds.has(limit)) continue;
+      bounds.add(limit);
+      if (
+        required > 1 &&
+        outsideClosingParen(str, state, limit + 1, required - 1) === -1
+      ) {
+        if (state.cache?.pending) return -1;
+        continue;
+      }
+      const close = scanCompleteInline(
+        str.slice(0, limit),
+        start,
+        bracketFrame('!', false, true),
+        prefixCache(state, str.length - limit),
+      );
+      if (close !== -1) return close;
     }
-    const end = free.positions.at(-required);
-    if (end === undefined || end < first) return -1;
-    const distance = str.length - end;
-    return scanCompleteInline(
-      str.slice(0, str.length - distance),
-      start,
-      bracketFrame('!', false, true),
-      prefixCache(state, distance),
-    );
+    return -1;
   }
 
   function scanInlineContexts(str, state, start) {
@@ -1555,7 +1580,13 @@ module.exports = function createBoundaries(viableGroup) {
             continue;
           }
         }
-        if (state.outside.literal) {
+        // Paired escaped examples in following prose own their brackets
+        // just as complete groups do. Let the escape reader handle them.
+        const escapedBracket =
+          ch === '\\' &&
+          delimiter === '[' &&
+          bracketShorthandBySigil[next] !== undefined;
+        if (state.outside.literal && !escapedBracket) {
           if (ch === state.outside.literal) return i;
           i += ch === '\\' ? 2 : 1;
           continue;
@@ -1621,6 +1652,17 @@ module.exports = function createBoundaries(viableGroup) {
           if (state.keyProbe) frame.keyEscape = true;
           const child = bracketFrame(next, true, false, frame);
           const opener = escapedBracketOpener(str, state, i, frame);
+          // This example cannot pair inside the image. If the wrapper
+          // has closed, it can still be a complete pair in outside prose.
+          if (
+            opener === undefined &&
+            frame.image &&
+            !state.literalProbe &&
+            !state.keyProbe &&
+            followsClosedWrapper(str, frame, i, state.cache?.reserve) &&
+            outsideBoundary(str, state, i, {literal: ']'}) === -1
+          )
+            return -1;
           if (
             opener === undefined &&
             state.outside &&

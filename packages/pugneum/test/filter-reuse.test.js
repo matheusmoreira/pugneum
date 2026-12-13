@@ -573,3 +573,24 @@ test('a reaccepted frame stays separate from fresh syntax and other publishers',
     assert.deepEqual(imageWarnings(doc), expected, mode);
   }
 });
+
+test('an inherited generated frame follows later root source overrides', () => {
+  for (const split of [true, false]) {
+    const source = 'img(src=x)';
+    const doc = generate(source);
+    const item = doc.nodes.pop();
+    const key = item.filename;
+    const registry = Object.freeze(filter.sources(doc));
+    doc.nodes.push(...parseAt(':reuse').nodes);
+    const filters = {
+      reuse: {type: 'syntax', filter: () => [item]},
+      more: {type: 'pugneum', filter: () => 'p New'},
+    };
+    if (split) filter(doc, filters);
+    doc.nodes.push(...parseAt(':more').nodes);
+    filter(doc, filters, {sources: {[key]: 'override'}});
+    assert.equal(registry[key], source);
+    assert.equal(filter.sources(doc)[key], 'override');
+    assert.deepEqual(imageWarnings(doc), [[key, 'override']]);
+  }
+});

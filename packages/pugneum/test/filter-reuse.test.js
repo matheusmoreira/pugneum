@@ -1339,12 +1339,14 @@ test('a declaration rename requires a match for each reference to its map', () =
         const registry = filter.sources(donor);
         const changed = frozen ? 0 : 1;
         registry[names[changed]] = 'changed';
-        const metadata = () =>
-          Object.freeze({
+        const metadata = () => {
+          const data = {
             registry,
             origins: registry[origins],
             aliases: new Map([[registry, new Set([registry[origins]])]]),
-          });
+          };
+          return Object.freeze(frozen ? Object.create(data) : data);
+        };
         const original = items.map((item) => item.nodes[0]);
         original[0].metadata = metadata();
         original[1].metadata =

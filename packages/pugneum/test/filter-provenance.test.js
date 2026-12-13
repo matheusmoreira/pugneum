@@ -1480,6 +1480,40 @@ test('publisher activation respects the local source of returned syntax', () => 
   }
 });
 
+test('a moved declaration keeps reparsed filter output in its own source scope', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  for (const when of ['before', 'absent', 'inside', 'after']) {
+    const provider = make('mixin local\n  p Local');
+    const declaration = provider.nodes[0].nodes.pop();
+    declaration.block = parseAt(':more', declaration.filename);
+    const doc = parseAt('+local', 'host.pg');
+    doc.nodes.unshift(declaration);
+    if (when === 'before') doc.nodes.unshift(provider);
+    if (when === 'after')
+      doc.nodes.push(...parseAt(':publish', 'host.pg').nodes);
+    const source = (when === 'inside' ? ':publish\n' : '') + ':probe\nbr bad';
+    const seen = [];
+    filter(doc, {
+      more: {type: 'pugneum', filter: () => source},
+      publish: {type: 'syntax', filter: () => [provider]},
+      probe: {
+        type: 'text',
+        filter(_, attrs, {invocation}) {
+          seen.push(invocation.source);
+          return '';
+        },
+      },
+    });
+    assert.deepEqual(seen, [source], when);
+    for (const tree of [doc, link.resolve(doc)])
+      assert.throws(() => render(tree), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        source,
+      });
+  }
+});
+
 test('only retained Blocks publish to declarations after a filter consumes its body', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');
@@ -1514,6 +1548,53 @@ test('only retained Blocks publish to declarations after a filter consumes its b
         const expected = exposure === 'consumed' ? 'missing' : 'found';
         assert.equal(render(doc), expected);
         assert.equal(render(link.resolve(doc)), expected);
+      }
+    }
+  }
+});
+
+test('serialized syntax releases authored filenames while surviving claims still displace overrides', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  for (const split of [true, false]) {
+    for (const mode of ['unrelated', 'retained', 'scalar', 'removed']) {
+      for (const override of ['p Override', '']) {
+        const target = make('p Target');
+        const child = target.nodes[0];
+        const key = child.filename;
+        const doc = parseAt(':text:publish', 'host.pg');
+        doc.nodes.push(target);
+        const temporary = filter(parseAt(':other', 'host.pg'), {
+          other: {type: 'pugneum', filter: () => 'p Temporary'},
+        });
+        temporary.nodes = parseAt(
+          'p Removed',
+          mode === 'unrelated' ? 'other.pg' : key,
+        ).nodes;
+        if (mode === 'retained') doc.nodes.push(parseAt('', key));
+        if (mode === 'scalar') {
+          const saved = parseAt(':text\n  Scalar', 'holder.pg');
+          saved.nodes[0].block.nodes[0].filename = key;
+          doc.nodes.push(filter(saved, {}));
+        }
+        const options = {sources: {[key]: override}};
+        const filters = {
+          publish: {type: 'syntax', filter: () => [temporary]},
+          probe: {
+            type: 'text',
+            filter: (_, attrs, {invocation}) => invocation.source,
+          },
+        };
+        if (split) filter(doc, filters, options);
+        child.nodes = parseAt(':probe', key).nodes;
+        filter(doc, filters, options);
+        const retained = mode === 'retained' || mode === 'scalar';
+        const expected =
+          '&lt;p&gt;Removed&lt;/p&gt;' +
+          (retained ? 'p Target' : override) +
+          (mode === 'scalar' ? 'Scalar' : '');
+        for (const tree of [doc, link.resolve(doc, options)])
+          assert.equal(render(tree, options), expected, mode);
       }
     }
   }
@@ -1614,6 +1695,57 @@ test('owned syntax aliases follow publication of the final source and origin tab
       assert.equal(filter.sources(declaration), original);
       assert.deepEqual({...original}, {[name]: local});
     }
+  }
+});
+
+test('owned syntax keeps registry aliases after replacing a child list, moving a declaration or cloning the tree', () => {
+  const walk = require('pugneum-walker');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = 'mixin local\n  p Local';
+  for (const edit of ['unchanged', 'slice', 'move', 'replace', 'clone']) {
+    let root = make(source);
+    const original = Object.freeze(filter.sources(root));
+    const declaration = root.nodes[0].nodes.pop();
+    declaration.data = Object.freeze({
+      self: declaration,
+      registry: original,
+      origins: original[origins],
+      providers: new Map([[original, original[origins]]]),
+    });
+    root.nodes.push(...parseAt(':bring', 'host.pg').nodes);
+    filter(root, {
+      bring: {type: 'syntax', filter: () => [Object.freeze(declaration)]},
+    });
+    if (edit === 'clone') root = walk(root, null, {clone: true});
+    if (edit === 'replace')
+      walk(root, (node, replace) => {
+        if (node === root.nodes[1])
+          replace.final({...node, nodes: node.nodes.slice()});
+      });
+    const block = root.nodes[1];
+    if (edit === 'slice') block.nodes = block.nodes.slice();
+    if (edit === 'move') root.nodes[0].nodes.push(block.nodes.pop());
+    const destination = edit === 'move' ? root.nodes[0] : block;
+    const before = destination.nodes[0];
+    const previous = filter.sources(root);
+    const more = parseAt(':more', 'host.pg').nodes[0];
+    root.nodes.push(more);
+    filter(root, {more: {type: 'pugneum', filter: () => 'p More'}});
+    const owned = destination.nodes[0];
+    const current = filter.sources(root);
+    assert.notEqual(current, previous);
+    assert.equal(filter.sources(owned), current);
+    assert.equal(owned.data.self, owned);
+    assert.ok(Object.isFrozen(owned.data));
+    assert.equal(owned.data.registry, current, edit);
+    assert.equal(owned.data.origins, current[origins]);
+    assert.equal(owned.data.providers.get(current), current[origins]);
+    assert.equal(owned.data.registry[more.filename], 'p More');
+    assert.equal(before.data.registry, previous);
+    assert.equal(filter.sources(before), previous);
+    assert.equal(declaration.data.registry, original);
+    assert.equal(declaration.data.self, declaration);
+    assert.deepEqual({...original}, {[declaration.filename]: source});
   }
 });
 
@@ -1794,6 +1926,140 @@ test('a declaration chooses an unchanged copy or its exact published map', () =>
     assert.equal(
       filter.sources(doc.nodes[2].nodes[0]),
       exact ? original : filter.sources(matching),
+    );
+  }
+});
+
+test('a returned publisher keeps its exact sources ahead of older equivalent copies', () => {
+  const render = require('pugneum-renderer');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = 'mixin local\n  p Local';
+  for (const placement of ['document', 'syntax', 'together']) {
+    const provider = make(source);
+    const declaration = provider.nodes[0].nodes.pop();
+    const registry = filter.sources(provider);
+    provider.metadata = {registry, origins: registry[origins]};
+    const doc = filter(parseAt(':first', 'host.pg'), {
+      first: {
+        type: 'syntax',
+        filter: () => [provider, Object.freeze({type: 'Text', val: ''})],
+      },
+    });
+    const older = filter.sources(doc.nodes[0].nodes[0]);
+    assert.notEqual(older, registry);
+    if (placement !== 'together') doc.nodes.push(declaration);
+    if (placement === 'document') doc.nodes.push(provider);
+    else {
+      const again = parseAt(':again', 'host.pg').nodes[0];
+      doc.nodes.push(again);
+      filter(doc, {
+        again: {
+          type: 'syntax',
+          filter: () =>
+            placement === 'together' ? [declaration, provider] : [provider],
+        },
+      });
+      const accepted = again.nodes.at(-1);
+      assert.equal(filter.sources(accepted), registry, placement);
+      assert.equal(accepted.metadata.registry, registry);
+      assert.equal(accepted.metadata.origins, registry[origins]);
+      if (placement === 'together')
+        assert.equal(filter.sources(again.nodes[0]), registry);
+    }
+    older[declaration.filename] = 'p Edited';
+    declaration.block = parseAt(':probe', declaration.filename);
+    const seen = [];
+    filter(doc, {
+      probe: {
+        type: 'text',
+        filter(_, attrs, {invocation}) {
+          seen.push(invocation.source);
+          return '';
+        },
+      },
+    });
+    assert.deepEqual(seen, [source]);
+    const warnings = [];
+    render(doc, {filename: 'host.pg', warnings});
+    assert.deepEqual(
+      warnings.map((w) => w.source),
+      [source],
+    );
+  }
+});
+
+test('nested source publications reselect a moved declaration’s live provider', () => {
+  const render = require('pugneum-renderer');
+  const source = 'mixin local\n  p Local';
+  for (const change of [
+    'none',
+    'before',
+    'publisher',
+    'reference',
+    'other copy',
+    'exact',
+    'load before',
+    'load during',
+  ]) {
+    const provider = make(source);
+    const declaration = provider.nodes[0].nodes.pop();
+    const original = filter.sources(provider);
+    Object.defineProperty(original, 'unused', {
+      get() {
+        assert.fail('unrelated source reader evaluated');
+      },
+    });
+    const copy = () =>
+      filter(parseAt(':publish', 'host.pg'), {
+        publish: {type: 'syntax', filter: () => [Object.freeze(provider)]},
+      }).nodes[0].nodes[0];
+    const first = copy();
+    const doc = parseAt(':intervene', 'host.pg');
+    doc.nodes.unshift(first);
+    if (change === 'other copy') doc.nodes.push(copy());
+    if (change === 'exact') doc.nodes.push(provider);
+    declaration.block = parseAt(':probe\n  input', declaration.filename);
+    doc.nodes.push(declaration);
+    function update() {
+      if (change.startsWith('load')) {
+        publish('p Other', 'new.pg', filter.sources(first));
+        return;
+      }
+      filter(
+        parseAt(':new', 'host.pg'),
+        {
+          new: {type: 'pugneum', filter: () => 'p Additional'},
+        },
+        {sources: change === 'reference' ? original : filter.sources(first)},
+      );
+    }
+    const before = change === 'before' || change === 'load before';
+    if (before) update();
+    const seen = [];
+    filter(doc, {
+      intervene: {
+        type: 'text',
+        filter() {
+          if (!before && change !== 'none') update();
+          return '';
+        },
+      },
+      probe: {
+        type: 'text',
+        filter(_, attrs, {invocation, body}) {
+          seen.push([invocation.source, body.source]);
+          return '';
+        },
+      },
+    });
+    const live = ['none', 'other copy', 'exact'].includes(change);
+    const expected = live ? source : '';
+    assert.deepEqual(seen, [[expected, expected]], change);
+    const warnings = [];
+    render(doc, {filename: 'host.pg', warnings});
+    assert.deepEqual(
+      warnings.map((w) => w.source),
+      live ? [source] : [],
     );
   }
 });
@@ -2209,6 +2475,56 @@ test('syntax can return the projected invocation filename under a colliding publ
         [selected, source],
       ]);
       for (const tree of [doc, link.assemble(doc), link.resolve(doc)])
+        assert.throws(() => render(tree), {
+          code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+          filename: selected,
+          source,
+        });
+    }
+  }
+});
+
+test('syntax can refer to a projected invocation while its first generated ancestor is active', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const source = ':inject\n:bring';
+  for (const prior of [true, false]) {
+    for (const explicit of [false, true]) {
+      const doc = parseAt((prior ? ':earlier\n' : '') + ':start', 'host.pg');
+      const seen = [];
+      let selected;
+      filter(doc, {
+        earlier: {type: 'pugneum', filter: () => ''},
+        start: {type: 'pugneum', filter: () => source},
+        inject: {
+          type: 'syntax',
+          filter: (_, attrs) => [
+            make('p Independent', {[attrs.filename]: 'p Physical'}),
+          ],
+        },
+        bring: {
+          type: 'syntax',
+          filter(_, attrs, {invocation}) {
+            selected = attrs.filename;
+            seen.push([selected, invocation.source]);
+            return parseAt(':probe\nbr bad', explicit ? selected : undefined)
+              .nodes;
+          },
+        },
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation}) {
+            seen.push([attrs.filename, invocation.source]);
+            return '';
+          },
+        },
+      });
+      assert.notEqual(selected, doc.nodes.at(-1).filename);
+      assert.deepEqual(seen, [
+        [selected, source],
+        [selected, source],
+      ]);
+      for (const tree of [doc, link.resolve(doc)])
         assert.throws(() => render(tree), {
           code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
           filename: selected,

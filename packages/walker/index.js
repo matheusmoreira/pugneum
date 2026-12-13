@@ -6,6 +6,7 @@ const observeStructure = Symbol('observeStructure');
 const validateDependencyASTs = Symbol('validateDependencyASTs');
 const locatedDependency = Symbol('located dependency root');
 const collectValidatedTypes = Symbol.for('pugneum.collectValidatedTypes');
+const collectValidatedFields = Symbol.for('pugneum.collectValidatedFields');
 const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
 const collectSourceRegistries = Symbol.for('pugneum.collectSourceRegistries');
 const retainedSources = Symbol.for('pugneum.sourceRegistry');
@@ -512,7 +513,7 @@ function applyReplacementRequest(
   if (request && context.sourceCopies) {
     // A getter (including one newly installed by the hook) can now expose a
     // different subtree. Read the current effective graph before transfer.
-    const state = {cloneFields: new WeakMap(), sourceRegistries: new WeakSet()};
+    const state = {fields: new WeakMap(), sourceRegistries: new WeakSet()};
     const roots = [];
     if (Array.isArray(request.value)) {
       for (let index = 0; index < request.value.length; index++)
@@ -522,7 +523,7 @@ function applyReplacementRequest(
     assertIsolatedReplacement(
       request.value,
       context.sourceCopies,
-      state.cloneFields,
+      state.fields,
     );
   }
   if (!request || request.kind === 'self') {
@@ -1280,16 +1281,18 @@ function validateAST(ast, options) {
   const active = new WeakSet();
   const completed = new WeakMap();
   const recordObjects = new WeakSet();
+  const cloneFields = options[collectCloneFields];
   const validationState = {
     active,
     allowAliases,
     objectCollector,
-    cloneFields: options[collectCloneFields],
+    // Cache values read by validation independently of the extra fields a
+    // graph copy needs, such as the opaque members of an optional list.
+    fields: cloneFields || options[collectValidatedFields],
+    cloneFields,
     sourceRegistries: options[collectSourceRegistries],
     deferredRoots:
-      options[collectCloneFields] && options[validateDependencyASTs] === false
-        ? []
-        : undefined,
+      cloneFields && options[validateDependencyASTs] === false ? [] : undefined,
     completed,
     forbiddenNodes,
     validateDependencyASTs: options[validateDependencyASTs] !== false,
@@ -1335,7 +1338,7 @@ function validateAST(ast, options) {
       let location;
       if (compilationContext) {
         const coordinates =
-          validationState.cloneFields || !locate
+          validationState.fields || !locate
             ? validationLocation(node, validationState)
             : node;
         location = locate
@@ -1610,7 +1613,7 @@ function readCoordinate(node, field, state, occurrence) {
   // to the current occurrence even when ownership retains the first value.
   const coordinates = (occurrence.coordinates ??= {});
   if (!Object.hasOwn(coordinates, field)) {
-    let fields = state.cloneFields;
+    let fields = state.fields;
     if (fields) {
       const owners = (state.coordinateOwners ??= new WeakMap());
       const first = owners.get(node);
@@ -1859,7 +1862,7 @@ function captureSourceRegistry(node, state) {
 // A transaction can then copy those objects with their metadata aliases while
 // ordinary data descriptors and unrelated application getters stay intact.
 function readEdge(record, key, state) {
-  return cloneGraph.readField(record, key, state.cloneFields);
+  return cloneGraph.readField(record, key, state.fields);
 }
 
 // A validated list is an attachment even when it has no members. Expose its

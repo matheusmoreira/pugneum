@@ -12,6 +12,8 @@ const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const sourceRegistry = Symbol.for('pugneum.sourceRegistry');
 const {syntaxOwners} = sourceRegistries;
 const filterLocations = Symbol('filterLocations');
+const collectValidatedFields = Symbol.for('pugneum.collectValidatedFields');
+const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
 const readLazySource = Symbol.for('pugneum.readLazySource');
 const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
 const byteLength = Object.getOwnPropertyDescriptor(
@@ -222,7 +224,7 @@ function validateGeneratedAst(
       locate,
       forbiddenNodes: context.ownedNodes,
       maxDepth: remainingDepth,
-      [Symbol.for('pugneum.collectCloneFields')]: fields,
+      [collectCloneFields]: fields,
       [Symbol.for('pugneum.collectSourceRegistries')]: registries,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         attachment: fields && syntax.attachments.add,
@@ -1829,6 +1831,14 @@ function finalizeTypedFilterOutput(node, context) {
   context.typedOutputs.delete(node);
 }
 
+function hasSourceChanges(context, options) {
+  return (
+    context.sourceState.entries.length ||
+    (context.rootProjection &&
+      options[filterLocations].physicalOverlayChanged())
+  );
+}
+
 // Filtering preserves invocation identities, including when a Filter becomes a
 // Text or Block. Perform those mutations under the filterer's own rollback
 // transaction instead of a generic walker callback, where structure is changed
@@ -1906,7 +1916,12 @@ function transformFilterTree(
   const projection = rootCall && context.rootProjection;
   if (projection) {
     validation[Symbol.for('pugneum.collectValidatedObjects')] = projection;
-    validation[Symbol.for('pugneum.collectCloneFields')] = projection.fields;
+    // A read-only root can finish without publishing a new map. Capture
+    // additional ownership fields only for an actual projection.
+    const fields = hasSourceChanges(context, options)
+      ? collectCloneFields
+      : collectValidatedFields;
+    validation[fields] = projection.fields;
   }
   walk.validate(ast, validation);
 }
@@ -1968,7 +1983,7 @@ function applyFilters(ast, filters, options, context) {
       compilationContext: compilation,
       locate: locations.preflight,
       maxDepth: walk.MAX_AST_DEPTH,
-      [Symbol.for('pugneum.collectCloneFields')]: fields,
+      [collectValidatedFields]: fields,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         add(record, role, parent) {
           locations.add(
@@ -2174,9 +2189,7 @@ function applyFilters(ast, filters, options, context) {
     if (rootCall) {
       if (
         context.sourceState.root &&
-        (context.sourceState.entries.length ||
-          (context.rootProjection &&
-            options[filterLocations].physicalOverlayChanged())) &&
+        hasSourceChanges(context, options) &&
         ast[sourceRegistry] !== options.sources
       ) {
         assertCanRetainSources(ast, ast, options);

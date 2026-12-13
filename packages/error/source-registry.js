@@ -347,12 +347,19 @@ function scalarBodyCarrier(saved, carrier) {
     : independentInput;
 }
 
-function filterInputLocation(node, role, carrier) {
+// A later pass can edit the visible result without changing the private
+// snapshot. Check the value accepted by this consumer or its validator.
+function savedScalarBody(node, html) {
+  const saved = Object.getOwnPropertyDescriptor(node, scalarBody)?.value;
+  if (saved && saved.html === html) return saved;
+}
+
+function filterInputLocation(node, role, carrier, read, fields) {
   if (role === 'Block' || role === 'Mixin') {
     const filename = Object.getOwnPropertyDescriptor(node, filterInput)?.value;
     if (filename) return {filename, carrier: independentInput};
-  } else if (role === 'Text') {
-    const saved = Object.getOwnPropertyDescriptor(node, scalarBody)?.value;
+  } else if (role === 'Text' && Object.hasOwn(node, scalarBody)) {
+    const saved = savedScalarBody(node, read(node, 'val', fields));
     if (saved?.filename)
       return {
         filename: saved.filename,
@@ -362,8 +369,9 @@ function filterInputLocation(node, role, carrier) {
 }
 
 // Move the saved local key, leaving the immutable callback snapshot alone.
-function remappedScalarBody(node, names) {
-  const saved = Object.getOwnPropertyDescriptor(node, scalarBody)?.value;
+function remappedScalarBody(node, names, read = (record, key) => record[key]) {
+  if (!Object.hasOwn(node, scalarBody)) return;
+  const saved = savedScalarBody(node, read(node, 'val'));
   if (!saved?.inputToken || scalarBodyCarrier(saved, names) !== names) return;
   const filename = names.get(saved.filename);
   if (filename !== undefined) return {...saved, filename};
@@ -802,7 +810,13 @@ function trackLocations(
           scalarBodyCarrier(scalar, inputOwner(record)),
         );
       } else {
-        const input = filterInputLocation(record, role, carrier);
+        const input = filterInputLocation(
+          record,
+          role,
+          carrier,
+          read,
+          entry.fields,
+        );
         if (input) reserve(entry, input.filename, input.carrier);
       }
       for (const extra of entry.extra || [])
@@ -1499,6 +1513,7 @@ module.exports = {
   remappedScalarBody,
   rememberFilterInput,
   reserveFilename,
+  savedScalarBody,
   scalarBodyCarrier,
   sourceOrigin,
   trackCarriers,

@@ -89,7 +89,13 @@ function compileToHTML(ast, options) {
   return new Compiler(ast, options).compile();
 }
 
-function reserveOccurrenceFilenames(entries, start, locations, compilation) {
+function reserveOccurrenceFilenames(
+  entries,
+  start,
+  locations,
+  compilation,
+  fields,
+) {
   const seen = new WeakMap();
   const compatible = new Map();
   const pending = [];
@@ -99,6 +105,8 @@ function reserveOccurrenceFilenames(entries, start, locations, compilation) {
       entry.node,
       entry.type,
       carrier,
+      readField,
+      fields,
     );
     if (input) locations.reserve(input.filename, input.carrier);
   }
@@ -185,6 +193,7 @@ class Compiler {
         reserved,
         this.locations,
         compilation,
+        this.fields,
       );
       reserved = entries.length;
     };

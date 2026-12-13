@@ -413,6 +413,8 @@ function prepareLink(ast, options) {
         entry.node,
         entry.type,
         registry,
+        readField,
+        fields,
       );
       if (input) reserve(input.filename, input.carrier);
       if (entry.coordinates?.filename !== owned)

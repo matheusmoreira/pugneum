@@ -58,31 +58,58 @@ function inlineHead(str, start) {
 }
 
 module.exports = function createBoundaries(viableGroup) {
-  // Ordinary consumers need the complete structural extent for diagnostics.
-  // A competing sibling can claim a delimiter only with a valid suffix.
-  function scanInlineGroupAt(
-    str,
-    start,
-    cache,
-    competing = false,
-    disputedEnd,
-  ) {
-    if (!isInlineStart(str, start)) return -1;
+  function openingFrame(str, start) {
     const sigil = str[start];
-    const bracket = str[start + 1] === '[';
-    const frame = bracket
-      ? bracketFrame(sigil, false, true)
-      : parenFrame(sigil, false);
-    const attributes = sigil === '!' || (bracket && sigil === '@');
+    const frame =
+      str[start + 1] === '['
+        ? bracketFrame(sigil, false, true)
+        : parenFrame(sigil, false);
     frame.stop = true;
-    if (competing && !bracket) frame.competing = true;
+    return frame;
+  }
+
+  function groupEnd(str, start, close) {
+    if (close === -1) return -1;
+    const hasAttributes =
+      str[start] === '!' || (str[start] === '@' && str[start + 1] === '[');
+    return hasAttributes && str[close + 1] === '('
+      ? scanExpressionGroup(str, close + 1)
+      : close + 1;
+  }
+
+  // Committed input needs its structural extent even when a field is invalid.
+  function scanInlineGroupAt(str, start, cache) {
+    if (!isInlineStart(str, start)) return -1;
+    const frame = openingFrame(str, start);
+    return groupEnd(
+      str,
+      start,
+      scanCompleteInline(str, start + 2, frame, cache),
+    );
+  }
+
+  // The reader reuses the primary closer, then consumes any attached fields.
+  // An invalid group cannot shield punctuation or promote an interior example
+  // to an independent sibling. Its structural extent remains available.
+  function proposal(str, start, close, referenceText, children) {
+    const end = groupEnd(str, start, close);
+    return {
+      close,
+      after: end === -1 ? close + 1 : end,
+      accepted:
+        end !== -1 &&
+        viableGroup(str, start, close, end, referenceText, children),
+    };
+  }
+
+  function scanSibling(str, start, cache, disputedEnd, keyCandidate = false) {
+    if (!isInlineStart(str, start)) return;
+    const frame = openingFrame(str, start);
+    frame.competing = true;
+    frame.keyCandidate = keyCandidate;
     if (disputedEnd !== undefined) frame.disputedEnd = disputedEnd;
-    const end = scanCompleteInline(str, start + 2, frame, cache);
-    if (end === -1) return -1;
-    if (!attributes || str[end + 1] !== '(') return end + 1;
-    return competing
-      ? acceptedAttributeEnd(str, end + 1, bracket ? frame : {image: true})
-      : scanExpressionGroup(str, end + 1);
+    const close = scanCompleteInline(str, start + 2, frame, cache);
+    if (close !== -1) return proposal(str, start, close, false, frame.children);
   }
 
   /**
@@ -378,13 +405,10 @@ module.exports = function createBoundaries(viableGroup) {
         i += 2;
         continue;
       }
-      const sibling = scanInlineGroupAt(str, i, cache, true, cache && end);
-      if (cache?.pending || sibling >= end) return true;
-      if (sibling !== -1) {
-        i = sibling;
-        continue;
-      }
-      i++;
+      const sibling = scanSibling(str, i, cache, cache && end);
+      if (cache?.pending || (sibling?.accepted && sibling.after >= end))
+        return true;
+      i = sibling ? sibling.after : i + 1;
     }
     return false;
   }
@@ -654,24 +678,25 @@ module.exports = function createBoundaries(viableGroup) {
       endsInSibling(str, frame.keyCloser + 1, index + 1, {cache: state.cache})
     )
       return {end: -1};
-    if (
-      frame.trialStart !== undefined &&
-      !viableGroup(
+    let after = index + 1;
+    if (frame.trialStart !== undefined) {
+      const candidate = proposal(
         str,
         frame.trialStart,
         index,
         frame.referenceText,
         state.children,
-      )
-    )
-      return {end: -1};
+      );
+      if (!candidate.accepted) return {end: -1};
+      after = candidate.after;
+    }
     const reference = state.stack.at(-2);
     if (frame.afterEscape !== undefined && reference?.image) {
       // A tentative sibling may span the literal image's own closing bracket.
       // Verify that its ')' is available outside the complete groups that
       // would follow the literal image.
       const start = state.end - frame.position;
-      if (!leavesEnclosingClosers(str, state, reference, start, index + 1))
+      if (!leavesEnclosingClosers(str, state, reference, start, after))
         return {end: -1};
       const literal = literalReference(str, state, reference, start, index);
       if (literal) {
@@ -711,7 +736,7 @@ module.exports = function createBoundaries(viableGroup) {
         if (
           required &&
           (reserved !== 'literal' || literal.after === index) &&
-          outsideClosingParen(str, state, index + 1, required) === -1
+          outsideClosingParen(str, state, after, required) === -1
         ) {
           // The known literal boundary leaves this ')' for the wrapper.
           // Replaying the same image could borrow another group's bracket.
@@ -722,7 +747,7 @@ module.exports = function createBoundaries(viableGroup) {
       // A top-level reference can only continue if some later bracket is
       // free, even when nested elements shielded every ']' in this sibling.
       if (literal || !reference.requiredParens)
-        limitSibling(str, state, reference, index + 1);
+        limitSibling(str, state, reference, after);
     }
     if (
       frame.image &&
@@ -918,13 +943,11 @@ module.exports = function createBoundaries(viableGroup) {
         {...frame, requiredParens: frame.kind === 'bracket' ? 0 : 1},
       ];
       state.images = undefined;
-      if (frame.keyCandidate || frame.competing) {
-        state.stack[0].trialStart = start - 2;
-        state.children = new Map();
-      } else state.children = undefined;
+      state.children = frame.competing ? new Map() : undefined;
       const end = scanInlineContexts(str, state, start);
       if (cache?.pending || keyProbe?.cache.pending) return -1;
       if (end !== -1) {
+        if (frame.competing) frame.children = state.children;
         if (state.images)
           for (const [position, span] of state.images)
             cache.imageClosingOffset(position, span);
@@ -1215,9 +1238,12 @@ module.exports = function createBoundaries(viableGroup) {
         state.outside.visited.push(position);
         const groups = state.outside.groups;
         if (groups && (next === '(' || next === '[')) {
-          const group = scanInlineGroupAt(str, i, groups, true);
+          const sibling = scanSibling(str, i, groups);
           if (groups.pending !== undefined) return -1;
-          if (group !== -1) {
+          if (sibling?.accepted) {
+            if (state.outside.bracket && next === '[')
+              (groups.suffixes.siblings ??= new Set()).add(position);
+            const group = sibling.after;
             // A complete intervening element keeps its closing parenthesis.
             // Continue in the same suffix cache until a free closer appears.
             if (groups.reserve)
@@ -1226,6 +1252,15 @@ module.exports = function createBoundaries(viableGroup) {
                 required: groups.required,
               });
             i = group;
+            continue;
+          }
+          if (sibling && state.outside.bracket) {
+            // Only the enclosing literal reading can own a bracket here.
+            // Don't cache the interior as independently scanned prose.
+            while (i < sibling.after) {
+              if (str[i] === ']') return i;
+              i += str[i] === '\\' ? 2 : 1;
+            }
             continue;
           }
         }
@@ -1471,26 +1506,21 @@ module.exports = function createBoundaries(viableGroup) {
         next === '(' &&
         parenShorthandBySigil[ch] !== undefined
       ) {
-        // An independent sibling can contain references with opaque keys.
-        const child = parenFrame(ch, false);
-        child.stop = true;
-        child.keyCandidate = true;
         const cache = state.keyProbe.cache;
-        const end = hasSiblingCloser(
-          str,
-          i,
-          str.length,
-          0,
-          (cache.parenOffsets ??= []),
-        )
-          ? scanCompleteInline(str, i + 2, child, cache)
-          : -1;
-        if (state.keyProbe.cache.pending) return -1;
-        if (end !== -1) {
-          child.stop = false;
-          pushInlineFrame(state, child, i);
-          i = finishInlineFrame(str, state, child, end).next;
-          continue;
+        if (
+          !(i < frame.rejectedUntil) &&
+          hasSiblingCloser(str, i, str.length, 0, (cache.parenOffsets ??= []))
+        ) {
+          const sibling = scanSibling(str, i, cache, undefined, true);
+          if (cache.pending) return -1;
+          if (sibling?.accepted) {
+            const child = parenFrame(ch, false);
+            pushInlineFrame(state, child, i);
+            popInlineFrame(str, state, child, sibling.after - 1);
+            i = sibling.after;
+            continue;
+          }
+          if (sibling) frame.rejectedUntil = sibling.after;
         }
         // An incomplete marker within the same opaque word remains key text.
         // Literal image labels likewise admit an unpaired opening parenthesis.
@@ -1528,16 +1558,20 @@ module.exports = function createBoundaries(viableGroup) {
         // the entire reference. It can stay open only with a bracket outside
         // the following independent groups, even inside another wrapper.
         const claim = frame.directEscape ?? frame.innerBracket;
+        let owner =
+          frame.directEscape === undefined ? frame : state.stack.at(-2);
         if (
           claim !== undefined &&
           !state.literalProbe &&
           !state.keyProbe &&
-          !state.closedSiblings?.has(claim) &&
-          outsideBoundary(str, state, i, {bracket: true}) === -1
-        )
-          return -1;
-        const owner =
-          frame.directEscape === undefined ? frame : state.stack.at(-2);
+          !state.closedSiblings?.has(claim)
+        ) {
+          if (outsideBoundary(str, state, i, {bracket: true}) === -1) return -1;
+          // Without an accepted independent sibling the opener is literal
+          // bracketed text. Its payload follows the enclosing label grammar.
+          const cache = state.cache ?? state;
+          if (!cache.suffixes.siblings?.has(state.end - i)) owner = frame;
+        }
         const child = bracketFrame(ch, false, false, owner);
         if (
           state.keyProbe &&

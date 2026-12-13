@@ -35,8 +35,8 @@ const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
 // Every disputed sibling must parse on its own. Use the ordinary inline
 // reader and parser with private diagnostics. Reuse the proposed span and
 // all its completed children so nested decisions stay local to this reading.
-function viableGroup(str, start, end, referenceText, children) {
-  const source = str.slice(start, end + 1);
+function viableGroup(str, start, close, end, referenceText, children) {
+  const source = str.slice(start, end);
   const trial = new InlineReader(
     '',
     {},
@@ -44,7 +44,7 @@ function viableGroup(str, start, end, referenceText, children) {
       originalInput: source,
       referenceText,
       childSpan: (column) =>
-        column === 1 ? end - start : children.get(start + column - 1),
+        column === 1 ? close - start : children?.get(start + column - 1),
     },
   );
   try {

@@ -8,6 +8,7 @@ const lex = require('pugneum-lexer');
 const parse = require('pugneum-parser');
 const filter = require('pugneum-filterer');
 const link = require('pugneum-linker');
+const pg = require('../');
 
 function generatedFragment(source) {
   const options = {filename: 'host.pg'};
@@ -1156,6 +1157,139 @@ test('retained comment content follows the selected slot even when unbuffered', 
     });
     assert.deepEqual(actual, sources);
   }
+});
+
+test('each call owns the given body retained by a syntax filter comment', () => {
+  for (const buffer of [true, false])
+    for (const supplied of [false, true])
+      for (const calls of [1, 2]) {
+        const source =
+          'mixin box\n  :note\n  p Hello' +
+          ('\n+box' + (supplied ? '\n  block slot' : '')).repeat(calls);
+        const filters = {
+          note: {
+            type: 'syntax',
+            filter: () => [
+              {
+                type: 'BlockComment',
+                val: '',
+                buffer,
+                block: parse(lex('given slot\n  i hidden'), {
+                  mixinContext: ['def'],
+                }),
+              },
+            ],
+          },
+        };
+        const comment = buffer
+          ? '<!--' + (supplied ? '<i>hidden</i>' : '') + '-->'
+          : '';
+        const expected = (comment + '<p>Hello</p>').repeat(calls);
+        const doc = filter(parse(lex(source)), filters);
+        walk.validate(doc, {allowAliases: false});
+        assert.equal(render(doc), expected);
+        assert.equal(pg.render(source, {filters, warnings: []}), expected);
+        for (const stage of [link, link.resolve]) {
+          const result = stage(doc);
+          walk.validate(result, {allowAliases: false});
+          assert.equal(render(result), expected);
+          if (buffer) continue;
+          const bodies = new Set();
+          walk(result, (node) => {
+            if (node.type === 'Given') bodies.add(node.block);
+          });
+          assert.equal(bodies.size, calls);
+        }
+      }
+});
+
+test('retained declarations and calls keep local metadata and the selected source', () => {
+  const doc = parse(
+    lex('mixin local\n  block shared\n+local\n  append shared\n    | extra'),
+  );
+  const {parts, sources} = slotOccurrences(
+    'mixin nested\n      i(title="Note") hidden\n    +missing\n      b hidden',
+  );
+  const slot = parts[0].nodes[0].nodes[0];
+  const [declaration, call] = slot.nodes;
+  delete declaration[Symbol.for('pugneum.sourceRegistry')];
+  const attr = Object.freeze(declaration.block.nodes[0].attrs[0]);
+  slot.nodes = [
+    {
+      type: 'BlockComment',
+      buffer: false,
+      val: '',
+      block: {type: 'Block', nodes: [declaration, call]},
+      data: Object.freeze({body: declaration.block, attr, content: call.block}),
+    },
+  ];
+  doc.nodes[0].block.nodes = parts;
+  const result = link.resolve(doc);
+  assert.equal(render(result), render(doc));
+  const map = filter.sources(result);
+  const actual = [];
+  walk(result, (node) => {
+    if (node.type !== 'BlockComment') return;
+    const [nested, missing] = node.block.nodes;
+    assert.equal(nested.block, node.data.body);
+    assert.equal(nested.block.nodes[0].attrs[0], node.data.attr);
+    assert.equal(missing.block, node.data.content);
+    assert.ok(Object.isFrozen(node.data));
+    assert.notEqual(node.data.attr, attr);
+    const source = map[nested.filename];
+    for (const record of [nested.block, node.data.attr, missing, missing.block])
+      assert.equal(map[record.filename], source);
+    actual.push(source);
+  });
+  assert.deepEqual(actual, sources);
+});
+
+test('replacing a slot preserves its default at a retained occurrence', () => {
+  for (const shared of [false, true])
+    for (const first of [true, false]) {
+      const doc = parse(
+        lex(
+          'mixin x\n  given g\n    block s\n      p Keep\n+x\n  block g\n  block s\n    p New',
+        ),
+      );
+      const body = doc.nodes[0].block.nodes[0].block;
+      const slot = body.nodes[0];
+      slot.nodes[0].data = Object.freeze({label: 'application'});
+      const retained = shared ? slot : walk(slot, null, {clone: true});
+      const comment = {
+        type: 'BlockComment',
+        buffer: false,
+        val: '',
+        block: {type: 'Block', nodes: [retained]},
+        data: retained.nodes[0].data,
+      };
+      body.nodes.splice(first ? 0 : 1, 0, comment);
+      const result = link.resolve(doc);
+      assert.equal(render(doc), '<p>New</p>');
+      assert.equal(render(result), render(doc));
+      const hidden = result.nodes.find((node) => node.type === 'BlockComment');
+      const [copy] = hidden.block.nodes;
+      assert.deepEqual(copy, retained);
+      assert.equal(copy.nodes[0].data, hidden.data);
+      assert.notEqual(hidden.data, comment.data);
+      assert.equal(slot.nodes[0].block.nodes[0].val, 'Keep');
+    }
+});
+
+test('two retained occurrences of the same deferred body still fail ownership', () => {
+  const doc = parse(
+    lex('mixin x\n  given a\n    p Keep\n  given b\n    p Other\n+x'),
+  );
+  const body = doc.nodes[0].block;
+  const [first, second] = body.nodes;
+  second.block = first.block;
+  body.nodes = [first, second].map((node) => ({
+    type: 'BlockComment',
+    buffer: false,
+    val: '',
+    block: {type: 'Block', nodes: [node]},
+  }));
+  assert.throws(() => link.resolve(doc), {code: 'INVALID_AST', kind: 'alias'});
 });
 
 test('a nested declaration can carry a local source or inherit the incoming slot', () => {

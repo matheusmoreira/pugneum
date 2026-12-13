@@ -4809,6 +4809,57 @@ test('a nested rewrite replaces its inputs while unchanged siblings retain their
   }
 });
 
+test('nested invocation coordinates survive only the rewrites that retain them', () => {
+  const render = require('pugneum-renderer');
+  for (const type of ['text', 'html', 'syntax', 'pugneum', 'include']) {
+    const nested = type === 'include' ? 'include:text file' : ':inside';
+    const doc = parseAt(':capture', 'host.pg');
+    const body = parseAt('div\n  ' + nested, 'body.pg');
+    doc.nodes[0].block = body;
+    const [inner] = body.nodes[0].block.nodes;
+    if (inner.file) inner.file.str = '<word>';
+    const checks = ['filename', 'line', 'column'].map((key) =>
+      provideOnce(inner, key),
+    );
+    let seen;
+    filter(doc, {
+      inside: {
+        type,
+        filter(input, attrs, {invocation}) {
+          assert.equal(invocation.filename, 'body.pg');
+          assert.equal(invocation.line, 2);
+          assert.equal(invocation.column, 3);
+          if (type === 'syntax') return [{type: 'Text', val: 'syntax'}];
+          return type === 'pugneum' ? 'b word' : '<word>';
+        },
+      },
+      capture: {
+        type: 'html',
+        filter(input, attrs, {body}) {
+          seen = [input, body.source];
+          return input;
+        },
+      },
+    });
+    const text =
+      type === 'syntax'
+        ? 'syntax'
+        : type === 'pugneum'
+        ? '<b>word</b>'
+        : type === 'html'
+        ? '<word>'
+        : '&lt;word&gt;';
+    const expected = '<div>' + text + '</div>';
+    assert.deepEqual(seen, [expected, expected], type);
+    assert.equal(render(doc), expected);
+    if (type === 'pugneum') {
+      assert.match(inner.filename, /from body\.pg:2:3>/);
+      assert.equal(inner.line, 1);
+    } else for (const check of checks) check();
+    if (inner.type === 'Text') assert.equal(inner.val, text);
+  }
+});
+
 test('new scalar results supersede separator flags on reused invocations', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

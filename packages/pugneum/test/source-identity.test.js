@@ -550,3 +550,30 @@ test('publisher matching ignores origins superseded by the same physical file', 
     );
   }
 });
+
+test('another registry without generated entries cannot obscure an equivalent publisher', () => {
+  const source = 'mixin local\n  p X';
+  const active = make(source);
+  const declaration = active.nodes[0].nodes.pop();
+  const other = make('p Other');
+  const registry = filter.sources(other);
+  const key = other.nodes.pop().filename;
+  delete registry[key];
+  delete registry[origins][key];
+  for (const nodes of [
+    [active, other],
+    [other, active],
+  ]) {
+    for (const extra of [true, false]) {
+      if (extra) registry['extra.pg'] = 'p Extra';
+      else delete registry['extra.pg'];
+      const copy = link.assemble(block(...nodes));
+      const warnings = [];
+      render(block(copy, declaration), {filename: 'host.pg', warnings});
+      assert.deepEqual(
+        warnings.map((w) => w.source),
+        extra ? [] : [source],
+      );
+    }
+  }
+});

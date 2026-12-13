@@ -325,7 +325,7 @@ function acceptGeneratedOutput(
 ) {
   let copies;
   let fields = validateCopy && syntaxProjection(ast, records, schemaFields);
-  const {registryCopies, registryOriginals} = context.sourceState;
+  const {ownedRegistries} = context.sourceState;
   const locations = context.sourceState.options[filterLocations];
   let aliases;
   // Classify the entire candidate first. A Block publishes its own map even
@@ -347,9 +347,9 @@ function acceptGeneratedOutput(
         );
     }
   }
-  // One registry can arrive on several edges, even in separate callbacks.
-  // Use the copy already owned by the document for every reference to it,
-  // including application aliases and the associated origin table.
+  // A graph can share an already owned map by identity. A reference to a
+  // different map can share only its current live publisher. Related maps
+  // may have diverged or disappeared since the last syntax callback.
   if (registries?.size)
     for (const {sources, previous, origins} of context.sourceState
       .originDescriptors)
@@ -358,24 +358,23 @@ function acceptGeneratedOutput(
   for (const registry of registries || []) {
     const published = !incoming.has(registry) && locations.publisher(registry);
     if (published && published !== registry) {
-      const provider = registryCopies.get(published) || published;
-      // A previous pass's copy is equivalent only while its publisher is
-      // active. Do not promote this substitution to a pass-wide identity.
       aliases ??= new Map();
-      aliases.set(registry, provider);
+      aliases.set(registry, published);
       const origins = sourceRegistries.originsOf(registry);
       if (origins && !incoming.has(origins))
-        aliases.set(origins, sourceRegistries.originsOf(provider));
+        aliases.set(origins, sourceRegistries.originsOf(published));
     }
-    const owned = aliases?.get(registry) || registryCopies.get(registry);
-    if (owned && owned !== registry) fields ||= schemaFields;
-    if (owned === registry && Object.hasOwn(registry, generatedSourceOrigins)) {
+    if (aliases?.has(registry)) fields ||= schemaFields;
+    if (
+      ownedRegistries.has(registry) &&
+      Object.hasOwn(registry, generatedSourceOrigins)
+    ) {
       const origins = cloneGraph.readField(
         registry,
         generatedSourceOrigins,
         schemaFields,
       );
-      if (registries.has(origins)) registryCopies.set(origins, origins);
+      if (registries.has(origins)) ownedRegistries.set(origins, origins);
     }
   }
   if (fields) {
@@ -384,17 +383,15 @@ function acceptGeneratedOutput(
       copies,
       sharedCopies: aliases
         ? {
-            has: (value) => aliases.has(value) || registryCopies.has(value),
-            get: (value) => aliases.get(value) || registryCopies.get(value),
+            has: (value) => aliases.has(value) || ownedRegistries.has(value),
+            get: (value) => aliases.get(value) || ownedRegistries.get(value),
           }
-        : registryCopies,
+        : ownedRegistries,
       sourceRegistries: registries,
       copied(original, copy) {
         if (registries.has(original)) {
           sourceRegistries.rememberSyntaxCopy(copy, original);
-          registryOriginals.set(copy, original);
-          registryCopies.set(original, copy);
-          registryCopies.set(copy, copy);
+          ownedRegistries.set(copy, copy);
         }
       },
       compilationContext: context.compilation,
@@ -436,7 +433,7 @@ function acceptGeneratedOutput(
     }
     records = actual;
   } else if (registries) {
-    for (const registry of registries) registryCopies.set(registry, registry);
+    for (const registry of registries) ownedRegistries.set(registry, registry);
   }
   function inheritLocation(record) {
     const location = nodeLocation(record, undefined, invocation);
@@ -469,13 +466,7 @@ function acceptGeneratedOutput(
   return {ast, records, inheritLocation};
 }
 
-function createSourceState(
-  options,
-  root,
-  registryOriginals,
-  registryCopies,
-  files,
-) {
+function createSourceState(options, root, ownedRegistries, files) {
   // The loader publishes a filtered include's text only on first use. Its
   // resolved path is already a data property, even for undecodable bytes.
   const reserved = new Set();
@@ -487,8 +478,7 @@ function createSourceState(
     next: 1,
     reserved,
     root,
-    registryOriginals,
-    registryCopies,
+    ownedRegistries,
     options,
     optionsSourcesDescriptor: Object.getOwnPropertyDescriptor(
       options,
@@ -1786,20 +1776,14 @@ function applyFilters(ast, filters, options, context) {
     }
     const ownedNodes = new WeakSet();
     const files = [];
-    const registryOriginals = new WeakMap();
-    const registryCopies = new WeakMap();
+    const ownedRegistries = new WeakMap();
     const locations = sourceRegistries.trackLocations(
       ast,
       options,
-      (record, key, fields) => {
-        const value =
-          record === sourceRoot && key === sourceRegistry
-            ? retained
-            : cloneGraph.readField(record, key, fields);
-        return key === sourceRegistry
-          ? registryOriginals.get(value) || value
-          : value;
-      },
+      (record, key, fields) =>
+        record === sourceRoot && key === sourceRegistry
+          ? retained
+          : cloneGraph.readField(record, key, fields),
       // Reusing a retained map for output does not make it an explicit
       // downstream override of independently retained fragments.
       overlay ?? null,
@@ -1818,7 +1802,7 @@ function applyFilters(ast, filters, options, context) {
             parent,
           );
           const registry = locations.roots.get(record);
-          if (registry) registryCopies.set(registry, registry);
+          if (registry) ownedRegistries.set(registry, registry);
           ownedNodes.add(record);
           if (role === 'FileReference') files.push(record);
         },
@@ -1838,8 +1822,7 @@ function applyFilters(ast, filters, options, context) {
       sourceState: createSourceState(
         options,
         sourceRoot,
-        registryOriginals,
-        registryCopies,
+        ownedRegistries,
         files,
       ),
       rootProjection:

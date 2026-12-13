@@ -39,9 +39,15 @@ const publishedAliases = new WeakMap();
 
 // An ownership copy can outlive the filtering call that made it. A token
 // relates the copies without retaining either graph or publishing a map.
+// Index each publisher and reference under this stable identity from the
+// start. Its first ownership copy can be created by a later callback.
+function syntaxFamily(registry) {
+  if (!syntaxCopies.has(registry)) syntaxCopies.set(registry, {});
+  return syntaxCopies.get(registry);
+}
+
 function rememberSyntaxCopy(copy, original) {
-  if (!syntaxCopies.has(original)) syntaxCopies.set(original, {});
-  syntaxCopies.set(copy, syntaxCopies.get(original));
+  syntaxCopies.set(copy, syntaxFamily(original));
 }
 
 // A late syntax fragment can introduce a real filename already used by
@@ -471,8 +477,7 @@ function trackCarriers(
   function publish(registry) {
     if (registries.has(registry)) return;
     registries.add(registry);
-    const family = syntaxCopies.get(registry);
-    if (!family) return;
+    const family = syntaxFamily(registry);
     if (!families.has(family)) families.set(family, new Set());
     else invalidate(family);
     families.get(family).add(registry);
@@ -659,9 +664,9 @@ function trackLocations(
       if (hasAuthoredOwner(filename)) yield filename;
   }
 
-  function refresh(registry) {
+  function refresh(family) {
     view = undefined;
-    const uses = references.get(syntaxCopies.get(registry) || registry);
+    const uses = references.get(family);
     if (!uses) return;
     // Visit dependencies in parent order, including a declaration nested
     // inside another reference to this same registry.
@@ -707,7 +712,7 @@ function trackLocations(
       pending.delete(entry);
       release(entry);
     }
-    for (const registry of removed) refresh(registry);
+    for (const registry of removed) refresh(syntaxFamily(registry));
   }
 
   function add(record, role, parent, fields, trackFilename = true) {
@@ -719,7 +724,7 @@ function trackLocations(
     if (role === 'Block' && carrier && carriers.roots.get(record)) {
       if (!publishers.has(carrier)) {
         publishers.set(carrier, new Set());
-        refresh(carrier);
+        refresh(syntaxFamily(carrier));
       }
       publishers.get(carrier).add(record);
     }
@@ -729,7 +734,7 @@ function trackLocations(
     ) {
       const own = carriers.rootFor(record, role);
       const registry = role === 'Mixin' && carriers.roots.get(record);
-      const reference = syntaxCopies.get(registry) || registry;
+      const reference = registry && syntaxFamily(registry);
       const ancestor = !own && deferred.get(parent);
       let entry = edges.get(record);
       if (!entry) {

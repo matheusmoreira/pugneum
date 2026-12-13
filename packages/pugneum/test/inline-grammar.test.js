@@ -813,6 +813,33 @@ test('an accepted field does not decide the next bracketed proposal', () => {
   }
 });
 
+test('a literal probe inside an expression cannot reject its own enclosing group', () => {
+  const image = '![r \\@[x]';
+  for (const child of ['*(ok])', '!(x ])', '@(url ])', '#(b hi])']) {
+    for (const [head, code] of [
+      ['#(i(a A))', 'PUGNEUM:DUPLICATE_ATTRIBUTE'],
+      ['#(1bad)', 'PUGNEUM:INVALID_TAG_NAME'],
+      ['#(i(a b))', null],
+    ]) {
+      const sibling =
+        '#(b ' + image + ' ' + head + ' ' + image + ' ' + child + ' hi])';
+      const item = image + ' ' + sibling;
+      assert.equal(parse.scanInlineGroup(sibling, 0), sibling.length, sibling);
+      assert.equal(parse.scanInlineGroup(item, 0), image.length, item);
+      const source = 'p ' + item;
+      const input = lex(source);
+      if (code) {
+        assert.throws(() => parse(input, {source}), {code});
+        assert.throws(() => parse.expandInline(input, {source}), {code});
+      } else {
+        const expanded = parse.expandInline(input, {source});
+        assert.deepEqual(parse(input, {source}), parse(expanded, {source}));
+        assert.equal(paragraph(item).nodes.at(-1).name, 'b');
+      }
+    }
+  }
+});
+
 test('a rejected expression cannot promote its quoted data to a sibling', () => {
   const defs = 'references\n  k@[x /short\n  k@[x] /long\n';
   for (const [candidate, alt, rest] of [

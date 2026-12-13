@@ -5315,3 +5315,101 @@ test('a saved scalar reserves its accepted value before projection', () => {
   assert.deepEqual(seen, [1, key + ' [fragment 2]', 'p base']);
   assert.equal(saved.val, 'edited');
 });
+
+test('nested filters serialize the accepted block after its parent changes', () => {
+  const render = require('pugneum-renderer');
+  for (const mode of ['copy', 'direct', 'transfer']) {
+    const [outer] = parseAt(':capture:inner', 'host.pg').nodes;
+    const doc = parseAt(':emit', 'host.pg');
+    if (mode === 'copy') Object.freeze(outer.block);
+    if (mode === 'direct') doc.nodes[0] = outer;
+    let seen;
+    filter(doc, {
+      emit: {type: 'syntax', filter: () => [outer]},
+      inner: {
+        type: 'text',
+        filter() {
+          outer.block = parseAt('b replacement', 'host.pg');
+          return '<first>';
+        },
+      },
+      capture: {
+        type: 'html',
+        filter(input, attrs, {body}) {
+          seen = [input, body.source];
+          return input;
+        },
+      },
+    });
+    assert.deepEqual(seen, ['&lt;first&gt;', '&lt;first&gt;'], mode);
+    assert.equal(render(doc), '&lt;first&gt;', mode);
+  }
+});
+
+test('nested traversal follows the accepted list across callbacks', () => {
+  const render = require('pugneum-renderer');
+  for (const mode of ['copy', 'direct', 'transfer']) {
+    const [outer] = parseAt(':capture', 'host.pg').nodes;
+    const body = (outer.block = parseAt(':inner\n:next', 'host.pg'));
+    if (mode === 'copy') Object.freeze(body);
+    const doc = parseAt(':emit', 'host.pg');
+    if (mode === 'direct') doc.nodes[0] = outer;
+    const calls = [];
+    filter(doc, {
+      emit: {type: 'syntax', filter: () => [outer]},
+      inner: {
+        type: 'text',
+        filter() {
+          calls.push('inner');
+          body.nodes[1] = parseAt(':stray', 'host.pg').nodes[0];
+          return 'I';
+        },
+      },
+      next: {
+        type: 'text',
+        filter() {
+          calls.push('next');
+          return 'N';
+        },
+      },
+      stray: {
+        type: 'text',
+        filter() {
+          calls.push('stray');
+          return 'S';
+        },
+      },
+      capture: {type: 'html', filter: (input) => input},
+    });
+    assert.deepEqual(calls, ['inner', 'next'], mode);
+    assert.equal(render(doc), 'IN', mode);
+  }
+});
+
+test('a nested serialization error uses the accepted filter name', () => {
+  for (const mode of ['copy', 'direct', 'transfer']) {
+    const [outer] = parseAt(':capture:inner', 'host.pg').nodes;
+    if (mode === 'copy') Object.freeze(outer.block);
+    const doc = parseAt(':emit', 'host.pg');
+    if (mode === 'direct') doc.nodes[0] = outer;
+    const filters = {
+      emit: {type: 'syntax', filter: () => [outer]},
+      inner: {
+        type: 'syntax',
+        filter() {
+          outer.name = 'changed';
+          return parseAt('p @[missing]', 'host.pg').nodes;
+        },
+      },
+      capture: {type: 'text', filter: () => assert.fail('unexpected callback')},
+    };
+    assert.throws(
+      () => filter(doc, filters),
+      {
+        code: 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT',
+        message: /Filter 'capture' cannot serialize nested ReferenceLink/,
+      },
+      mode,
+    );
+  }
+});

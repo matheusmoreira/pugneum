@@ -723,7 +723,8 @@ function trackLocations(
     while (stack.length) {
       const entry = stack.pop();
       const {record, role} = entry;
-      if (!edges.delete(record)) continue;
+      if (edges.get(record) !== entry) continue;
+      edges.delete(record);
       if (entry.children) for (const child of entry.children) stack.push(child);
       const registry = carriers.roots.get(record);
       if (role === 'Block' && registry) {
@@ -737,6 +738,10 @@ function trackLocations(
       }
       if (entry.reference) references.get(entry.reference).delete(entry);
       deferred.delete(record);
+      // The same record can return through a later syntax callback with a
+      // different registry. Its next attachment must capture that provider.
+      carriers.roots.delete(record);
+      carriers.owners.delete(record);
       pending.delete(entry);
       release(entry);
     }

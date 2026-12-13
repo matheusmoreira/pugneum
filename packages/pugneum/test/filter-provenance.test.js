@@ -1600,6 +1600,31 @@ test('serialized syntax releases authored filenames while surviving claims still
   }
 });
 
+test('a scalar keeps its consumed filename only while it retains the input', () => {
+  for (const split of [true, false]) {
+    for (const identity of [true, false]) {
+      const target = make('p Target');
+      const child = target.nodes[0];
+      const key = child.filename;
+      const doc = parseAt(':outer\n  Scalar', 'holder.pg');
+      doc.nodes[0].block.nodes[0].filename = key;
+      doc.nodes.push(target);
+      const filters = {
+        outer: {type: 'text', filter: (text) => (identity ? text : '')},
+        probe: {
+          type: 'text',
+          filter: (_, attrs, {invocation}) => invocation.source,
+        },
+      };
+      const options = {sources: {[key]: 'p Override'}};
+      if (split) filter(doc, filters, options);
+      child.nodes = parseAt(':probe', key).nodes;
+      filter(doc, filters, options);
+      assert.equal(child.nodes[0].val, identity ? 'p Target' : 'p Override');
+    }
+  }
+});
+
 test('owning immutable syntax keeps references to an existing publisher', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

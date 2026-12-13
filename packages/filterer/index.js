@@ -442,8 +442,7 @@ function acceptGeneratedOutput(
   } else if (registries) {
     for (const registry of registries) registryCopies.set(registry, registry);
   }
-  for (const [record, role] of records) {
-    context.ownedNodes.add(record);
+  function inheritLocation(record) {
     const location = nodeLocation(record, undefined, invocation);
     for (const field of locationFields) {
       const value = record[field];
@@ -462,12 +461,16 @@ function acceptGeneratedOutput(
         });
       }
     }
+  }
+  for (const [record, role] of records) {
+    context.ownedNodes.add(record);
+    if (!validateCopy) inheritLocation(record);
     // Fresh syntax text has no authored body. A previously finalized
     // scalar retains its own origin, subject to the usual value check.
     if (validateCopy && !(role === 'Text' && Object.hasOwn(record, scalarBody)))
       context.inputOrigins.set(record, null);
   }
-  return {ast, records};
+  return {ast, records, inheritLocation};
 }
 
 function createSourceState(
@@ -1445,7 +1448,7 @@ function applyFilterResult(
         nodeLocation(node, options),
         `accepting AST output from filter '${name}'`,
       );
-      const {ast, records} = acceptGeneratedOutput(
+      const {ast, records, inheritLocation} = acceptGeneratedOutput(
         result,
         generatedRecords,
         node,
@@ -1470,6 +1473,9 @@ function applyFilterResult(
             }
           : undefined,
       );
+      // A plugin can echo the projected invocation filename. Establish its
+      // local identity before deciding which coordinates it can inherit.
+      for (const record of records.keys()) inheritLocation(record);
       const wrap =
         sources &&
         (node === context.sourceState.root || !canCarrySources(node));

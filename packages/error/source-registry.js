@@ -1059,7 +1059,7 @@ function trackLocations(
     // A late syntax result can introduce a new, independently authored
     // filename already used by an earlier filter. Its Block must keep that
     // distinction during this pass and when a later stage reads the tree.
-    syntaxSources(invocation, records, completed) {
+    syntaxSources(invocation, records, completed, generatedBlock) {
       const inherited = carriers.owners.get(invocation);
       const registry = inherited || options.sources;
       const scope = new Set();
@@ -1070,7 +1070,8 @@ function trackLocations(
         const parent = edges.get(record)?.parent;
         if (
           carriers.rootFor(record, role) ||
-          (records.has(parent) && !scope.has(parent))
+          (records.has(parent) && !scope.has(parent)) ||
+          (role === 'Block' && generatedBlock?.(record, registry))
         )
           continue;
         scope.add(record);

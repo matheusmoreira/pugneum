@@ -4606,6 +4606,105 @@ test('rendering checks the validated mixin call list without reading its entries
   }
 });
 
+test('a rendered scalar uses the same value as its input reservation', () => {
+  const render = require('pugneum-renderer');
+  const doc = filter(parseAt(':text\n  <body>', 'host.pg'), {});
+  const [text] = doc.nodes;
+  const original = text.val;
+  let reads = 0;
+  Object.defineProperty(text, 'val', {
+    get() {
+      assert.equal(this, text);
+      return ++reads === 1 ? original : 'edited';
+    },
+  });
+  assert.equal(render(doc), '&lt;body&gt;');
+  assert.equal(render(doc), 'edited');
+  assert.equal(reads, 2);
+});
+
+test('rendering and slot inspection share the accepted syntax providers', () => {
+  const render = require('pugneum-renderer');
+  const source = [
+    'mixin local(word)',
+    '  p(title="#{word}") #{word}',
+    '  given head',
+    '    block head',
+    '  block',
+    '+local(Hi)',
+    '  block head',
+    '    span Head',
+    '  p Body',
+    '+local(Again)',
+  ].join('\n');
+  const doc = parseAt(source, 'host.pg');
+  const parameter = doc.nodes[0].args[0];
+  function provideOnce(record) {
+    for (const [key, value] of Object.entries(record)) {
+      if (value && typeof value === 'object') provideOnce(value);
+      let seen = false;
+      Object.defineProperty(record, key, {
+        get() {
+          assert.equal(this, record);
+          assert.equal(seen, false, 'second read of ' + key);
+          seen = true;
+          return value;
+        },
+      });
+    }
+  }
+  provideOnce(doc);
+  Object.defineProperty(parameter, 'line', {
+    get() {
+      assert.fail('read unused parameter metadata');
+    },
+  });
+  assert.equal(
+    render(doc),
+    '<p title="Hi">Hi</p><span>Head</span><p>Body</p><p title="Again">Again</p>',
+  );
+});
+
+test('a later provider cannot replace accepted fields and list entries during render', () => {
+  const render = require('pugneum-renderer');
+  const doc = parseAt('p(title=initial) first\n| later', 'host.pg');
+  const [tag, later] = doc.nodes;
+  Object.defineProperty(later, 'val', {
+    get() {
+      tag.name = 'br';
+      tag.attrs.length = 0;
+      tag.block.nodes.length = 0;
+      doc.nodes.length = 0;
+      return 'later';
+    },
+  });
+  assert.equal(render(doc), '<p title="initial">first</p>later');
+  assert.equal(render(doc), '');
+});
+
+test('renderer diagnostics follow the accepted include filters', () => {
+  const render = require('pugneum-renderer');
+  for (const filtered of [true, false]) {
+    const source = 'include' + (filtered ? ':verbatim' : '') + ' file.txt';
+    const doc = parseAt(source, 'host.pg');
+    const [include] = doc.nodes;
+    const filters = include.filters;
+    let reads = 0;
+    Object.defineProperty(include, 'filters', {
+      get() {
+        assert.equal(++reads, 1);
+        return filters;
+      },
+    });
+    assert.throws(() => render(doc, {source}), {
+      code: 'PUGNEUM:UNRESOLVED_AST_NODE',
+      msg: filtered ? /requires filter/ : /requires load -> link\.assemble/,
+      filename: 'host.pg',
+      source,
+    });
+  }
+});
+
 test('publication observes optional entries once after successful filtering', () => {
   for (const frozen of [false, true]) {
     const root = make('p base');

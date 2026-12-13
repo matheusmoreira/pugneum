@@ -49,7 +49,7 @@ function* callerBlockOccurrences(
     );
 }
 
-function appendCallerContent(nodes, {node, carrier, group}, sites) {
+function appendCallerContent(nodes, {node, carrier, group}, sites, onWrapper) {
   if (group) {
     // Create a wrapper only if some content remains after slot selection.
     if (!group.nodes) {
@@ -64,10 +64,12 @@ function appendCallerContent(nodes, {node, carrier, group}, sites) {
           if (value !== undefined) block[key] = value;
         }
       }
+      onWrapper?.(block, group.block, group.carrier);
       appendCallerContent(
         nodes,
         {node: block, carrier: group.carrier, group: group.parent},
         sites,
+        onWrapper,
       );
     }
     nodes = group.nodes;

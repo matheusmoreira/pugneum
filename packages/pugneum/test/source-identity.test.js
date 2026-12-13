@@ -153,6 +153,37 @@ test('each expansion of a shared scalar has its own local input name', () => {
   }
 });
 
+test('publishing a new source alias leaves the prior scalar copy intact', () => {
+  const doc = make(':text\n  caption Original');
+  const holder = doc.nodes[0];
+  const item = holder.nodes.pop();
+  const key = item.filename;
+  const original = item.val;
+  item.alias = filter.sources(doc);
+  item.val = 'edited';
+  holder.nodes.push(...parseAt(':insert', key).nodes);
+  filter(doc, {insert: {type: 'syntax', filter: () => Object.freeze([item])}});
+  const before = holder.nodes[0].nodes[0];
+  const claim = filter(parseAt(':claim', key), {
+    claim: {type: 'pugneum', filter: () => ''},
+  });
+  doc.nodes.push(claim, ...parseAt(':add').nodes);
+  filter(doc, {add: {type: 'pugneum', filter: () => ''}}, {sources: {}});
+  const after = holder.nodes[0].nodes[0];
+  assert.equal(before.alias, item.alias);
+  assert.equal(after.alias, filter.sources(doc));
+  for (const [record, filename] of [
+    [before, key],
+    [after, key + ' [fragment 2]'],
+  ]) {
+    record.val = original;
+    const root = block(block(record));
+    assert.deepEqual(probeScalar(root, root, filename), [
+      {filename, line: 2, column: 3, source: 'override'},
+    ]);
+  }
+});
+
 test('an inactive locked scalar keeps the last committed source name', () => {
   const scalarBody = Symbol.for('pugneum.scalarBody');
   for (const rollback of [false, true]) {

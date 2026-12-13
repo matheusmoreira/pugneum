@@ -256,6 +256,14 @@ test('a complete group reports its malformed child at the authored position', ()
   for (const [child, code, column] of [
     ['#(1bad text)', 'PUGNEUM:INVALID_TAG_NAME', 7],
     ["#(1bad it's text)", 'PUGNEUM:INVALID_TAG_NAME', 7],
+    ["#(1bad (it's text))", 'PUGNEUM:INVALID_TAG_NAME', 7],
+    ["#(1bad *(it's text))", 'PUGNEUM:INVALID_TAG_NAME', 7],
+    ['#(1bad (its text))', 'PUGNEUM:INVALID_TAG_NAME', 7],
+    ['#(i(a=")"z) text)', 'PUGNEUM:MALFORMED_ATTRIBUTE', 14],
+    ['#(1bad(a=")") hi)', 'PUGNEUM:INVALID_TAG_NAME', 7],
+    ['#(+call  ("a"y) hi)', 'PUGNEUM:INVALID_MIXIN_ARGUMENT', 18],
+    [`#(+call(")"y it's) hi)`, 'PUGNEUM:INVALID_MIXIN_ARGUMENT', 16],
+    [`#(+call(")"y it's) (it's text))`, 'PUGNEUM:INVALID_MIXIN_ARGUMENT', 16],
     ['#(+call("x"y))', 'PUGNEUM:INVALID_MIXIN_ARGUMENT', 16],
     ['#(+call(")"y))', 'PUGNEUM:INVALID_MIXIN_ARGUMENT', 16],
   ]) {
@@ -288,6 +296,11 @@ test('balanced punctuation in a reference name cannot silently change its target
     'doc*(a]b)',
     'doc*(#(a]b))',
     "doc#(it's]b)",
+    "doc#(a(it's]b))",
+    "doc#(x((it's]b)))",
+    "doc*(#(a(it's]b)))",
+    'doc#(a(its]b))',
+    'doc#(a(b"]c))',
   ]) {
     const short = name.slice(0, name.indexOf(']'));
     const defs = 'references\n  ' + name + ' /right\n  ' + short + ' /wrong\n';

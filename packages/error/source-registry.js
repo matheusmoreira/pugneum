@@ -341,24 +341,19 @@ function merge(...registries) {
   const sources = Object.create(null);
   const origins = Object.create(null);
   const allocations = new Map();
+  const publishers = new Map();
   for (const registry of registries) {
     overlaySources(sources, registry);
     const incoming = originsOf(registry);
     const excluded = physicalNames(registry);
     copyEntries(origins, incoming, undefined, false, false, excluded);
-    for (const key of excluded || []) Reflect.deleteProperty(origins, key);
-    mergeAllocations(sources, allocations, registry, incoming);
-  }
-  for (const key of physicalNames(sources) || []) {
-    Reflect.deleteProperty(origins, key);
-    allocations.delete(key);
+    mergeAllocations(sources, allocations, registry, incoming, publishers);
   }
   Object.defineProperty(sources, originsKey, {
     configurable: true,
     value: origins,
   });
-  if (allocations.size)
-    Object.defineProperty(sources, allocationsKey, {value: allocations});
+  finishRegistry(sources, allocations, publishers, registries);
   return sources;
 }
 
@@ -483,17 +478,16 @@ function mergeAllocations(
   allocations,
   registry,
   origins,
-  active,
   publishers,
+  active,
 ) {
   const retained = allocationRecords(registry);
   const excluded = physicalNames(registry);
-  for (const key of excluded || []) allocations.delete(key);
   if (!origins) return;
   for (const key of Object.getOwnPropertyNames(origins)) {
     if (excluded?.has(key) || active?.has(key)) continue;
     rememberEntry(sources, key, generatedEntry(registry, key));
-    publishers?.set(key, registry);
+    publishers.set(key, registry);
     if (retained?.has(key)) allocations.set(key, retained.get(key));
     else allocations.delete(key);
   }
@@ -1621,16 +1615,25 @@ function compose(registries, overlay, authoredNames, active) {
         allocations,
         overlay,
         overlayOrigins,
-        registries.has(overlay) ? active : undefined,
         publishers,
+        registries.has(overlay) ? active : undefined,
       );
     registryCopies.set(overlay, sources);
     if (overlayOrigins) registryCopies.set(overlayOrigins, originsOut);
   }
+  finishRegistry(sources, allocations, publishers, registries);
+  return {sources, registryCopies, carrierNames};
+}
+
+// Finalize plain copies and allocated views from the same surviving entries.
+// Extending a read-only map must preserve the same publisher relationships
+// as extending its mutable counterpart.
+function finishRegistry(sources, allocations, publishers, registries) {
   for (const key of physicalNames(sources) || []) {
-    Reflect.deleteProperty(originsOut, key);
+    Reflect.deleteProperty(sources[originsKey], key);
     allocations.delete(key);
     publishers.delete(key);
+    forgetScalarInput(sources, key);
   }
   if (allocations.size)
     Object.defineProperty(sources, allocationsKey, {value: allocations});
@@ -1647,7 +1650,6 @@ function compose(registries, overlay, authoredNames, active) {
     for (const family of contributors) family.copied = true;
     assignFamily(sources, {contributors});
   }
-  return {sources, registryCopies, carrierNames};
 }
 
 module.exports = {

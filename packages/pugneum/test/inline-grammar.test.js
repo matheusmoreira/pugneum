@@ -514,18 +514,22 @@ test('nested candidate validation reuses completed child boundaries', () => {
   }
 });
 
-function checkNeighbors(defs, first, second, left, right) {
+function checkNeighbors(defs, first, second, left, right, quoteSecond = false) {
+  // Table cells require unmatched delimiters in examples to be quoted.
+  const quote = quoteSecond ? '"' : '';
   const ordinary = first + ' ' + second;
   assert.equal(parse.scanInlineGroup(ordinary, 0), first.length);
   const outputs = [
     ['p ' + ordinary, '<p>' + left + ' ' + right + '</p>'],
     ['p.\n  ' + first + '\n  ' + second, '<p>' + left + '\n' + right + '</p>'],
     [
-      ':table\n  | ' + first + ' | ' + second + ' |',
+      ':table\n  | ' + first + ' | ' + quote + second + quote + ' |',
       '<table><tbody><tr><td>' +
         left +
         '</td><td>' +
+        quote +
         right +
+        quote +
         '</td></tr></tbody></table>',
     ],
   ];
@@ -1250,7 +1254,7 @@ function checkImageWrapperContinuations(rights) {
           input,
         );
         assert.deepEqual(parse(tokens), parse(expanded));
-        checkNeighbors(defs, left, right, html, other);
+        checkNeighbors(defs, left, right, html, other, right.startsWith('\\'));
       }
     }
   }

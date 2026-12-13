@@ -2658,3 +2658,41 @@ test('rich references retain physical coordinates when transported as tokens', (
     assert.equal(JSON.stringify(tokens), original);
   }
 });
+
+test('title punctuation cannot change a reference image in the abbreviation term', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /full\n';
+  const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const word of ['*(![k@[x])', '![k@[x]', '![k@[x](title=x)']) {
+    const child = render(word);
+    assert.match(child, /src="\/short"/);
+    for (const title of ['t', 't]', 't[]'])
+      for (const term of ['"' + word + '"', word]) {
+        const input = '?(' + term + ' ' + title + ')';
+        const expected = '<abbr title="' + title + '">' + child + '</abbr>';
+        assert.equal(render(input), expected, input);
+        const raw = lex('p ' + input);
+        const expanded = parse.expandInline(raw);
+        const {loc} = expanded.find((t) => t.type === 'end-ref-image');
+        const close = input.indexOf(']') + 3;
+        assert.deepEqual(
+          [loc.start.column, loc.end.column],
+          [close, close + 1],
+          input,
+        );
+        assert.deepEqual(parse(raw), parse(expanded));
+        assert.equal(
+          pg.render(defs + 'p.\r\n  ?(' + term + '\r\n    ' + title + ')', {
+            warnings: [],
+          }),
+          '<p>' + expected + '</p>',
+        );
+        checkNeighbors(
+          defs,
+          input,
+          '*(next)',
+          expected,
+          '<strong>next</strong>',
+        );
+      }
+  }
+});

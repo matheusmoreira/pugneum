@@ -128,12 +128,19 @@ function activeFields(ranges, index) {
 }
 
 function insideRejectedField(ranges, index) {
-  for (; ranges; ranges = ranges.outer)
-    if (index < ranges.after && inFieldRange(ranges, index)) return true;
-  return false;
+  return rejectedFieldEnd(ranges, index) !== undefined;
 }
 
-function inFieldRange({fields, start}, index) {
+function rejectedFieldEnd(ranges, index, requireContinuation = false) {
+  for (; ranges; ranges = ranges.outer) {
+    if (index >= ranges.after) continue;
+    const end = fieldEndAt(ranges, index);
+    if (end !== undefined && (!requireContinuation || end < ranges.after))
+      return end;
+  }
+}
+
+function fieldEndAt({fields, start}, index) {
   const position = index - start;
   let lo = 0,
     hi = fields.length;
@@ -142,9 +149,8 @@ function inFieldRange({fields, start}, index) {
     const [from, to] = fields[mid];
     if (position < from) hi = mid;
     else if (position >= to) lo = mid + 1;
-    else return true;
+    else return start + to;
   }
-  return false;
 }
 
 module.exports = function createBoundaries(assessGroup) {
@@ -1069,10 +1075,16 @@ module.exports = function createBoundaries(assessGroup) {
         }
         if (claim !== undefined) {
           parent.escapeEnd = index + 1;
-          // Only a claim that can end the image puts the next group outside
-          // the rejected field. An inner reference still owes its own closer.
+          // A possible image exit can expose independent syntax after the
+          // field. Keep the field itself protected while its original
+          // proposal still has a continuation beyond it. An unfinished
+          // proposal has no such boundary to impose on the outside prose.
           if (parent.image && (frame.inField || claim.inField))
-            parent.rejectedUntil = undefined;
+            parent.rejectedUntil = rejectedFieldEnd(
+              parent.rejectedFields,
+              index,
+              true,
+            );
         }
       } else if (frame.swallowedParen) {
         parent.directEscape = frame.escapedOpener;

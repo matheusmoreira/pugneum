@@ -723,15 +723,16 @@ function rootSourceProjection(root, retained, options) {
           } else if (!inherited.has(entry.parent)) continue;
         }
         inherited.add(entry);
+        const filename = names?.get(coordinates?.filename);
+        remap(node, 'filename', filename, context);
         if (type === 'Block')
           sourceRegistries.acceptGeneratedAllocation(
             node,
             view.sources,
+            filename ?? coordinates?.filename,
             (location) => rememberNode(location, context),
           );
-        if (!names) continue;
-        remap(node, 'filename', names.get(coordinates?.filename), context);
-        if (type === 'Text')
+        if (type === 'Text' && names)
           sourceRegistries.remapScalarBody(node, names, (location) =>
             rememberNode(location, context),
           );

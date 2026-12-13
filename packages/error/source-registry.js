@@ -37,7 +37,6 @@ const scalarLocations = (revisions.scalarLocations ??= new WeakMap());
 const generatedEntries = (revisions.generatedEntries ??= new WeakMap());
 const generatedNames = (revisions.generatedNames ??= new WeakMap());
 const generatedProviders = (revisions.generatedProviders ??= new WeakMap());
-const generatedViews = (revisions.generatedViews ??= new WeakMap());
 const generatedLocations = (revisions.generatedLocations ??= new WeakMap());
 const terminalOrigins = (revisions.terminalOrigins ??= new WeakMap());
 const syntaxCopies = (revisions.syntaxCopies ??= new WeakMap());
@@ -146,12 +145,11 @@ function generatedAllocation(block, registry, token, filename) {
   if (!entries || !filename) return;
   const records = allocationRecords(registry);
   const location = generatedLocations.get(block);
-  if (
-    !records?.size ||
-    (location?.token === token &&
-      location.view === generatedViews.get(registry))
-  )
-    return generatedToken(registry, filename) === token ? filename : undefined;
+  const allocation = location?.token === token && location.allocation;
+  if (!records?.size)
+    return !allocation && generatedToken(registry, filename) === token
+      ? filename
+      : undefined;
   let names = generatedNames.get(registry);
   if (!names) {
     generatedNames.set(registry, (names = new Map()));
@@ -164,6 +162,12 @@ function generatedAllocation(block, registry, token, filename) {
   for (const name of names.get(token) || []) {
     if (!isGeneratedFilename(registry, name)) continue;
     const record = records.get(name);
+    if (
+      allocation &&
+      record?.identity !== allocation &&
+      !record?.predecessors?.has(allocation)
+    )
+      continue;
     if (
       filename === name ||
       record?.base === filename ||
@@ -180,7 +184,7 @@ function generatedAllocation(block, registry, token, filename) {
   let selected;
   for (const name of candidates) {
     const provider =
-      candidates.length === 1
+      allocation || candidates.length === 1
         ? records.get(name)?.provider
         : generatedProviders.get(token);
     if (!sameProvider(provider, registry, origins, name, identify)) continue;
@@ -203,16 +207,16 @@ function sameProvider(provider, registry, origins, name, identify) {
 // A concrete occurrence already projected into this allocation has stronger
 // evidence than the provider it had when first generated. Keep that evidence
 // even for an unchanged spelling, without keeping the source graph alive.
-function acceptGeneratedAllocation(source, registry, remember, block = source) {
-  if (!registry || !allocationRecords(registry)?.size) return;
-  const token = Object.getOwnPropertyDescriptor(source, generatedOutput)?.value;
-  if (!token) return;
-  if (!generatedViews.has(registry)) generatedViews.set(registry, Symbol());
+function acceptGeneratedAllocation(block, registry, filename, remember) {
+  const allocation = allocationRecords(registry)?.get(filename)?.identity;
+  if (!allocation) return;
+  const token = Object.getOwnPropertyDescriptor(block, generatedOutput)?.value;
+  if (!token || generatedToken(registry, filename) !== token) return;
   let location = generatedLocations.get(block);
   if (!location) generatedLocations.set(block, (location = {}));
   remember?.(location);
   location.token = token;
-  location.view = generatedViews.get(registry);
+  location.allocation = allocation;
 }
 
 function copySourceIdentities(copy, original, isRegistry) {
@@ -221,8 +225,6 @@ function copySourceIdentities(copy, original, isRegistry) {
   if (location) scalarLocations.set(copy, {...location});
   const generated = generatedEntries.get(original);
   if (generated) generatedEntries.set(copy, new Map(generated));
-  if (generatedViews.has(original))
-    generatedViews.set(copy, generatedViews.get(original));
   if (generatedLocations.has(original))
     generatedLocations.set(copy, {...generatedLocations.get(original)});
   // The validator identifies actual registry copies even before any reader
@@ -445,8 +447,6 @@ function copyRegistry(registries, retain) {
     value: origins,
   });
   finishRegistry(sources, allocations, publishers, registries, retain);
-  if (registries.length === 1 && generatedViews.has(registries[0]))
-    generatedViews.set(sources, generatedViews.get(registries[0]));
   return sources;
 }
 
@@ -1334,7 +1334,12 @@ function trackLocations(
         if (parent && !scope.publisher && scope.local !== parent.local)
           publish(scope.record, scope.local);
         if (scope.verified)
-          acceptGeneratedAllocation(scope.record, scope.local, remember);
+          acceptGeneratedAllocation(
+            scope.record,
+            scope.local,
+            scope.verified,
+            remember,
+          );
       }
       for (const [record, scope] of owners) {
         if (scope.local === scope.registry) continue;
@@ -1694,6 +1699,7 @@ function compose(registries, overlay, authoredNames, active) {
   const allocations = new Map();
   const publishers = new Map();
   const overlayOrigins = originsOf(overlay);
+  const successors = new Map();
   const identify = sourceEntryIdentities();
   const carriers = allocateNames(
     registries,
@@ -1743,9 +1749,36 @@ function compose(registries, overlay, authoredNames, active) {
       }
       allocations.set(name, record);
     }
+    // An occurrence can be absent while its map is copied, merged or
+    // split. Only predecessors of the surviving registration contribute.
+    for (const {key, record: previous} of entries) {
+      if (!previous?.identity) continue;
+      const name = names.get(key) ?? key;
+      const record = allocations.get(name);
+      if (
+        !record ||
+        generatedEntry(registry, key) !== generatedEntry(sources, name)
+      )
+        continue;
+      if (!successors.has(previous.identity))
+        successors.set(previous.identity, new Set());
+      successors.get(previous.identity).add(record);
+      for (const id of previous.predecessors || [])
+        (record.predecessors ??= new Set()).add(id);
+    }
     registryCopies.set(registry, sources);
     if (origins) registryCopies.set(origins, originsOut);
   }
+  // Keep a single identity across ordinary copies and renames. When a
+  // provider splits, each side gets a distinct identity. A detached Block
+  // from before the split still needs an unambiguous live provider.
+  for (const [identity, records] of successors) {
+    for (const record of records) {
+      if (records.size === 1 && !record.identity) record.identity = identity;
+      else (record.predecessors ??= new Set()).add(identity);
+    }
+  }
+  for (const record of allocations.values()) record.identity ??= Symbol();
   // Assembly also owns references that arrived through a previous syntax
   // copy. Their metadata and coordinates follow the live provider.
   for (const [alias, provider] of publishedAliases.get(registries) || []) {
@@ -1803,8 +1836,7 @@ function finishRegistry(sources, allocations, publishers, registries, retain) {
     // A historical name identifies the providers that actually survived
     // the allocation, including any explicit override and its receiver.
     for (const [name, record] of allocations) {
-      if (record.provider || (name === record.base && !record.previous?.size))
-        continue;
+      if (record.provider) continue;
       record.provider = {};
       if (Object.hasOwn(sources, name))
         rememberOrigin(record.provider, 'source', sources, name);

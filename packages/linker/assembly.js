@@ -10,6 +10,7 @@ const nodes = require('./nodes');
 
 const DEFAULT_MAX_DEPTH = 256;
 const retainedSources = Symbol.for('pugneum.sourceRegistry');
+const generatedOutput = Symbol.for('pugneum.generatedOutput');
 const readLazySource = Symbol.for('pugneum.readLazySource');
 const bodyAndAttributes = ['block', 'attrs'];
 const mutableFields = new Map(
@@ -471,6 +472,7 @@ function cloneAst(
   let remap = Boolean(inheritedNames);
   const copies = new Map();
   const fixedCoordinates = new Set();
+  const generated = [];
   const result = cloneGraph(value, {
     copies,
     sharedCopies: ownership.registryCopies,
@@ -530,8 +532,11 @@ function cloneAst(
     },
     copied(source, copy) {
       ownership.recordCopy(source, copy);
-      if (nodeTypes.get(source) === 'Block')
-        acceptGeneratedAllocation(source, ownership.sources, undefined, copy);
+      if (
+        nodeTypes.get(source) === 'Block' &&
+        Object.hasOwn(source, generatedOutput)
+      )
+        generated.push(copy);
       if (ownership.shared.has(source)) ownership.shared.add(copy);
       if (
         carriers &&
@@ -615,6 +620,11 @@ function cloneAst(
       },
     });
   }
+  // Distinguish occurrences only after their actual carrier has projected
+  // the filename. A shared template receives that projection when it runs.
+  for (const block of generated)
+    if (!ownership.sharedFilenames?.has(block))
+      acceptGeneratedAllocation(block, ownership.sources, block.filename);
   // Shared records may still receive a location when a slot runs. Restore
   // those descriptors together with their materialized copies after expansion.
   for (const record of fixedCoordinates) {

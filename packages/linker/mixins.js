@@ -2,6 +2,7 @@
 
 const makeError = require('pugneum-error');
 const {
+  acceptGeneratedAllocation,
   sourceOrigin,
   remapScalarBody,
 } = require('pugneum-error/source-registry');
@@ -133,8 +134,10 @@ class MixinExpander {
   project(node, site, role) {
     const location = this.at(node, site);
     if (location !== node) node.filename = location.filename;
-    if (role === 'Text' && site && this.ownership.sharedFilenames?.has(node))
-      remapScalarBody(node, site);
+    if (!this.ownership.sharedFilenames?.has(node)) return;
+    if (role === 'Block')
+      acceptGeneratedAllocation(node, this.ownership.sources, node.filename);
+    if (role === 'Text' && site) remapScalarBody(node, site);
   }
 
   // A retained, opaque body needs the same source mapping as an executed
@@ -192,7 +195,7 @@ class MixinExpander {
 
   expandBlock(block, parent) {
     const site = this.childSite(block, parent);
-    this.project(block, site);
+    this.project(block, site, 'Block');
     block.nodes = this.expandNodes(block.nodes, site);
     return block;
   }

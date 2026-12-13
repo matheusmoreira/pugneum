@@ -2696,3 +2696,35 @@ test('title punctuation cannot change a reference image in the abbreviation term
       }
   }
 });
+
+test('a closed invalid variable at the head boundary preserves later images', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  for (const first of ['![r \\@[x]', '![k@[x]'])
+    for (const gap of [' ', ''])
+      for (const variable of ['#{}', '#{bad+}']) {
+        const prefix = first + ' #(i(a="x"b)' + gap;
+        const input = prefix + variable + ' !(p) ])';
+        const code = 'PUGNEUM:MALFORMED_ATTRIBUTE';
+        for (const literal of [
+          prefix + variable + ' \\!(p) ])',
+          prefix + '#{ !(p) ])',
+        ]) {
+          assert.equal(
+            parse.scanInlineGroup(literal, 0),
+            literal.lastIndexOf(']') + 1,
+            literal,
+          );
+          assert.equal(paragraph(literal).nodes[0].type, 'ReferenceImage');
+        }
+        assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
+        const raw = lex('p ' + input);
+        const error = {code, line: 1, column: 3 + input.indexOf('b)')};
+        assert.throws(() => parse(raw), error);
+        assert.throws(() => parse(parse.expandInline(raw)), error);
+        for (const s of [
+          'p.\r\n  ' + input.replace(' !(p)', '\r\n  !(p)'),
+          ':table\n  | ' + input + ' | next |',
+        ])
+          assert.throws(() => pg.render(defs + s, {warnings: []}), {code});
+      }
+});

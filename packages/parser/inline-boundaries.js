@@ -121,7 +121,7 @@ function insideRejectedField(rejected, index) {
   return false;
 }
 
-module.exports = function createBoundaries(viableGroup) {
+module.exports = function createBoundaries(readGroup) {
   function openingFrame(str, start) {
     const sigil = str[start];
     const frame =
@@ -156,16 +156,16 @@ module.exports = function createBoundaries(viableGroup) {
   }
 
   // The reader reuses the primary closer, then consumes any attached fields.
-  // An invalid group cannot shield punctuation or promote an interior example
-  // to an independent sibling. Its structural extent remains available.
+  // A committed error retains its owning syntax. Otherwise a failed
+  // proposal contributes only its lexical fields to literal recovery.
   function proposal(str, reading, close) {
     const {start, referenceText, children} = reading;
     const {end, after} = groupExtent(str, start, close);
-    if (
-      end !== -1 &&
-      viableGroup(str, start, close, end, referenceText, children)
-    )
-      return {accepted: true, after};
+    if (end !== -1) {
+      const result = readGroup(str, start, close, end, referenceText, children);
+      if (result.accepted || result.requiresDiagnostic)
+        return {...result, after};
+    }
     if (after > close + 1) reading.field(close + 1, after);
     return reading.reject(after);
   }
@@ -823,6 +823,12 @@ module.exports = function createBoundaries(viableGroup) {
     if (frame.afterEscape !== undefined) {
       const start = state.end - frame.position;
       const candidate = proposal(str, frame.reading, index);
+      if (candidate.requiresDiagnostic) {
+        // Finish this trial and recover the earlier reference closer.
+        // The committed parser reports the tag error at its real location.
+        state.stack.pop();
+        return {end: -1};
+      }
       if (!candidate.accepted) {
         // Re-read exactly this proposal in the enclosing literal grammar.
         // A different completed sibling says nothing about this one.
@@ -1876,6 +1882,7 @@ module.exports = function createBoundaries(viableGroup) {
             i = sibling.after;
             continue;
           }
+          if (sibling?.requiresDiagnostic) return -1;
           if (sibling) markRejected(frame, i, sibling);
         }
         // An incomplete marker within the same opaque word remains key text.

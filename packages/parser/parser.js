@@ -1034,6 +1034,11 @@ class Parser {
    */
 
   tag(tag) {
+    this.tagHead(tag);
+    return this.tagBody(tag);
+  }
+
+  tagHead(tag) {
     let seenAttrs = false;
     const attributeNames = new Set();
     // Attribute and shorthand prefix.
@@ -1070,8 +1075,6 @@ class Parser {
           break out;
       }
     }
-
-    return this.tagBody(tag);
   }
 
   // Tags and mixin calls share the same kinds of body.

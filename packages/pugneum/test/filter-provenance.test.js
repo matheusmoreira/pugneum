@@ -4052,3 +4052,55 @@ test('projecting source aliases preserves the caller’s filter invocation', () 
   assert.equal(invocation.data.registry, filter.sources(root));
   assert.equal(item.data.registry, registry);
 });
+
+test('syntax ownership limits use the projected invocation source', () => {
+  const walk = require('pugneum-walker');
+  const source = 'article\n  :bring';
+  for (const frozen of [false, true]) {
+    const target = make('p Target');
+    const child = target.nodes[0];
+    const key = child.filename;
+    const expected = {filename: key + ' [fragment 2]', line: 2, column: 3};
+    const registry = filter.sources(target);
+    let reads = 0;
+    Object.defineProperty(registry, key, {
+      get() {
+        assert.equal(this, registry);
+        reads++;
+        return source;
+      },
+    });
+    child.nodes = parseAt(source, key).nodes;
+    const invocation = child.nodes[0].block.nodes[0];
+    const donor = make('mixin local\n  p local');
+    const declaration = donor.nodes[0].nodes.pop();
+    if (frozen) Object.freeze(declaration);
+    const publisher = walk(donor, null, {clone: true});
+    const doc = {type: 'Block', nodes: [make('p Other'), target, publisher]};
+    const filters = {bring: {type: 'syntax', filter: () => [declaration]}};
+    for (const resource of ['filterInvocations', 'materializedNodes']) {
+      assert.throws(
+        () => filter(doc, filters, {compilationLimits: {[resource]: 0}}),
+        (failure) => {
+          assert.equal(failure.code, 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED');
+          assert.equal(failure.resource, resource);
+          for (const [key, value] of Object.entries(expected))
+            assert.equal(failure[key], value);
+          assert.equal(failure.source, source);
+          const json = failure.toJSON({includeSource: true});
+          assert.deepEqual(json.location, expected);
+          assert.equal(json.source, source);
+          return true;
+        },
+      );
+      assert.equal(invocation.type, 'Filter');
+    }
+    reads = 0;
+    filter(doc, filters);
+    assert.equal(reads, 1);
+    assert.equal(
+      filter.sources(invocation.nodes[0]),
+      filter.sources(publisher),
+    );
+  }
+});

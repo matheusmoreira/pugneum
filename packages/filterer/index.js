@@ -331,6 +331,25 @@ function acceptGeneratedOutput(
   const {registryCopies, registryOriginals} = context.sourceState;
   const locations = context.sourceState.options[filterLocations];
   let aliases;
+  // Classify the entire candidate first. A Block publishes its own map even
+  // when an earlier copy could currently satisfy a declaration's reference.
+  const incoming = new Set();
+  if (registries?.size) {
+    for (const [record, role] of records) {
+      if (role !== 'Block' || !(sourceRegistry in record)) continue;
+      const registry = cloneGraph.readField(
+        record,
+        sourceRegistry,
+        schemaFields,
+      );
+      if (!registries.has(registry)) continue;
+      incoming.add(registry);
+      if (Object.hasOwn(registry, generatedSourceOrigins))
+        incoming.add(
+          cloneGraph.readField(registry, generatedSourceOrigins, schemaFields),
+        );
+    }
+  }
   // One registry can arrive on several edges, even in separate callbacks.
   // Use the copy already owned by the document for every reference to it,
   // including application aliases and the associated origin table.
@@ -340,7 +359,7 @@ function acceptGeneratedOutput(
       if (previous && registries.has(sources))
         (aliases ??= new Map()).set(previous, origins);
   for (const registry of registries || []) {
-    const published = locations.publisher(registry);
+    const published = !incoming.has(registry) && locations.publisher(registry);
     if (published && published !== registry) {
       const provider = registryCopies.get(published) || published;
       // A previous pass's copy is equivalent only while its publisher is
@@ -348,7 +367,8 @@ function acceptGeneratedOutput(
       aliases ??= new Map();
       aliases.set(registry, provider);
       const origins = sourceRegistries.originsOf(registry);
-      if (origins) aliases.set(origins, sourceRegistries.originsOf(provider));
+      if (origins && !incoming.has(origins))
+        aliases.set(origins, sourceRegistries.originsOf(provider));
     }
     const owned = aliases?.get(registry) || registryCopies.get(registry);
     if (owned && owned !== registry) fields ||= schemaFields;

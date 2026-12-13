@@ -4053,6 +4053,57 @@ test('projecting source aliases preserves the caller’s filter invocation', () 
   assert.equal(item.data.registry, registry);
 });
 
+test('source projection respects invocation ownership on syntax ingress', () => {
+  for (const mode of ['external', 'frozen', 'mutable', 'locked']) {
+    const root = make('p Local');
+    const registry = Object.freeze(filter.sources(root));
+    const [seed, bring, more] = parseAt(':seed\n:bring\n:more', 'host.pg').nodes;
+    const item = {type: 'Text', val: '', data: Object.freeze({registry})};
+    root.nodes.push(seed);
+    filter(root, {
+      seed: {
+        type: 'syntax',
+        filter: () => [item, Object.freeze({type: 'Text', val: ''})],
+      },
+    });
+    const invocation = mode === 'external' ? item : seed.nodes.shift();
+    Object.assign(invocation, parseAt(':text\n  <one>', 'host.pg').nodes[0]);
+    if (mode === 'frozen') Object.freeze(invocation);
+    if (mode === 'locked')
+      Object.defineProperty(invocation, 'data', {
+        writable: false,
+        configurable: false,
+      });
+    const before = Object.getOwnPropertyDescriptors(invocation);
+    root.nodes.push(bring, more);
+    const publish = () =>
+      filter(root, {
+        bring: {type: 'syntax', filter: () => [invocation]},
+        more: {type: 'pugneum', filter: () => 'p More'},
+      });
+    if (mode === 'locked') {
+      assert.throws(publish, {code: 'PUGNEUM:INVALID_AST'});
+      assert.deepEqual(Object.getOwnPropertyDescriptors(invocation), before);
+      assert.equal(filter.sources(root), registry);
+      assert.equal(bring.type, 'Filter');
+      assert.equal(more.type, 'Filter');
+      continue;
+    }
+    publish();
+    const [output] = bring.nodes;
+    assert.equal(output === invocation, mode !== 'frozen', mode);
+    if (mode === 'frozen')
+      assert.deepEqual(Object.getOwnPropertyDescriptors(invocation), before);
+    assert.equal(output.val, '&lt;one&gt;');
+    assert.equal(
+      output.data.registry,
+      mode === 'external' ? registry : filter.sources(root),
+    );
+    assert.equal(filter.sources(root)[more.filename], 'p More');
+    assert.equal(item.data.registry, registry);
+  }
+});
+
 test('syntax ownership limits use the projected invocation source', () => {
   const walk = require('pugneum-walker');
   const source = 'article\n  :bring';

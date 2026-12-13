@@ -1799,6 +1799,39 @@ test('owned syntax keeps registry aliases after replacing a child list, moving a
   }
 });
 
+test('a separately owned declaration projects aliases only through a matching publisher', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const edited of [true, false]) {
+    const root = make('mixin local\n  p Local');
+    const original = filter.sources(root);
+    const declaration = root.nodes[0].nodes.pop();
+    declaration.data = Object.freeze({
+      registry: original,
+      origins: original[origins],
+    });
+    const part = filter(parseAt(':bring', 'host.pg'), {
+      bring: {type: 'syntax', filter: () => [Object.freeze(declaration)]},
+    });
+    const before = part.nodes[0].nodes[0];
+    const copy = filter.sources(before);
+    assert.notEqual(copy, original);
+    if (edited) copy[declaration.filename] = 'p Other';
+    root.nodes.push(part, ...parseAt(':more', 'host.pg').nodes);
+    filter(
+      root,
+      {more: {type: 'pugneum', filter: () => 'p More'}},
+      {sources: {}},
+    );
+    const owned = part.nodes[0].nodes[0];
+    const expected = edited ? copy : filter.sources(root);
+    assert.equal(filter.sources(owned), expected);
+    assert.equal(owned.data.registry, expected);
+    assert.equal(owned.data.origins, expected[origins]);
+    assert.equal(before.data.registry, copy);
+    assert.equal(declaration.data.registry, original);
+  }
+});
+
 test('an owned syntax alias follows a replaced origin table in a mutable registry', () => {
   const origins = Symbol.for('pugneum.generatedSourceOrigins');
   for (const first of [true, false]) {

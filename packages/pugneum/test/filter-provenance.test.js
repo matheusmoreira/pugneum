@@ -1625,6 +1625,31 @@ test('a scalar keeps its consumed filename only while it retains the input', () 
   }
 });
 
+test('only surviving terminal origins reserve a later generated filename', () => {
+  const key = '<filter end output #2 from host.pg:2:1>';
+  for (const mode of ['unrelated', 'retained', 'consumed']) {
+    const temporary = filter(
+      parseAt(':other', mode === 'unrelated' ? 'other.pg' : key),
+      {other: {type: 'pugneum', filter: () => 'p Temporary'}},
+    );
+    // This generation observes the temporary publisher's terminal origins.
+    // Its own source remains available after serialization.
+    temporary.nodes.push(
+      ...parseAt(':middle', mode === 'retained' ? key : 'inside.pg').nodes,
+    );
+    const doc = filter(parseAt(':text:bring\n:end', 'host.pg'), {
+      bring: {type: 'syntax', filter: () => [temporary]},
+      middle: {type: 'pugneum', filter: () => 'p Middle'},
+      end: {type: 'pugneum', filter: () => 'p End'},
+    });
+    assert.equal(
+      doc.nodes[1].filename,
+      mode === 'retained' ? '<filter end output #3 from host.pg:2:1>' : key,
+      mode,
+    );
+  }
+});
+
 test('owning immutable syntax keeps references to an existing publisher', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

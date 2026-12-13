@@ -351,10 +351,10 @@ function acceptGeneratedOutput(
   // A graph can share an already owned map by identity. A reference to a
   // different map can share only its current live publisher. Related maps
   // may have diverged or disappeared since the last syntax callback.
-  if (registries?.size)
+  if (registries)
     for (const {sources, previous, origins} of context.sourceState
       .originDescriptors)
-      if (previous && registries.has(sources))
+      if (previous && (ownedRegistries.has(sources) || registries.has(sources)))
         (aliases ??= new Map()).set(previous, origins);
   for (const registry of registries || []) {
     const published = !incoming.has(registry) && locations.publisher(registry);
@@ -422,15 +422,15 @@ function acceptGeneratedOutput(
         'Syntax filter structural fields changed while taking ownership of its output',
         nodeLocation(invocation, context.sourceState.options),
       );
-    if (registries.size) {
-      const owner = {};
-      for (const [original, copy] of copies) {
-        if (registries.has(original)) continue;
-        syntaxOwners.set(copy, owner);
-        const prototype = Object.getPrototypeOf(copy);
-        if (prototype && prototype !== Object.getPrototypeOf(original))
-          syntaxOwners.set(prototype, owner);
-      }
+    // A reference to a document registry can occur solely in application
+    // data. Keep the ownership boundary even without a publishing node.
+    const owner = {};
+    for (const [original, copy] of copies) {
+      if (registries.has(original)) continue;
+      syntaxOwners.set(copy, owner);
+      const prototype = Object.getPrototypeOf(copy);
+      if (prototype && prototype !== Object.getPrototypeOf(original))
+        syntaxOwners.set(prototype, owner);
     }
     records = actual;
   } else if (registries) {
@@ -971,6 +971,8 @@ function registerGeneratedSource(result, name, invocation, options, state) {
       configurable: true,
       value: origins,
     });
+    if (state.ownedRegistries.has(sources))
+      state.ownedRegistries.set(origins, origins);
   }
 
   const locations = options[filterLocations];
@@ -1834,7 +1836,16 @@ function applyFilters(ast, filters, options, context) {
             parent,
           );
           const registry = locations.roots.get(record);
-          if (registry) ownedRegistries.set(registry, registry);
+          if (registry && !ownedRegistries.has(registry)) {
+            ownedRegistries.set(registry, registry);
+            // Share an existing origin table without evaluating a provider.
+            const table = Object.getOwnPropertyDescriptor(
+              registry,
+              generatedSourceOrigins,
+            )?.value;
+            if (table && typeof table === 'object')
+              ownedRegistries.set(table, table);
+          }
           ownedNodes.add(record);
           if (role === 'FileReference') files.push(record);
         },

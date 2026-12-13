@@ -2561,6 +2561,54 @@ test('syntax can refer to a projected invocation while its first generated ances
   }
 });
 
+test('a projected invocation filename inherits just the missing coordinates', () => {
+  for (const frozen of [false, true]) {
+    for (const partial of [{}, {line: 5}, {column: 9}, {line: 2, column: 3}]) {
+      const target = make('p Target');
+      const child = target.nodes[0];
+      child.nodes = parseAt(':bring', child.filename).nodes;
+      Object.assign(child.nodes[0], {line: 7, column: 13});
+      const doc = {type: 'Block', nodes: [make('p Other'), target]};
+      let returned, seen;
+      filter(doc, {
+        bring: {
+          type: 'syntax',
+          filter(_, attrs) {
+            returned = {
+              type: 'Filter',
+              name: 'probe',
+              attrs: [],
+              block: {type: 'Block', nodes: []},
+              filename: attrs.filename,
+              ...partial,
+            };
+            return [frozen ? Object.freeze(returned) : returned];
+          },
+        },
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation}) {
+            seen = invocation;
+            return '';
+          },
+        },
+      });
+      assert.deepEqual(seen, {
+        filename: child.filename + ' [fragment 2]',
+        source: 'p Target',
+        line: 7,
+        column: 13,
+        ...partial,
+      });
+      if (frozen) {
+        assert.equal(returned.filename, seen.filename);
+        assert.equal(returned.line, partial.line);
+        assert.equal(returned.column, partial.column);
+      }
+    }
+  }
+});
+
 test('a projected syntax name stops at a publisher and rolls back on failure', () => {
   const target = make('p Target');
   const child = target.nodes[0];
@@ -2579,13 +2627,17 @@ test('a projected syntax name stops at a publisher and rolls back on failure', (
             original = parseAt(':probe', selected);
             const foreign = make('p Foreign', {[selected]: 'p Independent'});
             foreign.nodes = parseAt(':probe', selected).nodes;
+            for (const probe of [original.nodes[0], foreign.nodes[0]]) {
+              delete probe.line;
+              delete probe.column;
+            }
             return [original, foreign, ...parseAt(':bad').nodes];
           },
         },
         probe: {
           type: 'text',
           filter(_, attrs, {invocation}) {
-            seen.push(invocation.source);
+            seen.push([invocation.source, invocation.line, invocation.column]);
             return '';
           },
         },
@@ -2593,10 +2645,15 @@ test('a projected syntax name stops at a publisher and rolls back on failure', (
       }),
     {code: 'PUGNEUM:INVALID_FILTER_DESCRIPTOR'},
   );
-  assert.deepEqual(seen, ['p Target', 'p Independent']);
+  assert.deepEqual(seen, [
+    ['p Target', 1, 1],
+    ['p Independent', undefined, undefined],
+  ]);
   assert.equal(original.filename, selected);
   assert.equal(original.nodes[0].filename, selected);
   assert.equal(original.nodes[0].type, 'Filter');
+  assert.equal(Object.hasOwn(original.nodes[0], 'line'), false);
+  assert.equal(Object.hasOwn(original.nodes[0], 'column'), false);
 });
 
 test('late generated declarations keep colliding authored origins after allocation', () => {

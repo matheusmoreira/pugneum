@@ -35,26 +35,29 @@ function inlineHead(str, start) {
       interpolated: true,
     },
   );
-  try {
-    while (!endsHead(reader.input, 0)) reader.advance();
-    return {
-      body: str.length - reader.input.length,
-      rich: reader.interpolationAllowed,
-    };
-  } catch (error) {
-    if (!error.code?.startsWith('PUGNEUM:')) throw error;
-    // Completed lexical groups already own their punctuation, even if a
-    // field inside was invalid. Pair any remaining attached groups only up
-    // to the start of prose. The committed reader reports the actual error.
-    let body = str.length - reader.input.length;
-    while (!endsHead(str, body)) {
-      if (str[body] === '(') {
-        body = scanExpressionGroup(str, body);
-        if (body === -1) return;
-      } else body++;
+  while (!endsHead(reader.input, 0)) {
+    const before = reader.input;
+    try {
+      reader.advance();
+    } catch (error) {
+      if (!error.code?.startsWith('PUGNEUM:')) throw error;
+      // A delimited field can fail after consuming its entire spelling.
+      // Continue with the actual lexer so a following colon child still
+      // chooses its own text mode. The committed reader reports the error.
+      if (before !== reader.input) continue;
+      // An unclosed field has no boundary. For an unrecognized head,
+      // resume at the next attached field, colon or text separator.
+      if (before[0] === '(') return;
+      let i = 1;
+      while (!endsHead(before, i) && before[i] !== '(' && before[i] !== ':')
+        i++;
+      reader.consume(i);
     }
-    return {body, rich: reader.interpolationAllowed};
   }
+  return {
+    body: str.length - reader.input.length,
+    rich: reader.interpolationAllowed,
+  };
 }
 
 module.exports = function createBoundaries(viableGroup) {

@@ -1182,10 +1182,12 @@ class Lexer {
       this.tokens.push(tok);
       this.incrementColumn(tok.val.length);
       this.tokEnd(tok);
+      // Recognizing a filter selects literal input. An error inside its
+      // options must not turn the remaining body into rich text.
+      if (!inInclude) this.interpolationAllowed = false;
       this.attrs();
       if (!inInclude) {
         this.consumeEndOfLinePadding();
-        this.interpolationAllowed = false;
         this.pipelessText();
       }
       return true;

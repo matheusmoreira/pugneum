@@ -330,15 +330,15 @@ function syntaxProjection(ast, records, fields, attachments) {
           Object.getOwnPropertyDescriptor(record, key)?.configurable === false
         )
           requiresCopy = true;
-    } else if (
-      role === 'Block' &&
-      Object.hasOwn(record, generatedOutput) &&
-      !Object.getOwnPropertyDescriptor(record, sourceRegistry)?.value &&
-      !canCarrySources(record)
-    ) {
-      // A retired binding can be locked between output roles. A returning
-      // Block may need a publisher again when its new siblings are known.
-      requiresCopy = true;
+    } else if (role === 'Block' && !canCarrySources(record)) {
+      // A retired binding or compiler-installed map can be locked between
+      // passes. New children may require a different private map.
+      const registry = Object.getOwnPropertyDescriptor(
+        record,
+        sourceRegistry,
+      )?.value;
+      if (!registry || sourceRegistries.isGeneratedBinding(record, registry))
+        requiresCopy = true;
     }
   }
   for (const array of arrays)
@@ -725,13 +725,17 @@ function rootSourceProjection(root, retained, options) {
         inherited.add(entry);
         const filename = names?.get(coordinates?.filename);
         remap(node, 'filename', filename, context);
-        if (type === 'Block')
+        if (type === 'Block') {
+          const remember = (location) => rememberNode(location, context);
+          if (sourceRegistries.isGeneratedBinding(original, retained))
+            sourceRegistries.bindGeneratedSource(node, view.sources, remember);
           sourceRegistries.acceptGeneratedAllocation(
             node,
             view.sources,
             filename ?? coordinates?.filename,
-            (location) => rememberNode(location, context),
+            remember,
           );
+        }
         if (type === 'Text' && names)
           sourceRegistries.remapScalarBody(node, names, (location) =>
             rememberNode(location, context),
@@ -1624,6 +1628,12 @@ function applyFilterResult(
       }
       if (foreign && !wrap)
         retainBlockSources(node, options.sources, locations);
+      if (foreign || wrap)
+        sourceRegistries.bindGeneratedSource(
+          wrap ? ast : node,
+          options.sources,
+          (location) => rememberNode(location, context),
+        );
       break;
     }
     case 'syntax': {
@@ -1692,8 +1702,12 @@ function applyFilterResult(
         : node;
       if (wrap) ownRecord(context.ownedNodes, block, node);
       rewriteFilter(node, type, wrap ? [block] : ast, context);
-      if (sources)
+      if (sources) {
         retainBlockSources(block, sources, locations, wrap ? node : undefined);
+        sourceRegistries.bindGeneratedSource(block, sources, (location) =>
+          rememberNode(location, context),
+        );
+      }
       break;
     }
     default:

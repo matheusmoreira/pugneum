@@ -176,8 +176,6 @@ module.exports = function cloneGraph(root, options = {}) {
     }
     Object.setPrototypeOf(copy, Object.getPrototypeOf(value));
     copies.set(value, copy);
-    // A validated registry can be copied before its first source lookup.
-    copySourceIdentities(copy, value, options.sourceRegistries?.has(value));
     options.copied?.(value, copy);
     pending.push({value, copy, kind});
     return copy;
@@ -284,6 +282,8 @@ module.exports = function cloneGraph(root, options = {}) {
       stack.set.call(copy, allocate(stack.get.call(value)));
     }
     if (stackDescriptor) Object.defineProperty(copy, 'stack', stackDescriptor);
+    // An identity can depend on the actual map installed on the owned copy.
+    copySourceIdentities(copy, value, options.sourceRegistries?.has(value));
 
     // A prototype can also be a member elsewhere in this graph, discovered
     // before or after this record. Own any intervening decorator prototypes.

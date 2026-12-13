@@ -1417,6 +1417,94 @@ test('a rejected quoted resource gives its examples back to the image label', ()
   }
 });
 
+test('independent image wrappers keep their common parent open', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const render = (value) => pg.render(defs + value, {warnings: []});
+  const para = (value) => render('p ' + value).slice(3, -4);
+  const cases = ['*(![r \\@[x] *(ok])', '*(![k@[x] *(ok])'];
+  for (const left of cases)
+    for (const right of cases) {
+      const pair = left + ' ' + right;
+      const both = para(left) + ' ' + para(right);
+      assert.equal(para(pair), both);
+      for (const [open, close, start, end] of [
+        ['*(', ')', '<strong>', '</strong>'],
+        ['#(b ', ')', '<b>', '</b>'],
+        ['*(#(b ', '))', '<strong><b>', '</b></strong>'],
+      ]) {
+        for (const extra of ['', ')']) {
+          const source = open + pair + extra + close;
+          const expected = start + para(left) + ' ' + para(right + extra) + end;
+          assert.equal(parse.scanInlineGroup(source, 0), source.length, source);
+          const raw = lex('p ' + source);
+          const expanded = parse.expandInline(raw);
+          assert.deepEqual(parse(raw), parse(expanded));
+          assert.deepEqual(
+            expanded
+              .filter((t) => t.type === 'end-ref-image')
+              .map((t) => t.loc.start.column),
+            [
+              3 + open.length + left.lastIndexOf(']'),
+              3 +
+                open.length +
+                left.length +
+                1 +
+                (extra ? right.indexOf(']') : right.lastIndexOf(']')),
+            ],
+            source,
+          );
+          assert.equal(para(source), expected, source);
+          assert.equal(
+            render(
+              'p.\r\n  ' + open + left + '\r\n    ' + right + extra + close,
+            ),
+            '<p>' + expected + '</p>',
+            source,
+          );
+          assert.equal(
+            render(':table\n  | ' + source + ' | next |'),
+            '<table><tbody><tr><td>' +
+              expected +
+              '</td><td>next</td></tr></tbody></table>',
+            source,
+          );
+        }
+      }
+    }
+});
+
+test('an escape in a rejected field keeps its origin through reference labels', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const render = (body) =>
+    pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
+  for (const wrap of [
+    (s) => '@[r ' + s + ']',
+    (s) => '@[r *(' + s + ')]',
+    (s) => '@[r @[r ' + s + ']]',
+    (s) => '@[r @[r @[r ' + s + ']]]',
+  ]) {
+    const bad = wrap('#(i(a A t="\\@[x]"))');
+    const good = wrap('#(i(a b t="\\@[x]"))');
+    const control = '![r word ' + bad;
+    assert.equal(parse.scanInlineGroup(control, 0), control.length, control);
+    for (const [first, prefix, url] of [
+      ['![r \\@[x]', '\\@[x] ', '/r'],
+      ['![k@[x]', '', '/full'],
+    ]) {
+      const before = first + ' ' + bad;
+      const expected = render(control)
+        .replace('word ', () => prefix)
+        .replace('/r', url);
+      assert.equal(parse.scanInlineGroup(before, 0), before.length, before);
+      assert.equal(render(before), expected, before);
+      const raw = lex('p ' + before);
+      assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
+      checkNeighbors(defs, before, '#(b ok])', expected, '<b>ok]</b>');
+      checkNeighbors(defs, first, good, render(first), render(good));
+    }
+  }
+});
+
 test('all reference and wrapper trials keep a child tag diagnostic', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const failed = '#(i(a A) !(p))';

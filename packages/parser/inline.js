@@ -27,7 +27,8 @@ const {
   parseBracketContent,
   parseTextUntil,
   scanInlineGroupAt,
-} = require('./inline-boundaries')(viableGroup);
+  readHead,
+} = require('./inline-boundaries')(assessGroup);
 
 const {MAX_PARSE_DEPTH, Parser} = require('./parser');
 const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
@@ -35,13 +36,15 @@ const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
 // Every disputed sibling must parse on its own. Use the ordinary inline
 // reader and parser with private diagnostics. Reuse the proposed span and
 // all its completed children so nested decisions stay local to this reading.
-function viableGroup(str, start, close, end, referenceText, children) {
+function assessGroup(str, start, close, end, referenceText, children) {
+  const evidence = new TrialEvidence();
   const source = str.slice(start, end);
   const trial = new InlineReader(
     '',
     {},
     {
       originalInput: source,
+      evidence,
       referenceText,
       childSpan: (column) =>
         column === 1 ? close - start : children?.get(start + column - 1),
@@ -49,13 +52,69 @@ function viableGroup(str, start, close, end, referenceText, children) {
   );
   try {
     trial.addText('text', source);
-    trial.tokens.push(trial.tokEnd(trial.tok('eos')));
-    const parser = new Parser(trial.tokens, {mixinContext: ['def']});
-    parser.parseInlineNode();
-    parser.expect('eos');
-    return true;
+    if (!evidence.malformed) {
+      trial.tokens.push(trial.tokEnd(trial.tok('eos')));
+      const parser = new Parser(trial.tokens, {mixinContext: ['def']});
+      parser.parseInlineNode();
+      parser.expect('eos');
+      return 'group';
+    }
   } catch (error) {
     if (!error.code?.startsWith('PUGNEUM:')) throw error;
+  }
+  return evidence.hasInvalidOwner() ? 'diagnostic' : 'literal';
+}
+
+// A structural scan cannot tell which fields of an abbreviation, resource
+// or reference will emit an image. Keep each interpolation's own token list
+// while its child reader fills it, even when a later token fails.
+class TrialEvidence {
+  heads = [];
+
+  read(child) {
+    const head = readHead(child);
+    if (head) {
+      if (head.malformedAt !== undefined) this.malformed = true;
+      this.heads.push({
+        ...head,
+        tokens: child.tokens,
+        eos: child.tokEnd(child.tok('eos')),
+      });
+    }
+    child.getTokens();
+  }
+
+  hasInvalidOwner() {
+    for (const {tokens, end, malformedAt, eos} of this.heads) {
+      const image = tokens.findLastIndex(
+        (token) =>
+          token.type === 'start-ref-image' ||
+          (token.type === 'tag' && token.val.toLowerCase() === 'img'),
+      );
+      if (image < 0) continue;
+      // Colon expressions form a chain. The deepest image has all the
+      // preceding owners. An image in the body belongs to the whole chain.
+      // Exclude the image itself and the separator before the child.
+      // A plain text expression has no tag head to validate.
+      let limit = end;
+      if (image < end) {
+        if (tokens[image - 1]?.type !== ':') continue;
+        limit = image;
+      }
+      if (tokens[limit - 1]?.type === ':') limit--;
+      if (malformedAt !== undefined && malformedAt <= limit) return true;
+      if (!limit) continue;
+      try {
+        const parser = new Parser([...tokens.slice(0, limit), eos], {
+          mixinContext: ['def'],
+        });
+        parser.parseExpr();
+        parser.expect('eos');
+      } catch (error) {
+        if (!error.code?.startsWith('PUGNEUM:')) throw error;
+        return true;
+      }
+    }
     return false;
   }
 }
@@ -207,6 +266,7 @@ class InlineReader extends Lexer {
   constructor(input, options, childContext = {}) {
     super(input, options, childContext);
     this.referenceText = childContext.referenceText || false;
+    this.evidence = childContext.evidence;
     this.literalBindings = childContext.literalBindings || false;
     this.inlineOffset = childContext.inlineOffset ?? 0;
     this.imageClosingOffsets = childContext.imageClosingOffsets || new Map();
@@ -495,6 +555,7 @@ class InlineReader extends Lexer {
         boundedText: options.boundedText,
         literalBindings: options.literalBindings,
         inlineMarkers: this.inlineMarkers,
+        evidence: this.evidence,
         inlineOffset: this.inlineOffset + this.colno - 1,
         imageClosingOffsets: this.imageClosingOffsets,
         childSpan: this.childSpan,
@@ -517,7 +578,8 @@ class InlineReader extends Lexer {
       boundedText,
       nested: true,
     });
-    child.getTokens();
+    if (this.evidence) this.evidence.read(child);
+    else child.getTokens();
     return child;
   }
 

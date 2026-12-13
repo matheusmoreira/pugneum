@@ -24,8 +24,7 @@ function endsHead(str, i) {
 }
 
 // Read structural tokens with the same dispatch as a real inline child.
-// Preserve the head even if a delimited field fails. The boundary scan
-// supplies the text mode and the children actually read in that mode.
+// Preserve the body mode even if a delimited field fails.
 function inlineHead(str, start) {
   const reader = new Lexer(
     str.slice(start),
@@ -35,14 +34,24 @@ function inlineHead(str, start) {
       interpolated: true,
     },
   );
-  let malformed = false;
+  if (readHead(reader))
+    return {
+      body: str.length - reader.input.length,
+      rich: reader.interpolationAllowed,
+    };
+}
+
+// The boundary scan needs the body mode. The trial reader also keeps the
+// token boundary between the head (including colon children) and its body.
+function readHead(reader) {
+  let malformedAt;
   while (!endsHead(reader.input, 0)) {
     const before = reader.input;
     try {
       reader.advance();
     } catch (error) {
       if (!error.code?.startsWith('PUGNEUM:')) throw error;
-      malformed = true;
+      malformedAt ??= reader.tokens.length;
       // A delimited field can fail after consuming its entire spelling.
       // Continue with the actual lexer so a following colon child still
       // chooses its own text mode. The committed reader reports the error.
@@ -56,30 +65,7 @@ function inlineHead(str, start) {
       reader.consume(i);
     }
   }
-  return {
-    body: str.length - reader.input.length,
-    rich: reader.interpolationAllowed,
-    malformed,
-    tokens: reader.tokens,
-    eos: reader.tokEnd(reader.tok('eos')),
-  };
-}
-
-// Check the exact head tokens already consumed for this tag. Quoted
-// examples and images outside its body never reach this check.
-function validImageOwner(head) {
-  if (head.malformed) return false;
-  try {
-    const parser = new Parser([...head.tokens, head.eos], {
-      mixinContext: ['def'],
-    });
-    parser.parseExpr();
-    parser.expect('eos');
-    return true;
-  } catch (error) {
-    if (!error.code?.startsWith('PUGNEUM:')) throw error;
-    return false;
-  }
+  return {malformedAt, end: reader.tokens.length};
 }
 
 // Each competing interpretation owns its evidence until the enclosing
@@ -106,12 +92,6 @@ class InlineReading {
       this.children.set(start, width);
     for (const [start, width] of child.images) this.images.set(start, width);
     for (const field of child.fields) this.fields.push(field);
-    if (child.imageHeads)
-      for (const head of child.imageHeads) this.imageHead(head);
-  }
-
-  imageHead(head) {
-    (this.imageHeads ??= new Set()).add(head);
   }
 
   // Cached suffixes can be requested from another slice of the source.
@@ -160,7 +140,7 @@ function inFieldRange({fields, start}, index) {
   return false;
 }
 
-module.exports = function createBoundaries(viableGroup) {
+module.exports = function createBoundaries(assessGroup) {
   function openingFrame(str, start) {
     const sigil = str[start];
     const frame =
@@ -200,16 +180,17 @@ module.exports = function createBoundaries(viableGroup) {
   function proposal(str, reading, close) {
     const {start, referenceText, children} = reading;
     const {end, after} = groupExtent(str, start, close);
-    if (
-      end !== -1 &&
-      viableGroup(str, start, close, end, referenceText, children)
-    )
-      return {kind: 'group', after, attributeLength: after - close - 1};
-    // A trial can fail in either reader before reaching the child.
-    // Only the heads that actually own images can commit a diagnostic.
-    if (reading.imageHeads)
-      for (const head of reading.imageHeads)
-        if (!validImageOwner(head)) return {kind: 'diagnostic', after};
+    const kind = assessGroup(
+      str,
+      start,
+      close,
+      end === -1 ? close + 1 : end,
+      referenceText,
+      children,
+    );
+    if (kind === 'diagnostic') return {kind, after};
+    if (kind === 'group' && end !== -1)
+      return {kind, after, attributeLength: after - close - 1};
     if (after > close + 1) reading.field(close + 1, after);
     return reading.reject(after);
   }
@@ -283,7 +264,6 @@ module.exports = function createBoundaries(viableGroup) {
     return {
       kind: 'text-paren',
       hasMarkup: resource,
-      imageElement: !escaped && sigil === '!',
       depth: 1,
       escaped,
       referenceText,
@@ -841,13 +821,6 @@ module.exports = function createBoundaries(viableGroup) {
   function popInlineFrame(str, state, frame, index) {
     state.stack.pop();
     const parent = state.stack.at(-1);
-    if (
-      parent?.reading &&
-      (frame.image || frame.imageElement || frame.hasImageChild)
-    ) {
-      parent.hasImageChild = true;
-      if (parent.head) parent.reading.imageHead(parent.head);
-    }
     if (
       state.keyProbe &&
       parent?.kind === 'bracket' &&
@@ -1753,12 +1726,6 @@ module.exports = function createBoundaries(viableGroup) {
         frame.headEnd = head?.body ?? str.length;
         frame.reading?.field(i, frame.headEnd);
         if (!head) break;
-        if (frame.reading) {
-          frame.head = head;
-          frame.imageElement = head.tokens.some(
-            (t) => t.type === 'tag' && t.val.toLowerCase() === 'img',
-          );
-        }
         frame.rich = head.rich;
         i = head.body;
         continue;
@@ -2185,6 +2152,7 @@ module.exports = function createBoundaries(viableGroup) {
   }
 
   return {
+    readHead,
     findInterpolationEnd,
     parseBracketContent,
     parseTextUntil,

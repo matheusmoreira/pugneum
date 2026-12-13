@@ -70,6 +70,104 @@ test('only an unchanged scalar keeps its input filename across public stages', (
   }
 });
 
+function probeScalar(doc, holder, current) {
+  const [probe] = parseAt(':probe', 'report.pg').nodes;
+  probe.block = holder.nodes[0];
+  holder.nodes[0] = probe;
+  const seen = [];
+  filter(
+    doc,
+    {
+      probe: {
+        type: 'text',
+        filter(value, attrs, {body}) {
+          seen.push(body);
+          return value;
+        },
+      },
+    },
+    {sources: {[current]: 'override'}},
+  );
+  return seen;
+}
+
+test('a restored scalar follows its own source through allocation and copies', () => {
+  for (const copy of [link.assemble, link.resolve, link]) {
+    for (const mode of ['unchanged', 'edited', 'restored', 'diverged']) {
+      const target = make(':text\n  caption Original');
+      const item = target.nodes[0].nodes[0];
+      const original = item.val;
+      const key = item.filename;
+      // Two copies of a single registration can have different current
+      // names in one composed map. Only this occurrence moves.
+      const other =
+        mode === 'diverged'
+          ? walk(target, null, {clone: true})
+          : make('p Other');
+      if (mode === 'diverged') filter.sources(other)[key] = 'p Edited';
+      if (mode !== 'unchanged') item.val = 'edited';
+      const result = copy(block(other, target));
+      const doc = load(walk(result, null, {clone: true}), {lex, parse});
+      const holder = doc.nodes[1];
+      const fragment = holder.nodes[0];
+      const current = key + ' [fragment 2]';
+      assert.equal(fragment.filename, current);
+      if (mode !== 'edited') fragment.nodes[0].val = original;
+      assert.deepEqual(
+        probeScalar(doc, holder, current),
+        [
+          mode === 'edited'
+            ? {
+                filename: '<filter probe input from report.pg:1:1>',
+                line: 1,
+                column: 1,
+                source: 'edited',
+              }
+            : {filename: current, line: 2, column: 3, source: 'override'},
+        ],
+        mode,
+      );
+      assert.equal(item.filename, key);
+      assert.equal(item.val, mode === 'unchanged' ? original : 'edited');
+    }
+  }
+});
+
+test('an inactive locked scalar keeps the last committed source name', () => {
+  const scalarBody = Symbol.for('pugneum.scalarBody');
+  for (const rollback of [false, true]) {
+    const doc = make(':text\n  caption Original');
+    const item = doc.nodes[0].nodes[0];
+    const original = item.val;
+    const key = item.filename;
+    item.val = 'edited';
+    Object.freeze(item[scalarBody]);
+    Object.defineProperty(item, scalarBody, {configurable: false});
+    for (let step = 1; step <= 2; step++) {
+      const filename = item.filename;
+      const claim = filter(parseAt(':claim', filename), {
+        claim: {type: 'pugneum', filter: () => ''},
+      });
+      doc.nodes.push(claim, ...parseAt(':add').nodes);
+      const run = () =>
+        filter(doc, {add: {type: 'pugneum', filter: () => ''}}, {sources: {}});
+      if (rollback && step === 2) {
+        const locked = {type: 'Text', val: ''};
+        Object.defineProperty(locked, 'filename', {value: filename});
+        doc.nodes.push(locked);
+        assert.throws(run, {code: 'PUGNEUM:INVALID_AST'});
+      } else run();
+      doc.nodes.length = 1;
+    }
+    const current = key + (rollback ? ' [fragment 2]' : ' [fragment 3]');
+    assert.equal(item.filename, current);
+    item.val = original;
+    assert.deepEqual(probeScalar(doc, doc, current), [
+      {filename: current, line: 2, column: 3, source: 'override'},
+    ]);
+  }
+});
+
 test('an include reserves its visible data path while the edge is live', () => {
   for (const first of [true, false]) {
     for (const mode of ['own', 'shadow', 'accessor', 'inherited']) {

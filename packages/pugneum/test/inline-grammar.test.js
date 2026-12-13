@@ -771,6 +771,27 @@ test('rejected reference fields remain data through literal image recovery', () 
   }
 });
 
+test('an image inside a possible reference label keeps its own literal grammar', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  for (const [start, src, before] of [
+    ['![k@[x] ', '/long', ''],
+    ['![r \\@[x] ', '/r', '\\@[x] '],
+  ]) {
+    for (const content of [
+      '![r #(b hi])',
+      '![r word])',
+      '![r #(b hi]) prose',
+    ]) {
+      const group = start + content + ']';
+      assert.equal(parse.scanInlineGroup(group, 0), group.length, group);
+      assert.equal(
+        pg.render(defs + 'p ' + group, {warnings: []}),
+        '<p><img src="' + src + '" alt="' + before + content + '"></p>',
+      );
+    }
+  }
+});
+
 test('only attributes accepted by the proposed reference can hide a bracket', () => {
   const definitions = 'references\n  k@[x /s\n  k@[x] /full\n  r /r\n';
   for (const [suffix, code] of [

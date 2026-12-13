@@ -884,6 +884,49 @@ test('earlier and later groups leave each candidate to its own parser', () => {
   }
 });
 
+test('a complete child of an unfinished proposal cannot escape its parent', () => {
+  const literal = '![r word ';
+  for (const nested of [
+    '#(i(t="a]"))',
+    '#(:text !(a b] hi]))',
+    '*(hi])',
+    '!(img alt])',
+    '#(i(t="@[r](d[y])"))',
+    '@(x ok])',
+  ]) {
+    for (const opening of ['#(b ', '*(open ', '!(unclosed ']) {
+      const unfinished = opening + nested;
+      const complete = unfinished + ')';
+      assert.throws(() => paragraph(unfinished), {
+        code: 'PUGNEUM:NO_END_BRACKET',
+      });
+      assert.doesNotThrow(() => paragraph(complete));
+      const offset =
+        parse.scanInlineGroup(literal + unfinished, 0) - literal.length;
+      assert.ok(offset > 0, unfinished);
+      for (const image of ['![r \\@[x]', '![k@[x]']) {
+        for (const gap of [' ', ' *(x) ']) {
+          for (const suffix of ['', ' #(b next])']) {
+            for (const [trial, end] of [
+              [unfinished, image.length + gap.length + offset],
+              [complete, image.length],
+            ]) {
+              const input = image + gap + trial + suffix;
+              assert.equal(parse.scanInlineGroup(input, 0), end, input);
+              const tokens = parse.expandInline(lex('p ' + input));
+              const close = tokens.find(
+                (token) => token.type === 'end-ref-image',
+              );
+              assert.equal(close.loc.start.column, end + 2, input);
+              assert.doesNotThrow(() => parse(tokens), input);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
 test('a rejected expression cannot promote its quoted data to a sibling', () => {
   const defs = 'references\n  k@[x /short\n  k@[x] /long\n';
   for (const [candidate, alt, rest] of [

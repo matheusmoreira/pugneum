@@ -2129,6 +2129,38 @@ test('replacing the root map preserves aliases on surviving syntax siblings', ()
   }
 });
 
+test('owned source aliases can survive on a list after its last owned child leaves', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const edit of ['empty', 'replace', 'move']) {
+    const root = make('mixin local\n  p Local');
+    const registry = Object.freeze(filter.sources(root));
+    const declaration = root.nodes[0].nodes.pop();
+    const list = [Object.freeze(declaration)];
+    list.data = Object.freeze({
+      registry,
+      providers: new Map([[registry, registry[origins]]]),
+    });
+    root.nodes.push(...parseAt(':bring', 'host.pg').nodes);
+    filter(root, {bring: {type: 'syntax', filter: () => list}});
+    const part = root.nodes[1];
+    const before = part.nodes;
+    const child = before.shift();
+    const unrelated = parseAt('p Other', 'host.pg').nodes[0];
+    if (edit === 'move') root.nodes[0].nodes.push(child);
+    if (edit === 'replace') before.push(unrelated);
+    const more = parseAt(':more', 'host.pg').nodes[0];
+    root.nodes.push(more);
+    filter(root, {more: {type: 'pugneum', filter: () => 'p More'}});
+    const current = filter.sources(root);
+    assert.equal(part.nodes.data.registry, current);
+    assert.equal(part.nodes.data.providers.get(current), current[origins]);
+    assert.equal(part.nodes.data.registry[more.filename], 'p More');
+    if (edit === 'replace') assert.equal(part.nodes[0], unrelated);
+    assert.equal(before.data.registry, registry);
+    assert.equal(list.data.registry, registry);
+  }
+});
+
 test('a nested publisher keeps its registry and coordinates together during recomposition', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

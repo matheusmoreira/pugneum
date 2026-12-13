@@ -196,6 +196,7 @@ class Compiler {
         this.fields,
       );
       reserved = entries.length;
+      return entries.at(-1);
     };
     const occurrence = (entry, role) => {
       if (role === 'MixinParameter') return;

@@ -509,11 +509,20 @@ function trackCarriers(
     if (role === 'Block') return roots.get(record);
     if (role === 'Mixin') return publisher(roots.get(record));
   }
+  // Preflight can reject a child before recording its role. Use the
+  // occurrence actually being validated, including its physical ancestors.
+  function atFailure(frame) {
+    for (; frame; frame = frame.parent) {
+      const own = rootFor(frame.node, frame.type);
+      if (own) return own;
+    }
+  }
   return {
     registries,
     publisher,
     withdraw,
     rootFor,
+    atFailure,
     synchronize,
     get owners() {
       synchronize();
@@ -574,13 +583,15 @@ function trackCarriers(
       const effective = own || owners.get(parent) || fallback;
       owners.set(record, effective);
     },
-    // Preflight can reject a child before recording its role. Use the
-    // occurrence actually being validated, including its physical ancestors.
-    atFailure(frame) {
-      for (; frame; frame = frame.parent) {
-        const own = rootFor(frame.node, frame.type);
-        if (own) return own;
-      }
+    // A validation charge can precede this occurrence's registration. Its
+    // parent is on the last accepted path, but an intervening sibling may
+    // have published a map that was missing when we entered the parent.
+    atCharge(record, parent, last) {
+      const own = publisher(roots.get(record));
+      if (own) return own;
+      for (let frame = last; frame; frame = frame.parent)
+        if (frame.type && frame.node === parent) return atFailure(frame);
+      return owners.get(parent || record);
     },
   };
 }
@@ -1140,10 +1151,8 @@ function trackLocations(
       return location(coordinates, undefined, () => {
         if (registryKey in record && !carriers.roots.has(record))
           add(record, read(record, 'type', fields), parent, fields, !prepare);
-        prepare?.();
-        const carrier =
-          carriers.publisher(carriers.roots.get(record)) ||
-          (parent ? carriers.owners.get(parent) : carriers.owners.get(record));
+        const last = prepare?.();
+        const carrier = carriers.atCharge(record, parent, last);
         return {
           carrier,
           coordinates: project ? project(coordinates, carrier) : coordinates,

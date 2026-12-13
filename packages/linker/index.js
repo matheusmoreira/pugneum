@@ -394,7 +394,7 @@ function prepareLink(ast, options) {
     readField(record, retainedSources, fields),
   );
   carriers.add(ast, 'Block');
-  let failedCarrier;
+  let failedCarrier, lastOccurrence;
   function composeSources(failed, carrier, charge = false) {
     if (!carriers.registries.size) return;
     const {
@@ -486,9 +486,7 @@ function prepareLink(ast, options) {
       if (location) return location;
       if (retainedSources in record)
         carriers.add(record, readField(record, 'type', fields), parent);
-      const carrier =
-        carriers.roots.get(record) ||
-        (parent ? carriers.owners.get(parent) : carriers.owners.get(record));
+      const carrier = carriers.atCharge(record, parent, lastOccurrence);
       const composed = composeSources(coordinates, carrier);
       const filename =
         composed?.carrierNames.get(carrier)?.get(coordinates.filename) ??
@@ -519,6 +517,7 @@ function prepareLink(ast, options) {
       [Symbol.for('pugneum.collectSourceRegistries')]: sourceRegistries,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         occurrence(entry, role) {
+          lastOccurrence = entry;
           if (roles.has(entry.node)) shared.add(entry.node);
           carriers.occurrence(entry, role);
         },

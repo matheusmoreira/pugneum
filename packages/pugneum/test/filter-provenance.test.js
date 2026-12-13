@@ -4689,6 +4689,14 @@ test('renderer diagnostics follow the accepted include filters', () => {
     const doc = parseAt(source, 'host.pg');
     const [include] = doc.nodes;
     const filters = include.filters;
+    const run = () => render(doc, {filename: 'host.pg', source});
+    const expected = {
+      code: 'PUGNEUM:UNRESOLVED_AST_NODE',
+      msg: filtered ? /requires filter/ : /requires load -> link\.assemble/,
+      filename: 'host.pg',
+      source,
+    };
+    assert.throws(run, expected);
     let reads = 0;
     Object.defineProperty(include, 'filters', {
       get() {
@@ -4696,12 +4704,7 @@ test('renderer diagnostics follow the accepted include filters', () => {
         return filters;
       },
     });
-    assert.throws(() => render(doc, {source}), {
-      code: 'PUGNEUM:UNRESOLVED_AST_NODE',
-      msg: filtered ? /requires filter/ : /requires load -> link\.assemble/,
-      filename: 'host.pg',
-      source,
-    });
+    assert.throws(run, expected);
   }
 });
 

@@ -1625,6 +1625,38 @@ test('a scalar keeps its consumed filename only while it retains the input', () 
   }
 });
 
+test('direct edits to a shared origin change its reservation before the next allocation', () => {
+  const key = '<filter end output #2 from host.pg:2:1>';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const claimed of [true, false]) {
+    const sources = {};
+    const earlier = filter(
+      parseAt(':other', claimed ? 'other.pg' : key),
+      {other: {type: 'pugneum', filter: () => 'p Other'}},
+      {sources},
+    );
+    const name = earlier.nodes[0].filename;
+    const doc = filter(
+      parseAt(':middle\n:end', 'host.pg'),
+      {
+        middle: {type: 'pugneum', filter: () => 'p Middle'},
+        end: {
+          type: 'pugneum',
+          filter() {
+            sources[origins][name] = claimed ? key : 'other.pg';
+            return 'p End';
+          },
+        },
+      },
+      {sources},
+    );
+    assert.equal(
+      doc.nodes[1].filename,
+      claimed ? '<filter end output #3 from host.pg:2:1>' : key,
+    );
+  }
+});
+
 test('only surviving terminal origins reserve a later generated filename', () => {
   const key = '<filter end output #2 from host.pg:2:1>';
   for (const mode of ['unrelated', 'retained', 'consumed']) {

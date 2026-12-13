@@ -138,11 +138,6 @@ function inspectGeneratedAst(root, inheritedMixinContext, compilation, locate) {
   return unsupported;
 }
 
-function registerSyntaxLocations(records, parents, locations, fields) {
-  for (const [record, role] of records)
-    locations.add(record, role, parents.get(record), fields);
-}
-
 function validateGeneratedAst(
   ast,
   name,
@@ -154,8 +149,9 @@ function validateGeneratedAst(
   mixinContext,
   fields,
   registries,
-  syntaxParents,
+  syntax,
 ) {
+  const syntaxParents = syntax?.parents;
   const root = Array.isArray(ast)
     ? {
         type: 'Block',
@@ -169,16 +165,21 @@ function validateGeneratedAst(
   const locations = options[filterLocations];
   // A failed preflight still needs the providers seen up to the failure.
   // Successful validation leaves the candidate unpublished until acceptance.
+  const project = (coordinates, owner) =>
+    !syntax || owner === locations.inputOwner(invocation)
+      ? nodeCoordinates(coordinates, invocation, syntax?.filename)
+      : nodeCoordinates(coordinates);
   const prepare =
     syntaxParents &&
-    (() => registerSyntaxLocations(records, syntaxParents, locations, fields));
+    (() => locations.addSyntax(records, syntaxParents, fields, project));
   const locate = (record, coordinates, parent) =>
     locations.preflight(
       record,
-      nodeCoordinates(coordinates, invocation),
-      parent || invocation,
+      coordinates,
+      syntaxParents && parent === root ? invocation : parent || invocation,
       fields,
       prepare,
+      project,
     );
   let unsupported;
   try {
@@ -435,13 +436,13 @@ function acceptGeneratedOutput(
   } else if (registries) {
     for (const registry of registries) ownedRegistries.set(registry, registry);
   }
-  function inheritLocation(record) {
-    const location = nodeLocation(record, undefined, invocation);
+  function inheritLocation(record, projected) {
+    const location = nodeCoordinates(record, invocation, projected);
     for (const field of locationFields) {
       const value = record[field];
       if (
         location[field] != null &&
-        (value == null || (field === 'filename' && value === ''))
+        (value == null || (field === 'filename' && value !== location.filename))
       ) {
         const descriptor = Object.getOwnPropertyDescriptor(record, field);
         if (validateCopy && !copies)
@@ -998,8 +999,9 @@ function registerGeneratedSource(result, name, invocation, options, state) {
 // emits the frame when `source` is a non-empty string containing the line
 // (see packages/error/index.js). `options.sources` is the loader-populated
 // filename→source map; `options.source` is the entry-file source.
-function nodeCoordinates(node, fallback) {
-  const filename = node?.filename || fallback?.filename;
+function nodeCoordinates(node, fallback, projected) {
+  const local = node?.filename;
+  const filename = !local || local === projected ? fallback?.filename : local;
   const origin = filename === fallback?.filename ? fallback : undefined;
   return {
     line: node ? node.line ?? origin?.line : 0,
@@ -1450,7 +1452,7 @@ function applyFilterResult(
           mixinContext,
           schemaFields,
           schemaFields && registries,
-          parents,
+          {parents, filename: invocation.filename},
         );
       const generatedRecords = validate(result, fields);
       context.compilation.charge(
@@ -1469,24 +1471,15 @@ function applyFilterResult(
         registries,
       );
       const locations = options[filterLocations];
-      registerSyntaxLocations(records, parents, locations);
+      locations.addSyntax(records, parents);
       // A local key identifies a source only inside its publisher. Restore
       // projected echoes and fill missing coordinates under the same binding.
       // Parameter locations are annotations in their declaration's scope.
       const owner = locations.inputOwner(node);
       for (const [record, role] of records) {
         const scope = role === 'MixinParameter' ? parents.get(record) : record;
-        if (locations.inputOwner(scope) !== owner) continue;
-        if (
-          invocation.filename !== node.filename &&
-          record.filename === invocation.filename
-        ) {
-          const field = 'filename';
-          const descriptor = Object.getOwnPropertyDescriptor(record, field);
-          context.rollback.locations.push({record, field, descriptor});
-          writeFilterField(record, field, node.filename);
-        }
-        inheritLocation(record);
+        if (locations.inputOwner(scope) === owner)
+          inheritLocation(record, invocation.filename);
       }
       const sources = locations.syntaxSources(
         node,

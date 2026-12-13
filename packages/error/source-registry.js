@@ -758,10 +758,11 @@ function trackLocations(
 
   // A new generated source belongs to the current output map even before
   // that map is published on the root. Retained Blocks take precedence.
+  function inputRegistry(carrier) {
+    return carrier || (generated ? options.sources : undefined);
+  }
   function inputOwner(record) {
-    return (
-      carriers.owners.get(record) || (generated ? options.sources : undefined)
-    );
+    return inputRegistry(carriers.owners.get(record));
   }
 
   function reserveAuthoredNames() {
@@ -841,7 +842,7 @@ function trackLocations(
     let view, filename;
     function resolve() {
       if (view) return;
-      if (prepare) carrier = prepare();
+      if (prepare) ({carrier, coordinates} = prepare());
       const original = coordinates.filename;
       view = sources(original, carrier);
       filename =
@@ -849,8 +850,14 @@ function trackLocations(
         original;
     }
     return {
-      line: coordinates.line,
-      column: coordinates.column,
+      get line() {
+        if (prepare) resolve();
+        return coordinates.line;
+      },
+      get column() {
+        if (prepare) resolve();
+        return coordinates.column;
+      },
       get filename() {
         resolve();
         return filename;
@@ -870,6 +877,22 @@ function trackLocations(
 
   return {
     add,
+    addSyntax(records, parents, fields, project) {
+      for (const [record, role] of records)
+        add(record, role, parents.get(record), fields);
+      // A rejected syntax candidate is never annotated. Reserve the names
+      // it would have used after acceptance, once all its publishers are known.
+      if (project) {
+        for (const record of records.keys()) {
+          const entry = edges.get(record);
+          if (entry)
+            entry.filename = project(
+              {filename: filenameOf(entry)},
+              inputOwner(record),
+            ).filename;
+        }
+      }
+    },
     consume(record) {
       const entry = edges.get(record);
       if (entry) consume([entry]);
@@ -1066,15 +1089,20 @@ function trackLocations(
       view = undefined;
     },
     location,
-    preflight(record, coordinates, parent, fields, prepare) {
+    preflight(record, coordinates, parent, fields, prepare, project) {
       return location(coordinates, undefined, () => {
         if (registryKey in record && !carriers.roots.has(record))
           add(record, read(record, 'type', fields), parent, fields, !prepare);
         prepare?.();
-        return (
-          carriers.roots.get(record) ||
-          (parent ? carriers.owners.get(parent) : carriers.owners.get(record))
-        );
+        const carrier =
+          carriers.publisher(carriers.roots.get(record)) ||
+          (parent ? carriers.owners.get(parent) : carriers.owners.get(record));
+        return {
+          carrier,
+          coordinates: project
+            ? project(coordinates, inputRegistry(carrier))
+            : coordinates,
+        };
       });
     },
   };

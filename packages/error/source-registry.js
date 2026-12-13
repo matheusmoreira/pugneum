@@ -934,7 +934,7 @@ function trackLocations(
     // A late syntax result can introduce a new, independently authored
     // filename already used by an earlier filter. Its Block must keep that
     // distinction during this pass and when a later stage reads the tree.
-    syntaxSources(invocation, records, completed, restoreLocalName) {
+    syntaxSources(invocation, records, completed) {
       const inherited = carriers.owners.get(invocation);
       const registry = inherited || options.sources;
       const scope = new Set();
@@ -949,10 +949,6 @@ function trackLocations(
         )
           continue;
         scope.add(record);
-        // Plugin-visible names include any disambiguation. Store a reference
-        // to this invocation under its carrier's key so a later composition
-        // can project it again. Independently published branches are separate.
-        restoreLocalName?.(record);
         const filename = record.filename;
         if (
           !filename ||

@@ -1470,23 +1470,29 @@ function applyFilterResult(
       );
       const locations = options[filterLocations];
       registerSyntaxLocations(records, parents, locations);
+      // A local key identifies a source only inside its publisher. Restore
+      // projected echoes and fill missing coordinates under the same binding.
+      // Parameter locations are annotations in their declaration's scope.
+      const owner = locations.inputOwner(node);
+      for (const [record, role] of records) {
+        const scope = role === 'MixinParameter' ? parents.get(record) : record;
+        if (locations.inputOwner(scope) !== owner) continue;
+        if (
+          invocation.filename !== node.filename &&
+          record.filename === invocation.filename
+        ) {
+          const field = 'filename';
+          const descriptor = Object.getOwnPropertyDescriptor(record, field);
+          context.rollback.locations.push({record, field, descriptor});
+          writeFilterField(record, field, node.filename);
+        }
+        inheritLocation(record);
+      }
       const sources = locations.syntaxSources(
         node,
         records,
         context.sourceState.completedSources,
-        invocation.filename !== node.filename
-          ? (record) => {
-              if (record.filename !== invocation.filename) return;
-              const field = 'filename';
-              const descriptor = Object.getOwnPropertyDescriptor(record, field);
-              context.rollback.locations.push({record, field, descriptor});
-              writeFilterField(record, field, node.filename);
-            }
-          : undefined,
       );
-      // A plugin can echo the projected invocation filename. Establish its
-      // local identity before deciding which coordinates it can inherit.
-      for (const record of records.keys()) inheritLocation(record);
       const wrap =
         sources &&
         (node === context.sourceState.root || !canCarrySources(node));

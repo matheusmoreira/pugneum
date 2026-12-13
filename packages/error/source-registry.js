@@ -182,24 +182,35 @@ function generatedAllocation(block, registry, token, filename) {
   const identify = sourceEntryIdentities();
   const origins = originsOf(registry);
   let selected;
+  let ambiguous = false;
   for (const name of candidates) {
-    const provider =
-      allocation || candidates.length === 1
-        ? records.get(name)?.provider
-        : generatedProviders.get(token);
+    const record = records.get(name);
+    const provider = allocation
+      ? record.predecessors?.get(allocation) ?? record.provider
+      : candidates.length === 1
+      ? record?.historical ?? record?.provider
+      : generatedProviders.get(token);
     if (!sameProvider(provider, registry, origins, name, identify)) continue;
-    if (selected !== undefined) return;
+    // An unchanged copy can appear after any number of overrides.
+    if (allocation && record.identity === allocation) return name;
+    if (selected !== undefined) ambiguous = true;
     selected = name;
   }
-  return selected;
+  if (!ambiguous) return selected;
+}
+
+function sameSourceEntry(provider, registry, name, identify) {
+  return (
+    Object.hasOwn(provider, 'source') === Object.hasOwn(registry, name) &&
+    (!Object.hasOwn(provider, 'source') ||
+      identify(provider, 'source') === identify(registry, name))
+  );
 }
 
 function sameProvider(provider, registry, origins, name, identify) {
   return (
     provider &&
-    Object.hasOwn(provider, 'source') === Object.hasOwn(registry, name) &&
-    (!Object.hasOwn(provider, 'source') ||
-      identify(provider, 'source') === identify(registry, name)) &&
+    sameSourceEntry(provider, registry, name, identify) &&
     identify(provider, 'origin') === identify(origins, name)
   );
 }
@@ -1785,6 +1796,15 @@ function rememberOrigin(record, field, origins, key) {
   );
 }
 
+// A direct edit revokes a detached occurrence's match until its descriptors
+// are restored. A projection that actually sees the edited entry receives
+// the new allocation instead. Keep the proof on the registry so a detached
+// Block needs only its identity, even for a getter bound to a receiver.
+function inheritAllocation(record, identity, guard) {
+  const predecessors = (record.predecessors ??= new Map());
+  if (!guard || !predecessors.has(identity)) predecessors.set(identity, guard);
+}
+
 function compose(registries, overlay, authoredNames, active) {
   const sources = merge();
   const originsOut = sources[originsKey];
@@ -1835,11 +1855,12 @@ function compose(registries, overlay, authoredNames, active) {
       if (provider.previous) record.previous = provider.previous;
       // A copy alone cannot reestablish a historical match revoked by
       // directly editing either provider. Restoring the descriptors can.
+      const historical = previous?.historical ?? previous?.provider;
       if (
-        previous?.provider &&
-        !sameProvider(previous.provider, registry, origins, key, identify)
+        historical &&
+        !sameProvider(historical, registry, origins, key, identify)
       )
-        record.provider = previous.provider;
+        record.historical = historical;
       if (projected) {
         rememberOrigin(record, 'original', original, originalKey);
         rememberOrigin(record, 'retained', originsOut, name);
@@ -1857,25 +1878,35 @@ function compose(registries, overlay, authoredNames, active) {
         generatedEntry(registry, key) !== generatedEntry(sources, name)
       )
         continue;
-      if (!successors.has(previous.identity))
-        successors.set(previous.identity, new Set());
-      successors.get(previous.identity).add(record);
-      for (const id of previous.predecessors || [])
-        (record.predecessors ??= new Set()).add(id);
+      const live = sameProvider(
+        previous.provider,
+        registry,
+        origins,
+        key,
+        identify,
+      );
+      if (live) {
+        if (!successors.has(previous.identity))
+          successors.set(previous.identity, {
+            provider: previous.provider,
+            records: new Map(),
+          });
+        successors.get(previous.identity).records.set(record, name);
+      } else inheritAllocation(record, previous.identity, previous.provider);
+      for (const [id, guard] of previous.predecessors || []) {
+        const matches = guard
+          ? sameProvider(guard, registry, origins, key, identify)
+          : live;
+        inheritAllocation(
+          record,
+          id,
+          matches ? undefined : guard ?? previous.provider,
+        );
+      }
     }
     registryCopies.set(registry, sources);
     if (origins) registryCopies.set(origins, originsOut);
   }
-  // Keep a single identity across ordinary copies and renames. When a
-  // provider splits, each side gets a distinct identity. A detached Block
-  // from before the split still needs an unambiguous live provider.
-  for (const [identity, records] of successors) {
-    for (const record of records) {
-      if (records.size === 1 && !record.identity) record.identity = identity;
-      else (record.predecessors ??= new Set()).add(identity);
-    }
-  }
-  for (const record of allocations.values()) record.identity ??= Symbol();
   // Assembly also owns references that arrived through a previous syntax
   // copy. Their metadata and coordinates follow the live provider.
   for (const [alias, provider] of publishedAliases.get(registries) || []) {
@@ -1908,6 +1939,22 @@ function compose(registries, overlay, authoredNames, active) {
     registryCopies.set(overlay, sources);
     if (overlayOrigins) registryCopies.set(overlayOrigins, originsOut);
   }
+  // An explicit override can fork two otherwise identical copies before
+  // they are composed together. Keep the prior identity on ordinary copies
+  // and renames only. An off-tree occurrence can follow a unique override.
+  for (const [identity, {provider, records}] of successors) {
+    for (const [record, name] of records) {
+      if (
+        records.size === 1 &&
+        !record.identity &&
+        sameSourceEntry(provider, sources, name, identify)
+      ) {
+        record.identity = identity;
+        record.predecessors?.delete(identity);
+      } else inheritAllocation(record, identity);
+    }
+  }
+  for (const record of allocations.values()) record.identity ??= Symbol();
   finishRegistry(sources, allocations, publishers, registries);
   return {sources, registryCopies, carrierNames};
 }

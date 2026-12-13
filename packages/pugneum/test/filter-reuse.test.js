@@ -1134,9 +1134,203 @@ for (const mixin of [false, true]) {
   });
 }
 
+test('a generated declaration scopes a single body just like a Block', () => {
+  const own = 'mixin card\n  p own';
+  for (const wrapped of [true, false]) {
+    for (const source of [own, '', 'supplied']) {
+      for (const input of [':probe', 'img(src=fresh)', 'br bad']) {
+        const doc = filter(parseAt(':make\n:other'), {
+          make: {type: 'pugneum', filter: () => own},
+          other: {type: 'pugneum', filter: () => 'p discarded'},
+        });
+        const [parent, discarded] = doc.nodes.splice(0);
+        const filename = source === own ? parent.filename : discarded.filename;
+        const body = parseAt(input, filename);
+        const declaration = parent.nodes[0];
+        declaration.block = wrapped ? body : body.nodes[0];
+        walk.validate(parent, {allowAliases: false});
+        doc.nodes.push(...parseAt(':reuse\n+card').nodes);
+        const seen = [];
+        const filters = {
+          reuse: {type: 'syntax', filter: () => [parent]},
+          probe: probeSource(seen),
+        };
+        if (!wrapped && !source) {
+          const before = Object.getOwnPropertyDescriptors(declaration);
+          doc.nodes.push(...parseAt(':late').nodes);
+          filters.late = {
+            type: 'text',
+            filter() {
+              throw Error('late');
+            },
+          };
+          assert.throws(() => filter(doc, filters), {
+            code: 'PUGNEUM:FILTER_ERROR',
+            message: /late/,
+          });
+          assert.deepEqual(
+            Object.getOwnPropertyDescriptors(declaration),
+            before,
+          );
+          doc.nodes.pop();
+          seen.length = 0;
+        }
+        const sources =
+          source === 'supplied' ? {[filename]: source} : undefined;
+        filter(doc, filters, {sources});
+        if (input === ':probe') assert.deepEqual(seen, [[filename, source]]);
+        if (input === 'img(src=fresh)')
+          assert.deepEqual(imageWarnings(doc), [[filename, source]]);
+        for (const tree of [doc, link.resolve(doc, {warnings: []})]) {
+          if (input === 'br bad')
+            assert.throws(() => render(tree), {
+              code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+              filename,
+              source,
+            });
+          else
+            assert.equal(
+              render(tree),
+              input === ':probe'
+                ? source
+                  ? 'found'
+                  : 'missing'
+                : '<img src="fresh">',
+            );
+        }
+      }
+    }
+  }
+});
+
+test('a renamed declaration keeps its source when its former publisher returns', () => {
+  const source = 'mixin card\n  img(src=x)';
+  for (const frozen of [false, true]) {
+    for (const order of [
+      'standalone',
+      'absent',
+      'first',
+      'last',
+      'later pass',
+    ]) {
+      const second = generate(source);
+      const item = second.nodes.pop();
+      const name = item.filename;
+      const standalone = order === 'standalone';
+      const doc = standalone
+        ? parseAt('')
+        : link.assemble({type: 'Block', nodes: [generate('p First'), second]});
+      const [reuse, publish, call] = parseAt(':reuse\n:publish\n+card').nodes;
+      if (order === 'first') doc.nodes.push(publish);
+      doc.nodes.push(reuse);
+      if (order === 'last') doc.nodes.push(publish);
+      doc.nodes.push(call);
+      if (frozen) Object.freeze(item);
+      const original = item.nodes[0];
+      const before = Object.getOwnPropertyDescriptors(original);
+      const expected = standalone
+        ? [name, '']
+        : [name + ' [fragment 2]', source];
+      filter(doc, {
+        reuse: {type: 'syntax', filter: () => [item]},
+        publish: {type: 'syntax', filter: () => [second]},
+      });
+      assert.deepEqual(imageWarnings(doc), [expected], order);
+      if (order === 'later pass') doc.nodes.push(second);
+      const declaration = reuse.nodes[0].nodes[0];
+      declaration.block.nodes.push(
+        ...parseAt(':probe', declaration.filename).nodes,
+      );
+      const seen = [];
+      filter(doc, {probe: probeSource(seen)});
+      assert.deepEqual(seen, [expected], order);
+      assert.deepEqual(imageWarnings(doc), [expected], order);
+      assert.equal(
+        render(doc),
+        standalone ? '<img src="x">missing' : '<p>First</p><img src="x">found',
+      );
+      if (frozen)
+        assert.deepEqual(Object.getOwnPropertyDescriptors(original), before);
+    }
+  }
+});
+
+test('nested syntax inherits verified ancestors across a private source map', () => {
+  for (const mode of [
+    'shared',
+    'split',
+    'clone',
+    'assembly',
+    'edited',
+    'replaced',
+  ]) {
+    let doc = filter(parseAt(':make\n:other'), {
+      make: {type: 'pugneum', filter: () => ':inner'},
+      inner: {type: 'pugneum', filter: () => 'p inner'},
+      other: {type: 'pugneum', filter: () => 'p other'},
+    });
+    const [parent, other] = doc.nodes.splice(0);
+    const inner = parent.nodes[0];
+    const key = parent.filename;
+    const seen = [];
+    const filters = {
+      reuse: {type: 'syntax', filter: () => [parent]},
+      give: {
+        type: 'syntax',
+        filter: () => [
+          parseAt(':probe\nimg(src=x)', key),
+          parseAt(':probe', inner.filename),
+          parseAt(':probe', other.filename),
+        ],
+      },
+      probe: probeSource(seen),
+    };
+    doc.nodes.push(...parseAt(':reuse').nodes);
+    if (mode !== 'shared') inner.nodes.push(parseAt('p fresh', other.filename));
+    let live = inner;
+    if (mode !== 'shared' && mode !== 'split') {
+      filter(doc, filters);
+      assert.equal(filter.sources(inner)[key], ':inner');
+      if (mode === 'clone') doc = walk(doc, null, {clone: true});
+      if (mode === 'assembly') doc = link.assemble(doc);
+      if (mode === 'edited') filter.sources(inner)[key] = 'different';
+      if (mode === 'replaced')
+        Object.defineProperty(inner, Symbol.for('pugneum.sourceRegistry'), {
+          value: {[key]: 'explicit'},
+        });
+      live = doc.nodes[0].nodes[0].nodes[0];
+    }
+    live.nodes.push(...parseAt(':give', live.filename).nodes);
+    filter(doc, filters);
+    const outer =
+      mode === 'replaced' ? 'explicit' : mode === 'edited' ? '' : ':inner';
+    const local = mode === 'replaced' ? '' : 'p inner';
+    assert.deepEqual(
+      seen,
+      [
+        [key, outer],
+        [inner.filename, local],
+        [other.filename, ''],
+      ],
+      mode,
+    );
+    assert.deepEqual(imageWarnings(doc), [[key, outer]], mode);
+    assert.equal(
+      render(doc),
+      '<p>inner</p>' +
+        (mode === 'shared' ? '' : '<p>fresh</p>') +
+        (outer ? 'found' : 'missing') +
+        '<img src="x">' +
+        (local ? 'found' : 'missing') +
+        'missing',
+      mode,
+    );
+  }
+});
+
 test('a nested generation retains verified ancestor renames through syntax reuse', () => {
   for (const renameInner of [false, true]) {
-    for (const detach of ['after', 'before', 'clone']) {
+    for (const detach of ['after', 'before', 'clone', 'split', 'split clone']) {
       let outer;
       const second = filter(parseAt(':make'), {
         make: {type: 'pugneum', filter: () => ':inner'},
@@ -1152,6 +1346,20 @@ test('a nested generation retains verified ancestor renames through syntax reuse
       const inner = second.nodes[0].nodes[0];
       const innerKey = inner.filename;
       const payload = inner.nodes[0].nodes[0];
+      const split = detach.startsWith('split');
+      if (split) {
+        second.nodes.push(...parseAt(':extra').nodes);
+        filter(second, {extra: {type: 'pugneum', filter: () => 'p extra'}});
+        const extra = second.nodes.pop();
+        const parent = second.nodes.pop();
+        inner.nodes.push(parseAt('p temp', extra.filename));
+        second.nodes.push(...parseAt(':first').nodes);
+        filter(second, {first: {type: 'syntax', filter: () => [parent]}});
+        assert.notEqual(filter.sources(inner), filter.sources(second));
+        assert.equal(filter.sources(inner)[outer], ':inner');
+        assert.deepEqual(imageWarnings(second), [[outer, ':inner']]);
+        second.nodes = [parent];
+      }
       for (const key of [outer, innerKey])
         payload.nodes.push(...parseAt(':probe', key).nodes);
       const first = renameInner
@@ -1164,7 +1372,7 @@ test('a nested generation retains verified ancestor renames through syntax reuse
       const doc = link.assemble({type: 'Block', nodes: [first, second]});
       const holder = doc.nodes[1];
       item ??= holder.nodes.pop();
-      if (detach === 'clone') item = walk(item, null, {clone: true});
+      if (detach.endsWith('clone')) item = walk(item, null, {clone: true});
       // A distinct occurrence with the old spelling must not move with
       // the ordinary references to the enclosing output.
       const foreign = renameInner
@@ -1209,7 +1417,8 @@ test('a nested generation retains verified ancestor renames through syntax reuse
         '<p>Conflict</p>' +
           (renameInner ? '<p>First</p>' : '') +
           '<img src="y">foundfound<img src="z">' +
-          (renameInner ? 'found' : 'missing'),
+          (renameInner ? 'found' : 'missing') +
+          (split ? '<p>temp</p>' : ''),
       );
     }
   }

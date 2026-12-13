@@ -4570,6 +4570,108 @@ test('serializing a filter body leaves opaque entries for syntax reuse', () => {
   }
 });
 
+function footnoteBody(first, middle) {
+  const source = 'footnotes\n  note\n    ' + first + '\n    middle\n    last';
+  const body = parseAt(source, 'note.pg').nodes[0].definitions[0].block;
+  body.nodes.find((node) => node.val === 'middle').val = middle;
+  return body;
+}
+
+function filterFootnoteBody(body, type) {
+  const render = require('pugneum-renderer');
+  const [outer] = parseAt(':capture', 'host.pg').nodes;
+  outer.block = body;
+  let received;
+  const doc = filter(parseAt(':emit', 'host.pg'), {
+    emit: {type: 'syntax', filter: () => [outer]},
+    capture: {
+      type,
+      filter(input) {
+        received = input;
+        return input;
+      },
+    },
+  });
+  return [received, render(doc)];
+}
+
+for (const [first, prefix] of [
+  ['first', 'first'],
+  ['*(first)', '<strong>first</strong>'],
+]) {
+  test(`filter bodies preserve footnote lines starting with ${first}`, () => {
+    const render = require('pugneum-renderer');
+    for (const [marked, middle, suffix] of [
+      [true, 'middle', ' middle last'],
+      [false, '', '  last'],
+      [true, '', ' last'],
+      [true, ' \t', ' last'],
+    ]) {
+      for (const wrapped of [true, false]) {
+        const body = footnoteBody(first, middle);
+        if (!marked) delete body.isFootnoteBody;
+        const expected = render(body);
+        assert.equal(expected, prefix + suffix);
+        const block = wrapped ? {type: 'Block', nodes: [body]} : body;
+        assert.deepEqual(filterFootnoteBody(block, 'html'), [
+          expected,
+          expected,
+        ]);
+      }
+    }
+  });
+}
+
+test('footnote filter bodies keep typed text at the outer callback boundary', () => {
+  for (const type of ['text', 'html']) {
+    const body = footnoteBody('first', '');
+    body.nodes[0] = parseAt(':text\n  <tag>&', 'note.pg').nodes[0];
+    const html = '&lt;tag&gt;&amp; last';
+    const input = type === 'text' ? '<tag>& last' : html;
+    assert.deepEqual(filterFootnoteBody(Object.freeze(body), type), [
+      input,
+      html,
+    ]);
+  }
+});
+
+test('footnote filter bodies use the accepted flags and serialized input source', () => {
+  const doc = parseAt(':capture', 'host.pg');
+  const body = footnoteBody('first', '');
+  doc.nodes[0].block = body;
+  for (const [record, key] of [
+    [body, 'isFootnoteBody'],
+    [body.nodes[1], 'isFootnoteSeparator'],
+  ]) {
+    let seen = false;
+    Object.defineProperty(record, key, {
+      get() {
+        assert.equal(this, record);
+        assert.equal(seen, false, 'second read of ' + key);
+        seen = true;
+        return true;
+      },
+    });
+    Object.defineProperty(record, 'metadata', {
+      enumerable: true,
+      get() {
+        assert.fail('read unrelated metadata');
+      },
+    });
+  }
+  let received;
+  filter(doc, {
+    capture: {
+      type: 'html',
+      filter(input, attrs, context) {
+        received = [input, context.body.source];
+        return input;
+      },
+    },
+  });
+  assert.deepEqual(received, ['first last', 'first last']);
+});
+
 test('rendering checks the validated mixin call list without reading its entries', () => {
   const render = require('pugneum-renderer');
   const source = 'mixin local\n  p body\n+local';

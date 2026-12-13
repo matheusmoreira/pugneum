@@ -844,6 +844,12 @@ function trackLocations(
     add,
     consume,
     afterCallback() {
+      // User code may edit a published map directly. A matching publisher
+      // can retain its identity even though its copied descriptors changed.
+      // Rebuild the view on demand. Only the caller's overlay can also be
+      // indexed directly, without going through a newly composed view.
+      view = undefined;
+      if (indexedRegistry === overlay) indexedRegistry = undefined;
       carriers.synchronize(true);
     },
     dependsOnPublisher(record) {

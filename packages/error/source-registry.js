@@ -810,6 +810,9 @@ function trackLocations(
     afterCallback() {
       carriers.synchronize(true);
     },
+    dependsOnPublisher(record) {
+      return deferred.has(record);
+    },
     publisher: carriers.publisher,
     get owners() {
       return carriers.owners;
@@ -831,7 +834,6 @@ function trackLocations(
     // distinction during this pass and when a later stage reads the tree.
     syntaxSources(invocation, records, completed, restoreLocalName) {
       const inherited = carriers.owners.get(invocation);
-      if (!inherited && !completed.size) return;
       const registry = inherited || options.sources;
       const scope = new Set();
       const independent = new Set();

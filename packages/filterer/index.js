@@ -1346,11 +1346,11 @@ function applyFilterResult(
       context.enteredFilters.get(node).generated = generated.filename;
       const locations = options[filterLocations];
       const enclosing = locations.owners.get(node);
-      // A declaration root cannot publish a registry. Keep fresh output on
-      // its own Block unless an enclosing Block already publishes this map.
-      const foreign = enclosing
-        ? enclosing !== options.sources
-        : !context.sourceState.root;
+      // Reparsed output keeps its known source even if a moved declaration
+      // above it gains or loses a publisher after this invocation.
+      const foreign =
+        locations.dependsOnPublisher(node) ||
+        (enclosing ? enclosing !== options.sources : !context.sourceState.root);
       if (foreign)
         Object.defineProperty(ast, sourceRegistry, {
           configurable: true,

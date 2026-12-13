@@ -1617,6 +1617,105 @@ test('every escape retains its field until the literal label closes', () => {
     }
 });
 
+test('a failed owner keeps images in colon children and visible inline fields', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  for (const [attrs, code, offset] of [
+    ['a A t="]"', 'PUGNEUM:DUPLICATE_ATTRIBUTE', 2],
+    ['a="]"b', 'PUGNEUM:MALFORMED_ATTRIBUTE', 5],
+  ])
+    for (const first of ['![r \\@[x]', '![k@[x]'])
+      for (const [parent, body] of [
+        ['i', ': img(src=p)'],
+        ['i', ': em: img(src=p)'],
+        ['em: i', ': .nested: IMG(src=p)'],
+        ['i', ' ?(!(p) title)'],
+        ['i', ' ?("!(p)" title)'],
+        ['i', ' ?(#(img) title)'],
+        ['i', ' ?(![r] title)'],
+        ['i', ' ?("*(#(img))" title)'],
+        ['i', ': em ?(!(p) title)'],
+      ]) {
+        const group = '#(' + parent + '(' + attrs + ')' + body + ')';
+        const legal = '#(' + parent + '(a b t="]")' + body + ')';
+        const input = first + ' ' + group;
+        assert.ok(
+          /<img\b/i.test(pg.render(defs + 'p ' + legal, {warnings: []})),
+          legal,
+        );
+        assert.throws(() => paragraph(group), {code}, group);
+        assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
+        const raw = lex('p ' + input);
+        const expected = {
+          code,
+          line: 1,
+          column: 3 + input.indexOf(attrs) + offset,
+        };
+        assert.throws(() => parse(raw), expected, input);
+        assert.throws(() => parse(parse.expandInline(raw)), expected, input);
+        for (const source of [
+          'p ' + input,
+          'p.\r\n  ' + input,
+          ':table\n  | ' + input + ' | next |',
+        ])
+          assert.throws(
+            () => pg.render(defs + source, {warnings: []}),
+            {code},
+            input,
+          );
+      }
+});
+
+test('a rejected tag distinguishes descendants from literal and unrelated images', () => {
+  for (const body of [
+    'img(a A t="]")',
+    'i(t="]"): img(a A)',
+    'i(t="]"): img(a="x"b)',
+    'i(t="]"): img: b(a A)',
+    'i(a A t="]"): b img',
+    'i(a A t="]"): :text !(p)',
+    'i(a A t="]") ?(term !(p))',
+    'i(a A t="]") ?(\\!(p) title)',
+    'i(a A t="]") @(!(p))',
+    'i(a A t="]") `(!(p))',
+  ]) {
+    const first = '![r \\@[x]';
+    const input = first + ' #(' + body + ')';
+    assert.equal(
+      parse.scanInlineGroup(input, 0),
+      input.indexOf('"]') + 2,
+      input,
+    );
+    const raw = lex('p ' + input);
+    assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), input);
+  }
+});
+
+test('an image in a text expression cannot commit an unrelated error', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  for (const first of ['![r \\@[x]', '![k@[x]'])
+    for (const sibling of [
+      '!(p)',
+      '#(| !(p))',
+      '#(b: | !(p))',
+      '#(em: b: | !(p))',
+      '#(| ?(!(p) title))',
+    ]) {
+      const input = first + ' *(#(i(a A t="]")) ' + sibling + ')';
+      assert.ok(
+        pg.render(defs + 'p ' + sibling, {warnings: []}).includes('<img'),
+        sibling,
+      );
+      assert.equal(
+        parse.scanInlineGroup(input, 0),
+        input.indexOf('"]') + 2,
+        input,
+      );
+      const raw = lex('p ' + input);
+      assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), input);
+      assert.equal(paragraph(input).nodes[0].type, 'ReferenceImage');
+    }
+});
+
 test('all reference and wrapper trials keep a child tag diagnostic', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const failed = '#(i(a A) !(p))';

@@ -598,7 +598,7 @@ function trackLocations(
     : undefined;
   const rootName = {};
   const priorOrigins = new Set();
-  let generated = false;
+  const generated = new Set();
   const initialPublication = publications.get(overlay);
   let view, registryCount, outputRegistry, revision;
   let indexedRegistry, indexedRevision;
@@ -761,11 +761,11 @@ function trackLocations(
 
   // A new generated source belongs to the current output map even before
   // that map is published on the root. Retained Blocks take precedence.
-  function inputRegistry(carrier) {
-    return carrier || (generated ? options.sources : undefined);
-  }
   function inputOwner(record) {
-    return inputRegistry(carriers.owners.get(record));
+    const carrier = carriers.owners.get(record);
+    if (carrier || !generated.size) return carrier;
+    const entry = edges.get(record);
+    if (entry && generated.has(filenameOf(entry))) return options.sources;
   }
 
   function reserveAuthoredNames() {
@@ -807,7 +807,7 @@ function trackLocations(
     // even when the input's original registry was consumed.
     if (
       !carriers.registries.size &&
-      !(generated && carrier === independentInput)
+      !(generated.size && carrier === independentInput)
     )
       return {sources: options.sources};
     reserveAuthoredNames();
@@ -823,7 +823,8 @@ function trackLocations(
     ) {
       // Only this pass's new registrations need an additional carrier.
       // The caller's overlay may also contain unrelated physical overrides.
-      const output = generated && !carriers.registries.has(options.sources);
+      const output =
+        generated.size && !carriers.registries.has(options.sources);
       revision = revisions.current;
       view = compose(
         output
@@ -891,7 +892,7 @@ function trackLocations(
           if (entry)
             entry.filename = project(
               {filename: filenameOf(entry)},
-              inputOwner(record),
+              carriers.owners.get(record),
             ).filename;
         }
       }
@@ -1051,6 +1052,19 @@ function trackLocations(
       );
     },
     inputOwner,
+    // An implicit invocation uses its authored input map. A generated key
+    // belongs to the output map only when this pass actually emitted it.
+    sameSource(invocation, carrier) {
+      const owner = carriers.owners.get(invocation);
+      if (owner === carrier) return true;
+      if (owner) return false;
+      const filename = invocation.filename;
+      if (generated.has(filename)) return carrier === options.sources;
+      return (
+        carrier === initialSources &&
+        !isGeneratedFilename(initialSources, filename)
+      );
+    },
     inputToken(filename, registry) {
       if (!isGeneratedFilename(registry, filename)) return;
       const tokens = inputTokens(registry, filename);
@@ -1087,7 +1101,7 @@ function trackLocations(
       if (indexedRegistry === options.sources)
         indexedRevision = revisions.byRegistry.get(options.sources);
       if (typeof origin === 'string') priorOrigins.add(origin);
-      generated = true;
+      generated.add(filename);
       if (overlay === options.sources) reserve(undefined, filename, overlay);
       view = undefined;
     },
@@ -1102,9 +1116,7 @@ function trackLocations(
           (parent ? carriers.owners.get(parent) : carriers.owners.get(record));
         return {
           carrier,
-          coordinates: project
-            ? project(coordinates, inputRegistry(carrier))
-            : coordinates,
+          coordinates: project ? project(coordinates, carrier) : coordinates,
         };
       });
     },

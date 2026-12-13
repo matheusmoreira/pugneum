@@ -166,7 +166,7 @@ function validateGeneratedAst(
   // A failed preflight still needs the providers seen up to the failure.
   // Successful validation leaves the candidate unpublished until acceptance.
   const project = (coordinates, owner) =>
-    !syntax || owner === locations.inputOwner(invocation)
+    !syntax || syntax.local(owner)
       ? nodeCoordinates(coordinates, invocation, syntax?.filename)
       : nodeCoordinates(coordinates);
   const prepare =
@@ -328,6 +328,7 @@ function acceptGeneratedOutput(
   validateCopy,
   schemaFields,
   registries,
+  bindings,
 ) {
   let copies;
   let fields = validateCopy && syntaxProjection(ast, records, schemaFields);
@@ -395,7 +396,10 @@ function acceptGeneratedOutput(
         : ownedRegistries,
       sourceRegistries: registries,
       copied(original, copy) {
-        if (registries.has(original)) ownedRegistries.set(copy, copy);
+        if (registries.has(original)) {
+          ownedRegistries.set(copy, copy);
+          bindings.set(copy, original);
+        }
       },
       compilationContext: context.compilation,
       location: nodeLocation(invocation, context.sourceState.options),
@@ -1501,7 +1505,17 @@ function applyFilterResult(
       validateArrayOutput(result, name, type, node, options);
       const fields = new Map();
       const registries = new Set();
+      const locations = options[filterLocations];
+      // Only coordinate inheritance compares the pre-copy bindings. Reads
+      // after acceptance always use the live publisher in the accepted tree.
+      const bindings = new WeakMap();
       const parents = new WeakMap();
+      const syntax = {
+        parents,
+        filename: invocation.filename,
+        local: (carrier) =>
+          locations.sameSource(node, bindings.get(carrier) || carrier),
+      };
       const validate = (output, schemaFields) =>
         validateGeneratedAst(
           output,
@@ -1514,7 +1528,7 @@ function applyFilterResult(
           mixinContext,
           schemaFields,
           schemaFields && registries,
-          {parents, filename: invocation.filename},
+          syntax,
         );
       const generatedRecords = validate(result, fields);
       context.compilation.charge(
@@ -1531,16 +1545,15 @@ function applyFilterResult(
         validate,
         fields,
         registries,
+        bindings,
       );
-      const locations = options[filterLocations];
       locations.addSyntax(records, parents);
       // A local key identifies a source only inside its publisher. Restore
       // projected echoes and fill missing coordinates under the same binding.
       // Parameter locations are annotations in their declaration's scope.
-      const owner = locations.inputOwner(node);
       for (const [record, role] of records) {
         const scope = role === 'MixinParameter' ? parents.get(record) : record;
-        if (locations.inputOwner(scope) === owner)
+        if (syntax.local(locations.owners.get(scope)))
           inheritLocation(record, invocation.filename);
       }
       const sources = locations.syntaxSources(

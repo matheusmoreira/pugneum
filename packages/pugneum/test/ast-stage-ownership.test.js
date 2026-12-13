@@ -443,7 +443,7 @@ test('an allocated source and its original keep one diagnostic filename', () => 
   }
 });
 
-test('an independently installed walker preserves physical reader identity', (t) => {
+function independentWalker(t) {
   const fs = require('node:fs');
   const os = require('node:os');
   const path = require('node:path');
@@ -463,6 +463,30 @@ test('an independently installed walker preserves physical reader identity', (t)
         path.join(target, file),
       );
   }
+  return require(walker);
+}
+
+test('independent walkers retain ownership of an installed template prototype', (t) => {
+  const other = independentWalker(t);
+  const doc = parse(lex('mixin box\n  given slot\n    p Keep\n  i Live\n+box'));
+  const [template, visible] = doc.nodes[0].block.nodes;
+  template.history = [];
+  visible.data = Object.create(template);
+  const external = {};
+  visible.external = Object.create(external);
+  const result = link.resolve(doc);
+  const copy = other(result, null, {clone: true});
+  const next = link.resolve(copy);
+  copy.nodes[0].data.history.push('copy');
+  for (const node of [visible, result.nodes[0], next.nodes[0]]) {
+    assert.deepEqual(node.data.history, []);
+    assert.deepEqual(Reflect.ownKeys(node.data), []);
+    assert.equal(Object.getPrototypeOf(node.external), external);
+  }
+});
+
+test('an independently installed walker preserves physical reader identity', (t) => {
+  const walk = independentWalker(t);
   const filename = 'host.pg';
   const source = 'img(src=two)';
   const part = filter(parse(lex(':make', {filename}), {filename}), {
@@ -483,7 +507,7 @@ test('an independently installed walker preserves physical reader identity', (t)
         return value;
       },
     });
-  const owned = require(walker)(part, null, {clone: true});
+  const owned = walk(part, null, {clone: true});
   assert.equal(reads, 0);
   const warnings = pg.createWarningCollector();
   const combined = filter.sources(link.resolve(block(part, owned), {warnings}));

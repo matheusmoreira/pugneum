@@ -584,8 +584,10 @@ function trackLocations(
   );
   const initialSources = options.sources;
   const pending = new Set();
-  const authored = new Map();
-  const active = overlay ? new Map() : undefined;
+  const ownersByName = new Map();
+  const active = overlay
+    ? {has: (name) => ownersByName.get(name)?.has(overlay)}
+    : undefined;
   const rootName = {};
   const priorOrigins = new Set();
   let generated = false;
@@ -616,32 +618,45 @@ function trackLocations(
     return entry.filename;
   }
 
-  // A name can have several live owners. Retain the claims that each
-  // occurrence actually made so withdrawal never needs to read it again.
-  function claim(entry, names, filename) {
-    const count = names.get(filename) || 0;
-    if (!count) view = undefined;
-    names.set(filename, count + 1);
-    if (entry) (entry.claims ??= []).push({names, filename});
-  }
-
+  // Record the source of each live occurrence. A callback can change a
+  // published filename between authored and generated without moving a
+  // single node. Classify the name when allocating, against the same maps
+  // that supply its text and origins.
   function reserve(entry, filename, registry) {
     if (!filename) return;
-    if (active && registry === overlay) claim(entry, active, filename);
-    if (!isGeneratedFilename(registry, filename))
-      claim(entry, authored, filename);
+    if (!ownersByName.has(filename)) ownersByName.set(filename, new Map());
+    const owners = ownersByName.get(filename);
+    const count = owners.get(registry) || 0;
+    if (!count) view = undefined;
+    owners.set(registry, count + 1);
+    if (entry) (entry.claims ??= []).push({registry, filename});
   }
 
   function release(entry) {
-    for (const {names, filename} of entry.claims || []) {
-      const count = names.get(filename);
-      if (count > 1) names.set(filename, count - 1);
+    for (const {registry, filename} of entry.claims || []) {
+      const owners = ownersByName.get(filename);
+      const count = owners.get(registry);
+      if (count > 1) owners.set(registry, count - 1);
       else {
-        names.delete(filename);
+        owners.delete(registry);
+        if (!owners.size) ownersByName.delete(filename);
         view = undefined;
       }
     }
     entry.claims = undefined;
+  }
+
+  function hasAuthoredOwner(filename) {
+    const owners = ownersByName.get(filename);
+    if (owners)
+      for (const registry of owners.keys())
+        if (!isGeneratedFilename(registry, filename)) return true;
+    return false;
+  }
+
+  function* authoredNames() {
+    for (const filename of ownersByName.keys())
+      if (hasAuthoredOwner(filename)) yield filename;
   }
 
   function refresh(registry) {
@@ -798,7 +813,7 @@ function trackLocations(
           ? new Set([options.sources, ...carriers.registries])
           : carriers.registries,
         overlay,
-        authored.keys(),
+        authoredNames(),
         active,
       );
       registryCount = carriers.registries.size;
@@ -979,7 +994,7 @@ function trackLocations(
         Object.getOwnPropertyNames(origins).some(
           (name) =>
             !hasPhysicalSource(previous, name) &&
-            !authored.has(name) &&
+            !hasAuthoredOwner(name) &&
             (!other ||
               hasPhysicalSource(current, name) ||
               !Object.hasOwn(other, name)),
@@ -1002,7 +1017,7 @@ function trackLocations(
       // An unrelated filter can share a registry with pending includes.
       // Check the live attachments without reading the file or its path.
       return (
-        authored.has(filename) ||
+        hasAuthoredOwner(filename) ||
         priorOrigins.has(filename) ||
         lazySourceRevisions.get(overlay)?.has(filename) ||
         lazySourceRevisions.get(initialSources)?.has(filename)
@@ -1024,7 +1039,7 @@ function trackLocations(
         indexedRevision = revisions.byRegistry.get(options.sources);
       if (typeof origin === 'string') priorOrigins.add(origin);
       generated = true;
-      if (overlay === options.sources) claim(undefined, active, filename);
+      if (overlay === options.sources) reserve(undefined, filename, overlay);
       view = undefined;
     },
     location,

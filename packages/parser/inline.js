@@ -208,6 +208,7 @@ class InlineReader extends Lexer {
     super(input, options, childContext);
     this.referenceText = childContext.referenceText || false;
     this.literalBindings = childContext.literalBindings || false;
+    this.inlineOffset = childContext.inlineOffset ?? 0;
     this.imageClosingOffsets = childContext.imageClosingOffsets || new Map();
     this.depth = childContext.depth || 0;
     this.childSpan = childContext.childSpan;
@@ -237,21 +238,15 @@ class InlineReader extends Lexer {
   addText(type, value, prefix, escaped) {
     prefix = prefix || '';
     escaped = escaped || 0;
-    const line = this.lineno;
-    const endColumn = this.colno + value.length;
-    // Child readers receive slices of the containing text. Reuse each accepted
-    // image boundary at its physical opener so reparsing cannot spend an
-    // ordinary parenthesis the enclosing scan has already assigned.
+    // Readers share boundaries only within this logical span. Every child
+    // reads a slice at its parent's current offset. Diagnostic coordinates
+    // can repeat, even across two lines folded into the same expression.
+    const endColumn = this.inlineOffset + this.colno + value.length;
     this.inlineBoundaryCache = {
       childSpan:
-        this.childSpan &&
-        ((distance) =>
-          this.childSpan(
-            this.sourceLocation(line, endColumn - distance).column,
-          )),
+        this.childSpan && ((distance) => this.childSpan(endColumn - distance)),
       imageClosingOffset: (distance, span) => {
-        const at = this.sourceLocation(line, endColumn - distance);
-        const key = at.line + ':' + at.column;
+        const key = endColumn - distance;
         if (span !== undefined) this.imageClosingOffsets.set(key, span);
         return this.imageClosingOffsets.get(key);
       },
@@ -500,6 +495,7 @@ class InlineReader extends Lexer {
         boundedText: options.boundedText,
         literalBindings: options.literalBindings,
         inlineMarkers: this.inlineMarkers,
+        inlineOffset: this.inlineOffset + this.colno - 1,
         imageClosingOffsets: this.imageClosingOffsets,
         childSpan: this.childSpan,
         referenceText:
@@ -1161,10 +1157,13 @@ function expandInline(tokens, options) {
   if (!tokens.some((token) => token.type === 'inline-source')) return tokens;
   validateWarnings(options.warnings);
   const output = [];
-  const reader = new InlineReader('', options, {
-    originalInput: options.source ?? '',
-  });
-  reader.tokens = output;
+  function spanReader() {
+    const reader = new InlineReader('', options, {
+      originalInput: options.source ?? '',
+    });
+    reader.tokens = output;
+    return reader;
+  }
   let pipeless = false;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
@@ -1175,6 +1174,7 @@ function expandInline(tokens, options) {
       continue;
     }
     if (!pipeless) {
+      const reader = spanReader();
       reader.lineno = token.loc.start.line;
       reader.colno = token.loc.start.column;
       reader.addText('text', token.val);
@@ -1196,7 +1196,7 @@ function expandInline(tokens, options) {
         output.push(lines[first]);
       else {
         const {value, locations} = foldLines(lines, first, last);
-        reader.addMappedText(value, locations);
+        spanReader().addMappedText(value, locations);
       }
     }
   }

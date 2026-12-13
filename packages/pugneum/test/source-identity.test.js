@@ -1224,3 +1224,82 @@ test('extending a source map preserves surviving publishers after a refresh', ()
     }
   }
 });
+
+test('equal independent generations keep both registrations after composition', () => {
+  for (const edited of [true, false])
+    for (const index of [0, 1]) {
+      const source = edited ? 'p Accepted' : 'img(src=x)';
+      const branches = ['a', 'b'].map((x) => {
+        const original = make(edited ? 'img(src=' + x + ')' : source);
+        const name = original.nodes[0].filename;
+        return edited
+          ? link.assemble(original, {sources: {[name]: source}})
+          : link.assemble(original);
+      });
+      const doc = link.assemble(block(...branches));
+      const holder = doc.nodes[index];
+      const item = holder.nodes.pop();
+      const expected = [item.filename, source];
+      reuseAllocation(doc, holder, item, expected, [expected, expected]);
+    }
+});
+
+test('a noncontributor with an equal name and value stays independent', () => {
+  const source = 'img(src=x)';
+  const [left, right, foreign] = [0, 1, 2].map(() =>
+    link.assemble(make(source)),
+  );
+  const item = foreign.nodes.pop();
+  const doc = link.assemble(block(left, right));
+  const second = doc.nodes[1];
+  const seen = [];
+  item.nodes.push(...parseAt(':probe', item.filename).nodes);
+  second.nodes.push(...parseAt(':reuse').nodes);
+  filter(doc, {
+    reuse: {type: 'syntax', filter: () => [item]},
+    probe: {
+      type: 'text',
+      filter(_, attrs, {invocation}) {
+        seen.push(invocation.source);
+        return 'done';
+      },
+    },
+  });
+  assert.deepEqual(seen, ['']);
+  const warnings = [];
+  link.resolve(doc, {warnings});
+  assert.deepEqual(
+    warnings.map((w) => w.source),
+    [source, source, ''],
+  );
+  assert.ok(render(doc).endsWith('done'));
+});
+
+test('an unchanged projection also rejects a later unaccepted provider edit', () => {
+  const source = 'img(src=x)';
+  for (const accepted of ['p Accepted', source, undefined]) {
+    for (const kind of ['restore', 'override', 'edit']) {
+      const original = make(source);
+      const name = original.nodes[0].filename;
+      const before = link.assemble(
+        original,
+        accepted ? {sources: {[name]: accepted}} : {},
+      );
+      const item = before.nodes.pop();
+      let doc = before;
+      if (kind === 'override')
+        doc = link.assemble(before, {sources: {[name]: 'p Override'}});
+      else {
+        filter.sources(doc)[name] = 'p Later';
+        if (kind === 'restore') filter.sources(doc)[name] = accepted ?? source;
+      }
+      const expected =
+        kind === 'override'
+          ? 'p Override'
+          : kind === 'restore'
+          ? accepted ?? source
+          : '';
+      reuseAllocation(doc, doc, item, [name, expected]);
+    }
+  }
+});

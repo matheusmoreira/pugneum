@@ -1005,20 +1005,40 @@ test('outside prose respects both complete attributes and escaped parentheses', 
 
 test('a recovered reference leaves the full enclosing depth for later siblings', () => {
   const refs = 'references\n  r /r\n';
-  for (const attrs of ['title="]"', 'data[y]']) {
+  for (const attrs of ['title="]"', 'data[y]', 'title="ok"']) {
     for (const [sigil, html] of [
       ['@', '<a href="/r" ' + attrs + '>@[x</a>'],
       ['!', '<img src="/r" alt="\\@[x" ' + attrs + '>'],
     ]) {
       const first = sigil + '[r \\@[x](' + attrs + ')';
-      for (const tail of [
-        '(a',
-        ' *(open',
-        '(src=x data[y',
-        ' #(b(attr',
-        ' `(open',
+      for (const [tail, standalone] of [
+        ['(a'],
+        [' *(open', '<strong>open]</strong>'],
+        ['(src=x data[y'],
+        [' #(b(attr'],
+        [' `(open', '<code>open]</code>'],
       ]) {
         const child = '*(![r \\@[x]' + tail + '])';
+        // Both wrappers can stand alone. The first must not turn the
+        // second one's formatting into literal alternative text.
+        if (attrs.includes(']') && standalone) {
+          const left = '*(' + first;
+          const right = child + ')';
+          const before = pg.render(refs + 'p ' + left).slice(3, -4);
+          const after =
+            '<strong><img src="/r" alt="\\@[x"> ' + standalone + '</strong>';
+          assert.equal(parse.scanInlineGroup(left, 0), left.length);
+          assert.equal(parse.scanInlineGroup(right, 0), right.length);
+          assert.equal(pg.render(refs + 'p ' + right), '<p>' + after + '</p>');
+          assertIndependentGroups(
+            refs,
+            [left, right, '`(])'],
+            [before, after, '<code>]</code>'],
+          );
+          continue;
+        }
+        // A missing delimiter or invalid standalone field still needs
+        // the enclosing interpretation.
         const group = '*(' + first + ' ' + child + ')';
         const image = '<img src="/r" alt="\\@[x]' + tail + '">';
         const result =

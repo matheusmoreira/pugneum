@@ -739,6 +739,16 @@ function trackLocations(
       let entry = edges.get(record);
       if (!entry) {
         entry = {record, role, parent, fields, reference};
+        // A pending include can have a resolved path even before the loader
+        // publishes its text. Reserve that path for the life of this edge.
+        if (role === 'FileReference') {
+          const path = Object.getOwnPropertyDescriptor(
+            record,
+            'fullPath',
+          )?.value;
+          if (typeof path === 'string')
+            entry.extra = [{filename: path, carrier: independentInput}];
+        }
         edges.set(record, entry);
         const incoming = edges.get(parent);
         if (incoming) (incoming.children ??= []).push(entry);

@@ -1057,9 +1057,10 @@ module.exports = function createBoundaries(assessGroup) {
         }
         if (claim !== undefined) {
           parent.escapeEnd = index + 1;
-          // The next group can stand alone at this closer. Later escapes in
-          // the same trial still need the field ranges of the rejected reading.
-          if (frame.inField || claim.inField) parent.rejectedUntil = undefined;
+          // Only a claim that can end the image puts the next group outside
+          // the rejected field. An inner reference still owes its own closer.
+          if (parent.image && (frame.inField || claim.inField))
+            parent.rejectedUntil = undefined;
         }
       } else if (frame.swallowedParen) {
         parent.directEscape = frame.escapedOpener;
@@ -1985,6 +1986,15 @@ module.exports = function createBoundaries(assessGroup) {
             const child = openingFrame(str, i);
             pushInlineFrame(state, child, i);
             popInlineFrame(str, state, child, sibling.after - 1);
+            // Once the key has ended, the same outside delimiter rule
+            // protects following groups as in the literal label reading.
+            if (
+              frame.image &&
+              i >= state.keyProbe.wordEnd &&
+              (frame.directEscape || frame.innerBracket)
+            )
+              limitSibling(str, {cache}, frame, sibling.after);
+            if (cache.pending) return -1;
             i = sibling.after;
             continue;
           }

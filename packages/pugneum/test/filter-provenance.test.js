@@ -4296,3 +4296,89 @@ test('a resolved include path expires with its last live attachment', () => {
     }
   }
 });
+
+test('a missing generated frame keeps its own invocation, body and warning', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = ':outer:middle:inner\n  input\nmixin local\n  p note';
+  for (const order of ['alone', 'before', 'after']) {
+    for (const split of [false, true]) {
+      for (const mode of ['empty', 'updated', 'deleted']) {
+        const target = make('p before');
+        const child = target.nodes[0];
+        const key = child.filename;
+        const registry = filter.sources(target);
+        registry[key] = source;
+        Object.defineProperty(registry, 'unrelated.pg', {
+          get() {
+            assert.fail('unexpected source lookup');
+          },
+        });
+        child.nodes = parseAt(source, key).nodes;
+        const [outer] = child.nodes;
+        const [middle] = outer.block.nodes;
+        const doc = {type: 'Block', nodes: [target]};
+        if (order === 'before') doc.nodes.unshift(make('p Other'));
+        if (order === 'after') doc.nodes.push(make('p Other'));
+        const filename = order === 'before' ? key + ' [fragment 2]' : key;
+        const frame = mode === 'updated' ? 'Updated source' : '';
+        const seen = [];
+        const pass = {
+          type: 'text',
+          filter(input, attrs, context) {
+            seen.push(context);
+            return input;
+          },
+        };
+        const filters = {
+          inner: {
+            type: 'text',
+            filter(input) {
+              if (mode === 'deleted') delete registry[key];
+              else registry[key] = frame;
+              return input;
+            },
+          },
+          middle: pass,
+          outer: pass,
+        };
+        if (split) {
+          for (const block of [middle.block, outer.block]) {
+            child.nodes[0] = block;
+            filter(doc, filters);
+          }
+          child.nodes[0] = outer;
+        }
+        filter(doc, filters);
+        assert.equal(seen.length, 2);
+        for (const {invocation, body} of seen) {
+          assert.equal(invocation.filename, filename);
+          assert.equal(invocation.source, frame);
+          assert.deepEqual(body, {
+            filename,
+            source: mode === 'deleted' ? source : frame,
+            line: 2,
+            column: 3,
+          });
+        }
+        for (const stage of [render, link.resolve]) {
+          const warnings = [];
+          stage(doc, {filename: 'host.pg', warnings});
+          assert.deepEqual(
+            warnings.map((w) => [w.code, w.filename, w.source]),
+            [['PUGNEUM:UNUSED_MIXIN', filename, frame]],
+          );
+        }
+        const combined = filter.sources(link.assemble(doc));
+        assert.equal(combined[origins][filename], 'host.pg');
+        assert.equal(Object.hasOwn(combined, filename), mode !== 'deleted');
+        if (order !== 'alone')
+          assert.equal(
+            combined[order === 'before' ? key : key + ' [fragment 2]'],
+            'p Other',
+          );
+      }
+    }
+  }
+});

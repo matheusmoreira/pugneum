@@ -33,17 +33,19 @@ module.exports = function cloneGraph(root, options = {}) {
   const seenPrototypes = new Set();
   const derivedPrototypes = new Map();
 
+  // Ordinary properties, native collections and prototype installation
+  // can all attach the same owned value a second time.
+  function existingCopy(value) {
+    const copy = copies.get(value);
+    if (copy) options.reused?.(value, copy);
+    return copy;
+  }
+
   function allocate(value) {
     if (value === null || typeof value !== 'object') return value;
     if (options.sharedCopies?.has(value))
       return options.sharedCopies.get(value);
-    if (copies.has(value)) {
-      // Reuse can come from metadata, native containers or a structural
-      // attachment. Report the same owned identity whichever path led here.
-      const copy = copies.get(value);
-      options.reused?.(value, copy);
-      return copy;
-    }
+    if (copies.has(value)) return existingCopy(value);
     options.compilationContext?.charge(
       'materializedNodes',
       1,
@@ -299,7 +301,8 @@ module.exports = function cloneGraph(root, options = {}) {
   }
   for (const {value, copy} of pending) {
     const prototype = Object.getPrototypeOf(value);
-    const owned = options.sharedCopies?.get(prototype) ?? copies.get(prototype);
+    const owned =
+      options.sharedCopies?.get(prototype) ?? existingCopy(prototype);
     const next = owned || decorators.get(prototype);
     if (next && next !== prototype) Object.setPrototypeOf(copy, next);
     if (!Object.isExtensible(value) && !options.extensible?.(value))

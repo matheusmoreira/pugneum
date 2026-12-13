@@ -94,7 +94,6 @@ module.exports = function createBoundaries(viableGroup) {
   function proposal(str, start, close, referenceText, children) {
     const end = groupEnd(str, start, close);
     return {
-      close,
       after: end === -1 ? close + 1 : end,
       accepted:
         end !== -1 &&
@@ -104,12 +103,37 @@ module.exports = function createBoundaries(viableGroup) {
 
   function scanSibling(str, start, cache, disputedEnd, keyCandidate = false) {
     if (!isInlineStart(str, start)) return;
+    // Direct label recovery and outside lookahead can request the same
+    // independent bracketed sibling. Only reuse complete decisions in the
+    // same suffix, without a disputed closer or an ancestor reservation.
+    const offset = str.length - start;
+    const memo =
+      cache &&
+      disputedEnd === undefined &&
+      !cache.reserve &&
+      !keyCandidate &&
+      str[start + 1] === '['
+        ? ((cache.suffixes ??= {}).bracketGroups ??= new Map())
+        : undefined;
+    if (memo?.has(offset)) {
+      const prior = memo.get(offset);
+      return prior && {accepted: prior.accepted, after: start + prior.after};
+    }
     const frame = openingFrame(str, start);
     frame.competing = true;
     frame.keyCandidate = keyCandidate;
     if (disputedEnd !== undefined) frame.disputedEnd = disputedEnd;
     const close = scanCompleteInline(str, start + 2, frame, cache);
-    if (close !== -1) return proposal(str, start, close, false, frame.children);
+    const result =
+      close === -1
+        ? undefined
+        : proposal(str, start, close, false, frame.children);
+    if (memo && !cache.pending)
+      memo.set(
+        offset,
+        result && {accepted: result.accepted, after: result.after - start},
+      );
+    return result;
   }
 
   /**
@@ -613,6 +637,7 @@ module.exports = function createBoundaries(viableGroup) {
       frame.afterEscape !== undefined ? 0 : parent.requiredParens;
     frame.requiredParens =
       frame.ancestorParens + (frame.kind === 'bracket' ? 0 : 1);
+    frame.rejectedUntil = parent.rejectedUntil;
     state.stack.push(frame);
   }
 
@@ -1045,7 +1070,12 @@ module.exports = function createBoundaries(viableGroup) {
       return false;
     }
     const work = [task];
-    const probes = {keys, probing: true, referenceWord: cache.referenceWord};
+    const probes = {
+      keys,
+      probing: true,
+      referenceWord: cache.referenceWord,
+      suffixes: (cache.suffixes ??= {}),
+    };
     while (work.length) {
       const current = work.at(-1);
       const suffix = keySuffix(str.length, current.start, current.wordEnd);
@@ -1090,9 +1120,21 @@ module.exports = function createBoundaries(viableGroup) {
   // An incomplete example in the name cannot consume its rich label or closer.
   function referenceIdentifierEnd(str, start, parent, state) {
     let word, nextClose, lastParen, lastBracket;
+    const cache = state.cache ?? state;
+    // The whole word may already have been bounded by another reading.
+    const known = cache.referenceWord;
+    const position = str.length - start;
+    let wordEnd =
+      known && position <= known.start && position >= known.end
+        ? str.length - known.end
+        : undefined;
     for (let i = start; i < str.length; ) {
       const ch = str[i];
-      if (ch === ']' || whitespaceRe.test(ch)) return i;
+      if (
+        ch === ']' ||
+        (wordEnd === undefined ? whitespaceRe.test(ch) : i >= wordEnd)
+      )
+        return i;
       const escaped = ch === '\\';
       const sigil = escaped ? str[i + 1] : ch;
       const payload = i + (escaped ? 3 : 2);
@@ -1109,7 +1151,6 @@ module.exports = function createBoundaries(viableGroup) {
         if (word === undefined) {
           // Adjacent references may all be part of the same whitespace-free
           // word. Its endpoint and last parenthesis are shared by suffix scans.
-          const cache = state.cache ?? state;
           const position = str.length - payload;
           let bounds = cache.referenceWord;
           if (!bounds || position > bounds.start || position < bounds.end) {
@@ -1125,7 +1166,8 @@ module.exports = function createBoundaries(viableGroup) {
               paren,
             };
           }
-          word = str.slice(start, str.length - bounds.end);
+          wordEnd = str.length - bounds.end;
+          word = str.slice(start, wordEnd);
           nextClose = word.indexOf(']');
           lastParen = str.length - bounds.paren - start;
           lastBracket = str.lastIndexOf(']') - start;
@@ -1241,8 +1283,6 @@ module.exports = function createBoundaries(viableGroup) {
           const sibling = scanSibling(str, i, groups);
           if (groups.pending !== undefined) return -1;
           if (sibling?.accepted) {
-            if (state.outside.bracket && next === '[')
-              (groups.suffixes.siblings ??= new Set()).add(position);
             const group = sibling.after;
             // A complete intervening element keeps its closing parenthesis.
             // Continue in the same suffix cache until a free closer appears.
@@ -1503,18 +1543,24 @@ module.exports = function createBoundaries(viableGroup) {
         state.keyProbe &&
         (!frame.rich ||
           (state.stack.length === 1 && i < state.keyProbe.wordEnd)) &&
-        next === '(' &&
-        parenShorthandBySigil[ch] !== undefined
+        isInlineStart(str, i)
       ) {
         const cache = state.keyProbe.cache;
         if (
           !(i < frame.rejectedUntil) &&
-          hasSiblingCloser(str, i, str.length, 0, (cache.parenOffsets ??= []))
+          (next === '[' ||
+            hasSiblingCloser(
+              str,
+              i,
+              str.length,
+              0,
+              (cache.parenOffsets ??= []),
+            ))
         ) {
-          const sibling = scanSibling(str, i, cache, undefined, true);
+          const sibling = scanSibling(str, i, cache, undefined, next === '(');
           if (cache.pending) return -1;
           if (sibling?.accepted) {
-            const child = parenFrame(ch, false);
+            const child = openingFrame(str, i);
             pushInlineFrame(state, child, i);
             popInlineFrame(str, state, child, sibling.after - 1);
             i = sibling.after;
@@ -1524,18 +1570,21 @@ module.exports = function createBoundaries(viableGroup) {
         }
         // An incomplete marker within the same opaque word remains key text.
         // Literal image labels likewise admit an unpaired opening parenthesis.
-        i += 2;
-        continue;
+        if (next === '(') {
+          i += 2;
+          continue;
+        }
       }
       if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
-        const possibleSibling = frame.rich
-          ? undefined
-          : possibleSiblingOpener(
-              str,
-              state,
-              i,
-              frame.directEscape ?? frame.innerBracket,
-            );
+        const possibleSibling =
+          frame.rich || i < frame.rejectedUntil
+            ? undefined
+            : possibleSiblingOpener(
+                str,
+                state,
+                i,
+                frame.directEscape ?? frame.innerBracket,
+              );
         if (frame.rich || possibleSibling !== undefined) {
           const referenceText =
             possibleSibling === undefined
@@ -1567,10 +1616,17 @@ module.exports = function createBoundaries(viableGroup) {
           !state.closedSiblings?.has(claim)
         ) {
           if (outsideBoundary(str, state, i, {bracket: true}) === -1) return -1;
-          // Without an accepted independent sibling the opener is literal
-          // bracketed text. Its payload follows the enclosing label grammar.
-          const cache = state.cache ?? state;
-          if (!cache.suffixes.siblings?.has(state.end - i)) owner = frame;
+          if (frame.directEscape !== undefined && !(i < frame.rejectedUntil)) {
+            const cache = state.cache ?? state;
+            const sibling = scanSibling(str, i, cache);
+            if (cache.pending) return -1;
+            // A rejected reference belongs to the literal label. Keep its
+            // interior fields in that grammar through the entire proposal.
+            if (!sibling?.accepted) {
+              owner = frame;
+              if (sibling) frame.rejectedUntil = sibling.after;
+            }
+          }
         }
         const child = bracketFrame(ch, false, false, owner);
         if (
@@ -1580,7 +1636,7 @@ module.exports = function createBoundaries(viableGroup) {
           state.keyProbe.unclosed.has(state.end - i)
         )
           return -1;
-        if (state.keyProbe && child.attributes) {
+        if (state.keyProbe && child.attributes && !(i < frame.rejectedUntil)) {
           // A possible sibling owns its attributes under its own reference
           // rules. Actual nested references retain their parent's grammar.
           child.trailingAttributes = true;

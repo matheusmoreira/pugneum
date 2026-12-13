@@ -398,7 +398,7 @@ function acceptGeneratedOutput(
         if (registries.has(original)) ownedRegistries.set(copy, copy);
       },
       compilationContext: context.compilation,
-      location: invocation,
+      location: nodeLocation(invocation, context.sourceState.options),
       detail: 'taking ownership of immutable syntax output',
       extensible: (record) => records.has(record),
       materialize: (record) => cloneGraph.materializedFields(record, fields),

@@ -560,6 +560,155 @@ test('complete structured children keep their own closing parentheses at any dep
   }
 });
 
+test('a proposed immediate image has to accept its whole attribute list', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  for (const [invalid, valid, code] of [
+    ['!(pic)(alt=x data[y])', '!(pic)(id=x data[y])', 'DUPLICATE_ATTRIBUTE'],
+    ['!(pic ])(a A)', '!(pic ])(a b)', 'DUPLICATE_ATTRIBUTE'],
+    ['!(pic ])(id=x ID=y)', '!(pic ])(id=x title=y)', 'DUPLICATE_ID'],
+    ['!(pic ])(title=val', '!(pic ])(title=val)', 'NO_END_BRACKET'],
+  ]) {
+    assert.throws(() => paragraph(invalid), {code: 'PUGNEUM:' + code});
+    const html = pg.render('p ' + valid).slice(3, -4);
+    for (const [image, src, before] of [
+      ['![k@[x]', '/long', ''],
+      ['![r \\@[x]', '/r', '\\@[x] '],
+    ]) {
+      const first = pg.render(defs + 'p ' + image, {warnings: []}).slice(3, -4);
+      for (const gap of ['', ' ', ' see ']) {
+        const source = image + gap + invalid;
+        const close = source.indexOf(']', image.length);
+        assert.equal(parse.scanInlineGroup(source, 0), close + 1, source);
+        assert.equal(
+          parse.scanInlineGroup(image + gap + valid, 0),
+          image.length,
+          valid,
+        );
+        if (!gap) continue;
+        const expected =
+          '<img src="' +
+          src +
+          '" alt="' +
+          before +
+          source.slice(image.length + 1, close) +
+          '">' +
+          source.slice(close + 1);
+        for (const [candidate, result, folded] of [
+          [invalid, expected, expected],
+          [valid, first + gap + html, first + gap.slice(0, -1) + '\n  ' + html],
+        ]) {
+          const item = image + gap + candidate;
+          assert.equal(
+            pg.render(defs + 'p ' + item, {warnings: []}),
+            '<p>' + result + '</p>',
+          );
+          assert.equal(
+            pg.render(
+              defs +
+                'p.\r\n  ' +
+                image +
+                gap.slice(0, -1) +
+                '\r\n    ' +
+                candidate,
+              {warnings: []},
+            ),
+            '<p>' + folded + '</p>',
+          );
+          assert.equal(
+            pg.render(defs + ':table\n  | ' + item + ' | next |', {
+              warnings: [],
+            }),
+            '<table><tbody><tr><td>' +
+              result +
+              '</td><td>next</td></tr></tbody></table>',
+          );
+        }
+      }
+    }
+  }
+});
+
+test('a rejected expression cannot promote its quoted data to a sibling', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /long\n';
+  for (const [candidate, alt, rest] of [
+    ['#(i(a A title="*(hi])"))', '#(i(a A title=&quot;*(hi', ')"))'],
+    ['#(i(a A title="hi]"))', '#(i(a A title=&quot;hi', '"))'],
+    ['!(pic)(a A title="*(hi])")', '!(pic)(a A title=&quot;*(hi', ')")'],
+  ]) {
+    assert.throws(() => paragraph(candidate), {
+      code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+    });
+    for (const suffix of ['', ' #(b next])']) {
+      const good = candidate.replace('a A', 'a b');
+      const item = '![k@[x] ' + candidate + suffix;
+      const after = suffix ? ' <b>next]</b>' : '';
+      const expected = '<img src="/long" alt="' + alt + '">' + rest + after;
+      assert.equal(
+        parse.scanInlineGroup(item, 0),
+        item.indexOf(']', 7) + 1,
+        item,
+      );
+      assert.equal(
+        pg.render(defs + 'p ' + item, {warnings: []}),
+        '<p>' + expected + '</p>',
+      );
+      assert.equal(
+        pg.render(defs + ':table\n  | ' + item + ' | next |', {warnings: []}),
+        '<table><tbody><tr><td>' +
+          expected +
+          '</td><td>next</td></tr></tbody></table>',
+      );
+      assert.equal(
+        pg.render(defs + 'p ![k@[x] ' + good + suffix, {warnings: []}),
+        '<p><img src="/short" alt=""> ' +
+          pg.render('p ' + good).slice(3, -4) +
+          after +
+          '</p>',
+      );
+    }
+  }
+});
+
+test('a bracketed candidate must accept its active label before owning its brackets', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  for (const [bad, valid, code] of [
+    ['1bad', 'b', 'INVALID_TAG_NAME'],
+    ['i(a A)', 'i(a b)', 'DUPLICATE_ATTRIBUTE'],
+  ]) {
+    const sibling = '@[r #(' + bad + ' hi])]';
+    const good = '@[r #(' + valid + ' hi])]';
+    assert.throws(() => paragraph(sibling), {code: 'PUGNEUM:' + code});
+    const right = pg.render(defs + 'p ' + good, {warnings: []}).slice(3, -4);
+    for (const [image, src, prefix] of [
+      ['![k@[x]', '/long', ''],
+      ['![r \\@[x]', '/r', '\\@[x] '],
+    ]) {
+      const first = pg.render(defs + 'p ' + image, {warnings: []}).slice(3, -4);
+      const line = image + ' ' + sibling;
+      assert.equal(parse.scanInlineGroup(line, 0), line.length, line);
+      assert.equal(parse.scanInlineGroup(image + ' ' + good, 0), image.length);
+      const result =
+        '<img src="' + src + '" alt="' + prefix + sibling.slice(0, -1) + '">';
+      for (const head of ['p ', 'p.\r\n  ']) {
+        assert.equal(
+          pg.render(defs + head + line, {warnings: []}),
+          '<p>' + result + '</p>',
+        );
+        assert.equal(
+          pg.render(defs + head + image + ' ' + good, {warnings: []}),
+          '<p>' + first + ' ' + right + '</p>',
+        );
+      }
+      assert.equal(
+        pg.render(defs + ':table\n  | ' + line + ' | next |', {warnings: []}),
+        '<table><tbody><tr><td>' +
+          result +
+          '</td><td>next</td></tr></tbody></table>',
+      );
+    }
+  }
+});
+
 test('only attributes accepted by the proposed reference can hide a bracket', () => {
   const definitions = 'references\n  k@[x /s\n  k@[x] /full\n  r /r\n';
   for (const [suffix, code] of [

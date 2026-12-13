@@ -676,7 +676,9 @@ function rootSourceProjection(root, retained, options) {
           remap(
             node,
             scalarBody,
-            sourceRegistries.remappedScalarBody(node, names),
+            sourceRegistries.remappedScalarBody(node, names, (record, key) =>
+              cloneGraph.readField(record, key, fields),
+            ),
             context,
           );
       }
@@ -1864,17 +1866,24 @@ function applyFilters(ast, filters, options, context) {
       (origins?.value && !Object.isExtensible(origins.value))
         ? rootSourceProjection(ast, retained, options)
         : undefined;
+    // A saved input belongs to the Text value accepted at preflight.
+    // Keep this snapshot separate from the final, rewritten graph.
+    const fields = new WeakMap();
     walk.validate(ast, {
       allowAliases: false,
       compilationContext: compilation,
       locate: locations.preflight,
       maxDepth: walk.MAX_AST_DEPTH,
+      [Symbol.for('pugneum.collectCloneFields')]: fields,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         add(record, role, parent) {
           locations.add(
             record,
             remapRoot && record === ast ? 'Block' : role,
             parent,
+            role === 'Text' && Object.hasOwn(record, scalarBody)
+              ? fields
+              : undefined,
           );
           const registry = locations.roots.get(record);
           if (registry && !ownedRegistries.has(registry)) {
@@ -2201,8 +2210,10 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
     const type = child[filterOutputType] || null;
     const html = child.val;
     if (!context.inputOrigins.has(child) && Object.hasOwn(child, scalarBody)) {
-      const saved = child[scalarBody];
-      context.inputOrigins.set(child, saved?.html === html ? saved : null);
+      context.inputOrigins.set(
+        child,
+        sourceRegistries.savedScalarBody(child, html) ?? null,
+      );
     }
     const literal = !type && targetType === 'text' && child[literalText];
     // Previously finalized scalar output still has its original display text.

@@ -243,6 +243,9 @@ test('preflight and traversal agree on the source of returned syntax', () => {
       column: 1,
     };
     for (const [astNodes, msg] of [
+      // Entering the returned Block, reading its list and visiting the image.
+      [25, /validating AST nodes/],
+      [26, /validating AST collection entries/],
       [27, /validating AST nodes/],
       [49, /applying filters to AST nodes/],
     ]) {

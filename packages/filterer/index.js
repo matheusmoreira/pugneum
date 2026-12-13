@@ -492,16 +492,13 @@ function createSourceState(options, root, ownedRegistries, files) {
 }
 
 // When the new root registry moves a retained source, coordinates inherited
-// from the old root must move with it. Nested Blocks with their own registry
-// keep their local filenames. The final schema validation supplies the exact
+// from the old root must move with it. A nested publisher keeps its local
+// names only while it keeps its map. Final schema validation supplies the
 // coordinates it accepted, including those on attributes and definitions.
 function rootSourceProjection(root, retained, options) {
   const locations = options[filterLocations];
-  const inherited = new WeakSet();
   const occurrences = [];
   const fields = new WeakMap();
-  const owned = [];
-  const affected = new Set();
   const references = new Set([retained]);
   function remap(node, key, value, context) {
     if (value === undefined) return;
@@ -524,7 +521,21 @@ function rootSourceProjection(root, retained, options) {
   // map through the same graph as the declaration. Project that graph once
   // with the final substitutions. Keep separately accepted children shared.
   function projectSyntax(context, sources, priorOrigins) {
-    if (!affected.size) return;
+    const owned = new Set();
+    const lists = new Map();
+    for (const entry of occurrences) {
+      const {node} = entry;
+      if (entry.parent && syntaxOwners.has(node)) owned.add(node);
+      // Lists can keep application data even when every child has moved.
+      for (const key of syntaxEdges[entry.type || entry.role] || []) {
+        const list = cloneGraph.readField(node, key, fields);
+        if (Array.isArray(list) && syntaxOwners.has(list)) {
+          owned.add(list);
+          lists.set(list, {parent: node, key});
+        }
+      }
+    }
+    if (!owned.size) return;
     const aliases = new Map();
     const publishedOrigins = sourceRegistries.originsOf(sources);
     for (const registry of references) {
@@ -534,6 +545,23 @@ function rootSourceProjection(root, retained, options) {
         sourceRegistries.originsOf(registry);
       if (origins) aliases.set(origins, publishedOrigins);
     }
+    // Discover aliases on the surviving private graph, independently of
+    // which records originally brought the maps into the document. Follow
+    // only data references within one ownership boundary, never getters.
+    const affected = new Set();
+    const prototypes = new WeakMap();
+    for (const value of owned) {
+      const owner = syntaxOwners.get(value);
+      if (affected.has(owner)) continue;
+      for (const child of cloneGraph.objectReferences(value, prototypes)) {
+        if (aliases.has(child) && aliases.get(child) !== child) {
+          affected.add(owner);
+          break;
+        }
+        if (syntaxOwners.get(child) === owner) owned.add(child);
+      }
+    }
+    if (!affected.size) return;
     const copies = new Map();
     const removed = new Map(
       context.rollback.nodes.map(({node, remove}) => [node, remove]),
@@ -545,7 +573,9 @@ function rootSourceProjection(root, retained, options) {
     const projects = (value) =>
       value !== root && affected.has(syntaxOwners.get(value));
     const incoming = new Map();
-    for (const entry of owned) {
+    for (const [list, edge] of lists)
+      if (projects(list) && !projects(edge.parent)) incoming.set(list, edge);
+    for (const entry of occurrences) {
       if (!projects(entry.node)) continue;
       const parent = entry.definition || entry.parent.node;
       // Definition bodies and dependency roots have dedicated validator
@@ -586,37 +616,40 @@ function rootSourceProjection(root, retained, options) {
     // The validator captures coordinates and incoming fields on occurrences.
     add() {},
     occurrence(entry, role) {
-      if (entry.parent && syntaxOwners.has(entry.node)) owned.push(entry);
-      if (role === 'MixinParameter') return;
-      if (entry.node !== root) {
-        // A moved declaration can carry this root's source back into an
-        // independent subtree. Ordinary descendants inherit their parent.
-        const own = locations.rootFor(entry.node, role);
-        if (own) {
-          if (role !== 'Mixin' || own !== retained) return;
-          const owner = syntaxOwners.get(entry.node);
-          if (owner) {
-            affected.add(owner);
-            // A declaration copied in another document may still physically
-            // reference its own map while using this root as its publisher.
-            references.add(locations.roots.get(entry.node));
-          }
-        } else if (!inherited.has(entry.parent)) return;
-      }
-      inherited.add(entry);
       occurrences.push(entry);
+      // A declaration copied in another document may still physically
+      // reference its own map while using this root as its publisher.
+      if (role === 'Mixin' && locations.rootFor(entry.node, role) === retained)
+        references.add(locations.roots.get(entry.node));
     },
     publish(context) {
       const view = locations.sources(undefined, retained);
       const names = view.carrierNames?.get(retained);
       const copies = projectSyntax(context, view.sources);
-      for (const {node: original, coordinates, type} of occurrences) {
+      const inherited = new WeakSet();
+      for (const entry of occurrences) {
+        if (entry.role === 'MixinParameter') continue;
+        const {node: original, coordinates, type} = entry;
         const node = copies?.get(original) || original;
+        const own = locations.rootFor(original, type);
         // Extractable declarations sharing this root must follow its new
         // registry even when only an explicit source override changed.
-        if (type === 'Mixin' && locations.rootFor(original, type) === retained)
+        if (type === 'Mixin' && own === retained)
           remap(node, sourceRegistry, view.sources, context);
         if (!names) continue;
+        // Project descendants exactly when their final publisher received
+        // the replacement map. An independently attached child can still
+        // retain the previous registry and its original local coordinates.
+        if (original !== root) {
+          if (own) {
+            if (
+              Object.getOwnPropertyDescriptor(node, sourceRegistry)?.value !==
+              view.sources
+            )
+              continue;
+          } else if (!inherited.has(entry.parent)) continue;
+        }
+        inherited.add(entry);
         remap(node, 'filename', names.get(coordinates?.filename), context);
         if (type === 'Text')
           remap(

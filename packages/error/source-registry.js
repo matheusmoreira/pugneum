@@ -1224,6 +1224,131 @@ function trackLocations(
     };
   }
 
+  // Resolve each candidate occurrence before projecting coordinates or
+  // publishing bindings. Validation can use the same selection on a partial
+  // path without mutating the candidate or advancing the live transaction.
+  function syntaxScopes(invocation, completed) {
+    const inherited = carriers.owners.get(invocation);
+    const outer = {registry: inherited || options.sources};
+    const scopes = [outer];
+    const owners = new Map();
+    function enclosing(scope) {
+      if (scope.enclosing) return scope.enclosing;
+      const names = new Set();
+      if (scope === outer) {
+        names.add(invocation.filename);
+        for (
+          let edge = edges.get(invocation);
+          edge;
+          edge = edges.get(edge.parent)
+        ) {
+          if (carriers.owners.get(edge.record) !== inherited) break;
+          if (edge.role === 'Block' || edge.role === 'Mixin')
+            names.add(filenameOf(edge));
+          if (edge.role === 'Block') {
+            const own = carriers.rootFor(edge.record, edge.role);
+            if (own && !isGeneratedBinding(edge.record, own)) break;
+          }
+        }
+      } else if (!scope.publisher) {
+        for (const name of enclosing(scope.parent)) {
+          if (scope.registry === scope.parent.registry) names.add(name);
+          else if (!scope.reference) {
+            // A private map can retain registrations from its enclosing
+            // path. An unrelated publisher may use the same spelling.
+            const token = generatedToken(scope.registry, name);
+            if (token && token === generatedToken(scope.parent.registry, name))
+              names.add(name);
+          }
+        }
+        if (scope.verified) names.add(scope.verified);
+        if (scope.reference) names.add(scope.filename);
+      }
+      return (scope.enclosing = names);
+    }
+
+    function select(record, role, parentRecord, key) {
+      if (role === 'MixinParameter') return;
+      const parent = owners.get(parentRecord) || outer;
+      const carrier = carriers.rootFor(record, role);
+      const token =
+        role === 'Block' &&
+        Object.getOwnPropertyDescriptor(record, generatedOutput)?.value;
+      let scope = parent;
+      // A declaration resolves a live reference. Its body is the Block
+      // that can carry a private map if ordinary children need one.
+      if (carrier || token || (role === 'Block' && parent.reference)) {
+        const registry = carrier || parent.registry;
+        const reference = role === 'Mixin';
+        const publisher =
+          carrier && !reference && !isGeneratedBinding(record, carrier);
+        const verified =
+          token && generatedAllocation(record, registry, token, key);
+        // A caller-supplied map owns the subtree. A compiler-installed
+        // binding establishes only its verified registrations.
+        if (!carrier && !verified && parent.publisher) {
+          owners.set(record, parent);
+          return parent;
+        }
+        scope = {
+          record,
+          parent,
+          registry,
+          carrier,
+          publisher,
+          reference,
+          verified,
+        };
+        scopes.push(scope);
+        const inheritedNames =
+          !publisher && registry === parent.registry ? parent.names : undefined;
+        if (verified)
+          scope.names = generatedSubstitutions(
+            inheritedNames,
+            key,
+            verified,
+            registry,
+          );
+        else if (!token) scope.names = inheritedNames;
+        if (reference) scope.filename = scope.names?.get(key) ?? key;
+      }
+      owners.set(record, scope);
+      const filename = scope.names?.get(key) ?? key;
+      if (
+        scope.publisher ||
+        scope.reference ||
+        !filename ||
+        (scope === outer && !inherited && !completed.has(filename)) ||
+        !isGeneratedFilename(scope.registry, filename)
+      )
+        return scope;
+      // Ordinary coordinates can refer to an enclosing output. A separate
+      // generated occurrence must prove its own registration even when it
+      // happens to have exactly its parent's local filename.
+      if (token ? !scope.verified : !enclosing(scope).has(filename))
+        (scope.independent ??= new Set()).add(filename);
+      return scope;
+    }
+
+    function localize() {
+      for (const scope of scopes) {
+        const {registry, independent, parent} = scope;
+        scope.local = registry;
+        if (independent) {
+          scope.local = syntaxRegistry(
+            registry,
+            enclosing(scope),
+            independent,
+            overlay,
+          );
+        } else if (parent && !scope.verified && !scope.carrier) {
+          scope.local = parent.local;
+        }
+      }
+    }
+    return {outer, scopes, owners, select, localize};
+  }
+
   return {
     add,
     addSyntax(records, parents, fields, project) {
@@ -1312,129 +1437,23 @@ function trackLocations(
       completed,
       {project, publish, remember},
     ) {
-      const inherited = carriers.owners.get(invocation);
-      const outer = {registry: inherited || options.sources};
-      const scopes = [outer];
-      const owners = new Map();
-      function enclosing(scope) {
-        if (scope.enclosing) return scope.enclosing;
-        const names = new Set();
-        if (scope === outer) {
-          names.add(invocation.filename);
-          for (
-            let edge = edges.get(invocation);
-            edge;
-            edge = edges.get(edge.parent)
-          ) {
-            if (carriers.owners.get(edge.record) !== inherited) break;
-            if (edge.role === 'Block' || edge.role === 'Mixin')
-              names.add(filenameOf(edge));
-            if (edge.role === 'Block') {
-              const own = carriers.rootFor(edge.record, edge.role);
-              if (own && !isGeneratedBinding(edge.record, own)) break;
-            }
-          }
-        } else if (!scope.publisher) {
-          for (const name of enclosing(scope.parent)) {
-            if (scope.registry === scope.parent.registry) names.add(name);
-            else if (!scope.reference) {
-              // A private map can retain registrations from its enclosing
-              // path. An unrelated publisher may use the same spelling.
-              const token = generatedToken(scope.registry, name);
-              if (
-                token &&
-                token === generatedToken(scope.parent.registry, name)
-              )
-                names.add(name);
-            }
-          }
-          if (scope.verified) names.add(scope.verified);
-          if (scope.reference) names.add(scope.record.filename);
-        }
-        return (scope.enclosing = names);
-      }
+      const {outer, scopes, owners, select, localize} = syntaxScopes(
+        invocation,
+        completed,
+      );
       for (const [record, role] of records) {
         if (role === 'MixinParameter') continue;
         const edge = edges.get(record);
-        const parent = owners.get(edge.parent) || outer;
-        const carrier = carriers.rootFor(record, role);
-        const token =
-          role === 'Block' &&
-          Object.getOwnPropertyDescriptor(record, generatedOutput)?.value;
-        let scope = parent;
-        // A declaration resolves a live reference. Its body is the Block
-        // that can carry a private map if ordinary children need one.
-        if (carrier || token || (role === 'Block' && parent.reference)) {
-          const registry = carrier || parent.registry;
-          const reference = role === 'Mixin';
-          const publisher =
-            carrier && !reference && !isGeneratedBinding(record, carrier);
-          const key = record.filename;
-          const verified =
-            token && generatedAllocation(record, registry, token, key);
-          // A caller-supplied map owns the subtree. A compiler-installed
-          // binding establishes only its verified registrations.
-          if (!carrier && !verified && parent.publisher) {
-            owners.set(record, parent);
-            continue;
-          }
-          scope = {
-            record,
-            parent,
-            registry,
-            carrier,
-            publisher,
-            reference,
-            verified,
-          };
-          scopes.push(scope);
-          const inheritedNames =
-            !publisher && registry === parent.registry
-              ? parent.names
-              : undefined;
-          if (verified)
-            scope.names = generatedSubstitutions(
-              inheritedNames,
-              key,
-              verified,
-              registry,
-            );
-          else if (!token) scope.names = inheritedNames;
-        }
-        owners.set(record, scope);
+        const scope = select(record, role, edge.parent, record.filename);
         if (scope.names) {
           project(record, role, scope.names);
           edge.filename = record.filename;
           pending.add(edge);
         }
-        const filename = record.filename;
-        if (
-          scope.publisher ||
-          scope.reference ||
-          !filename ||
-          (scope === outer && !inherited && !completed.has(filename)) ||
-          !isGeneratedFilename(scope.registry, filename)
-        )
-          continue;
-        // Ordinary coordinates can refer to an enclosing output. A separate
-        // generated occurrence must prove its own registration even when it
-        // happens to have exactly its parent's local filename.
-        if (token ? !scope.verified : !enclosing(scope).has(filename))
-          (scope.independent ??= new Set()).add(filename);
       }
+      localize();
       for (const scope of scopes) {
-        const {registry, independent, parent} = scope;
-        scope.local = registry;
-        if (independent) {
-          scope.local = syntaxRegistry(
-            registry,
-            enclosing(scope),
-            independent,
-            overlay,
-          );
-        } else if (parent && !scope.verified && !scope.carrier) {
-          scope.local = parent.local;
-        }
+        const {parent} = scope;
         if (parent && scope.local !== (scope.carrier || parent.local)) {
           if (scope.carrier && unpublish(scope.record, scope.carrier))
             refresh(syntaxFamily(scope.carrier));

@@ -3847,3 +3847,37 @@ test('each include filter uses its own token location throughout execution', () 
     }
   }
 });
+
+test('source projection preserves the final text and HTML boundaries', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  const raw = '<one> & "two"';
+  for (const type of ['text', 'html']) {
+    const expected =
+      type === 'text' ? '&lt;one&gt; &amp; &quot;two&quot;' : raw;
+    for (const mode of ['unchanged', 'split', 'together']) {
+      const root = make('p base');
+      const registry = Object.freeze(filter.sources(root));
+      const [child] = parseAt(':example\n  ' + raw, 'host.pg').nodes;
+      child.data = Object.freeze({registry});
+      const [bring, more] = parseAt(':bring\n:more', 'host.pg').nodes;
+      const filters = {
+        bring: {type: 'syntax', filter: () => [Object.freeze(child)]},
+        example: {type, filter: (text) => text},
+        more: {type: 'pugneum', filter: () => 'p More'},
+      };
+      root.nodes.push(bring);
+      if (mode === 'split') filter(root, filters);
+      if (mode !== 'unchanged') root.nodes.push(more);
+      filter(root, filters);
+      const [output] = bring.nodes;
+      assert.equal(output.val, expected, mode);
+      assert.equal(output.data.registry, filter.sources(root));
+      assert.equal(child.type, 'Filter');
+      assert.equal(child.data.registry, registry);
+      const suffix = mode === 'unchanged' ? '' : '<p>More</p>';
+      for (const tree of [root, link.resolve(root)])
+        assert.equal(render(tree), '<p>base</p>' + expected + suffix);
+    }
+  }
+});

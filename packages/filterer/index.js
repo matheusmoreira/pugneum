@@ -464,6 +464,10 @@ function acceptGeneratedOutput(
   }
   for (const [record, role] of records) {
     context.ownedNodes.add(record);
+    // A mutable syntax result transfers the invocation itself. Its metadata
+    // can still belong to a private graph from an earlier public pass.
+    if (validateCopy && !copies && filterFields[role]?.outputs)
+      context.rootProjection?.fixed.add(record);
     if (!validateCopy) inheritLocation(record);
     // Fresh syntax text has no authored body. A previously finalized
     // scalar retains its own origin, subject to the usual value check.
@@ -1809,7 +1813,7 @@ function transformFilterTree(
   if (rootCall)
     for (const node of context.typedOutputs)
       finalizeTypedFilterOutput(node, context);
-  const projection = context.rootProjection;
+  const projection = rootCall && context.rootProjection;
   if (projection) {
     validation[Symbol.for('pugneum.collectValidatedObjects')] = projection;
     validation[Symbol.for('pugneum.collectCloneFields')] = projection.fields;
@@ -2125,16 +2129,9 @@ function handleNestedFilters(
 ) {
   if (node.block && node.block.nodes.some((child) => child.type !== 'Text')) {
     applyFilters(node.block, filters, options, {
-      compilation: context.compilation,
+      ...context,
       baseDepth: nodeDepth + 1,
-      enteredFilters: context.enteredFilters,
-      filterStack: context.filterStack,
-      typedOutputs: context.typedOutputs,
-      inputOrigins: context.inputOrigins,
       mixinContext,
-      ownedNodes: context.ownedNodes,
-      sourceState: context.sourceState,
-      rollback: context.rollback,
     });
   }
 }

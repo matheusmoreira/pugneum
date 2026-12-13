@@ -4057,7 +4057,10 @@ test('source projection respects invocation ownership on syntax ingress', () => 
   for (const mode of ['external', 'frozen', 'mutable', 'locked']) {
     const root = make('p Local');
     const registry = Object.freeze(filter.sources(root));
-    const [seed, bring, more] = parseAt(':seed\n:bring\n:more', 'host.pg').nodes;
+    const [seed, bring, more] = parseAt(
+      ':seed\n:bring\n:more',
+      'host.pg',
+    ).nodes;
     const item = {type: 'Text', val: '', data: Object.freeze({registry})};
     root.nodes.push(seed);
     filter(root, {

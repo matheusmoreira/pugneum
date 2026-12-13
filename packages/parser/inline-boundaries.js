@@ -988,8 +988,12 @@ module.exports = function createBoundaries(viableGroup) {
       parent.hasMarkup = true;
     // A complete following element owns its paired escapes. A speculative
     // outer key or image cannot shorten that element to obtain another closer.
+    // A claim can cross several suppressed references before reaching the
+    // literal label that recovers it. Keep the original field with the key.
+    const nestedClaim = frame.directEscape ?? frame.innerBracket;
+    const inField = frame.inField || nestedClaim?.inField;
     const ownsEscapes =
-      !frame.inField &&
+      !inField &&
       (state.keyProbe || frame.followsBracketEscape) &&
       frame.escapedOpener === undefined;
     let claim;
@@ -1005,17 +1009,17 @@ module.exports = function createBoundaries(viableGroup) {
         } else if (parent.innerBracket === undefined) {
           // Giving back a nested pair also frees this frame's closing
           // bracket. Its parent can take a suffix at exactly that position.
-          parent.innerBracket = frame.directEscape ?? frame.innerBracket;
+          parent.innerBracket = nestedClaim;
           // This pair belongs to the literal label. Let its own escape
           // yield the closer before revisiting the earlier dispute. The
           // following syntax is now outside that recovered label.
-          if (frame.inField && parent.innerBracket !== undefined)
+          if (inField && parent.innerBracket !== undefined)
             parent.directEscape = undefined;
           if (parent.directEscape === undefined) claim = parent.innerBracket;
         }
         if (claim !== undefined) {
           parent.escapeEnd = index + 1;
-          if (frame.inField) parent.rejected = undefined;
+          if (frame.inField || claim.inField) parent.rejected = undefined;
         }
       } else if (frame.swallowedParen) {
         parent.directEscape = frame.escapedOpener;
@@ -1029,7 +1033,7 @@ module.exports = function createBoundaries(viableGroup) {
     if (frame.stop) return {end: index};
     if (str[index + 1] === '(') {
       const possibleSibling = parent?.attributes
-        ? possibleSiblingOpener(str, state, index + 1, claim)
+        ? possibleSiblingOpener(str, state, index + 1, claim?.key)
         : undefined;
       // An independent reference in a probe may also have borrowed its
       // closing bracket. A valid attached attribute group owns its internal
@@ -1087,12 +1091,12 @@ module.exports = function createBoundaries(viableGroup) {
       if (frame.escapedOpener !== undefined) {
         // Preserve this pair if its own child can give back a closing bracket.
         // A pair hidden inside a complete sibling cannot supply that closer.
-        openers.push(frame.directEscape ?? frame.escapedOpener);
-        disputed = frame.directEscape;
+        openers.push((frame.directEscape ?? frame.escapedOpener).key);
+        disputed = frame.directEscape?.key;
       } else {
         const closer =
           frame.directEscape ?? frame.innerBracket ?? frame.innerParen;
-        if (closer !== undefined) disputed = closer;
+        if (closer !== undefined) disputed = closer.key;
       }
       // Reclaim the closers lent by unfinished mandatory brackets together.
       // An intervening mandatory bracket without an escape is another required
@@ -1100,7 +1104,7 @@ module.exports = function createBoundaries(viableGroup) {
       if (frame.kind !== 'bracket' || frame.escapedOpener !== undefined)
         borrowed.length = 0;
       else if (frame.directEscape !== undefined)
-        borrowed.push(frame.directEscape);
+        borrowed.push(frame.directEscape.key);
     }
     let cacheable = true;
     if (disputed !== undefined) {
@@ -1741,8 +1745,8 @@ module.exports = function createBoundaries(viableGroup) {
             i += 3;
             continue;
           }
-          child.escapedOpener = opener;
           pushInlineFrame(state, child, i);
+          child.escapedOpener = {key: opener, inField: child.inField};
           i += 3;
           continue;
         }
@@ -1950,7 +1954,7 @@ module.exports = function createBoundaries(viableGroup) {
                 str,
                 state,
                 i,
-                frame.directEscape ?? frame.innerBracket,
+                (frame.directEscape ?? frame.innerBracket)?.key,
               );
         if (frame.rich || possibleSibling !== undefined) {
           const referenceText =

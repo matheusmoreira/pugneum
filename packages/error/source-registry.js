@@ -1542,17 +1542,17 @@ function compose(registries, overlay, authoredNames, active) {
   }
   if (allocations.size)
     Object.defineProperty(sources, allocationsKey, {value: allocations});
-  // Composition substitutes its map directly into graph copies. Carry
-  // ancestry through that substitution when all publishers are related.
-  // A declaration must still match the current entries before using it.
-  const first = carriers[0]?.registry;
-  if (
-    first &&
-    carriers.every(
-      ({registry}) => syntaxFamily(registry) === syntaxFamily(first),
-    )
-  )
-    copyFamily(sources, first);
+  // Composition substitutes its map directly into graph copies. Follow
+  // the publishers of the generated entries through that substitution.
+  // Physical overlays still participate in the live equivalence check.
+  const generated = carriers.filter(({entries}) => entries.length);
+  const contributors = generated.length ? generated : carriers;
+  if (contributors.length) {
+    const first = contributors[0].registry;
+    const family = syntaxFamily(first);
+    if (contributors.every(({registry}) => syntaxFamily(registry) === family))
+      copyFamily(sources, first);
+  }
   return {sources, registryCopies, carrierNames};
 }
 

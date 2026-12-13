@@ -125,7 +125,16 @@ test('the last rewrite controls cleanup when a consumed invocation returns', () 
         first: last === 'text' ? syntax : text,
         reuse: {
           type: 'syntax',
-          filter: () => [Object.assign(inner, parseAt(':last').nodes[0])],
+          filter() {
+            // The second attachment inherits coordinates again. Undo must
+            // still restore the coordinates of the first invocation.
+            Object.assign(inner, parseAt(':last').nodes[0], {
+              filename: undefined,
+              line: undefined,
+              column: undefined,
+            });
+            return [inner];
+          },
         },
         last: last === 'text' ? text : syntax,
         late: {
@@ -151,6 +160,10 @@ test('the last rewrite controls cleanup when a consumed invocation returns', () 
     const value = last === 'text' ? '<text>' : 'syntax';
     assert.deepEqual(observed, [value, value]);
     assert.equal(doc.nodes[1].nodes[0], inner);
+    assert.deepEqual(
+      [inner.filename, inner.line, inner.column],
+      ['host.pg', 2, 1],
+    );
     assert.equal(Object.hasOwn(inner, 'val'), last === 'text');
     walk.validate(doc, {allowAliases: false});
     assert.equal(

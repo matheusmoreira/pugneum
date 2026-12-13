@@ -71,36 +71,36 @@ module.exports = function createBoundaries(viableGroup) {
     return frame;
   }
 
-  function groupEnd(str, start, close) {
-    if (close === -1) return -1;
+  // The structural end and the extent read are different for unfinished
+  // attributes, whether attached directly or through a competing group.
+  function attributeExtent(str, start) {
+    const end = scanExpressionGroup(str, start);
+    return {end, after: end === -1 ? str.length : end};
+  }
+
+  function groupExtent(str, start, close) {
     const hasAttributes =
       str[start] === '!' || (str[start] === '@' && str[start + 1] === '[');
     return hasAttributes && str[close + 1] === '('
-      ? scanExpressionGroup(str, close + 1)
-      : close + 1;
+      ? attributeExtent(str, close + 1)
+      : {end: close + 1, after: close + 1};
   }
 
   // Committed input needs its structural extent even when a field is invalid.
   function scanInlineGroupAt(str, start, cache) {
     if (!isInlineStart(str, start)) return -1;
     const frame = openingFrame(str, start);
-    return groupEnd(
-      str,
-      start,
-      scanCompleteInline(str, start + 2, frame, cache),
-    );
+    const close = scanCompleteInline(str, start + 2, frame, cache);
+    return close === -1 ? -1 : groupExtent(str, start, close).end;
   }
 
   // The reader reuses the primary closer, then consumes any attached fields.
   // An invalid group cannot shield punctuation or promote an interior example
   // to an independent sibling. Its structural extent remains available.
   function proposal(str, start, close, referenceText, children) {
-    const end = groupEnd(str, start, close);
+    const {end, after} = groupExtent(str, start, close);
     return {
-      // An unfinished attached field was scanned through the end of this
-      // input. Its brackets are still literal candidates, but its interior
-      // cannot open an independent group.
-      after: end === -1 ? str.length : end,
+      after,
       accepted:
         end !== -1 &&
         viableGroup(str, start, close, end, referenceText, children),
@@ -389,8 +389,9 @@ module.exports = function createBoundaries(viableGroup) {
   // attribute group on a reference that closed earlier. The latter cannot use
   // the closing parenthesis of a complete element following the literal text.
   function prospectiveAttributes(str, state, start, key) {
-    const end = scanExpressionGroup(str, start);
-    if (end === -1) return;
+    const field = attributeExtent(str, start);
+    const {end} = field;
+    if (end === -1) return key ? undefined : field;
     // Only an actual attribute list can move the start of an opaque key's
     // suffix scan. A balanced expression alone can end inside later prose.
     if (key && !viableAttributes(str, start, end, key)) return;
@@ -497,12 +498,16 @@ module.exports = function createBoundaries(viableGroup) {
       parent.siblingLimit = index;
       return opener;
     }
-    if (!hasSiblingCloser(str, index, str.length, required, offsets)) return;
     let attributes;
     if (str[index] === '(') {
       attributes = prospectiveAttributes(str, state, index);
       if (!attributes) return;
+      if (attributes.end === -1) {
+        parent.rejectedUntil = attributes.after;
+        return;
+      }
     }
+    if (!hasSiblingCloser(str, index, str.length, required, offsets)) return;
     const start = attributes?.end ?? index;
     if (
       start !== index &&

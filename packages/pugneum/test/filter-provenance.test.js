@@ -3925,6 +3925,55 @@ test('every live field receives the same projected syntax list', () => {
   }
 });
 
+test('projection updates every validated list attachment and leaves metadata alone', () => {
+  const walk = require('pugneum-walker');
+  for (const type of ['Tag', 'InterpolatedTag', 'Mixin']) {
+    for (const mode of ['attrs', 'attributeBlocks', 'inherited', 'locked']) {
+      const root = make('p base');
+      const registry = Object.freeze(filter.sources(root));
+      const [bring, more] = parseAt(':bring\n:more', 'host.pg').nodes;
+      const list = [Object.freeze({type: 'Text', val: 'one'})];
+      list.data = {registry};
+      root.nodes.push(bring);
+      filter(root, {bring: {type: 'syntax', filter: () => list}});
+      const prior = bring.nodes;
+      prior.pop();
+      const node = {
+        type,
+        name: 'i',
+        expr: 'i',
+        attrs: [],
+        call: false,
+        args: [],
+        block: {type: 'Block', nodes: []},
+        metadata: prior,
+      };
+      const key = mode === 'attrs' ? mode : 'attributeBlocks';
+      if (mode === 'inherited') Object.setPrototypeOf(node, {[key]: prior});
+      else node[key] = prior;
+      root.nodes.push(node, more);
+      walk.validate(root, {allowAliases: false});
+      const publish = () =>
+        filter(root, {more: {type: 'pugneum', filter: () => 'p More'}});
+      if (mode === 'locked') {
+        Object.freeze(node);
+        assert.throws(publish, {code: 'PUGNEUM:INVALID_AST'});
+        assert.equal(bring.nodes, prior);
+        assert.equal(more.type, 'Filter');
+        assert.equal(filter.sources(root), registry);
+      } else {
+        publish();
+        assert.equal(node[key].data.registry, filter.sources(root));
+        assert.equal(node[key].data.registry[more.filename], 'p More');
+      }
+      assert.equal(node[key], bring.nodes);
+      assert.equal(node.metadata, prior);
+      assert.equal(prior.data.registry, registry);
+      walk.validate(root, {allowAliases: false});
+    }
+  }
+});
+
 test('owned prototypes, properties and Map keys follow a replaced origin table', () => {
   const origins = Symbol.for('pugneum.generatedSourceOrigins');
   for (const mode of ['direct', 'map', 'prototype', 'intermediate']) {

@@ -469,6 +469,24 @@ function syntaxRegistry(registry, enclosing, independent, overlay) {
   return local;
 }
 
+// An ordinary descendant can still cite an outer generation. An inner
+// occurrence resolves its own key first, shadowing an outer substitution
+// at the same spelling. Saved scalar inputs follow the same projection.
+function generatedSubstitutions(inherited, key, verified, registry) {
+  if (verified === key && !inherited?.has(key)) return inherited;
+  const names = new Map(inherited);
+  const inputs = new Map(scalarInputs.get(inherited));
+  inputs.delete(key);
+  if (verified === key) names.delete(key);
+  else {
+    names.set(key, verified);
+    const tokens = scalarInputs.get(registry)?.get(verified);
+    if (tokens) inputs.set(key, tokens);
+  }
+  if (inputs.size) scalarInputs.set(names, inputs);
+  return names;
+}
+
 function allocationRecords(registry) {
   return (
     registry && Object.getOwnPropertyDescriptor(registry, allocationsKey)?.value
@@ -1292,11 +1310,13 @@ function trackLocations(
           }
           scope = {record, parent, registry, publisher, verified};
           scopes.push(scope);
-          if (verified && verified !== key) {
-            scope.names = new Map([[key, verified]]);
-            const tokens = scalarInputs.get(registry)?.get(verified);
-            if (tokens) scalarInputs.set(scope.names, new Map([[key, tokens]]));
-          }
+          if (verified)
+            scope.names = generatedSubstitutions(
+              publisher ? undefined : parent.names,
+              key,
+              verified,
+              registry,
+            );
         }
         owners.set(record, scope);
         if (scope.names) {

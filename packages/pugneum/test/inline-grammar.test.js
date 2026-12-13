@@ -1449,8 +1449,9 @@ test('every proposed sibling keeps its attached fields in the same reading', () 
 test('a common parent keeps complete children in both orders', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
-  // The closing parenthesis of the parent can complete a longer reading
-  // of either child. It must stay with the parent when both are complete.
+  // If the left child can lend its last ')' and the right can use another,
+  // the source already consists of two independently complete wrappers.
+  // Only the other combinations need a shared parent.
   const children = new Map();
   for (const image of ['![r \\@[x]', '![k@[x]'])
     for (const suffix of [
@@ -1462,17 +1463,26 @@ test('a common parent keeps complete children in both orders', () => {
     ]) {
       const child = '*(' + image + ' ' + suffix + ')';
       assert.equal(parse.scanInlineGroup(child, 0), child.length, child);
-      children.set(child, render(child));
+      children.set(child, {html: render(child), closed: suffix.endsWith(')')});
     }
   for (const [left, first] of children)
     for (const [right, second] of children) {
       const pair = left + ' ' + right;
       const source = '*(' + pair + ')';
       assert.equal(parse.scanInlineGroup(pair, 0), left.length, pair);
+      if (first.closed && !second.closed) {
+        const a = '*(' + left;
+        const b = right + ')';
+        assert.equal(parse.scanInlineGroup(a, 0), a.length, a);
+        assert.equal(parse.scanInlineGroup(b, 0), b.length, b);
+        assert.equal(parse.scanInlineGroup(source, 0), a.length, source);
+        assert.equal(render(source), render(a) + ' ' + render(b), source);
+        continue;
+      }
       assert.equal(parse.scanInlineGroup(source, 0), source.length, source);
       assert.equal(
         render(source),
-        '<strong>' + first + ' ' + second + '</strong>',
+        '<strong>' + first.html + ' ' + second.html + '</strong>',
         source,
       );
     }

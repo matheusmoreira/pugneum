@@ -695,6 +695,60 @@ test('a proposed immediate image has to accept its whole attribute list', () => 
   }
 });
 
+test('a key trial and an image label share the same unfinished attribute field', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x](a /full\n';
+  for (const value of [
+    'hi]',
+    'x(hi])',
+    '*(hi])',
+    '#(i hi])',
+    '!(pic ])',
+    '@[s](d[y])',
+    '![s \\@[x] a]',
+  ]) {
+    const input = '![k@[x](a t="' + value + '"';
+    const end = input.lastIndexOf(']') + 1;
+    const alt = input.slice(input.indexOf('t='), end - 1);
+    const expected =
+      '<img src="/full" alt="' +
+      alt.replace('"', '&quot;') +
+      '">' +
+      input.slice(end);
+    const closed = input + ')';
+    assert.equal(parse.scanInlineGroup(input, 0), end, input);
+    assert.equal(parse.scanInlineGroup(closed, 0), closed.length, closed);
+    assert.equal(paragraph(input).nodes[0].name, 'k@[x](a');
+    assert.equal(paragraph(input).nodes[0].block.nodes[0].val, alt);
+    assert.equal(paragraph(closed).nodes[0].name, 'k@[x');
+    assert.equal(paragraph(closed).nodes[0].attrs[1].val, value);
+    const raw = lex('p ' + input);
+    const tokens = parse.expandInline(raw);
+    assert.equal(
+      tokens.find((t) => t.type === 'end-ref-image').loc.start.column,
+      end + 2,
+    );
+    assert.deepEqual(parse(raw), parse(tokens));
+    for (const [line, html] of [
+      [input, expected],
+      [closed, '<img src="/short" alt="" a t="' + value + '">'],
+    ]) {
+      const render = (s) => pg.render(defs + s, {warnings: []});
+      assert.equal(render('p ' + line), '<p>' + html + '</p>', line);
+      assert.equal(render('p.\r\n  ' + line), '<p>' + html + '</p>', line);
+      assert.equal(
+        render(':table\n  | ' + line + ' | next |'),
+        '<table><tbody><tr><td>' +
+          html +
+          '</td><td>next</td></tr></tbody></table>',
+        line,
+      );
+    }
+  }
+  assert.throws(() => paragraph('![k@[x](a t="missing"'), {
+    code: 'PUGNEUM:NO_END_BRACKET',
+  });
+});
+
 test('unfinished attributes keep their own field after a disputed bracket', () => {
   const defs = 'references\n  r /r\n';
   const image = '![r \\@[x]';

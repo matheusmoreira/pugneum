@@ -4809,6 +4809,137 @@ test('a nested rewrite replaces its inputs while unchanged siblings retain their
   }
 });
 
+test('nested callbacks see the accepted body on direct, transferred and copied invocations', () => {
+  const render = require('pugneum-renderer');
+  for (const mode of ['direct', 'copy', 'transfer']) {
+    for (const structured of [false, true]) {
+      const [outer, inner, sibling] = parseAt(
+        ':capture\n:inner\n' + (structured ? 'b original' : '| original'),
+        'host.pg',
+      ).nodes;
+      const last = structured ? sibling.block.nodes[0] : sibling;
+      outer.block = {type: 'Block', nodes: [inner, sibling]};
+      if (mode === 'copy') Object.freeze(outer);
+      const doc = parseAt(':give\n:again', 'host.pg');
+      if (mode === 'direct') doc.nodes[0] = outer;
+      let seen;
+      filter(doc, {
+        give: {type: 'syntax', filter: () => [outer]},
+        inner: {
+          type: 'text',
+          filter() {
+            last.val = 'edited';
+            return '<first>';
+          },
+        },
+        capture: {
+          type: 'html',
+          filter(input, attrs, {body}) {
+            seen = [input, body.source];
+            return input;
+          },
+        },
+        // A later acceptance of the consumed sibling gets its current value.
+        again: {type: 'syntax', filter: () => [last]},
+      });
+      const expected =
+        '&lt;first&gt;' + (structured ? '<b>original</b>' : 'original');
+      assert.deepEqual(seen, [expected, expected], mode);
+      assert.equal(render(doc), expected + 'edited', mode);
+      assert.equal(last.val, 'edited');
+      assert.equal(outer.type, mode === 'copy' ? 'Filter' : 'Text');
+      assert.equal(inner.type, mode === 'copy' ? 'Filter' : 'Text');
+    }
+  }
+});
+
+test('invalid filter options retain the invocation’s owner through an accepted field view', () => {
+  for (const getter of [false, true]) {
+    const left = make('p Left');
+    const right = make('p Right');
+    const target = right.nodes[0];
+    const [call] = parseAt(':test', target.filename).nodes;
+    target.nodes.push(call);
+    const check = getter && provideOnce(call, 'name');
+    let ran = false;
+    assert.throws(
+      () =>
+        filter(
+          {type: 'Block', nodes: [left, right]},
+          {
+            test: {
+              type: 'text',
+              filter() {
+                ran = true;
+                return '';
+              },
+            },
+          },
+          {filterOptions: {test: 'invalid'}},
+        ),
+      {
+        code: 'PUGNEUM:INVALID_FILTER_OPTIONS',
+        filename: target.filename + ' [fragment 2]',
+        source: 'p Right',
+        line: 1,
+        column: 1,
+      },
+    );
+    assert.equal(ran, false);
+    if (check) check();
+  }
+});
+
+test('returning a foreign publisher uses the accepted invocation filename once per pass', () => {
+  const render = require('pugneum-renderer');
+  for (const mode of ['local', 'transfer', 'copy']) {
+    const doc = parseAt(':verbatim:reuse', 'host.pg');
+    const [inner] = doc.nodes[0].block.nodes;
+    const result =
+      mode === 'local' ? parseAt('p Fresh', 'host.pg') : make('p Fresh');
+    if (mode === 'copy') Object.freeze(result);
+    let reads = 0;
+    let filename = 'host.pg';
+    Object.defineProperty(inner, 'filename', {
+      configurable: true,
+      get() {
+        assert.equal(this, inner);
+        assert.equal(++reads, 1, mode);
+        return filename;
+      },
+    });
+    const filters = {
+      reuse: {
+        type: 'syntax',
+        filter(input, attrs, {invocation}) {
+          assert.equal(invocation.filename, filename);
+          return [result];
+        },
+      },
+    };
+    if (mode !== 'local') {
+      // Charge the generated Block during syntax preflight, then retry.
+      assert.throws(
+        () => filter(doc, filters, {compilationLimits: {astNodes: 19}}),
+        {
+          code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+          filename: result.nodes[0].filename,
+          source: 'p Fresh',
+          line: 1,
+          column: 1,
+        },
+      );
+      assert.equal(inner.type, 'Filter');
+      assert.equal(reads, 1);
+      reads = 0;
+      filename = 'retry.pg';
+    }
+    filter(doc, filters);
+    assert.equal(reads, 1);
+    assert.equal(render(doc), '<p>Fresh</p>');
+  }
+});
+
 test('nested invocation coordinates survive only the rewrites that retain them', () => {
   const render = require('pugneum-renderer');
   for (const type of ['text', 'html', 'syntax', 'pugneum', 'include']) {

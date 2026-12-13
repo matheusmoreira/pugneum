@@ -23,6 +23,15 @@ const dataGetters = viewGetters(DataView.prototype);
 const getter = (prototype, name, value) =>
   Object.getOwnPropertyDescriptor(prototype, name).get.call(value);
 
+// A copied record can outlive the data edge that made its prototype part
+// of the graph. Track only the installed edge on that copy. Replacing it
+// must neither claim the new prototype nor keep the old one alive.
+const installedPrototypes = new WeakMap();
+
+function ownsPrototype(value, prototype) {
+  return prototype && installedPrototypes.get(value)?.deref() === prototype;
+}
+
 // Internal graph copier shared with the loader. Allocate native shells before
 // copying any properties, so metadata cycles and view/backing-store aliases
 // are preserved without evaluating accessors. The optional property selector
@@ -259,6 +268,8 @@ module.exports = function cloneGraph(root, options = {}) {
     // A prototype can also be a member elsewhere in this graph, discovered
     // before or after this record. Own any intervening decorator prototypes.
     let prototype = Object.getPrototypeOf(value);
+    if (ownsPrototype(value, prototype) && !copies.has(prototype))
+      allocate(prototype);
     while (prototype && !seenPrototypes.has(prototype)) {
       seenPrototypes.add(prototype);
       const parent = Object.getPrototypeOf(prototype);
@@ -304,7 +315,13 @@ module.exports = function cloneGraph(root, options = {}) {
     const owned =
       options.sharedCopies?.get(prototype) ?? existingCopy(prototype);
     const next = owned || decorators.get(prototype);
-    if (next && next !== prototype) Object.setPrototypeOf(copy, next);
+    if (next && next !== prototype) {
+      Object.setPrototypeOf(copy, next);
+      installedPrototypes.set(copy, new WeakRef(next));
+    } else if (ownsPrototype(value, prototype)) {
+      // An explicit shared copy can keep this very prototype in place.
+      installedPrototypes.set(copy, installedPrototypes.get(value));
+    }
     if (!Object.isExtensible(value) && !options.extensible?.(value))
       Object.preventExtensions(copy);
   }

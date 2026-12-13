@@ -5,6 +5,7 @@ const {
   isInlineStart,
   bracketShorthandBySigil,
   parenShorthandBySigil,
+  readLeadingField,
   scanChar,
   scanExpressionGroup,
   throwUnclosed,
@@ -1278,6 +1279,8 @@ module.exports = function createBoundaries(assessGroup) {
     // enclosing prose one reading with its required closers reserved.
     if (state.canReserve && state.enclosedImage)
       return scanCompleteInline(str, start, frame, cache, keyProbe, true);
+    // A bounded term can end at its separator with its abbreviation open.
+    if (frame.boundedTerm) frame.remainingDepth = state.stack[0].depth;
     // A trial that reached the end consumed its whole input. Its children
     // cannot stand alone. If an enclosing delimiter blocked the trial first,
     // only the tag head or quoted resource is known to belong to this field.
@@ -1754,19 +1757,34 @@ module.exports = function createBoundaries(assessGroup) {
         continue;
       }
 
-      // An unquoted abbreviation expands its first field as inline source.
-      // A quoted term already has a bounded extent. Its title is always data.
-      if (frame.abbreviation) {
-        if (frame.resource === 'start') {
-          if (ch === '"' || ch === "'") frame.abbreviation = false;
-          else {
-            frame.resource = null;
+      // The title is data. A complete child in an unquoted term must
+      // choose all its delimiters within the same word the visible reader
+      // will receive. Keep that scan's suffix offsets private to the word.
+      if (frame.abbreviation && frame.resource === 'start') {
+        const field = readLeadingField(str.slice(i));
+        if (!field.quoted) {
+          frame.resource = null;
+          if (i + field.end === str.length) {
+            // Already bounded. Nested terms in this word share this scan.
             frame.rich = true;
+          } else if (field.end) {
+            const term = parenFrame('?', false, frame.referenceText);
+            term.resource = null;
+            term.rich = true;
+            term.stop = true;
+            term.boundedTerm = true;
+            const close = scanCompleteInline(field.raw, 0, term);
+            if (close !== -1) {
+              // The abbreviation itself ended before the next separator.
+              i += close;
+            } else {
+              // Only ordinary prose parentheses may span the separator.
+              frame.depth = term.remainingDepth;
+              frame.requiredParens += frame.depth - 1;
+              i += field.end;
+            }
+            continue;
           }
-        }
-        if (ch === ' ' || ch === '\t') {
-          frame.abbreviation = false;
-          frame.rich = false;
         }
       }
 

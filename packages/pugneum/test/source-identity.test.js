@@ -730,6 +730,29 @@ test('merging equal overrides preserves both accepted providers on a split', () 
   }
 });
 
+test('a merged provider still requires a unique live successor', () => {
+  for (const mode of ['edited', 'ambiguous', 'unique']) {
+    const first = link.assemble(block(make('p First'), make('img(src=x)')));
+    const name = first.nodes[1].nodes[0].filename;
+    const branches = [0, 1].map(() =>
+      link.assemble(first, {sources: {[name]: 'p Accepted'}}),
+    );
+    branches[0].nodes[1].nodes.pop();
+    const item = branches[1].nodes[1].nodes.pop();
+    const joined = link.assemble(block(...branches));
+    const override = (value) =>
+      link.assemble(joined, {sources: {[name]: value}});
+    if (mode === 'edited') filter.sources(joined)[name] = 'p Later';
+    const doc =
+      mode === 'edited'
+        ? link.assemble(joined)
+        : mode === 'ambiguous'
+        ? link.assemble(block(override('p A'), override('p B')))
+        : override('p A');
+    reuseAllocation(doc, doc, item, [name, mode === 'unique' ? 'p A' : '']);
+  }
+});
+
 test('the accepted provider outranks sibling overrides in either order', () => {
   for (const reverse of [false, true]) {
     const source = 'img(src=x)';

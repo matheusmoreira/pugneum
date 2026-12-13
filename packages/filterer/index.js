@@ -1914,12 +1914,14 @@ function applyFilters(ast, filters, options, context) {
             callback.invocation,
           );
           if (resolved.type === 'text' || resolved.type === 'html') {
-            context.inputOrigins.set(node, {
+            const scalar = {
               value: result,
               origin: result === text ? callback.body : undefined,
               filename,
               inputToken,
-            });
+            };
+            context.inputOrigins.set(node, scalar);
+            options[filterLocations].retainScalar(node, scalar);
           }
         } else if (node.type === 'RawInclude' && node.filters.length) {
           assertCanRewrite(node, 'text', options);
@@ -2282,7 +2284,7 @@ function serializeFilterBody(node, invocation, options, context, mixinContext) {
       // No enclosing bindings are needed at this point, but escaped call
       // arguments still follow their eventual mixin evaluation context.
       [Symbol.for('pugneum.enclosingMixinCall')]: enclosingDefinition,
-      [Symbol.for('pugneum.sourceLocations')]: locations,
+      [Symbol.for('pugneum.sourceLocations')]: locations.forSerialization(node),
       compilationContext: options && options.compilationContext,
       warnings: options && options.warnings,
       filename: (options && options.filename) || node.filename,

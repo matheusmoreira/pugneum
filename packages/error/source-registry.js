@@ -569,9 +569,8 @@ function trackCarriers(
   };
 }
 
-// Read-only stages retain the physical carrier alongside each diagnostic.
-// Reserve filenames incrementally so a later independent fragment cannot take
-// an authored spelling already observed in an earlier part of the document.
+// Keep the physical carrier alongside each diagnostic. A filter can introduce
+// or consume a subtree, so retain filenames only while their owners survive.
 function trackLocations(
   root,
   options,
@@ -584,12 +583,14 @@ function trackLocations(
     refresh,
   );
   const initialSources = options.sources;
-  const pending = [];
-  const {authored, active, reserve} = trackFilenames(overlay);
+  const pending = new Set();
+  const authored = new Map();
+  const active = overlay ? new Map() : undefined;
+  const rootName = {};
   const priorOrigins = new Set();
   let generated = false;
   const initialPublication = publications.get(overlay);
-  let view, registryCount, nameCount, outputRegistry, revision;
+  let view, registryCount, outputRegistry, revision;
   let indexedRegistry, indexedRevision;
 
   function stale() {
@@ -609,23 +610,42 @@ function trackLocations(
   const references = new Map();
   const deferred = new Map();
   const edges = new WeakMap();
-  let provisional;
   function filenameOf(entry) {
     if (!Object.hasOwn(entry, 'filename'))
       entry.filename = read(entry.record, 'filename', entry.fields);
     return entry.filename;
   }
 
-  function track(entry, carrier) {
-    const {record, role} = entry;
-    entry.carrier = carrier;
-    pending.push(entry);
-    const input = filterInputLocation(record, role, carrier);
-    if (input) pending.push(input);
+  // A name can have several live owners. Retain the claims that each
+  // occurrence actually made so withdrawal never needs to read it again.
+  function claim(entry, names, filename) {
+    const count = names.get(filename) || 0;
+    if (!count) view = undefined;
+    names.set(filename, count + 1);
+    if (entry) (entry.claims ??= []).push({names, filename});
+  }
+
+  function reserve(entry, filename, registry) {
+    if (!filename) return;
+    if (active && registry === overlay) claim(entry, active, filename);
+    if (!isGeneratedFilename(registry, filename))
+      claim(entry, authored, filename);
+  }
+
+  function release(entry) {
+    for (const {names, filename} of entry.claims || []) {
+      const count = names.get(filename);
+      if (count > 1) names.set(filename, count - 1);
+      else {
+        names.delete(filename);
+        view = undefined;
+      }
+    }
+    entry.claims = undefined;
   }
 
   function refresh(registry) {
-    provisional = view = undefined;
+    view = undefined;
     const uses = references.get(syntaxCopies.get(registry) || registry);
     if (!uses) return;
     // Visit dependencies in parent order, including a declaration nested
@@ -641,6 +661,7 @@ function trackLocations(
       const carrier = own || entry.local || carriers.owners.get(parent);
       if (carriers.owners.get(record) === carrier) continue;
       carriers.owners.set(record, carrier);
+      pending.add(entry);
       if (entry.children)
         for (const child of entry.children) affected.push(child);
     }
@@ -667,7 +688,9 @@ function trackLocations(
         }
       }
       if (entry.reference) references.get(entry.reference).delete(entry);
-      if (deferred.delete(record)) provisional = view = undefined;
+      deferred.delete(record);
+      pending.delete(entry);
+      release(entry);
     }
     for (const registry of removed) refresh(registry);
   }
@@ -685,7 +708,10 @@ function trackLocations(
       }
       publishers.get(carrier).add(record);
     }
-    if (trackFilename && (!seen || previous !== carrier)) {
+    if (
+      trackFilename &&
+      (!seen || previous !== carrier || edges.get(record)?.role !== role)
+    ) {
       const own = carriers.rootFor(record, role);
       const registry = role === 'Mixin' && carriers.roots.get(record);
       const reference = syntaxCopies.get(registry) || registry;
@@ -697,8 +723,8 @@ function trackLocations(
         const incoming = edges.get(parent);
         if (incoming) (incoming.children ??= []).push(entry);
       } else if (entry.role !== role) {
-        // A rewritten filter now holds the output coordinates. The original
-        // invocation was reserved in its input carrier.
+        // A rewritten filter now holds the output coordinates. Its retained
+        // input is accounted for separately when we update the claims.
         entry.role = role;
         delete entry.filename;
       }
@@ -708,33 +734,39 @@ function trackLocations(
           if (!references.has(reference)) references.set(reference, new Set());
           references.get(reference).add(entry);
         }
-        provisional = view = undefined;
-      } else {
-        if (deferred.delete(record)) provisional = view = undefined;
-        track(entry, carrier);
-      }
+      } else deferred.delete(record);
+      pending.add(entry);
     }
   }
 
   function reserveAuthoredNames() {
     carriers.synchronize();
-    for (const entry of pending)
-      reserve(filenameOf(entry), entry.carrier || options.sources);
-    pending.length = 0;
-    // A declaration's spelling may change between authored and generated as
-    // publishers enter and leave. Keep these claims separate from stable ones.
-    if (!provisional && deferred.size) {
-      provisional = trackFilenames(overlay);
-      for (const entry of deferred.values()) {
-        const {record, role} = entry;
-        const carrier = carriers.owners.get(record);
-        provisional.reserve(filenameOf(entry), carrier || options.sources);
-        const input = filterInputLocation(record, role, carrier);
-        if (input) provisional.reserve(input.filename, input.carrier);
+    for (const entry of pending) {
+      const {record, role, scalar} = entry;
+      if (!record) {
+        reserve(undefined, entry.filename, entry.carrier || options.sources);
+        continue;
       }
+      release(entry);
+      const carrier = carriers.owners.get(record);
+      reserve(entry, filenameOf(entry), carrier || options.sources);
+      if (scalar) {
+        const owner = carrier || (generated ? options.sources : undefined);
+        reserve(entry, scalar.filename, scalarBodyCarrier(scalar, owner));
+      } else {
+        const input = filterInputLocation(record, role, carrier);
+        if (input) reserve(entry, input.filename, input.carrier);
+      }
+      for (const extra of entry.extra || [])
+        reserve(entry, extra.filename, extra.carrier || options.sources);
     }
-    const reserveRoot = deferred.has(root) ? provisional.reserve : reserve;
-    reserveRoot(options.filename, carriers.owners.get(root) || options.sources);
+    pending.clear();
+    const carrier = carriers.owners.get(root) || options.sources;
+    if (!Object.hasOwn(rootName, 'carrier') || rootName.carrier !== carrier) {
+      release(rootName);
+      rootName.carrier = carrier;
+      reserve(rootName, options.filename, carrier);
+    }
   }
 
   function sources(filename, carrier) {
@@ -747,15 +779,13 @@ function trackLocations(
     )
       return {sources: options.sources};
     reserveAuthoredNames();
-    // Looking up a waiting declaration must not make its temporary claim
-    // permanent. Independently accepted uses are already reserved above.
-    if (!provisional?.authored.has(filename))
-      reserve(filename, carrier || options.sources);
-    const count = authored.size + (active?.size ?? 0);
+    // A diagnostic can precede acceptance. Its lookup must not leave a
+    // permanent claim after the corresponding occurrence is consumed.
+    const lookup = {};
+    reserve(lookup, filename, carrier || options.sources);
     if (
       !view ||
       registryCount !== carriers.registries.size ||
-      nameCount !== count ||
       outputRegistry !== options.sources ||
       stale()
     ) {
@@ -768,14 +798,15 @@ function trackLocations(
           ? new Set([options.sources, ...carriers.registries])
           : carriers.registries,
         overlay,
-        provisional ? authored.union(provisional.authored) : authored,
-        provisional && active ? active.union(provisional.active) : active,
+        authored.keys(),
+        active,
       );
       registryCount = carriers.registries.size;
-      nameCount = count;
       outputRegistry = options.sources;
     }
-    return view;
+    const result = view;
+    release(lookup);
+    return result;
   }
 
   function location(coordinates, carrier, prepare, fallback = '') {
@@ -832,7 +863,25 @@ function trackLocations(
       return publications.get(overlay) !== initialPublication;
     },
     reserve(filename, carrier) {
-      if (filename) pending.push({filename, carrier});
+      if (filename) pending.add({filename, carrier});
+    },
+    // The nested renderer can observe additional coordinates during its own
+    // validation. Their lifetime is that of the serialization wrapper.
+    forSerialization(body) {
+      const entry = edges.get(body);
+      const scoped = Object.create(this);
+      scoped.reserve = (filename, carrier) => {
+        if (!filename) return;
+        (entry.extra ??= []).push({filename, carrier});
+        pending.add(entry);
+      };
+      return scoped;
+    },
+    retainScalar(record, scalar) {
+      const entry = edges.get(record);
+      if (!entry || !scalar.origin || !scalar.filename) return;
+      entry.scalar = scalar;
+      pending.add(entry);
     },
     // A late syntax result can introduce a new, independently authored
     // filename already used by an earlier filter. Its Block must keep that
@@ -907,8 +956,7 @@ function trackLocations(
         // References below it can still activate their own publishers.
         if (!scope.has(edge.parent)) edge.local = local;
         carriers.owners.set(record, local);
-        if (deferred.has(record)) provisional = view = undefined;
-        else track(edge, local);
+        pending.add(edge);
       }
       return local;
     },
@@ -926,7 +974,6 @@ function trackLocations(
           (name) =>
             !hasPhysicalSource(previous, name) &&
             !authored.has(name) &&
-            !provisional?.authored.has(name) &&
             (!other ||
               hasPhysicalSource(current, name) ||
               !Object.hasOwn(other, name)),
@@ -950,7 +997,6 @@ function trackLocations(
       // Check the live attachments without reading the file or its path.
       return (
         authored.has(filename) ||
-        provisional?.authored.has(filename) ||
         priorOrigins.has(filename) ||
         lazySourceRevisions.get(overlay)?.has(filename) ||
         lazySourceRevisions.get(initialSources)?.has(filename)
@@ -969,7 +1015,7 @@ function trackLocations(
         indexedRevision = revisions.byRegistry.get(options.sources);
       if (typeof origin === 'string') priorOrigins.add(origin);
       generated = true;
-      if (overlay === options.sources) active.add(filename);
+      if (overlay === options.sources) claim(undefined, active, filename);
       view = undefined;
     },
     location,

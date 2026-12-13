@@ -424,27 +424,43 @@ function trackCarriers(
   const families = new Map();
   const aliases = new Map();
   let checked = revisions.current;
-  function synchronize() {
-    if (!(revisions.lastFamilyChange > checked)) return;
+  function match(registry, family) {
+    const selected = family
+      .values()
+      .find((candidate) => equivalentSources(registry, candidate));
+    aliases.set(registry, selected);
+    if (selected) publishedAliases.set(registries, aliases);
+    return selected;
+  }
+  function invalidate(family) {
+    for (const alias of aliases.keys())
+      if (syntaxCopies.get(alias) === family) aliases.delete(alias);
+  }
+  // A callback can edit an exposed map without using a revisioned writer.
+  // Recheck only references with related publishers (including prior misses).
+  // Exact references never depend on descriptor comparisons.
+  function synchronize(afterCallback = false) {
+    if (
+      !aliases.size ||
+      (!afterCallback && checked >= (revisions.lastFamilyChange || 0))
+    )
+      return;
     const previous = checked;
     checked = revisions.current;
-    for (const alias of aliases.keys())
-      if (syntaxCopies.get(alias).revision > previous) aliases.delete(alias);
-    for (const family of families.keys())
-      if (family.revision > previous) refresh?.(family);
+    const changed = new Set();
+    for (const [alias, prior] of aliases) {
+      const family = syntaxCopies.get(alias);
+      if (!afterCallback && previous >= (family.revision || 0)) continue;
+      if (match(alias, families.get(family)) !== prior) changed.add(family);
+    }
+    for (const family of changed) refresh?.(family);
   }
   function publisher(registry) {
     synchronize();
     if (registries.has(registry)) return registry;
     const family = families.get(syntaxCopies.get(registry));
     if (!family) return;
-    if (!aliases.has(registry)) {
-      const match = family
-        .values()
-        .find((candidate) => equivalentSources(registry, candidate));
-      aliases.set(registry, match);
-      if (match) publishedAliases.set(registries, aliases);
-    }
+    if (!aliases.has(registry)) return match(registry, family);
     return aliases.get(registry);
   }
   function publish(registry) {
@@ -453,13 +469,16 @@ function trackCarriers(
     const family = syntaxCopies.get(registry);
     if (!family) return;
     if (!families.has(family)) families.set(family, new Set());
+    else invalidate(family);
     families.get(family).add(registry);
-    aliases.clear();
   }
   function withdraw(registry) {
     registries.delete(registry);
-    if (families.get(syntaxCopies.get(registry))?.delete(registry))
-      aliases.clear();
+    const family = syntaxCopies.get(registry);
+    const candidates = families.get(family);
+    if (!candidates?.delete(registry)) return;
+    if (!candidates.size) families.delete(family);
+    invalidate(family);
   }
   const entries = [];
   const expanded = new WeakMap();
@@ -788,6 +807,9 @@ function trackLocations(
   return {
     add,
     consume,
+    afterCallback() {
+      carriers.synchronize(true);
+    },
     publisher: carriers.publisher,
     get owners() {
       return carriers.owners;

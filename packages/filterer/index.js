@@ -2052,8 +2052,9 @@ function validateIncludeFilterType(resolved, name, node, options) {
 }
 
 function runFilter(resolved, name, input, attrs, node, options, context) {
+  let result;
   try {
-    return resolved.filter.call(resolved.receiver, input, attrs, context);
+    result = resolved.filter.call(resolved.receiver, input, attrs, context);
   } catch (ex) {
     // A PUGNEUM:-coded diagnostic thrown directly by plugin code already has
     // its intended identity; re-throw it unchanged rather than double-wrapping.
@@ -2069,6 +2070,8 @@ function runFilter(resolved, name, input, attrs, node, options, context) {
       ex,
     );
   }
+  options[filterLocations].afterCallback();
+  return result;
 }
 
 // A filter result keeps its semantic type until the next edge. Text remains

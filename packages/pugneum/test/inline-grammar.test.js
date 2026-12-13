@@ -1417,6 +1417,101 @@ test('a rejected quoted resource gives its examples back to the image label', ()
   }
 });
 
+test('all reference and wrapper trials keep a child tag diagnostic', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const failed = '#(i(a A) !(p))';
+  for (const group of [
+    '@[r ' + failed + ']',
+    '@[r *(' + failed + ')]',
+    '*(@[r ' + failed + '])',
+    '@(/url ' + failed + ')',
+    failed,
+  ]) {
+    for (const first of ['![r \\@[x]', '![k@[x]']) {
+      const input = first + ' ' + group;
+      assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
+      const tokens = lex('p ' + input);
+      for (const stream of [tokens, parse.expandInline(tokens)]) {
+        assert.throws(
+          () => parse(stream),
+          {
+            code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+            line: 1,
+            column: input.indexOf('A') + 3,
+          },
+          input,
+        );
+      }
+      for (const source of [
+        'p ' + input,
+        'p.\r\n  ' + input,
+        ':table\n  | ' + input + ' | next |',
+      ])
+        assert.throws(
+          () => pg.render(defs + source, {warnings: []}),
+          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
+          input,
+        );
+    }
+  }
+});
+
+test('a malformed tag with an image keeps both lexical and syntax errors', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  for (const [attrs, code] of [
+    ['a="]"b', 'PUGNEUM:MALFORMED_ATTRIBUTE'],
+    ['t="]" =', 'PUGNEUM:EMPTY_ATTRIBUTE_NAME'],
+    ['t="]" a A', 'PUGNEUM:DUPLICATE_ATTRIBUTE'],
+  ]) {
+    for (const first of ['![r \\@[x]', '![k@[x]']) {
+      const head = '#(i(' + attrs + ')';
+      for (const image of [
+        '!(p)',
+        '![r x]',
+        '#(img(src="p"))',
+        '*(#(img(src="p")))',
+      ]) {
+        for (const trial of [
+          head + ' ' + image + ')',
+          '*(' + head + ' ' + image + '))',
+          '@[r ' + head + ' !(p))]',
+        ]) {
+          assert.throws(() => paragraph(trial), {code}, trial);
+          const input = first + ' ' + trial;
+          assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
+          const raw = lex('p ' + input);
+          assert.throws(() => parse(raw), {code}, input);
+          assert.throws(() => parse(parse.expandInline(raw)), {code}, input);
+          for (const source of [
+            'p.\r\n  ' + input,
+            ':table\n  | ' + input + ' | next |',
+          ])
+            assert.throws(
+              () => pg.render(defs + source, {warnings: []}),
+              {code},
+              input,
+            );
+        }
+        // Moving the image outside the failing tag changes its ownership.
+        const beside = first + ' *(' + head + ') ' + image + ')';
+        assert.equal(
+          parse.scanInlineGroup(beside, 0),
+          beside.indexOf('"]') + 2,
+          beside,
+        );
+        assert.equal(paragraph(beside).nodes[0].type, 'ReferenceImage');
+      }
+    }
+  }
+  for (const first of ['![r \\@[x]', '![k@[x]']) {
+    const tail = '#(i(a="x"b) !(p ]))';
+    assert.equal(parse.scanInlineGroup(first + ' ' + tail, 0), first.length);
+    assert.throws(() => paragraph(first + ' ' + tail), {
+      code: 'PUGNEUM:MALFORMED_ATTRIBUTE',
+    });
+  }
+});
+
 test('a real image preserves a malformed tag error even after quoted examples', () => {
   const example = '![r \\@[x] a]';
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';

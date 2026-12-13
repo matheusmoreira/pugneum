@@ -9,6 +9,7 @@ const outputAnnotations = [
   Symbol.for('pugneum.literalText'),
   Symbol.for('pugneum.scalarBody'),
   Symbol.for('pugneum.filterInputFilename'),
+  Symbol.for('pugneum.generatedOutput'),
 ];
 const remove = ['block', 'attrs', 'attributeBlocks', 'name'];
 const text = {write: ['type', 'val'], remove};

@@ -27,6 +27,7 @@ applyFilters.sources = (ast) => ast && ast[sourceRegistry];
 const filterOutputType = Symbol('pugneum.filterOutputType');
 const literalText = Symbol.for('pugneum.literalText');
 const scalarBody = Symbol.for('pugneum.scalarBody');
+const generatedOutput = Symbol.for('pugneum.generatedOutput');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
@@ -686,9 +687,15 @@ function rootSourceProjection(root, retained, options) {
         const {node: original, coordinates, type} = entry;
         const node = copies?.get(original) || original;
         const own = locations.rootFor(original, type);
-        // Extractable declarations sharing this root must follow its new
-        // registry even when only an explicit source override changed.
-        if (type === 'Mixin' && own === retained)
+        // Extractable declarations and reaccepted outputs from this root
+        // follow its new map even when only a source override changed.
+        if (
+          own === retained &&
+          original !== root &&
+          (type === 'Mixin' ||
+            (type === 'Block' &&
+              hasGeneratedSource(original, retained, coordinates?.filename)))
+        )
           remap(node, sourceRegistry, view.sources, context);
         if (!names) continue;
         // Project descendants exactly when their final publisher received
@@ -748,6 +755,39 @@ function retainBlockSources(node, sources, locations, parent) {
         },
   );
   locations.add(node, 'Block', parent);
+}
+
+function hasGeneratedSource(record, registry, filename) {
+  const token = Object.getOwnPropertyDescriptor(record, generatedOutput)?.value;
+  return token && token === sourceRegistries.generatedToken(registry, filename);
+}
+
+// A reaccepted output inherits its original registration across copies and
+// local renames. Only give it a separate publisher if freshly authored syntax
+// needs a new scope. Otherwise it still follows replacements of the root map.
+function syntaxSources(node, records, parents, locations, context) {
+  const retained = new Map();
+  const sources = locations.syntaxSources(
+    node,
+    records,
+    context.sourceState.completedSources,
+    (record, registry) => {
+      if (
+        sourceRegistry in record ||
+        !hasGeneratedSource(record, registry, record.filename)
+      )
+        return false;
+      retained.set(record, registry);
+      return true;
+    },
+  );
+  if (sources)
+    for (const [record, registry] of retained) {
+      rememberNode(record, context);
+      locations.roots.set(record, registry);
+      retainBlockSources(record, registry, locations, parents.get(record));
+    }
+  return sources;
 }
 
 function assertCanRetainSources(root, node, options) {
@@ -1084,8 +1124,8 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     Object.hasOwn(origins, authoredOrigin)
   )
     sourceRegistries.rememberTerminal(origins, identity, authoredOrigin);
-  locations.registerGenerated(identity, authoredOrigin);
-  return {filename: identity, inputFilename, authoredOrigin};
+  const token = locations.registerGenerated(identity, authoredOrigin);
+  return {filename: identity, inputFilename, authoredOrigin, token};
 }
 
 // Build the location/source context object shared by every error() call in
@@ -1476,7 +1516,11 @@ function applyFilterResult(
       const foreign =
         locations.dependsOnPublisher(node) ||
         (enclosing ? enclosing !== options.sources : !context.sourceState.root);
-      if (foreign)
+      // A writable invocation can still lack room for the private
+      // registration. In that case retain the parser's own Block.
+      const wrap =
+        !Object.isExtensible(node) || (foreign && !canCarrySources(node));
+      if (foreign || wrap)
         Object.defineProperty(ast, sourceRegistry, {
           configurable: true,
           value: options.sources,
@@ -1512,7 +1556,6 @@ function applyFilterResult(
       // A newly parsed source belongs to this pass's registry, even inside
       // independently retained syntax. Keep the carrier on the rewritten
       // Block, or on the parser's own Block if the invocation cannot hold it.
-      const wrap = foreign && !canCarrySources(node);
       rewriteFilter(
         node,
         type,
@@ -1520,6 +1563,10 @@ function applyFilterResult(
         context,
         wrap ? undefined : generatedLocation,
       );
+      Object.defineProperty(wrap ? ast : node, generatedOutput, {
+        configurable: true,
+        value: generated.token,
+      });
       if (!wrap)
         sourceRegistries.rememberFilterInput(
           node,
@@ -1601,11 +1648,7 @@ function applyFilterResult(
         if (syntax.local(locations.owners.get(scope)))
           inheritLocation(record, invocation.filename);
       }
-      const sources = locations.syntaxSources(
-        node,
-        records,
-        context.sourceState.completedSources,
-      );
+      const sources = syntaxSources(node, records, parents, locations, context);
       const wrap =
         sources &&
         (node === context.sourceState.root || !canCarrySources(node));
@@ -1646,7 +1689,7 @@ function applyFilterResult(
 function parsePugneum(result, name, node, options, sourceState, mixinContext) {
   const lex = require('pugneum-lexer');
   const parse = require('pugneum-parser');
-  const {filename, inputFilename, authoredOrigin} = registerGeneratedSource(
+  const generated = registerGeneratedSource(
     result,
     name,
     node,
@@ -1659,12 +1702,12 @@ function parsePugneum(result, name, node, options, sourceState, mixinContext) {
   const seed = nearest ? [nearest] : [];
   if (nearest === 'call' && mixinContext.insideDefinition) seed.unshift('def');
   const reopts = Object.assign({}, options, {
-    filename,
+    filename: generated.filename,
     mixinContext: seed,
     source: result,
   });
   const tokens = lex(result, reopts);
-  return {ast: parse(tokens, reopts), filename, inputFilename, authoredOrigin};
+  return {ast: parse(tokens, reopts), ...generated};
 }
 
 function enterFilter(node, name, options, context) {

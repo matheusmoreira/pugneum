@@ -576,21 +576,50 @@ test('a reaccepted frame stays separate from fresh syntax and other publishers',
 
 test('an inherited generated frame follows later root source overrides', () => {
   for (const split of [true, false]) {
-    const source = 'img(src=x)';
-    const doc = generate(source);
-    const item = doc.nodes.pop();
-    const key = item.filename;
-    const registry = Object.freeze(filter.sources(doc));
-    doc.nodes.push(...parseAt(':reuse').nodes);
-    const filters = {
-      reuse: {type: 'syntax', filter: () => [item]},
-      more: {type: 'pugneum', filter: () => 'p New'},
-    };
-    if (split) filter(doc, filters);
-    doc.nodes.push(...parseAt(':more').nodes);
-    filter(doc, filters, {sources: {[key]: 'override'}});
-    assert.equal(registry[key], source);
-    assert.equal(filter.sources(doc)[key], 'override');
-    assert.deepEqual(imageWarnings(doc), [[key, 'override']]);
+    for (const mixed of [true, false]) {
+      const source = 'img(src=x)';
+      const doc = filter(parseAt(':make\n:make'), {
+        make: {type: 'pugneum', filter: () => source},
+      });
+      const [item, other] = doc.nodes.splice(0);
+      const fresh = parseAt('img(src=fresh)', other.filename);
+      const key = item.filename;
+      const registry = Object.freeze(filter.sources(doc));
+      doc.nodes.push(...parseAt(':reuse').nodes);
+      const filters = {
+        reuse: {type: 'syntax', filter: () => (mixed ? [item, fresh] : [item])},
+        more: {type: 'pugneum', filter: () => 'p New'},
+      };
+      if (split) filter(doc, filters);
+      doc.nodes.push(...parseAt(':more').nodes);
+      filter(doc, filters, {sources: {[key]: 'override'}});
+      assert.equal(registry[key], source);
+      assert.equal(filter.sources(doc)[key], 'override');
+      const expected = [[key, 'override']];
+      if (mixed) expected.push([other.filename, '']);
+      assert.deepEqual(imageWarnings(doc), expected);
+    }
   }
+});
+
+test('a writable invocation can keep its registration on the parsed Block', () => {
+  const item = Object.preventExtensions(
+    Object.assign(Object.create({name: 'make', attrs: []}), {
+      type: 'Filter',
+      nodes: [],
+      filename: undefined,
+      line: 1,
+      column: 1,
+    }),
+  );
+  const source = 'img(src=x)';
+  const doc = filter(
+    {type: 'Block', nodes: [item]},
+    {
+      make: {type: 'pugneum', filter: () => source},
+    },
+  );
+  assert.equal(doc.nodes[0], item);
+  const [key] = Object.keys(filter.sources(doc));
+  assert.deepEqual(imageWarnings(doc), [[key, source]]);
 });

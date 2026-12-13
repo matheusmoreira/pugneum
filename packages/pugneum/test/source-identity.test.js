@@ -603,6 +603,14 @@ test('a detached allocation follows the provider accepted at projection', () => 
   }
 });
 
+test('an unchanged singleton can return to its original publisher', () => {
+  const source = 'img(src=x)';
+  const original = make(source);
+  const image = [original.nodes[0].filename, source];
+  const item = link.assemble(original).nodes.pop();
+  reuseAllocation(original, original, item, image, [image, image]);
+});
+
 test('a singleton projection accepts its provider before the first split', () => {
   const source = 'img(src=x)';
   const changed = 'p Changed';

@@ -2000,6 +2000,10 @@ test('nested source publications reselect a moved declaration’s live provider'
     'exact',
     'load before',
     'load during',
+    'edit text',
+    'edit origin',
+    'restore match',
+    'fallback',
   ]) {
     const provider = make(source);
     const declaration = provider.nodes[0].nodes.pop();
@@ -2014,15 +2018,32 @@ test('nested source publications reselect a moved declaration’s live provider'
         publish: {type: 'syntax', filter: () => [Object.freeze(provider)]},
       }).nodes[0].nodes[0];
     const first = copy();
+    const registry = filter.sources(first);
+    if (change === 'restore match') registry[declaration.filename] = 'p Other';
     const doc = parseAt(':intervene', 'host.pg');
     doc.nodes.unshift(first);
-    if (change === 'other copy') doc.nodes.push(copy());
+    if (change === 'other copy' || change === 'fallback')
+      doc.nodes.push(copy());
     if (change === 'exact') doc.nodes.push(provider);
     declaration.block = parseAt(':probe\n  input', declaration.filename);
     doc.nodes.push(declaration);
     function update() {
+      if (change === 'edit text' || change === 'fallback') {
+        registry[declaration.filename] = 'p Other';
+        return;
+      }
+      if (change === 'edit origin') {
+        original[Symbol.for('pugneum.generatedSourceOrigins')][
+          declaration.filename
+        ] = 'other.pg';
+        return;
+      }
+      if (change === 'restore match') {
+        registry[declaration.filename] = source;
+        return;
+      }
       if (change.startsWith('load')) {
-        publish('p Other', 'new.pg', filter.sources(first));
+        publish('p Other', 'new.pg', registry);
         return;
       }
       filter(
@@ -2030,7 +2051,7 @@ test('nested source publications reselect a moved declaration’s live provider'
         {
           new: {type: 'pugneum', filter: () => 'p Additional'},
         },
-        {sources: change === 'reference' ? original : filter.sources(first)},
+        {sources: change === 'reference' ? original : registry},
       );
     }
     const before = change === 'before' || change === 'load before';
@@ -2052,7 +2073,13 @@ test('nested source publications reselect a moved declaration’s live provider'
         },
       },
     });
-    const live = ['none', 'other copy', 'exact'].includes(change);
+    const live = [
+      'none',
+      'other copy',
+      'exact',
+      'restore match',
+      'fallback',
+    ].includes(change);
     const expected = live ? source : '';
     assert.deepEqual(seen, [[expected, expected]], change);
     const warnings = [];

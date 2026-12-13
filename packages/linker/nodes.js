@@ -136,6 +136,24 @@ function documentLeaf(node) {
   return node.type === 'FootnoteRef' || node.type === 'ReferenceImage';
 }
 
+// Structural fields carrying slots through ordinary document containers.
+// Declarations, calls and footnote definitions have their own scope rules.
+function slotChildField(type) {
+  switch (type) {
+    case 'Block':
+    case 'NamedBlock':
+      return 'nodes';
+    case 'Tag':
+    case 'InterpolatedTag':
+    case 'BlockComment':
+    case 'Filter':
+    case 'ReferenceLink':
+    case 'ReferenceImage':
+    case 'Given':
+      return 'block';
+  }
+}
+
 function tag(origin, properties) {
   const result = {
     type: 'Tag',
@@ -165,6 +183,7 @@ function mixinIdentity(identities, mixin) {
 
 module.exports = {
   mixinIdentity,
+  slotChildField,
   asciiLowerCase,
   childNamespaceMode,
   elementContext,

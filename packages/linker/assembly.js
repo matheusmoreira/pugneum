@@ -100,6 +100,7 @@ function syntaxOwnership(roles, fields, shared) {
     fields,
     structuredFiles,
     shared,
+    sharedContainers: new WeakSet(),
     mixinIdentities: new WeakMap(),
     sourceRoots: new WeakMap(),
     fixedCoordinates: new Set(),
@@ -281,23 +282,11 @@ function childSlotSummaries(nodes, parent, state) {
 // these structural edges can contain slots; FileReference payloads and mixin
 // scopes never belong to the current document's inheritance namespace.
 function inheritanceChildren(node) {
-  switch (node.type) {
-    case 'Block':
-    case 'NamedBlock':
-      return node.nodes;
-    case 'Tag':
-    case 'InterpolatedTag':
-    case 'BlockComment':
-    case 'Filter':
-    case 'ReferenceLink':
-    case 'ReferenceImage':
-    case 'Given':
-      return node.block ? [node.block] : [];
-    case 'Footnotes':
-      return node.definitions.map((definition) => definition.block);
-    default:
-      return [];
-  }
+  if (node.type === 'Footnotes')
+    return node.definitions.map((definition) => definition.block);
+  const field = nodes.slotChildField(node.type);
+  if (field === 'nodes') return node.nodes;
+  return field === 'block' && node.block ? [node.block] : [];
 }
 
 function invalidateSlotSummary(node, state) {
@@ -528,6 +517,11 @@ function cloneAst(
       deferDependencies &&
       key === 'ast' &&
       nodeTypes.get(source) === 'FileReference',
+    // A list or parent reached through application metadata can survive
+    // even when its only structural occurrence gets expanded away.
+    reused(source, copy) {
+      ownership.sharedContainers.add(copy);
+    },
     copied(source, copy) {
       if (nodeTypes.has(source)) nodeTypes.set(copy, nodeTypes.get(source));
       if (ownership.shared.has(source)) ownership.shared.add(copy);

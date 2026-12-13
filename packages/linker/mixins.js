@@ -25,6 +25,7 @@ const {
   htmlContext,
   isHtmlImage,
   mixinIdentity,
+  slotChildField,
 } = require('./nodes');
 
 const attributeInterpolationSource = Symbol.for(
@@ -687,15 +688,11 @@ class MixinExpander {
     });
     this.mixinScope = calleeScope;
     try {
-      const selection = slots.usesNamedBlocks
-        ? selectMixinBodies(declared.block, this.callStack.at(-1))
-        : undefined;
       const body = this.expandBody(
         this.cloneAst(
           declared.block,
           location,
           "materializing mixin '" + mixin.name + "'",
-          selection,
         ),
         binding.site,
       );
@@ -706,21 +703,26 @@ class MixinExpander {
     }
   }
 
-  cloneAst(value, node, detail, {discarded} = {}) {
+  cloneAst(value, node, detail) {
     const {
       types,
+      sharedContainers,
       sourceRoots,
       sharedFilenames,
       fixedCoordinates,
       mixinIdentities,
     } = this.ownership;
+    const frame = this.callStack.at(-1);
+    if (!Array.isArray(value) && consumesTemplate(value, frame)) return value;
     return cloneGraph(value, {
       compilationContext: this.compilation,
       location: this.locate(node),
       detail,
       extensible: (source) => types.has(source),
-      reference: (source, key) =>
-        key === 'block' && deferredBody(types.get(source)),
+      reference: expansionReferences(value, frame, sharedContainers),
+      reused(source, copy) {
+        sharedContainers.add(copy);
+      },
       copied(source, copy) {
         const type = types.get(source);
         if (type) types.set(copy, type);
@@ -731,10 +733,6 @@ class MixinExpander {
         if (fixedCoordinates.has(source)) fixedCoordinates.add(copy);
         if (type === 'Mixin' && source.call === false)
           mixinIdentities.set(copy, mixinIdentity(mixinIdentities, source));
-      },
-      property(source, key, descriptor) {
-        if (key === 'nodes' && discarded?.has(source)) descriptor.value = [];
-        return true;
       },
     });
   }
@@ -791,7 +789,6 @@ class MixinExpander {
             mixinContents(given.block),
             location,
             "materializing given block '" + given.name + "'",
-            selectMixinBodies(given.block, frame),
           ),
           this.childSite(given.block, site),
         )
@@ -825,12 +822,15 @@ class MixinExpander {
         contributions,
         (part) => part.node.mode,
       )) {
-        const nodes = this.cloneAst(
-          part.node.nodes,
-          this.at(namedBlock, site),
-          "materializing named mixin block '" + namedBlock.name + "'",
-        );
-        const expand = () => this.expandNodes(nodes, part.site);
+        const expand = () =>
+          this.expandNodes(
+            this.cloneAst(
+              part.node.nodes,
+              this.at(namedBlock, site),
+              "materializing named mixin block '" + namedBlock.name + "'",
+            ),
+            part.site,
+          );
         appendItems(
           result,
           part === fallback ? expand() : this.withCallerScope(expand),
@@ -964,55 +964,41 @@ function appendItems(target, items) {
   for (const item of items) target.push(item);
 }
 
-// Each call or active given materializes its own body. An inactive given
-// must not discard the same Block reached through a different edge.
-function deferredBody(type) {
-  return type === 'Mixin' || type === 'Given';
+// These nodes are consumed without modification. Each selected part gets
+// its own materialization when expansion enters the corresponding frame.
+function consumesTemplate(node, frame) {
+  return (
+    node.type === 'Mixin' ||
+    node.type === 'Given' ||
+    (node.type === 'NamedBlock' && frame?.namedBlocks?.[node.name])
+  );
 }
 
-// Avoid copying bodies already known to be discarded. The executing
-// slot owns source selection, including for bodies reached later.
-function selectMixinBodies(block, frame) {
-  const discarded = new WeakSet();
-  const activeSlots = new Set();
-  function inspect(node) {
-    if (
-      deferredBody(node.type) ||
-      node.type === 'Footnotes' ||
-      node.type === 'BlockComment'
-    )
-      return;
-    const contributions =
-      node.type === 'NamedBlock' &&
-      !activeSlots.has(node.name) &&
-      frame.namedBlocks &&
-      frame.namedBlocks[node.name];
-    if (
-      contributions &&
-      contributions.some((part) => part.mode === 'replace')
-    ) {
-      discarded.add(node);
-      return;
-    }
-    if (contributions) activeSlots.add(node.name);
-    if (node.type === 'Block' || node.type === 'NamedBlock') {
-      for (const child of node.nodes) inspect(child);
+// Borrow only the incoming edge that expansion will consume. Keep the
+// complete graph for opaque bodies, metadata and containers that may also
+// occur on a retained path. The copier preserves aliases within that graph.
+function expansionReferences(root, frame, sharedContainers) {
+  if (sharedContainers.has(root)) return;
+  const active = new WeakSet([root]);
+  return (source, key, child) => {
+    if (!active.has(source)) return false;
+    if (Array.isArray(source)) {
+      if (
+        typeof key !== 'string' ||
+        !/^(0|[1-9]\d*)$/.test(key) ||
+        key >= source.length
+      )
+        return false;
     } else if (
-      [
-        'Tag',
-        'InterpolatedTag',
-        'Filter',
-        'ReferenceLink',
-        'ReferenceImage',
-        'Include',
-      ].includes(node.type) &&
-      node.block
+      slotChildField(source.type) !== key ||
+      (source.type === 'BlockComment' && !source.buffer)
     )
-      inspect(node.block);
-    if (contributions) activeSlots.delete(node.name);
-  }
-  inspect(block);
-  return {discarded};
+      return false;
+    if (!child) return false;
+    if (!Array.isArray(child) && consumesTemplate(child, frame)) return true;
+    if (!sharedContainers.has(child)) active.add(child);
+    return false;
+  };
 }
 
 // Deferred bodies retain the bindings visible at registration. Copy scope

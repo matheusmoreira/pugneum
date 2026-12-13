@@ -636,6 +636,80 @@ test('a proposed immediate image has to accept its whole attribute list', () => 
   }
 });
 
+test('a rejected sibling keeps quoted fields private even when unfinished', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  for (const [head, end] of [
+    ['!(pic)(title=', ')'],
+    ['![r](title=', ')'],
+    ['@[r](title=', ')'],
+    ['#(i(title=', '))'],
+    ['#(+call(', '))'],
+    ['!(', ')'],
+    ['@(', ')'],
+  ]) {
+    const field = head + '"*(hi])"';
+    const complete = field + end;
+    assert.equal(independentExpression(complete), true, complete);
+    for (const left of ['![k@[x]', '![r \\@[x]']) {
+      const [name, url, prefix] =
+        left === '![k@[x]' ? ['k@[x]', '/long', ''] : ['r', '/r', '\\@[x] '];
+      assert.equal(
+        parse.scanInlineGroup(left + ' ' + complete, 0),
+        left.length,
+        complete,
+      );
+      for (const tail of end === '))' ? [field, field + ')'] : [field]) {
+        assert.throws(() => paragraph(tail), {code: 'PUGNEUM:NO_END_BRACKET'});
+        const close = tail.lastIndexOf(']');
+        const alt = prefix + tail.slice(0, close);
+        const text = tail.slice(close + 1);
+        const expected =
+          '<img src="' +
+          url +
+          '" alt="' +
+          alt.replace('"', '&quot;') +
+          '">' +
+          text;
+        for (const gap of [' ', '\r\n    ']) {
+          const item = left + gap + tail;
+          assert.equal(
+            parse.scanInlineGroup(item, 0),
+            item.lastIndexOf(']') + 1,
+            item,
+          );
+          const folded = gap !== ' ';
+          const source = (folded ? 'p.\r\n  ' : 'p ') + item;
+          const tokens = lex(source);
+          const expanded = parse.expandInline(tokens, {source});
+          const finish = expanded.find((t) => t.type === 'end-ref-image').loc
+            .start;
+          assert.deepEqual(
+            [finish.line, finish.column],
+            folded ? [3, close + 5] : [1, item.lastIndexOf(']') + 3],
+          );
+          const [image, rest] = parse(tokens, {source}).nodes[0].block.nodes;
+          assert.equal(image.name, name);
+          assert.equal(image.block.nodes[0].val, alt);
+          assert.equal(rest.val, text);
+          assert.equal(
+            pg.render(defs + source, {warnings: []}),
+            '<p>' + expected + '</p>',
+          );
+          if (!folded)
+            assert.equal(
+              pg.render(defs + ':table\n  | ' + item + ' | next |', {
+                warnings: [],
+              }),
+              '<table><tbody><tr><td>' +
+                expected +
+                '</td><td>next</td></tr></tbody></table>',
+            );
+        }
+      }
+    }
+  }
+});
+
 test('a rejected expression cannot promote its quoted data to a sibling', () => {
   const defs = 'references\n  k@[x /short\n  k@[x] /long\n';
   for (const [candidate, alt, rest] of [

@@ -1576,6 +1576,47 @@ test('an escape in a rejected field keeps its origin through reference labels', 
   }
 });
 
+test('every escape retains its field until the literal label closes', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const render = (body) =>
+    pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
+  for (const fields of [
+    't="\\@[x]\\@[y]"',
+    't="\\@[x] \\@[y] \\@[z]"',
+    't="\\@[x]" u="\\@[y]"',
+    't="\\![x] \\@[y]"',
+  ])
+    for (const depth of [1, 2, 3]) {
+      const withFields = (pair) =>
+        '@[r '.repeat(depth) +
+        '#(i(' +
+        pair +
+        ' ' +
+        fields +
+        '))' +
+        ']'.repeat(depth);
+      const bad = withFields('a A');
+      const literal = '![r word ' + bad;
+      assert.equal(parse.scanInlineGroup(literal, 0), literal.length, literal);
+      for (const [first, prefix, url] of [
+        ['![r \\@[x]', '\\@[x] ', '/r'],
+        ['![k@[x]', '', '/full'],
+      ]) {
+        const input = first + ' ' + bad;
+        const expected = render(literal)
+          .replace('word ', () => prefix)
+          .replace('/r', url);
+        assert.equal(parse.scanInlineGroup(input, 0), input.length, input);
+        assert.equal(render(input), expected, input);
+        const raw = lex('p ' + input);
+        assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
+        checkNeighbors(defs, input, '#(b ok])', expected, '<b>ok]</b>');
+        const good = withFields('a b');
+        checkNeighbors(defs, first, good, render(first), render(good));
+      }
+    }
+});
+
 test('all reference and wrapper trials keep a child tag diagnostic', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const failed = '#(i(a A) !(p))';

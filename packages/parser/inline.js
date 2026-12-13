@@ -27,38 +27,32 @@ const {
   parseBracketContent,
   parseTextUntil,
   scanInlineGroupAt,
-} = require('./inline-boundaries')(viableExpression);
+} = require('./inline-boundaries')(viableGroup);
 
 const {MAX_PARSE_DEPTH, Parser} = require('./parser');
 const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
 
-// A disputed expression must parse on its own. Use the ordinary child
-// reader and parser with private diagnostics. The scanner has already
-// reduced its nested constructs, so the reader can reuse those boundaries.
-function viableExpression(str, start, end, referenceText, children) {
+// Every disputed sibling must parse on its own. Use the ordinary inline
+// reader and parser with private diagnostics. Reuse the proposed span and
+// all its completed children so nested decisions stay local to this reading.
+function viableGroup(str, start, end, referenceText, children) {
   const source = str.slice(start, end + 1);
   const trial = new InlineReader(
-    source,
+    '',
     {},
     {
       originalInput: source,
-      interpolated: true,
-      boundedText: true,
       referenceText,
-      childSpan: (column) => children.get(start + column - 1),
+      childSpan: (column) =>
+        column === 1 ? end - start : children.get(start + column - 1),
     },
   );
   try {
-    const open = trial.tokEnd(trial.tok('start-interpolation'));
-    const tokens = trial.getTokens();
-    if (trial.input) return false;
-    tokens.unshift(open);
-    tokens.push(
-      trial.tokEnd(trial.tok('end-interpolation')),
-      trial.tokEnd(trial.tok('eos')),
-    );
-    const parser = new Parser(tokens, {mixinContext: ['def']});
-    parser.parseInlineInterpolation();
+    trial.addText('text', source);
+    trial.tokens.push(trial.tokEnd(trial.tok('eos')));
+    const parser = new Parser(trial.tokens, {mixinContext: ['def']});
+    parser.parseInlineNode();
+    parser.expect('eos');
     return true;
   } catch (error) {
     if (!error.code?.startsWith('PUGNEUM:')) throw error;

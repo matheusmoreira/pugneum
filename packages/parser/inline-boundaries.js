@@ -5,7 +5,6 @@ const {
   isInlineStart,
   bracketShorthandBySigil,
   parenShorthandBySigil,
-  readLeadingField,
   scanChar,
   scanExpressionGroup,
   throwUnclosed,
@@ -38,14 +37,14 @@ function inlineHead(str, start) {
   }
 }
 
-module.exports = function createBoundaries(viableExpression) {
+module.exports = function createBoundaries(viableGroup) {
   // Ordinary consumers need the complete structural extent for diagnostics.
   // A competing sibling can claim a delimiter only with a valid suffix.
   function scanInlineGroupAt(
     str,
     start,
     cache,
-    suffix = scanExpressionGroup,
+    competing = false,
     disputedEnd,
   ) {
     if (!isInlineStart(str, start)) return -1;
@@ -56,12 +55,14 @@ module.exports = function createBoundaries(viableExpression) {
       : parenFrame(sigil, false);
     const attributes = sigil === '!' || (bracket && sigil === '@');
     frame.stop = true;
+    if (competing && !bracket) frame.competing = true;
     if (disputedEnd !== undefined) frame.disputedEnd = disputedEnd;
     const end = scanCompleteInline(str, start + 2, frame, cache);
     if (end === -1) return -1;
-    return attributes && str[end + 1] === '('
-      ? suffix(str, end + 1, bracket ? frame : {image: true})
-      : end + 1;
+    if (!attributes || str[end + 1] !== '(') return end + 1;
+    return competing
+      ? acceptedAttributeEnd(str, end + 1, bracket ? frame : {image: true})
+      : scanExpressionGroup(str, end + 1);
   }
 
   /**
@@ -331,13 +332,7 @@ module.exports = function createBoundaries(viableExpression) {
         i += 2;
         continue;
       }
-      const sibling = scanInlineGroupAt(
-        str,
-        i,
-        cache,
-        acceptedAttributeEnd,
-        cache && end,
-      );
+      const sibling = scanInlineGroupAt(str, i, cache, true, cache && end);
       if (cache?.pending || sibling >= end) return true;
       if (sibling !== -1) {
         i = sibling;
@@ -619,6 +614,17 @@ module.exports = function createBoundaries(viableExpression) {
       endsInSibling(str, frame.keyCloser + 1, index + 1, {cache: state.cache})
     )
       return {end: -1};
+    if (
+      frame.trialStart !== undefined &&
+      !viableGroup(
+        str,
+        frame.trialStart,
+        index,
+        frame.referenceText,
+        state.children,
+      )
+    )
+      return {end: -1};
     const reference = state.stack.at(-2);
     if (frame.afterEscape !== undefined && reference?.image) {
       // A tentative sibling may span the literal image's own closing bracket.
@@ -629,11 +635,6 @@ module.exports = function createBoundaries(viableExpression) {
         return {end: -1};
       const literal = literalReferenceEnd(str, state, reference, start, index);
       if (literal !== -1) {
-        if (
-          (str[start] === '@' || str[start] === '!') &&
-          !readLeadingField(str.slice(start + 2, index)).raw
-        )
-          return {end: -1};
         // A complete literal span still takes priority over a competing
         // plain formatting marker. Tags, resources and formatting with
         // nested markup each have independent structure to preserve.
@@ -877,7 +878,10 @@ module.exports = function createBoundaries(viableExpression) {
         {...frame, requiredParens: frame.kind === 'bracket' ? 0 : 1},
       ];
       state.images = undefined;
-      state.children = undefined;
+      if (frame.keyCandidate || frame.competing) {
+        state.stack[0].trialStart = start - 2;
+        state.children = new Map();
+      } else state.children = undefined;
       const end = scanInlineContexts(str, state, start);
       if (cache?.pending || keyProbe?.cache.pending) return -1;
       if (end !== -1) {
@@ -1168,7 +1172,7 @@ module.exports = function createBoundaries(viableExpression) {
         state.outside.visited.push(position);
         const groups = state.outside.groups;
         if (groups && (next === '(' || next === '[')) {
-          const group = scanInlineGroupAt(str, i, groups, acceptedAttributeEnd);
+          const group = scanInlineGroupAt(str, i, groups, true);
           if (groups.pending !== undefined) return -1;
           if (group !== -1) {
             // A complete intervening element keeps its closing parenthesis.
@@ -1204,8 +1208,6 @@ module.exports = function createBoundaries(viableExpression) {
         const head = inlineHead(str, i);
         if (!head) return -1;
         frame.headStart = i;
-        if (frame.afterEscape !== undefined || frame.keyCandidate)
-          state.children ??= new Map();
         frame.rich = head.rich;
         i = head.body;
         continue;
@@ -1363,8 +1365,6 @@ module.exports = function createBoundaries(viableExpression) {
       }
 
       if (frame.kind === 'interpolation') {
-        const provisional =
-          frame.afterEscape !== undefined || frame.keyCandidate;
         if (ch === '\\') {
           i += next === undefined ? 1 : 2;
           continue;
@@ -1397,17 +1397,6 @@ module.exports = function createBoundaries(viableExpression) {
             frame.requiredParens--;
             i++;
           } else {
-            if (
-              provisional &&
-              !viableExpression(
-                str,
-                frame.headStart,
-                i,
-                frame.referenceText,
-                state.children,
-              )
-            )
-              return -1;
             const finished = finishInlineFrame(str, state, frame, i);
             if (finished.end !== undefined) return finished.end;
             i = finished.next;
@@ -1476,6 +1465,10 @@ module.exports = function createBoundaries(viableExpression) {
               : state.stack.at(-2)?.referenceText;
           const child = parenFrame(ch, false, referenceText);
           child.afterEscape = possibleSibling;
+          if (possibleSibling !== undefined) {
+            child.trialStart = i;
+            state.children ??= new Map();
+          }
           pushInlineFrame(state, child, i);
           i += 2;
           continue;

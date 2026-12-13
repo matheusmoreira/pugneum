@@ -133,9 +133,20 @@ function rejectedAttributes(start, after) {
   return reading.reject(after);
 }
 
-function insideRejectedField(rejected, index) {
-  if (!rejected || index >= rejected.after) return false;
-  const {fields, start} = rejected;
+// A second failed reading can start inside a field of the first. Its
+// ranges supplement the enclosing fields for as long as each is in scope.
+function activeFields(ranges, index) {
+  while (ranges && index >= ranges.after) ranges = ranges.outer;
+  return ranges;
+}
+
+function insideRejectedField(ranges, index) {
+  for (; ranges; ranges = ranges.outer)
+    if (index < ranges.after && inFieldRange(ranges, index)) return true;
+  return false;
+}
+
+function inFieldRange({fields, start}, index) {
   const position = index - start;
   let lo = 0,
     hi = fields.length;
@@ -814,8 +825,9 @@ module.exports = function createBoundaries(viableGroup) {
         : new InlineReading(index, frame.referenceText);
     if (frame.kind === 'expression')
       frame.field = frame.reading?.field(index, state.end);
-    frame.rejected = parent.rejected;
-    frame.inField = insideRejectedField(frame.rejected, index);
+    frame.rejectedUntil = parent.rejectedUntil;
+    frame.rejectedFields = activeFields(parent.rejectedFields, index);
+    frame.inField = insideRejectedField(frame.rejectedFields, index);
     state.stack.push(frame);
   }
 
@@ -839,7 +851,7 @@ module.exports = function createBoundaries(viableGroup) {
     if (
       state.keyProbe &&
       parent?.kind === 'bracket' &&
-      !(index < parent.rejected?.after)
+      !(index < parent.rejectedUntil)
     ) {
       // A complete group, including its attached attributes, can be followed
       // immediately by the next sibling. Share those suffixes on replay too.
@@ -885,7 +897,11 @@ module.exports = function createBoundaries(viableGroup) {
   }
 
   function markRejected(parent, start, proposal) {
-    parent.rejected = {start, after: proposal.after, fields: proposal.fields};
+    parent.rejectedUntil = proposal.after;
+    const outer = activeFields(parent.rejectedFields, start);
+    parent.rejectedFields = proposal.fields.length
+      ? {start, after: proposal.after, fields: proposal.fields, outer}
+      : outer;
   }
 
   // A complete but invalid proposal and an unfinished one both belong to
@@ -1062,7 +1078,9 @@ module.exports = function createBoundaries(viableGroup) {
         }
         if (claim !== undefined) {
           parent.escapeEnd = index + 1;
-          if (frame.inField || claim.inField) parent.rejected = undefined;
+          // The next group can stand alone at this closer. Later escapes in
+          // the same trial still need the field ranges of the rejected reading.
+          if (frame.inField || claim.inField) parent.rejectedUntil = undefined;
         }
       } else if (frame.swallowedParen) {
         parent.directEscape = frame.escapedOpener;
@@ -1975,7 +1993,7 @@ module.exports = function createBoundaries(viableGroup) {
       ) {
         const cache = state.keyProbe.cache;
         if (
-          !(i < frame.rejected?.after) &&
+          !(i < frame.rejectedUntil) &&
           // A literal image label can recover escapes inside an unfinished
           // field. In the name itself an incomplete marker is just spelling.
           (next === '[' ||
@@ -2009,7 +2027,7 @@ module.exports = function createBoundaries(viableGroup) {
       }
       if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
         const possibleSibling =
-          frame.rich || i < frame.rejected?.after
+          frame.rich || i < frame.rejectedUntil
             ? undefined
             : possibleSiblingOpener(
                 str,
@@ -2037,7 +2055,7 @@ module.exports = function createBoundaries(viableGroup) {
         const claim = frame.directEscape ?? frame.innerBracket;
         // A bracket in a rejected field is still part of its enclosing
         // label. It cannot start an independent trial or own attributes.
-        const rejected = i < frame.rejected?.after;
+        const rejected = i < frame.rejectedUntil;
         let owner =
           rejected || frame.directEscape === undefined
             ? frame
@@ -2087,11 +2105,7 @@ module.exports = function createBoundaries(viableGroup) {
           state.keyProbe.unclosed.has(state.end - i)
         )
           return -1;
-        if (
-          state.keyProbe &&
-          child.attributes &&
-          !(i < frame.rejected?.after)
-        ) {
+        if (state.keyProbe && child.attributes && !(i < frame.rejectedUntil)) {
           // A possible sibling owns its attributes under its own reference
           // rules. Actual nested references retain their parent's grammar.
           child.trailingAttributes = true;

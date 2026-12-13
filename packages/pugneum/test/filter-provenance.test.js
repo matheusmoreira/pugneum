@@ -2129,6 +2129,46 @@ test('replacing the root map preserves aliases on surviving syntax siblings', ()
   }
 });
 
+test('owned syntax can refer to an existing map solely through application data', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const replace of ['registry', 'origins']) {
+    for (const order of ['before', 'after', 'separate']) {
+      const root = make('p Local');
+      const registry = filter.sources(root);
+      Object.freeze(replace === 'registry' ? registry : registry[origins]);
+      const data = Object.freeze({
+        registry,
+        origins: registry[origins],
+      });
+      const text = Object.freeze({type: 'Text', val: 'Bar', data});
+      const bring = parseAt(':bring', 'host.pg').nodes[0];
+      const more = parseAt(':more', 'host.pg').nodes[0];
+      const filters = {
+        bring: {type: 'syntax', filter: () => [text]},
+        more: {type: 'pugneum', filter: () => 'p More'},
+      };
+      if (order === 'after') root.nodes.push(more);
+      root.nodes.push(bring);
+      if (order === 'separate') {
+        filter(root, filters);
+        const prior = bring.nodes[0].data;
+        assert.equal(prior.registry, registry);
+        assert.equal(prior.origins, registry[origins]);
+      }
+      if (order !== 'after') root.nodes.push(more);
+      filter(root, filters);
+      const current = filter.sources(root);
+      const owned = bring.nodes[0].data;
+      assert.equal(owned.registry, current);
+      assert.equal(owned.origins, current[origins]);
+      assert.equal(owned.registry[more.filename], 'p More');
+      assert.equal(owned.origins[more.filename], 'host.pg');
+      assert.equal(data.origins[more.filename], undefined);
+      assert.equal(text.data, data);
+    }
+  }
+});
+
 test('owned source aliases can survive on a list after its last owned child leaves', () => {
   const origins = Symbol.for('pugneum.generatedSourceOrigins');
   for (const edit of ['empty', 'replace', 'move']) {

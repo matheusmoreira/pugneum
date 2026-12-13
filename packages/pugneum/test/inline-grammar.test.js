@@ -614,14 +614,22 @@ test('a proposed immediate image has to accept its whole attribute list', () => 
             ),
             '<p>' + folded + '</p>',
           );
-          assert.equal(
+          const table = () =>
             pg.render(defs + ':table\n  | ' + item + ' | next |', {
               warnings: [],
-            }),
-            '<table><tbody><tr><td>' +
-              result +
-              '</td><td>next</td></tr></tbody></table>',
-          );
+            });
+          // Outside the image, this unclosed '(' belongs to the row.
+          if (candidate === invalid && code === 'NO_END_BRACKET')
+            assert.throws(table, {
+              code: 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT',
+            });
+          else
+            assert.equal(
+              table(),
+              '<table><tbody><tr><td>' +
+                result +
+                '</td><td>next</td></tr></tbody></table>',
+            );
         }
       }
     }

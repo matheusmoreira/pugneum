@@ -1431,6 +1431,44 @@ test('replacement ownership checks visible data metadata on decorator prototypes
     }
 });
 
+test('selective copies keep earlier owned prototypes and inherited aliases', () => {
+  const external = {unrelated: {}};
+  const template = {history: []};
+  const layer = Object.create(template);
+  const inherited = {part: template};
+  const graph = {
+    template,
+    data: Object.create(layer),
+    inherited: Object.create(inherited),
+    external: Object.create(external),
+    alias: Object.create(template),
+  };
+  const owned = new WeakSet();
+  const initial = cloneGraph(graph, {owned});
+  for (const source of [initial, cloneGraph(initial, {owned})]) {
+    const copy = cloneGraph(source, {
+      owned,
+      reference: (_, key) => key === 'template',
+    });
+    const retained = Object.getPrototypeOf(copy.alias);
+    assert.equal(copy.template, source.template);
+    assert.notEqual(retained, source.template);
+    assert.equal(
+      Object.getPrototypeOf(Object.getPrototypeOf(copy.data)),
+      retained,
+    );
+    assert.equal(copy.inherited.part, retained);
+    assert.equal(
+      Object.getPrototypeOf(Object.getPrototypeOf(copy.inherited)),
+      inherited,
+    );
+    assert.equal(Object.getPrototypeOf(copy.external), external);
+    retained.history.push('copy');
+    assert.deepEqual(source.template.history, []);
+    assert.deepEqual(template.history, []);
+  }
+});
+
 test('initial graph copies bind owned prototypes before hooks and preserve external classes', () => {
   class External {}
   for (const frozen of [false, true]) {

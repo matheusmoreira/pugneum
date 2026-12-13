@@ -485,6 +485,65 @@ test('independent walkers retain ownership of an installed template prototype', 
   }
 });
 
+test('a projected private prototype stays owned after its data alias leaves', (t) => {
+  const walk = require('pugneum-walker');
+  const other = independentWalker(t);
+  for (const mode of ['unchanged', 'projected', 'rollback']) {
+    const donor = filter(parse(lex(':make')), {
+      make: {type: 'pugneum', filter: () => 'p Local'},
+    });
+    const registry = Object.freeze(filter.sources(donor));
+    donor.anchor = {registry, history: []};
+    Object.setPrototypeOf(donor, donor.anchor);
+    Object.freeze(donor.nodes[0]);
+    const parent = filter(parse(lex(':bring')), {
+      bring: {type: 'syntax', filter: () => [donor]},
+    });
+    const [root] = parent.nodes[0].nodes;
+    const prior = root.anchor;
+    assert.equal(Object.getPrototypeOf(root), prior);
+    delete root.anchor;
+    if (mode !== 'unchanged') {
+      const [more] = parse(lex(':more')).nodes;
+      root.nodes.push(more);
+      const publish = () =>
+        filter(root, {more: {type: 'pugneum', filter: () => 'p More'}});
+      if (mode === 'rollback') {
+        Object.defineProperty(root, 'locked', {value: root.registry});
+        assert.throws(publish, {code: 'PUGNEUM:INVALID_AST'});
+        assert.equal(Object.getPrototypeOf(root), prior);
+        assert.equal(more.type, 'Filter');
+        root.nodes.pop();
+      } else {
+        publish();
+        assert.notEqual(Object.getPrototypeOf(root), prior);
+        assert.equal(root.registry[more.filename], 'p More');
+      }
+    }
+    assert.equal(root.registry, filter.sources(root));
+    assert.throws(
+      () =>
+        walk(
+          root,
+          (node) => {
+            node.history.push('failed');
+            throw Error('stop');
+          },
+          {clone: true},
+        ),
+      /stop/,
+    );
+    assert.deepEqual(root.history, []);
+    const copy = other(root, null, {clone: true});
+    const linked = link.resolve(root);
+    copy.history.push('copy');
+    assert.deepEqual(linked.history, []);
+    linked.history.push('linked');
+    assert.deepEqual(root.history, []);
+    assert.deepEqual(donor.history, []);
+  }
+});
+
 test('an independently installed walker preserves physical reader identity', (t) => {
   const walk = independentWalker(t);
   const filename = 'host.pg';

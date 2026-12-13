@@ -275,6 +275,7 @@ module.exports = function createBoundaries(assessGroup) {
       referenceText,
       rich: escaped || (sigil !== '!' && sigil !== '?' && sigil !== '`'),
       resource: resource ? 'start' : null,
+      abbreviation: !escaped && sigil === '?',
       trailingAttributes: !escaped && sigil === '!',
       stop: false,
     };
@@ -1736,6 +1737,22 @@ module.exports = function createBoundaries(assessGroup) {
         frame.rich = head.rich;
         i = head.body;
         continue;
+      }
+
+      // An unquoted abbreviation expands its first field as inline source.
+      // A quoted term already has a bounded extent. Its title is always data.
+      if (frame.abbreviation) {
+        if (frame.resource === 'start') {
+          if (ch === '"' || ch === "'") frame.abbreviation = false;
+          else {
+            frame.resource = null;
+            frame.rich = true;
+          }
+        }
+        if (ch === ' ' || ch === '\t') {
+          frame.abbreviation = false;
+          frame.rich = false;
+        }
       }
 
       // Escaped shorthand openers retain their paired closer. Rich text inside

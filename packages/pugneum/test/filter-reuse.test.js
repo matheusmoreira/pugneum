@@ -1004,3 +1004,213 @@ test('an owned returning Block can reacquire a publisher after a role change', (
     [key, ''],
   ]);
 });
+
+test('a detached allocation follows its own provider through recomposition', () => {
+  const source = 'img(src=x)';
+  const edited = 'p Edited';
+  for (const stage of [link.assemble, link.resolve]) {
+    for (const index of [0, 1]) {
+      for (const reserve of [false, true]) {
+        const a = generate(source);
+        const b = walk(a, null, {clone: true});
+        const key = a.nodes[0].filename;
+        filter.sources(a)[key] = edited;
+        const first = link.assemble({type: 'Block', nodes: [a, b]});
+        const item = first.nodes[index].nodes.pop();
+        const previous = item.filename;
+        const input = reserve
+          ? {type: 'Block', nodes: [first, parseAt('p Reserved', previous)]}
+          : first;
+        const registry = filter.sources(first);
+        const before = Object.getOwnPropertyDescriptors(registry);
+        const doc = stage(input, {warnings: []});
+        const parent = reserve ? doc.nodes[0] : doc;
+        item.nodes.push(...parseAt(':probe', previous).nodes);
+        parent.nodes[index].nodes.push(...parseAt(':reuse').nodes);
+        const seen = [];
+        filter(doc, {
+          reuse: {type: 'syntax', filter: () => [item]},
+          probe: probeSource(seen),
+        });
+        const expected = [
+          [key, edited],
+          [key + ' [fragment 2]', source],
+        ];
+        if (reserve) expected[index][0] = key + ' [fragment 3]';
+        assert.deepEqual(seen, [expected[index]]);
+        assert.equal(item.filename, expected[index][0]);
+        assert.deepEqual(imageWarnings(doc), expected);
+        assert.deepEqual(Object.getOwnPropertyDescriptors(registry), before);
+        assert.equal(
+          render(doc),
+          '<img src="x">'.repeat(index + 1) +
+            'found' +
+            '<img src="x">'.repeat(1 - index) +
+            (reserve ? '<p>Reserved</p>' : ''),
+        );
+      }
+    }
+  }
+});
+
+for (const mixin of [false, true]) {
+  const carrier = mixin ? 'a generated mixin' : 'a previously split Block';
+  test(`syntax under ${carrier} requires the child's own registration`, () => {
+    for (const mode of [
+      'matched',
+      'published',
+      ...(mixin ? [] : ['replacement']),
+      'ordinary',
+      'independent',
+      'same name',
+    ]) {
+      const own = mixin ? 'mixin card\n  img(src=own)' : 'img(src=own)';
+      const other = 'img(src=other)';
+      const fresh = 'img(src=fresh)';
+      const doc = generate(own);
+      doc.nodes.push(...parseAt(':other').nodes);
+      filter(doc, {other: {type: 'pugneum', filter: () => other}});
+      const [parent, child] = doc.nodes.splice(0);
+      const first = parent.filename;
+      const key = child.filename;
+      if (!mixin) {
+        doc.nodes.push(...parseAt(':reuse').nodes);
+        filter(doc, {
+          reuse: {
+            type: 'syntax',
+            filter: () => [parent, parseAt('p temp', key)],
+          },
+        });
+        assert.equal(filter.sources(parent), filter.sources(doc));
+        doc.nodes.length = 0;
+        if (mode === 'replacement') {
+          const copy = walk(doc, null, {clone: true});
+          Object.defineProperty(parent, Symbol.for('pugneum.sourceRegistry'), {
+            value: filter.sources(copy),
+          });
+        }
+      }
+      const foreign = filter(parseAt(':other'), {
+        other: {type: 'pugneum', filter: () => fresh},
+      });
+      const item =
+        mode === 'matched'
+          ? child
+          : mode === 'published'
+          ? foreign
+          : mode === 'same name'
+          ? generate(fresh).nodes.pop()
+          : mode === 'independent'
+          ? foreign.nodes.pop()
+          : parseAt(fresh, key);
+      const target = mixin ? parent.nodes[0].block : parent;
+      const nested = mode === 'published' ? item.nodes[0] : item;
+      nested.nodes.push(...parseAt(':probe', nested.filename).nodes);
+      target.nodes.push(...parseAt(':probe', first).nodes, item);
+      const seen = [];
+      doc.nodes.push(...parseAt(mixin ? ':reuse\n+card' : ':reuse').nodes);
+      filter(doc, {
+        reuse: {type: 'syntax', filter: () => [Object.freeze(parent)]},
+        probe: probeSource(seen),
+      });
+      const expected = [
+        [mode === 'same name' ? first + ' [fragment 2]' : first, own],
+        mode === 'published'
+          ? [key + ' [fragment 2]', fresh]
+          : mode === 'matched' || mode === 'replacement'
+          ? [key, other]
+          : [mode === 'same name' ? first : key, ''],
+      ];
+      assert.deepEqual(seen, expected, mode);
+      assert.deepEqual(imageWarnings(doc), expected, mode);
+      assert.equal(
+        render(doc),
+        '<img src="own">found' +
+          (mode === 'matched' ? '<img src="other">' : '<img src="fresh">') +
+          (expected[1][1] ? 'found' : 'missing'),
+        mode,
+      );
+    }
+  });
+}
+
+test('a nested generation retains verified ancestor renames through syntax reuse', () => {
+  for (const renameInner of [false, true]) {
+    for (const detach of ['after', 'before', 'clone']) {
+      let outer;
+      const second = filter(parseAt(':make'), {
+        make: {type: 'pugneum', filter: () => ':inner'},
+        inner: {
+          type: 'pugneum',
+          filter(_, attrs) {
+            outer = attrs.filename;
+            return ':payload';
+          },
+        },
+        payload: {type: 'syntax', filter: () => [parseAt('img(src=y)', outer)]},
+      });
+      const inner = second.nodes[0].nodes[0];
+      const innerKey = inner.filename;
+      const payload = inner.nodes[0].nodes[0];
+      for (const key of [outer, innerKey])
+        payload.nodes.push(...parseAt(':probe', key).nodes);
+      const first = renameInner
+        ? filter(parseAt(':make'), {
+            make: {type: 'pugneum', filter: () => ':inner\np First'},
+            inner: {type: 'pugneum', filter: () => 'p Conflict'},
+          })
+        : generate('p Conflict');
+      let item = detach === 'after' ? undefined : second.nodes.pop();
+      const doc = link.assemble({type: 'Block', nodes: [first, second]});
+      const holder = doc.nodes[1];
+      item ??= holder.nodes.pop();
+      if (detach === 'clone') item = walk(item, null, {clone: true});
+      // A distinct occurrence with the old spelling must not move with
+      // the ordinary references to the enclosing output.
+      const foreign = renameInner
+        ? parseAt('img(src=z)', outer)
+        : generate('img(src=z)').nodes.pop();
+      if (renameInner)
+        Object.defineProperty(foreign, Symbol.for('pugneum.sourceRegistry'), {
+          value: {[outer]: 'explicit'},
+        });
+      foreign.nodes.push(...parseAt(':probe', outer).nodes);
+      item.nodes[0].nodes[0].nodes.push(foreign);
+      holder.nodes.push(...parseAt(':reuse\n:late').nodes);
+      const seen = [];
+      let fail = true;
+      const run = () =>
+        filter(doc, {
+          reuse: {type: 'syntax', filter: () => [item]},
+          probe: probeSource(seen),
+          late: {
+            type: 'text',
+            filter() {
+              if (fail) throw Error('late');
+              return '';
+            },
+          },
+        });
+      const before = Object.getOwnPropertyDescriptors(item);
+      assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR', message: /late/});
+      assert.deepEqual(Object.getOwnPropertyDescriptors(item), before);
+      fail = false;
+      run();
+      const suffix = ' [fragment 2]';
+      const expected = [
+        [outer + suffix, ':inner'],
+        [innerKey + (renameInner ? suffix : ''), ':payload'],
+        [outer, renameInner ? 'explicit' : ''],
+      ];
+      assert.deepEqual(seen, [...expected, ...expected], detach);
+      assert.deepEqual(imageWarnings(doc), [expected[0], expected[2]], detach);
+      assert.equal(
+        render(doc),
+        '<p>Conflict</p>' +
+          (renameInner ? '<p>First</p>' : '') +
+          '<img src="y">foundfound<img src="z">' +
+          (renameInner ? 'found' : 'missing'),
+      );
+    }
+  }
+});

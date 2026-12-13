@@ -1163,19 +1163,28 @@ module.exports = function createBoundaries(viableGroup) {
     return closers.get(position);
   }
 
+  // Escaping a marker preserves its spelling in a name. Its paired
+  // delimiters still belong together at every nesting depth.
+  function nameMarker(str, i) {
+    const marker = str[i] === '\\' ? i + 1 : i;
+    return isInlineStart(str, marker) ? marker : -1;
+  }
+
   // Only delimiters and escapes have meaning within an identifier. Do not
   // dispatch into tag heads, resource fields, attributes or label grammars.
   function opaqueGroupEnd(word, first) {
     const closers = [word[first] === '(' ? ')' : ']'];
     for (let i = first + 1; i < word.length; i++) {
       const ch = word[i];
-      if (ch === '\\') {
+      const marker = nameMarker(word, i);
+      if (marker !== -1) {
+        i = marker + 1;
+        closers.push(word[i] === '(' ? ')' : ']');
+      } else if (ch === '\\') {
         i++;
       } else if (ch === closers.at(-1)) {
         closers.pop();
         if (!closers.length) return i;
-      } else if (isInlineStart(word, i)) {
-        closers.push(word[++i] === '(' ? ')' : ']');
       } else if (ch === '(' && closers.at(-1) === ')') {
         closers.push(')');
       }
@@ -1204,8 +1213,8 @@ module.exports = function createBoundaries(viableGroup) {
       )
         return i;
       const escaped = ch === '\\';
-      const marker = escaped ? i + 1 : i;
-      if (isInlineStart(str, marker)) {
+      const marker = nameMarker(str, i);
+      if (marker !== -1) {
         const payload = marker + 2;
         const delimiter = str[marker + 1];
         if (word === undefined) {

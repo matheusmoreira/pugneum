@@ -330,6 +330,15 @@ function syntaxProjection(ast, records, fields, attachments) {
           Object.getOwnPropertyDescriptor(record, key)?.configurable === false
         )
           requiresCopy = true;
+    } else if (
+      role === 'Block' &&
+      Object.hasOwn(record, generatedOutput) &&
+      !Object.getOwnPropertyDescriptor(record, sourceRegistry)?.value &&
+      !canCarrySources(record)
+    ) {
+      // A retired binding can be locked between output roles. A returning
+      // Block may need a publisher again when its new siblings are known.
+      requiresCopy = true;
     }
   }
   for (const array of arrays)
@@ -441,7 +450,9 @@ function acceptGeneratedOutput(
         if (
           (records.get(record) === 'Filter' &&
             filterFields.Filter.destinations.has(key)) ||
-          (records.get(record) === 'Mixin' && key === sourceRegistry)
+          (key === sourceRegistry &&
+            (records.get(record) === 'Mixin' ||
+              records.get(record) === 'Block'))
         )
           descriptor.configurable = true;
         return true;
@@ -699,7 +710,6 @@ function rootSourceProjection(root, retained, options) {
               hasGeneratedSource(original, retained, coordinates?.filename)))
         )
           remap(node, sourceRegistry, view.sources, context);
-        if (!names) continue;
         // Project descendants exactly when their final publisher received
         // the replacement map. An independently attached child can still
         // retain the previous registry and its original local coordinates.
@@ -713,6 +723,13 @@ function rootSourceProjection(root, retained, options) {
           } else if (!inherited.has(entry.parent)) continue;
         }
         inherited.add(entry);
+        if (type === 'Block')
+          sourceRegistries.acceptGeneratedAllocation(
+            node,
+            view.sources,
+            (location) => rememberNode(location, context),
+          );
+        if (!names) continue;
         remap(node, 'filename', names.get(coordinates?.filename), context);
         if (type === 'Text')
           sourceRegistries.remapScalarBody(node, names, (location) =>
@@ -767,28 +784,30 @@ function hasGeneratedSource(record, registry, filename) {
 // local renames. Only give it a separate publisher if freshly authored syntax
 // needs a new scope. Otherwise it still follows replacements of the root map.
 function syntaxSources(node, records, parents, locations, context) {
-  const retained = new Map();
-  const sources = locations.syntaxSources(
+  return locations.syntaxSources(
     node,
     records,
     context.sourceState.completedSources,
-    (record, registry) => {
-      if (
-        sourceRegistry in record ||
-        !hasGeneratedSource(record, registry, record.filename)
-      )
-        return false;
-      retained.set(record, registry);
-      return true;
+    {
+      remember: (location) => rememberNode(location, context),
+      publish(record, registry) {
+        rememberNode(record, context);
+        locations.roots.set(record, registry);
+        retainBlockSources(record, registry, locations, parents.get(record));
+      },
+      project(record, role, names) {
+        const filename = names.get(record.filename);
+        if (filename !== undefined) {
+          rememberNode(record, context);
+          writeFilterField(record, 'filename', filename);
+        }
+        if (role === 'Text')
+          sourceRegistries.remapScalarBody(record, names, (location) =>
+            rememberNode(location, context),
+          );
+      },
     },
   );
-  if (sources)
-    for (const [record, registry] of retained) {
-      rememberNode(record, context);
-      locations.roots.set(record, registry);
-      retainBlockSources(record, registry, locations, parents.get(record));
-    }
-  return sources;
 }
 
 function assertCanRetainSources(root, node, options) {
@@ -1125,7 +1144,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     Object.hasOwn(origins, authoredOrigin)
   )
     sourceRegistries.rememberTerminal(origins, identity, authoredOrigin);
-  const token = locations.registerGenerated(identity, authoredOrigin);
+  const token = locations.registerGenerated(identity, authoredOrigin, result);
   return {filename: identity, inputFilename, authoredOrigin, token};
 }
 

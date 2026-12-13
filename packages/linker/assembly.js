@@ -1,5 +1,8 @@
 const walk = require('pugneum-walker');
-const {remapScalarBody} = require('pugneum-error/source-registry');
+const {
+  acceptGeneratedAllocation,
+  remapScalarBody,
+} = require('pugneum-error/source-registry');
 const cloneGraph = require('pugneum-walker/clone-graph');
 const filterFields = require('pugneum-walker/filter-fields');
 const diagnostics = require('./diagnostics');
@@ -527,6 +530,8 @@ function cloneAst(
     },
     copied(source, copy) {
       ownership.recordCopy(source, copy);
+      if (nodeTypes.get(source) === 'Block')
+        acceptGeneratedAllocation(source, ownership.sources, undefined, copy);
       if (ownership.shared.has(source)) ownership.shared.add(copy);
       if (
         carriers &&

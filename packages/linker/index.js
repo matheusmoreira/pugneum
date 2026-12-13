@@ -549,6 +549,7 @@ function prepareLink(ast, options) {
         composed.carrierNames,
       );
       ownership.registryCopies = composed.registryCopies;
+      ownership.sources = composed.sources;
       for (const registry of composed.registryCopies.values())
         sourceRegistries.add(registry);
       if (composed.carrierNames.size)

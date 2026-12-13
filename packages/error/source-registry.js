@@ -3,6 +3,7 @@
 const registryKey = Symbol.for('pugneum.sourceRegistry');
 const scalarBody = Symbol.for('pugneum.scalarBody');
 const filterInput = Symbol.for('pugneum.filterInputFilename');
+const generatedOutput = Symbol.for('pugneum.generatedOutput');
 const originsKey = Symbol.for('pugneum.generatedSourceOrigins');
 const allocationsKey = Symbol.for('pugneum.generatedSourceAllocations');
 const physicalNamesKey = Symbol.for('pugneum.physicalSourceNames');
@@ -34,6 +35,10 @@ const publications = (revisions.physical ??= new WeakMap());
 const scalarInputs = (revisions.scalarInputs ??= new WeakMap());
 const scalarLocations = (revisions.scalarLocations ??= new WeakMap());
 const generatedEntries = (revisions.generatedEntries ??= new WeakMap());
+const generatedNames = (revisions.generatedNames ??= new WeakMap());
+const generatedProviders = (revisions.generatedProviders ??= new WeakMap());
+const generatedViews = (revisions.generatedViews ??= new WeakMap());
+const generatedLocations = (revisions.generatedLocations ??= new WeakMap());
 const terminalOrigins = (revisions.terminalOrigins ??= new WeakMap());
 const syntaxCopies = (revisions.syntaxCopies ??= new WeakMap());
 const syntaxOwners = (revisions.syntaxOwners ??= new WeakMap());
@@ -123,6 +128,7 @@ function rememberEntry(registry, key, token) {
   let entries = generatedEntries.get(registry);
   if (!entries) generatedEntries.set(registry, (entries = new Map()));
   entries.set(key, token);
+  generatedNames.delete(registry);
 }
 
 // A returning filter output needs the actual registration, even after
@@ -132,12 +138,93 @@ function generatedToken(registry, filename) {
   if (token && isGeneratedFilename(registry, filename)) return token;
 }
 
+// A Block can be off-tree while its registry acquires a local name. Index
+// registrations in both directions. Entries can still be masked or edited
+// through a public registry, so check the descriptors at acceptance time.
+function generatedAllocation(block, registry, token, filename) {
+  const entries = generatedEntries.get(registry);
+  if (!entries || !filename) return;
+  const records = allocationRecords(registry);
+  const location = generatedLocations.get(block);
+  if (
+    !records?.size ||
+    (location?.token === token &&
+      location.view === generatedViews.get(registry))
+  )
+    return generatedToken(registry, filename) === token ? filename : undefined;
+  let names = generatedNames.get(registry);
+  if (!names) {
+    generatedNames.set(registry, (names = new Map()));
+    for (const [name, registration] of entries) {
+      if (!names.has(registration)) names.set(registration, []);
+      names.get(registration).push(name);
+    }
+  }
+  const candidates = [];
+  for (const name of names.get(token) || []) {
+    if (!isGeneratedFilename(registry, name)) continue;
+    const record = records.get(name);
+    if (
+      filename === name ||
+      record?.base === filename ||
+      record?.previous?.has(filename)
+    )
+      candidates.push(name);
+  }
+  if (!candidates.length) return;
+  if (candidates.length === 1 && candidates[0] === filename) return filename;
+  // Divergent copies can have the same token and former spelling. Only
+  // an identifiable provider can distinguish them. Never choose by order.
+  const identify = sourceEntryIdentities();
+  const origins = originsOf(registry);
+  let selected;
+  for (const name of candidates) {
+    const provider =
+      candidates.length === 1
+        ? records.get(name)?.provider
+        : generatedProviders.get(token);
+    if (!sameProvider(provider, registry, origins, name, identify)) continue;
+    if (selected !== undefined) return;
+    selected = name;
+  }
+  return selected;
+}
+
+function sameProvider(provider, registry, origins, name, identify) {
+  return (
+    provider &&
+    Object.hasOwn(provider, 'source') === Object.hasOwn(registry, name) &&
+    (!Object.hasOwn(provider, 'source') ||
+      identify(provider, 'source') === identify(registry, name)) &&
+    identify(provider, 'origin') === identify(origins, name)
+  );
+}
+
+// A concrete occurrence already projected into this allocation has stronger
+// evidence than the provider it had when first generated. Keep that evidence
+// even for an unchanged spelling, without keeping the source graph alive.
+function acceptGeneratedAllocation(source, registry, remember, block = source) {
+  if (!registry || !allocationRecords(registry)?.size) return;
+  const token = Object.getOwnPropertyDescriptor(source, generatedOutput)?.value;
+  if (!token) return;
+  if (!generatedViews.has(registry)) generatedViews.set(registry, Symbol());
+  let location = generatedLocations.get(block);
+  if (!location) generatedLocations.set(block, (location = {}));
+  remember?.(location);
+  location.token = token;
+  location.view = generatedViews.get(registry);
+}
+
 function copySourceIdentities(copy, original, isRegistry) {
   copyScalarInputs(copy, original);
   const location = scalarLocations.get(original);
   if (location) scalarLocations.set(copy, {...location});
   const generated = generatedEntries.get(original);
   if (generated) generatedEntries.set(copy, new Map(generated));
+  if (generatedViews.has(original))
+    generatedViews.set(copy, generatedViews.get(original));
+  if (generatedLocations.has(original))
+    generatedLocations.set(copy, {...generatedLocations.get(original)});
   // The validator identifies actual registry copies even before any reader
   // has observed them. Later graph-only copies can preserve that ancestry.
   if (isRegistry || syntaxCopies.get(original)?.copied)
@@ -338,6 +425,10 @@ function overlaySources(target, registry, names) {
 }
 
 function merge(...registries) {
+  return copyRegistry(registries);
+}
+
+function copyRegistry(registries, retain) {
   const sources = Object.create(null);
   const origins = Object.create(null);
   const allocations = new Map();
@@ -353,8 +444,29 @@ function merge(...registries) {
     configurable: true,
     value: origins,
   });
-  finishRegistry(sources, allocations, publishers, registries);
+  finishRegistry(sources, allocations, publishers, registries, retain);
+  if (registries.length === 1 && generatedViews.has(registries[0]))
+    generatedViews.set(sources, generatedViews.get(registries[0]));
   return sources;
+}
+
+// Fresh syntax keeps authored providers and the registrations on its
+// enclosing path. Other generated names cannot supply these new inputs.
+function syntaxRegistry(registry, enclosing, independent, overlay) {
+  const local = copyRegistry(
+    [registry],
+    (name) => enclosing.has(name) && !independent.has(name),
+  );
+  // Keep explicit text for new authored inputs even if no subsequent
+  // filter generates source.
+  if (overlay && overlay !== registry)
+    for (const name of independent) {
+      const entry = Object.getOwnPropertyDescriptor(overlay, name);
+      if (!entry) continue;
+      if (entry.get) entry.get = bindReader(entry.get, overlay);
+      Object.defineProperty(local, name, entry);
+    }
+  return local;
 }
 
 function allocationRecords(registry) {
@@ -405,6 +517,7 @@ function copyScalarInputs(target, registry, names) {
 function forgetScalarInput(registry, filename) {
   scalarInputs.get(registry)?.delete(filename);
   generatedEntries.get(registry)?.delete(filename);
+  generatedNames.delete(registry);
 }
 
 function scalarBodyCarrier(saved, carrier) {
@@ -1122,37 +1235,24 @@ function trackLocations(
       entry.scalar = scalar;
       pending.add(entry);
     },
-    // A late syntax result can introduce a new, independently authored
-    // filename already used by an earlier filter. Its Block must keep that
-    // distinction during this pass and when a later stage reads the tree.
-    syntaxSources(invocation, records, completed, generatedBlock) {
+    // Classify each accepted occurrence before publishing any new maps.
+    // A generated Block identifies just its own registration. Only a real
+    // publisher introduces a complete registry for the incoming subtree.
+    syntaxSources(
+      invocation,
+      records,
+      completed,
+      {project, publish, remember},
+    ) {
       const inherited = carriers.owners.get(invocation);
-      const registry = inherited || options.sources;
-      const scope = new Set();
-      const independent = new Set();
-      let ancestors;
-      for (const [record, role] of records) {
-        if (role === 'MixinParameter') continue;
-        const parent = edges.get(record)?.parent;
-        if (
-          carriers.rootFor(record, role) ||
-          (records.has(parent) && !scope.has(parent)) ||
-          (role === 'Block' && generatedBlock?.(record, registry))
-        )
-          continue;
-        scope.add(record);
-        const filename = record.filename;
-        if (
-          !filename ||
-          filename === invocation.filename ||
-          (!inherited && !completed.has(filename)) ||
-          !isGeneratedFilename(registry, filename)
-        )
-          continue;
-        // A previous pass may have published both the invoking ancestor and
-        // unrelated siblings. Only the accepted path can distinguish them.
-        if (!ancestors) {
-          ancestors = new Set([invocation.filename]);
+      const outer = {registry: inherited || options.sources};
+      const scopes = [outer];
+      const owners = new Map();
+      function enclosing(scope) {
+        if (scope.enclosing) return scope.enclosing;
+        const names = new Set();
+        if (scope === outer) {
+          names.add(invocation.filename);
           for (
             let edge = edges.get(invocation);
             edge;
@@ -1160,41 +1260,90 @@ function trackLocations(
           ) {
             if (carriers.owners.get(edge.record) !== inherited) break;
             if (edge.role === 'Block' || edge.role === 'Mixin')
-              ancestors.add(filenameOf(edge));
+              names.add(filenameOf(edge));
             if (carriers.rootFor(edge.record, edge.role)) break;
           }
+        } else if (!scope.publisher) {
+          for (const name of enclosing(scope.parent)) names.add(name);
+          if (scope.verified) names.add(scope.verified);
         }
-        if (!ancestors.has(filename)) independent.add(filename);
+        return (scope.enclosing = names);
       }
-      if (!independent.size) return;
-      const local = merge(registry);
-      const origins = originsOf(local);
-      for (const name of Object.getOwnPropertyNames(origins)) {
-        if (ancestors.has(name)) continue;
-        Reflect.deleteProperty(local, name);
-        Reflect.deleteProperty(origins, name);
-        allocationRecords(local)?.delete(name);
-        forgetScalarInput(local, name);
-      }
-      // This is a newly published map. Keep explicit text supplied for its
-      // new authored inputs even if no subsequent filter generates source.
-      if (overlay && overlay !== registry) {
-        for (const name of independent) {
-          const entry = Object.getOwnPropertyDescriptor(overlay, name);
-          if (!entry) continue;
-          if (entry.get) entry.get = bindReader(entry.get, overlay);
-          Object.defineProperty(local, name, entry);
-        }
-      }
-      for (const record of scope) {
+      for (const [record, role] of records) {
+        if (role === 'MixinParameter') continue;
         const edge = edges.get(record);
-        // A wrapped or rewritten syntax result starts a new source scope.
-        // References below it can still activate their own publishers.
-        if (!scope.has(edge.parent)) edge.local = local;
-        carriers.owners.set(record, local);
+        const parent = owners.get(edge.parent) || outer;
+        const publisher = carriers.rootFor(record, role);
+        const token =
+          role === 'Block' &&
+          Object.getOwnPropertyDescriptor(record, generatedOutput)?.value;
+        let scope = parent;
+        if (publisher || token) {
+          const registry = publisher || parent.registry;
+          const key = record.filename;
+          const verified =
+            token && generatedAllocation(record, registry, token, key);
+          // A supplied publisher owns its subtree, including a caller's
+          // explicit replacement of an earlier map. A verified generated
+          // result, in contrast, establishes only its own registration.
+          if (!publisher && !verified && parent.publisher && !parent.verified) {
+            owners.set(record, parent);
+            continue;
+          }
+          scope = {record, parent, registry, publisher, verified};
+          scopes.push(scope);
+          if (verified && verified !== key) {
+            scope.names = new Map([[key, verified]]);
+            const tokens = scalarInputs.get(registry)?.get(verified);
+            if (tokens) scalarInputs.set(scope.names, new Map([[key, tokens]]));
+          }
+        }
+        owners.set(record, scope);
+        if (scope.names) {
+          project(record, role, scope.names);
+          edge.filename = record.filename;
+          pending.add(edge);
+        }
+        const filename = record.filename;
+        if (
+          scope.publisher ||
+          !filename ||
+          (scope === outer && !inherited && !completed.has(filename)) ||
+          !isGeneratedFilename(scope.registry, filename)
+        )
+          continue;
+        // Ordinary coordinates can refer to an enclosing output. A separate
+        // generated occurrence must prove its own registration even when it
+        // happens to have exactly its parent's local filename.
+        if (token ? !scope.verified : !enclosing(scope).has(filename))
+          (scope.independent ??= new Set()).add(filename);
+      }
+      for (const scope of scopes) {
+        const {registry, independent, parent} = scope;
+        scope.local = registry;
+        if (independent) {
+          scope.local = syntaxRegistry(
+            registry,
+            enclosing(scope),
+            independent,
+            overlay,
+          );
+        } else if (parent && !scope.verified && !scope.publisher) {
+          scope.local = parent.local;
+        }
+        if (parent && !scope.publisher && scope.local !== parent.local)
+          publish(scope.record, scope.local);
+        if (scope.verified)
+          acceptGeneratedAllocation(scope.record, scope.local, remember);
+      }
+      for (const [record, scope] of owners) {
+        if (scope.local === scope.registry) continue;
+        const edge = edges.get(record);
+        if (edge.parent === invocation) edge.local = scope.local;
+        carriers.owners.set(record, scope.local);
         pending.add(edge);
       }
-      return local;
+      if (outer.independent) return outer.local;
     },
     mayExposeAuthoredName(previous, current) {
       reserveAuthoredNames();
@@ -1261,9 +1410,10 @@ function trackLocations(
       indexedRegistry = registry;
       indexedRevision = current;
     },
-    registerGenerated(filename, origin) {
+    registerGenerated(filename, origin, source) {
       const token = Symbol();
       rememberEntry(options.sources, filename, token);
+      generatedProviders.set(token, {source, origin});
       markChanged(options.sources);
       if (indexedRegistry === options.sources)
         indexedRevision = revisions.byRegistry.get(options.sources);
@@ -1565,7 +1715,7 @@ function compose(registries, overlay, authoredNames, active) {
       true,
       physicalNames(registry),
     );
-    for (const {key, group, prior, provider} of entries) {
+    for (const {key, group, record: previous, prior, provider} of entries) {
       const name = names.get(key) ?? key;
       if (publishers.has(name)) continue;
       publishers.set(name, registry);
@@ -1580,6 +1730,13 @@ function compose(registries, overlay, authoredNames, active) {
       if (!group.disambiguated && !projected) continue;
       const record = {base: group.base};
       if (provider.previous) record.previous = provider.previous;
+      // A copy alone cannot reestablish a historical match revoked by
+      // directly editing either provider. Restoring the descriptors can.
+      if (
+        previous?.provider &&
+        !sameProvider(previous.provider, registry, origins, key, identify)
+      )
+        record.provider = previous.provider;
       if (projected) {
         rememberOrigin(record, 'original', original, originalKey);
         rememberOrigin(record, 'retained', originsOut, name);
@@ -1628,18 +1785,37 @@ function compose(registries, overlay, authoredNames, active) {
 // Finalize plain copies and allocated views from the same surviving entries.
 // Extending a read-only map must preserve the same publisher relationships
 // as extending its mutable counterpart.
-function finishRegistry(sources, allocations, publishers, registries) {
-  for (const key of physicalNames(sources) || []) {
+function finishRegistry(sources, allocations, publishers, registries, retain) {
+  function discard(key) {
     Reflect.deleteProperty(sources[originsKey], key);
     allocations.delete(key);
     publishers.delete(key);
     forgetScalarInput(sources, key);
   }
-  if (allocations.size)
+  for (const key of physicalNames(sources) || []) discard(key);
+  if (retain)
+    for (const name of publishers.keys()) {
+      if (retain(name)) continue;
+      Reflect.deleteProperty(sources, name);
+      discard(name);
+    }
+  if (allocations.size) {
+    // A historical name identifies the providers that actually survived
+    // the allocation, including any explicit override and its receiver.
+    for (const [name, record] of allocations) {
+      if (record.provider || (name === record.base && !record.previous?.size))
+        continue;
+      record.provider = {};
+      if (Object.hasOwn(sources, name))
+        rememberOrigin(record.provider, 'source', sources, name);
+      rememberOrigin(record.provider, 'origin', sources[originsKey], name);
+    }
     Object.defineProperty(sources, allocationsKey, {value: allocations});
+  }
   // Only retained registrations identify the generated publisher. A
   // duplicate can lose to an earlier entry, an overlay or a physical file.
   // Every descriptor still participates in the live equivalence check.
+  if (retain && !publishers.size) return;
   const retained = publishers.size ? publishers.values() : registries.values();
   const families = new Set(retained.map(syntaxFamily));
   if (families.size === 1) {
@@ -1653,6 +1829,7 @@ function finishRegistry(sources, allocations, publishers, registries) {
 }
 
 module.exports = {
+  acceptGeneratedAllocation,
   bindReader,
   compose,
   copyEntries,

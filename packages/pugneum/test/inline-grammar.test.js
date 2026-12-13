@@ -1582,6 +1582,8 @@ test('every escape retains its field until the literal label closes', () => {
     pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
   for (const fields of [
     't="\\@[x]\\@[y]"',
+    't="\\@[x] #(i(a A)) \\@[y]"',
+    't="\\@[x] !(p) \\@[y]"',
     't="\\@[x] \\@[y] \\@[z]"',
     't="\\@[x]" u="\\@[y]"',
     't="\\![x] \\@[y]"',

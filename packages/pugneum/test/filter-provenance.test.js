@@ -4672,6 +4672,262 @@ test('footnote filter bodies use the accepted flags and serialized input source'
   assert.deepEqual(received, ['first last', 'first last']);
 });
 
+function provideOnce(record, key) {
+  const value = record[key];
+  let reads = 0;
+  const get = function () {
+    assert.equal(this, record);
+    assert.equal(++reads, 1, 'second read of ' + key);
+    return value;
+  };
+  Object.defineProperty(record, key, {get, configurable: true});
+  return () => {
+    assert.equal(reads, 1, key);
+    assert.equal(Object.getOwnPropertyDescriptor(record, key).get, get);
+  };
+}
+
+test('ordinary filter text and its body origin use the same accepted fields', () => {
+  const render = require('pugneum-renderer');
+  const source = ':capture\n  original';
+  const filename = 'host.pg';
+  const doc = parseAt(source, filename);
+  const [outer] = doc.nodes;
+  const {block} = outer;
+  const {nodes} = block;
+  const [text] = nodes;
+  const checks = ['val', 'line', 'column', 'filename'].map((key) =>
+    provideOnce(text, key),
+  );
+  checks.push(provideOnce(nodes, '0'), provideOnce(block, 'nodes'));
+  let seen;
+  filter(
+    doc,
+    {
+      capture: {
+        type: 'text',
+        filter(input, attrs, {body}) {
+          seen = [input, body];
+          return input;
+        },
+      },
+    },
+    {filename, source},
+  );
+  assert.deepEqual(seen, ['original', {filename, source, line: 2, column: 3}]);
+  for (const check of checks) check();
+  assert.equal(render(doc), 'original');
+});
+
+test('direct and generated bodies retain accepted fields through nested validation and serialization', () => {
+  const render = require('pugneum-renderer');
+  for (const syntax of [false, true]) {
+    for (const wrapped of [false, true]) {
+      for (const rich of [false, true]) {
+        const body = footnoteBody(rich ? '*(first)' : 'first', '');
+        const [first, separator] = body.nodes;
+        const text = rich ? first.block.nodes[0] : first;
+        const [outer] = parseAt(':capture', 'host.pg').nodes;
+        outer.block = wrapped ? {type: 'Block', nodes: [body]} : body;
+        const checks = [
+          provideOnce(body, 'isFootnoteBody'),
+          provideOnce(separator, 'isFootnoteSeparator'),
+          provideOnce(text, 'val'),
+          provideOnce(text, 'line'),
+          provideOnce(body.nodes, '0'),
+          provideOnce(body, 'nodes'),
+        ];
+        if (rich)
+          checks.push(provideOnce(first, 'block'), provideOnce(first, 'name'));
+        const doc = syntax
+          ? parseAt(':emit', 'host.pg')
+          : {type: 'Block', nodes: [outer]};
+        let seen;
+        filter(doc, {
+          emit: {type: 'syntax', filter: () => [outer]},
+          capture: {
+            type: 'html',
+            filter(input, attrs, {body}) {
+              seen = [input, body.source];
+              return input;
+            },
+          },
+        });
+        const expected = rich ? '<strong>first</strong> last' : 'first last';
+        assert.deepEqual(seen, [expected, expected]);
+        assert.equal(render(doc), expected);
+        for (const check of checks) check();
+        assert.equal(outer.type, syntax ? 'Filter' : 'Text');
+      }
+    }
+  }
+});
+
+test('a nested rewrite replaces its inputs while unchanged siblings retain their accepted fields', () => {
+  const render = require('pugneum-renderer');
+  for (const type of ['text', 'html']) {
+    const doc = parseAt(':capture', 'host.pg');
+    const [outer] = doc.nodes;
+    const body = footnoteBody('first', '');
+    outer.block = body;
+    const [inner] = parseAt(':inner(title=ok)\n  <inside>', 'note.pg').nodes;
+    const last = body.nodes.at(-1);
+    body.nodes[0] = inner;
+    const checks = [
+      provideOnce(inner.attrs[0], 'val'),
+      provideOnce(inner.block.nodes[0], 'val'),
+      provideOnce(last, 'column'),
+      provideOnce(body, 'isFootnoteBody'),
+    ];
+    provideOnce(inner, 'block');
+    provideOnce(outer, 'block');
+    let seen;
+    filter(doc, {
+      inner: {
+        type: 'text',
+        filter(input, attrs) {
+          assert.equal(attrs.title, 'ok');
+          last.val = 'edited';
+          return input;
+        },
+      },
+      capture: {
+        type,
+        filter(input, attrs, {body}) {
+          seen = [input, body.source];
+          return input;
+        },
+      },
+    });
+    const expected = type === 'text' ? '<inside> last' : '&lt;inside&gt; last';
+    assert.deepEqual(seen, [expected, expected]);
+    assert.equal(render(doc), '&lt;inside&gt; last');
+    assert.equal(inner.type, 'Text');
+    assert.equal(inner.val, '&lt;inside&gt;');
+    assert.equal(last.val, 'edited');
+    for (const check of checks) check();
+  }
+});
+
+test('new scalar results supersede separator flags on reused invocations', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  for (const source of [
+    ':text\n  <middle>',
+    ':verbatim\n  <middle>',
+    'include:text file',
+  ]) {
+    for (const mode of ['unchanged', 'fresh', 'own', 'inherited', 'assembly']) {
+      const body = footnoteBody('first', '');
+      body.nodes.splice(2, 2);
+      const separator = body.nodes[1];
+      const [invocation] = parseAt(source, 'note.pg').nodes;
+      if (invocation.file) invocation.file.str = '<middle>';
+      if (mode === 'fresh') body.nodes[1] = invocation;
+      if (mode === 'inherited')
+        body.nodes[1] = Object.setPrototypeOf(invocation, separator);
+      if (mode === 'own' || mode === 'assembly')
+        Object.assign(separator, invocation);
+      if (mode === 'assembly') Object.freeze(separator);
+      const doc = parseAt(':capture', 'host.pg');
+      doc.nodes[0].block = body;
+      const tree = mode === 'assembly' ? link.assemble(doc) : doc;
+      const accepted = tree.nodes[0].block;
+      let seen;
+      filter(tree, {
+        capture: {
+          type: 'html',
+          filter(input, attrs, {body}) {
+            seen = [input, body.source];
+            return input;
+          },
+        },
+      });
+      const expected =
+        mode === 'unchanged'
+          ? 'first last'
+          : source.startsWith(':verbatim')
+          ? 'first<middle>last'
+          : 'first&lt;middle&gt;last';
+      assert.deepEqual(seen, [expected, expected], mode);
+      assert.equal(render(tree), expected);
+      assert.equal(render(accepted), expected);
+      if (mode === 'assembly') {
+        assert.notEqual(accepted.nodes[1], separator);
+        assert.equal(separator.type, invocation.type);
+        assert.equal(separator.isFootnoteSeparator, true);
+      }
+    }
+  }
+});
+
+test('structured rewrites suppress former body flags without changing syntax children', () => {
+  const render = require('pugneum-renderer');
+  for (const copied of [false, true]) {
+    const prior = footnoteBody('first', '');
+    Object.assign(prior, parseAt(':replace', 'host.pg').nodes[0]);
+    if (copied) Object.freeze(prior);
+    const note = footnoteBody('first', '');
+    const doc = copied
+      ? parseAt(':emit', 'host.pg')
+      : {type: 'Block', nodes: [prior]};
+    filter(doc, {
+      emit: {type: 'syntax', filter: () => [prior]},
+      replace: {
+        type: 'syntax',
+        filter: () => [...footnoteBody('first', '').nodes, note],
+      },
+    });
+    assert.equal(render(doc), 'first  lastfirst last');
+    assert.equal(note.isFootnoteBody, true);
+    if (copied) {
+      assert.equal(prior.type, 'Filter');
+      assert.equal(prior.isFootnoteBody, true);
+    }
+  }
+});
+
+test('separator destinations stay lazy and roll back with the invocation', () => {
+  for (const configurable of [true, false]) {
+    const doc = parseAt(':capture', 'host.pg');
+    const body = footnoteBody('first', '');
+    doc.nodes[0].block = body;
+    const inner = Object.assign(
+      body.nodes[1],
+      parseAt(':inner', 'note.pg').nodes[0],
+    );
+    Object.defineProperty(inner, 'isFootnoteSeparator', {
+      configurable,
+      get() {
+        assert.fail('read previous separator');
+      },
+    });
+    const original = Object.getOwnPropertyDescriptors(inner);
+    let calls = 0;
+    assert.throws(
+      () =>
+        filter(doc, {
+          inner: {
+            type: 'text',
+            filter() {
+              calls++;
+              return 'between';
+            },
+          },
+          capture: {
+            type: 'html',
+            filter() {
+              throw Error('rollback');
+            },
+          },
+        }),
+      {code: configurable ? 'PUGNEUM:FILTER_ERROR' : 'PUGNEUM:INVALID_AST'},
+    );
+    assert.equal(calls, configurable ? 1 : 0);
+    assert.deepEqual(Object.getOwnPropertyDescriptors(inner), original);
+  }
+});
+
 test('rendering checks the validated mixin call list without reading its entries', () => {
   const render = require('pugneum-renderer');
   const source = 'mixin local\n  p body\n+local';

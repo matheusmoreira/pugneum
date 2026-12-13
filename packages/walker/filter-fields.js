@@ -17,7 +17,12 @@ const syntax = {write: ['type', 'nodes'], remove: [...remove, 'val']};
 const raw = {write: ['type', 'val'], remove: ['file', 'filters']};
 
 function fields(input, outputs) {
-  const destinations = new Set(outputAnnotations);
+  // A nested invocation can inherit a publisher from a former Block role.
+  // The filterer decides whether this is the current document's root map.
+  const destinations = new Set([
+    ...outputAnnotations,
+    Symbol.for('pugneum.sourceRegistry'),
+  ]);
   for (const {write, remove} of Object.values(outputs)) {
     for (const key of [...write, ...remove])
       if (!input.includes(key)) destinations.add(key);

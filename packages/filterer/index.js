@@ -737,7 +737,7 @@ function canCarrySources(node) {
     : Object.isExtensible(node);
 }
 
-function retainBlockSources(node, sources, locations, parent) {
+function writeSourceRegistry(node, sources) {
   const descriptor = Object.getOwnPropertyDescriptor(node, sourceRegistry);
   Object.defineProperty(
     node,
@@ -751,6 +751,10 @@ function retainBlockSources(node, sources, locations, parent) {
           value: sources,
         },
   );
+}
+
+function retainBlockSources(node, sources, locations, parent) {
+  writeSourceRegistry(node, sources);
   locations.add(node, 'Block', parent);
 }
 
@@ -1408,7 +1412,17 @@ function validateArrayOutput(result, name, type, node, options) {
   }
 }
 
-function assertCanRewrite(node, type, options) {
+// Only the document root publishes across output roles. A nested Filter
+// never owns a registry on input, even when it used to be a Block. Shadow
+// inherited maps as well, without evaluating a former source provider.
+function retiresPublisher(node, context) {
+  if (node === context.sourceState.root || !(sourceRegistry in node))
+    return false;
+  const descriptor = Object.getOwnPropertyDescriptor(node, sourceRegistry);
+  return !descriptor || Boolean(descriptor.get || descriptor.value);
+}
+
+function assertCanRewrite(node, type, options, context) {
   const {write, remove} = filterFields[node.type].outputs[type];
   const extensible = Object.isExtensible(node);
   function invalid(key) {
@@ -1437,6 +1451,8 @@ function assertCanRewrite(node, type, options) {
     if (descriptor ? !descriptor.configurable : !extensible && key in node)
       invalid(String(key));
   }
+  if (retiresPublisher(node, context) && !canCarrySources(node))
+    invalid(String(sourceRegistry));
   if (!extensible && (type === 'text' || type === 'html'))
     invalid('output type');
 }
@@ -1467,6 +1483,7 @@ function rewriteFilter(node, type, value, context, location) {
   for (const key of filterFields.outputAnnotations)
     if (key in node)
       Object.defineProperty(node, key, {configurable: true, value: null});
+  if (retiresPublisher(node, context)) writeSourceRegistry(node, undefined);
   writeFilterField(node, 'type', change.output);
   writeFilterField(node, scalar ? 'val' : 'nodes', value);
   if (location)
@@ -2063,7 +2080,7 @@ function applyFilters(ast, filters, options, context) {
           attrs.filename = nodeLocation(node, options).filename;
           const resolved = resolveFilter(node.name, filters, node, options);
           validateFilterType(resolved, node.name, node, options);
-          assertCanRewrite(node, resolved.type, options);
+          assertCanRewrite(node, resolved.type, options, context);
           if (resolved.type === 'pugneum' && context.sourceState.root)
             assertCanRetainSources(context.sourceState.root, node, options);
           const body = getBodyAsTypedValue(
@@ -2114,7 +2131,7 @@ function applyFilters(ast, filters, options, context) {
             options[filterLocations].retainScalar(node, scalar);
           }
         } else if (node.type === 'RawInclude' && node.filters.length) {
-          assertCanRewrite(node, 'text', options);
+          assertCanRewrite(node, 'text', options, context);
           // Source order [a, b, c] applies right-to-left: c (innermost) wraps the
           // file content, then b, then a (outermost), matching nested `:` order.
           const invocations = node.filters.map((invocation) => ({

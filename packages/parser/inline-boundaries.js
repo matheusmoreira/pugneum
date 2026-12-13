@@ -193,7 +193,7 @@ module.exports = function createBoundaries(viableGroup) {
       end !== -1 &&
       viableGroup(str, start, close, end, referenceText, children)
     )
-      return {kind: 'group', after};
+      return {kind: 'group', after, attributeLength: after - close - 1};
     // A trial can fail in either reader before reaching the child.
     // Only the heads that actually own images can commit a diagnostic.
     if (reading.imageHeads)
@@ -581,6 +581,42 @@ module.exports = function createBoundaries(viableGroup) {
       str.slice(parent.escapeEnd, index).includes(')') &&
       outsideBoundary(str, {}, parent.escapeEnd, {limit: index}) !== -1
     );
+  }
+
+  // Outside prose skipped a complete reference, including its fields.
+  // Like a resource with attached attributes, it can own their ')' only
+  // if the image's wrapper still closes. Otherwise the literal image may
+  // end inside the field. Reuse the proposal cached by the outside scan.
+  function attachedImageEnd(str, state, frame, start) {
+    const cache = state.cache ?? state;
+    if (
+      cache.pending ||
+      !frame.image ||
+      !frame.requiredParens ||
+      frame.directEscape === undefined ||
+      followsClosedWrapper(str, frame, start, cache.reserve)
+    )
+      return;
+    const sibling = scanSibling(str, start, cache);
+    if (cache.pending || !sibling?.attributeLength) return;
+    // A second image might already have its own literal reading with
+    // that parenthesis reserved. In that case keep both images intact.
+    const limit = sibling.after - 1;
+    const bounded = scanSibling(
+      str.slice(0, limit),
+      start,
+      prefixCache(state, str.length - limit),
+    );
+    if (bounded && bounded.kind !== 'literal') return;
+    if (
+      outsideClosingParen(str, state, sibling.after, frame.requiredParens) !==
+        -1 ||
+      cache.pending
+    )
+      return;
+    const literal = literalReference(str, state, frame, start, limit);
+    if (literal && literal.close >= sibling.after - sibling.attributeLength)
+      return literal.close;
   }
 
   function possibleSiblingOpener(str, state, index, opener) {
@@ -2019,8 +2055,14 @@ module.exports = function createBoundaries(viableGroup) {
           if (
             limit === undefined &&
             outsideBoundary(str, state, i, {literal: ']'}) === -1
-          )
-            return -1;
+          ) {
+            const close = attachedImageEnd(str, state, frame, i);
+            if (close === undefined) return -1;
+            const finished = finishInlineFrame(str, state, frame, close);
+            if (finished.end !== undefined) return finished.end;
+            i = finished.next;
+            continue;
+          }
           if (frame.directEscape !== undefined) {
             const cache =
               limit === undefined

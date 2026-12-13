@@ -477,6 +477,44 @@ function syntaxProjection(ast, records, fields, attachments) {
   return requiresCopy || fields.size ? fields : undefined;
 }
 
+// A mixed source map can be replaced only within a declaration's own
+// graph. Metadata shared by conflicting declarations keeps its common copy.
+// Propagate a conflict at most once per object, including through cycles.
+function declarationAliases(scoped, records, parents, registries) {
+  const pending = [];
+  for (const [record, role] of records) {
+    if (!(role === 'Mixin' && Object.hasOwn(record, sourceRegistry)))
+      scoped.set(record, scoped.get(parents.get(record)));
+    pending.push(record);
+  }
+  const prototypes = new WeakMap();
+  function follow(child, plan) {
+    if (
+      !child ||
+      typeof child !== 'object' ||
+      records.has(child) ||
+      registries.has(child)
+    )
+      return;
+    if (scoped.has(child)) {
+      if (!scoped.get(child) || scoped.get(child) === plan) return;
+      plan = undefined;
+    }
+    scoped.set(child, plan);
+    pending.push(child);
+  }
+  while (pending.length) {
+    const value = pending.pop();
+    const plan = scoped.get(value);
+    for (const child of cloneGraph.objectReferences(value, prototypes))
+      follow(child, plan);
+    // Inherited aliases are installed on a decorator per prototype.
+    const prototype = Object.getPrototypeOf(value);
+    if (prototypes.get(prototype)?.size) follow(prototype, plan);
+  }
+  return scoped;
+}
+
 function acceptGeneratedOutput(
   ast,
   {records, accepted},
@@ -526,7 +564,13 @@ function acceptGeneratedOutput(
       .originDescriptors)
       if (previous && (ownedRegistries.has(sources) || registries.has(sources)))
         (aliases ??= new Map()).set(previous, origins);
-  let projected;
+  function alias(map, registry, published) {
+    map.set(registry, published);
+    const origins = sourceRegistries.originsOf(registry);
+    if (origins && !incoming.has(origins))
+      map.set(origins, sourceRegistries.originsOf(published));
+  }
+  let projected, scoped;
   for (const registry of registries || []) {
     let published;
     if (!incoming.has(registry)) {
@@ -540,16 +584,21 @@ function acceptGeneratedOutput(
           incoming,
           context.sourceState.completedSources,
         );
-        published = projected.get(registry);
+        const groups = projected.get(registry);
+        if (groups?.size === 1) [published] = groups.keys();
+        else if (groups) {
+          for (const [target, declarations] of groups) {
+            if (!target) continue;
+            const plan = new Map();
+            alias(plan, registry, target);
+            scoped ??= new Map();
+            for (const record of declarations) scoped.set(record, plan);
+          }
+        }
       }
     }
-    if (published && published !== registry) {
-      aliases ??= new Map();
-      aliases.set(registry, published);
-      const origins = sourceRegistries.originsOf(registry);
-      if (origins && !incoming.has(origins))
-        aliases.set(origins, sourceRegistries.originsOf(published));
-    }
+    if (published && published !== registry)
+      alias((aliases ??= new Map()), registry, published);
     if (aliases?.has(registry)) fields ||= schemaFields;
     if (
       ownedRegistries.has(registry) &&
@@ -563,10 +612,13 @@ function acceptGeneratedOutput(
       if (registries.has(origins)) ownedRegistries.set(origins, origins);
     }
   }
+  if (scoped) fields ||= schemaFields;
   if (fields) {
     copies = new Map();
     ast = cloneGraph(ast, {
       copies,
+      edgeCopies:
+        scoped && declarationAliases(scoped, records, parents, registries),
       sharedCopies: aliases
         ? {
             has: (value) => aliases.has(value) || ownedRegistries.has(value),

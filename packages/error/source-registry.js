@@ -1498,7 +1498,7 @@ function trackLocations(
       completed,
     ) {
       const {select} = syntaxScopes(invocation, completed);
-      const aliases = new Map();
+      const declarations = new Map();
       const identify = sourceEntryIdentities();
       for (const [record, role] of records) {
         if (role === 'MixinParameter') continue;
@@ -1513,15 +1513,20 @@ function trackLocations(
         const scope = select(record, role, parents.get(record), key, carrier);
         if (!reference || !registry || carrier) continue;
         const name = scope.names?.get(key);
-        const target = scope.registry;
-        if (
+        const target =
           name &&
-          carriers.registries.has(target) &&
-          localRegistration(registry, target, name, identify) === key
-        )
-          aliases.set(registry, target);
+          carriers.registries.has(scope.registry) &&
+          localRegistration(registry, scope.registry, name, identify) === key
+            ? scope.registry
+            : undefined;
+        // A missing match is also a decision. Preserve each occurrence
+        // until we know whether every reference agrees on the same map.
+        if (!declarations.has(registry)) declarations.set(registry, new Map());
+        const groups = declarations.get(registry);
+        if (!groups.has(target)) groups.set(target, []);
+        groups.get(target).push(record);
       }
-      return aliases;
+      return declarations;
     },
     addSyntax(records, parents, fields) {
       for (const [record, role] of records)

@@ -70,8 +70,12 @@ module.exports = function cloneGraph(root, options = {}) {
     return copy;
   }
 
-  function allocate(value) {
+  function allocate(value, parent) {
     if (value === null || typeof value !== 'object') return value;
+    // A substitution scoped to one incoming edge need not redirect
+    // references to the same value elsewhere in the copied graph.
+    const replacement = options.edgeCopies?.get(parent)?.get(value);
+    if (replacement) return replacement;
     if (options.sharedCopies?.has(value))
       return options.sharedCopies.get(value);
     if (copies.has(value)) return existingCopy(value);
@@ -184,10 +188,14 @@ module.exports = function cloneGraph(root, options = {}) {
   function copyRecord({value, copy, kind}) {
     if (kind === 'map') {
       for (const [key, entry] of Map.prototype.entries.call(value))
-        Map.prototype.set.call(copy, allocate(key), allocate(entry));
+        Map.prototype.set.call(
+          copy,
+          allocate(key, value),
+          allocate(entry, value),
+        );
     } else if (kind === 'set') {
       for (const entry of Set.prototype.values.call(value))
-        Set.prototype.add.call(copy, allocate(entry));
+        Set.prototype.add.call(copy, allocate(entry, value));
     }
     // A phase can supply already-read values for the fields it owns, including
     // inherited fields. Other properties keep their original descriptors.
@@ -262,7 +270,7 @@ module.exports = function cloneGraph(root, options = {}) {
         Object.hasOwn(descriptor, 'value') &&
         !options.reference?.(value, key, descriptor.value)
       )
-        descriptor.value = allocate(descriptor.value);
+        descriptor.value = allocate(descriptor.value, value);
       ownDescriptors.set(key, descriptor);
       if (key === 'stack') {
         // Reserve its original key order. captureStackTrace temporarily
@@ -279,7 +287,7 @@ module.exports = function cloneGraph(root, options = {}) {
         Error.captureStackTrace(copy);
         if (!stackDescriptor) delete copy.stack;
       }
-      stack.set.call(copy, allocate(stack.get.call(value)));
+      stack.set.call(copy, allocate(stack.get.call(value), value));
     }
     if (stackDescriptor) Object.defineProperty(copy, 'stack', stackDescriptor);
     // An identity can depend on the actual map installed on the owned copy.
@@ -317,8 +325,9 @@ module.exports = function cloneGraph(root, options = {}) {
       options.sharedCopies,
       inherited,
     );
-    for (const entries of aliases.values())
-      for (const descriptor of entries.values()) allocate(descriptor.value);
+    for (const [prototype, entries] of aliases)
+      for (const descriptor of entries.values())
+        allocate(descriptor.value, prototype);
   } while (index < pending.length);
   const decorators = new Map();
   for (const [prototype, entries] of aliases) {
@@ -326,14 +335,16 @@ module.exports = function cloneGraph(root, options = {}) {
     for (const [key, descriptor] of entries)
       Object.defineProperty(decorator, key, {
         ...descriptor,
-        value: allocate(descriptor.value),
+        value: allocate(descriptor.value, prototype),
       });
     decorators.set(prototype, decorator);
   }
   for (const {value, copy} of pending) {
     const prototype = Object.getPrototypeOf(value);
     const owned =
-      options.sharedCopies?.get(prototype) ?? existingCopy(prototype);
+      options.edgeCopies?.get(value)?.get(prototype) ??
+      options.sharedCopies?.get(prototype) ??
+      existingCopy(prototype);
     const next = owned || decorators.get(prototype);
     // An explicit shared copy can keep this very prototype in place.
     if ((next && next !== prototype) || ownsPrototype(value, prototype))

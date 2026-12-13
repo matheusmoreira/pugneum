@@ -2591,6 +2591,43 @@ test('returning a declaration after its publisher was copied requires a live mat
   }
 });
 
+test('a walker copy matches its live source independently of earlier reads', () => {
+  const render = require('pugneum-renderer');
+  const walk = require('pugneum-walker');
+  const source = 'mixin local\n  p Original';
+  for (const before of ['none', 'render', 'filter']) {
+    for (const input of ['publisher', 'reference']) {
+      for (const mode of ['matching', 'divergent', 'independent']) {
+        const provider = make(source, {});
+        const declaration = provider.nodes[0].nodes.pop();
+        if (before === 'render') render(provider);
+        if (before === 'filter') filter(provider, {});
+        const part = input === 'publisher' ? provider : declaration;
+        const copy = walk(part, null, {clone: true});
+        const key = declaration.filename;
+        assert.notEqual(filter.sources(copy), filter.sources(part));
+        if (mode === 'divergent') filter.sources(copy)[key] = 'p Changed';
+        let active = input === 'publisher' ? copy : provider;
+        if (mode === 'independent') {
+          active = make(source, {});
+          active.nodes[0].nodes.pop();
+        }
+        const reference = input === 'reference' ? copy : declaration;
+        reference.block = parseAt(':probe', key);
+        const doc = {type: 'Block', nodes: [active, reference]};
+        filter(doc, {
+          probe: {
+            type: 'text',
+            filter: (_, attrs, {invocation}) => invocation.source || 'missing',
+          },
+        });
+        const expected = mode === 'matching' ? source : 'missing';
+        assert.equal(reference.block.nodes[0].val, expected, before);
+      }
+    }
+  }
+});
+
 test('a publisher and its first related copy can meet during a callback', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

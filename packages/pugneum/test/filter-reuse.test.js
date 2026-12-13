@@ -348,3 +348,116 @@ test('locked scalar annotations fail before callbacks and a later error restores
     assert.deepEqual(Object.getOwnPropertyDescriptors(node), before);
   }
 });
+
+function generate(source, filename) {
+  return filter(parseAt(':make', filename), {
+    make: {type: 'pugneum', filter: () => source},
+  });
+}
+
+test('a replacement invocation reserves only its current structured input', () => {
+  const source = 'mixin local\n  p Generated';
+  for (const split of [false, true]) {
+    for (const mode of [
+      'fresh',
+      'unchanged',
+      'reused',
+      'assembly',
+      'syntax',
+      'new input',
+      'scalar',
+    ]) {
+      const target = generate(source);
+      const key = target.nodes[0].filename;
+      const override = 'p Override';
+      const options = {filename: 'host.pg', sources: {[key]: override}};
+      const newInput = mode === 'new input';
+      const [old] = generate('p Old', newInput ? 'other.pg' : key).nodes;
+      let holder = parseAt(':replace', newInput ? key : 'holder.pg');
+      if (mode === 'unchanged') holder.nodes[0] = old;
+      else if (mode !== 'fresh')
+        holder.nodes[0] = Object.assign(old, holder.nodes[0]);
+      const copied = mode === 'assembly' || mode === 'syntax';
+      if (copied) {
+        Object.freeze(old);
+        holder =
+          mode === 'assembly' ? link.assemble(holder) : parseAt(':bring');
+      }
+      const seen = [];
+      const filters = {
+        bring: {type: 'syntax', filter: () => [old]},
+        replace: newInput
+          ? {type: 'pugneum', filter: () => 'p New'}
+          : mode === 'scalar'
+          ? {type: 'text', filter: () => ''}
+          : {type: 'syntax', filter: () => []},
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation}) {
+            seen.push([attrs.filename, invocation.source]);
+            return '';
+          },
+        },
+      };
+      if (split) filter(holder, filters);
+      target.nodes[0].nodes[0].block = parseAt(':probe', key);
+      const doc = {type: 'Block', nodes: [holder, target]};
+      filter(doc, filters, options);
+      const reserved = mode === 'unchanged' || newInput;
+      const expected = reserved
+        ? [key + ' [fragment 2]', source]
+        : [key, override];
+      assert.deepEqual(seen, [expected], mode);
+      if (copied) assert.equal(old.type, 'Filter');
+      for (const tree of [doc, walk(doc, null, {clone: true})]) {
+        for (const stage of [render, link.resolve]) {
+          const warnings = [];
+          stage(tree, {...options, warnings});
+          assert.deepEqual(
+            warnings.map((w) => [w.filename, w.source]),
+            [expected],
+            mode,
+          );
+        }
+      }
+    }
+  }
+});
+
+test('structured input annotations are checked and restored with the invocation', () => {
+  const input = Symbol.for('pugneum.filterInputFilename');
+  for (const locked of [true, false]) {
+    const doc = parseAt(':replace\n:late');
+    const [old] = generate('p Old', 'old.pg').nodes;
+    doc.nodes[0] = Object.assign(old, doc.nodes[0]);
+    if (locked) Object.defineProperty(old, input, {configurable: false});
+    const before = Object.getOwnPropertyDescriptors(old);
+    let calls = 0;
+    const filters = {
+      replace: {
+        type: 'syntax',
+        filter() {
+          calls++;
+          return [];
+        },
+      },
+      late: {
+        type: 'text',
+        filter() {
+          throw Error('late');
+        },
+      },
+    };
+    assert.throws(() => filter(doc, filters), {
+      code: locked ? 'PUGNEUM:INVALID_AST' : 'PUGNEUM:FILTER_ERROR',
+    });
+    assert.equal(calls, locked ? 0 : 1);
+    assert.deepEqual(Object.getOwnPropertyDescriptors(old), before);
+    if (!locked) {
+      doc.nodes.pop();
+      filter(doc, filters);
+      assert.equal(doc.nodes[0], old);
+      assert.equal(old[input], null);
+    }
+  }
+});

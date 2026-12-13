@@ -725,6 +725,67 @@ test('a rejected sibling keeps quoted fields private even when unfinished', () =
   }
 });
 
+test('each intervening group keeps only its own delimiters during image recovery', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  for (const [bad, good] of [
+    ['!(pic ])(a A)', '!(pic ])(a b)'],
+    ['@[r #(1bad hi])]', '@[r #(b hi])]'],
+    ['#(i(a A) hi])', '#(i(a b) hi])'],
+    ['!(pic)(title="*(hi])"', '!(pic)(title="*(hi])")'],
+    ['@[r](a A t="@[s](d[y])")', '@[r](a b t="@[s](d[y])")'],
+    ['![r](a A t="![s](d[y])")', '![r](a b t="![s](d[y])")'],
+  ]) {
+    assert.equal(independentExpression(bad), false);
+    assert.equal(independentExpression(good), true);
+    for (const [left, name, url, before] of [
+      ['![r \\@[x]', 'r', '/r', '\\@[x] '],
+      ['![k@[x]', 'k@[x]', '/long', ''],
+    ]) {
+      for (const between of ['', '*(x) ', '#(i x) *(y) ']) {
+        const item = left + ' ' + between + bad;
+        const end = item.lastIndexOf(']') + 1;
+        const alt = before + between + bad.slice(0, bad.lastIndexOf(']'));
+        const expected =
+          '<img src="' +
+          url +
+          '" alt="' +
+          alt.replace('"', '&quot;') +
+          '">' +
+          item.slice(end);
+        const valid = left + ' ' + between + good;
+        assert.equal(parse.scanInlineGroup(valid, 0), left.length, valid);
+        assert.equal(parse.scanInlineGroup(item, 0), end, item);
+        const expanded = parse.expandInline(lex('p ' + item));
+        assert.equal(
+          expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
+          end + 2,
+        );
+        const image = paragraph(item).nodes[0];
+        assert.equal(image.name, name);
+        assert.equal(image.block.nodes[0].val, alt);
+        const render = (source) => pg.render(defs + source, {warnings: []});
+        assert.equal(
+          render('p ' + valid),
+          render('p ' + left).slice(0, -4) +
+            ' ' +
+            render('p ' + between + good).slice(3),
+        );
+        assert.equal(render('p ' + item), '<p>' + expected + '</p>');
+        assert.equal(
+          render('p.\r\n  ' + left + '\r\n    ' + between + bad),
+          '<p>' + expected + '</p>',
+        );
+        assert.equal(
+          render(':table\n  | ' + item + ' | next |'),
+          '<table><tbody><tr><td>' +
+            expected +
+            '</td><td>next</td></tr></tbody></table>',
+        );
+      }
+    }
+  }
+});
+
 test('a rejected expression cannot promote its quoted data to a sibling', () => {
   const defs = 'references\n  k@[x /short\n  k@[x] /long\n';
   for (const [candidate, alt, rest] of [

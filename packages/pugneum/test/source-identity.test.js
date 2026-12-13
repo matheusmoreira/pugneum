@@ -787,6 +787,72 @@ test('publisher matching ignores origins superseded by the same physical file', 
   }
 });
 
+test('a physical refresh can restore a match after distinct sources were combined', () => {
+  const source = 'mixin local\n  p X';
+  for (const reverse of [true, false]) {
+    for (const mode of [
+      'one',
+      'both',
+      'copy',
+      'late',
+      'edited',
+      'independent',
+    ]) {
+      const first = make(source);
+      const input = mode === 'independent' ? make(source) : first;
+      const mixed = link.assemble(block(input, make('p Other')));
+      const filename = mixed.nodes.pop().nodes[0].filename;
+      const original = first.nodes[0].nodes.pop();
+      const combined = mixed.nodes[0].nodes[0].nodes.pop();
+      const declaration = reverse ? combined : original;
+      const key = declaration.filename;
+      function refresh(root) {
+        load(parseAt('p File', filename), {
+          lex,
+          parse,
+          sources: filter.sources(root),
+          filename,
+          source: 'p File',
+          canonicalize: (name) => name,
+        });
+      }
+      if (mode !== 'late') refresh(mixed);
+      if (mode !== 'one') refresh(first);
+      if (mode === 'edited') filter.sources(mixed)[key] = 'p Changed';
+      const publisher = reverse ? first : mixed;
+      const active = mode === 'copy' ? link.assemble(publisher) : publisher;
+      declaration.block = parseAt(':probe', key);
+      const doc = block(...parseAt(':change').nodes, declaration, active);
+      const seen = [];
+      filter(doc, {
+        change: {
+          type: 'text',
+          filter() {
+            if (mode === 'late') refresh(mixed);
+            return '';
+          },
+        },
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation}) {
+            seen.push(invocation.source);
+            return '';
+          },
+        },
+      });
+      const live = ['both', 'copy', 'late'].includes(mode);
+      assert.deepEqual(seen, [live ? source : ''], mode);
+      const warnings = [];
+      link.resolve(doc, {filename: 'host.pg', warnings});
+      assert.deepEqual(
+        warnings.map((w) => [w.filename, w.source]),
+        live ? [[key, source]] : [],
+        mode,
+      );
+    }
+  }
+});
+
 test('another registry without generated entries cannot obscure an equivalent publisher', () => {
   const source = 'mixin local\n  p X';
   const active = make(source);

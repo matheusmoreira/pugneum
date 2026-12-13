@@ -1417,6 +1417,56 @@ test('a rejected quoted resource gives its examples back to the image label', ()
   }
 });
 
+test('a real image preserves a malformed tag error even after quoted examples', () => {
+  const example = '![r \\@[x] a]';
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  for (const first of ['![r \\@[x]', '![k@[x]']) {
+    for (const quoted of ['', ' t="]"', ' t="' + example + '"']) {
+      const head = first + ' #(i(a A' + quoted + ')';
+      // Quoted, escaped and literal examples are data. None of these
+      // by themselves can make the tag own an image child.
+      if (quoted) {
+        for (const text of ['', ' \\' + example, ' #(:text ' + example + ')']) {
+          const input = head + text + ')';
+          assert.ok(parse.scanInlineGroup(input, 0) > first.length, input);
+          const raw = lex('p ' + input);
+          assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
+        }
+      }
+      for (const child of [
+        example,
+        '![r \\@[x] ]',
+        '*(' + example + ')',
+        '!(pic ])',
+      ]) {
+        const input = head + ' ' + child + ')';
+        assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
+        const raw = lex('p ' + input);
+        const expanded = parse.expandInline(raw);
+        for (const tokens of [raw, expanded])
+          assert.throws(
+            () => parse(tokens),
+            {
+              code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+              line: 1,
+              column: input.indexOf('A') + 3,
+            },
+            input,
+          );
+        for (const source of [
+          'p.\r\n  ' + input,
+          ':table\n  | ' + input + ' | next |',
+        ])
+          assert.throws(
+            () => pg.render(defs + source, {warnings: []}),
+            {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
+            input,
+          );
+      }
+    }
+  }
+});
+
 test('a malformed tag keeps its diagnostic when its child is a real image', () => {
   for (const left of ['![r \\@[x]', '![k@[x]']) {
     for (const nested of ['![r \\@[x] ]', '![r \\@[x] a]']) {

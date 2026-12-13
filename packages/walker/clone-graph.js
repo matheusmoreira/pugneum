@@ -36,6 +36,22 @@ function ownsPrototype(value, prototype) {
   return prototype && installedPrototypes.get(value)?.deref() === prototype;
 }
 
+// Publication can replace a private prototype on an existing record.
+// Keep the installed edge and its ownership in the same transaction.
+function installPrototype(record, prototype, rollback) {
+  if (rollback && !rollback.has(record)) {
+    const previous = Object.getPrototypeOf(record);
+    const installed = installedPrototypes.get(record);
+    rollback.set(record, () => {
+      Object.setPrototypeOf(record, previous);
+      if (installed) installedPrototypes.set(record, installed);
+      else installedPrototypes.delete(record);
+    });
+  }
+  Object.setPrototypeOf(record, prototype);
+  installedPrototypes.set(record, new WeakRef(prototype));
+}
+
 // Internal graph copier shared with the loader. Allocate native shells before
 // copying any properties, so metadata cycles and view/backing-store aliases
 // are preserved without evaluating accessors. The optional property selector
@@ -319,18 +335,15 @@ module.exports = function cloneGraph(root, options = {}) {
     const owned =
       options.sharedCopies?.get(prototype) ?? existingCopy(prototype);
     const next = owned || decorators.get(prototype);
-    if (next && next !== prototype) {
-      Object.setPrototypeOf(copy, next);
-      installedPrototypes.set(copy, new WeakRef(next));
-    } else if (ownsPrototype(value, prototype)) {
-      // An explicit shared copy can keep this very prototype in place.
-      installedPrototypes.set(copy, installedPrototypes.get(value));
-    }
+    // An explicit shared copy can keep this very prototype in place.
+    if ((next && next !== prototype) || ownsPrototype(value, prototype))
+      installPrototype(copy, next || prototype);
     if (!Object.isExtensible(value) && !options.extensible?.(value))
       Object.preventExtensions(copy);
   }
   return result;
 };
+module.exports.installPrototype = installPrototype;
 
 // Only visible data descriptors participate. Arbitrary application accessors
 // stay lazy, and an ordinary external prototype with no aliases stays intact.

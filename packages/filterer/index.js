@@ -515,11 +515,11 @@ function rootSourceProjection(root, retained, options) {
       );
     rememberNode(node, context);
     if (key === prototype) {
-      (context.rollback.prototypes ??= new Map()).set(
+      cloneGraph.installPrototype(
         node,
-        Object.getPrototypeOf(node),
+        value,
+        (context.rollback.prototypes ??= new Map()),
       );
-      Object.setPrototypeOf(node, value);
     } else if (descriptor && Object.hasOwn(descriptor, 'value'))
       Object.defineProperty(node, key, {value});
     else writeFilterField(node, key, value);
@@ -785,8 +785,7 @@ function rememberNode(node, context, remove = []) {
 
 function rollbackFilterPass(context) {
   restoreBinaryInputs(context.rollback.buffers);
-  for (const [node, prototype] of context.rollback.prototypes || [])
-    Object.setPrototypeOf(node, prototype);
+  for (const restore of context.rollback.prototypes?.values() || []) restore();
   for (let index = context.rollback.nodes.length - 1; index >= 0; index--) {
     const record = context.rollback.nodes[index];
     for (const key of Reflect.ownKeys(record.node)) {

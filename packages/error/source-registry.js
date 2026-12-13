@@ -1712,7 +1712,7 @@ function trackLocations(
       const owner = carriers.owners.get(invocation);
       if (owner === carrier) return true;
       if (owner) return false;
-      const filename = invocation.filename;
+      const filename = read(invocation, 'filename');
       if (generated.has(filename)) return carrier === options.sources;
       return (
         carrier === initialSources &&

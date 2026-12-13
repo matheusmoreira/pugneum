@@ -145,9 +145,8 @@ module.exports = function cloneGraph(root, options = {}) {
     }
     Object.setPrototypeOf(copy, Object.getPrototypeOf(value));
     copies.set(value, copy);
-    // A mixin instance can copy a retained Block without a registry list.
-    // The weak lookups only match registries with saved source metadata.
-    copySourceIdentities(copy, value);
+    // A validated registry can be copied before its first source lookup.
+    copySourceIdentities(copy, value, options.sourceRegistries?.has(value));
     options.copied?.(value, copy);
     pending.push({value, copy, kind});
     return copy;

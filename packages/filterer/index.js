@@ -390,10 +390,7 @@ function acceptGeneratedOutput(
         : ownedRegistries,
       sourceRegistries: registries,
       copied(original, copy) {
-        if (registries.has(original)) {
-          sourceRegistries.rememberSyntaxCopy(copy, original);
-          ownedRegistries.set(copy, copy);
-        }
+        if (registries.has(original)) ownedRegistries.set(copy, copy);
       },
       compilationContext: context.compilation,
       location: invocation,

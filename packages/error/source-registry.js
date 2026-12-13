@@ -46,10 +46,6 @@ function syntaxFamily(registry) {
   return syntaxCopies.get(registry);
 }
 
-function rememberSyntaxCopy(copy, original) {
-  syntaxCopies.set(copy, syntaxFamily(original));
-}
-
 // A late syntax fragment can introduce a real filename already used by
 // generated output. A resolved terminal origin with that spelling must
 // stay literal when the generated key moves. An edit revokes the match.
@@ -70,9 +66,15 @@ function isTerminal(origins, name, value) {
   );
 }
 
-function copySourceIdentities(copy, original) {
+function copySourceIdentities(copy, original, isRegistry) {
   copyScalarInputs(copy, original);
-  if (syntaxCopies.has(original)) rememberSyntaxCopy(copy, original);
+  // The validator identifies actual registry copies even before any reader
+  // has observed them. Later graph-only copies can preserve that ancestry.
+  if (isRegistry || syntaxCopies.get(original)?.copied) {
+    const family = syntaxFamily(original);
+    family.copied = true;
+    syntaxCopies.set(copy, family);
+  }
   // The declaration and its privately owned metadata can be cloned between
   // filter passes. Preserve the boundary without holding any graph alive.
   if (syntaxOwners.has(original))
@@ -86,7 +88,8 @@ function markChanged(registry) {
   // Editing either side can invalidate a match or make a different copy
   // eligible. Track this on the shared token without retaining the copies.
   const family = syntaxCopies.get(registry);
-  if (family) family.revision = revisions.lastFamilyChange = revisions.current;
+  if (family?.copied)
+    family.revision = revisions.lastFamilyChange = revisions.current;
 }
 
 // Both source composition and AST graph copies keep a reader bound to the
@@ -1444,7 +1447,6 @@ module.exports = {
   copyEntries,
   copySourceIdentities,
   syntaxOwners,
-  rememberSyntaxCopy,
   isTerminal,
   rememberTerminal,
   entryFilename,

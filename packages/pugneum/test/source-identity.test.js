@@ -133,6 +133,26 @@ test('a restored scalar follows its own source through allocation and copies', (
   }
 });
 
+test('each expansion of a shared scalar has its own local input name', () => {
+  const first = make('mixin show\n  :text\n    caption Original\n+show');
+  const body = first.nodes[0].nodes[0].block;
+  const item = body.nodes[0];
+  const original = item.val;
+  const key = item.filename;
+  item.val = 'edited';
+  const second = walk(first, null, {clone: true});
+  second.nodes[0].nodes[0].block = body;
+  filter.sources(first)[key] = 'p Edited';
+  const doc = link.resolve(block(first, second));
+  for (const [index, holder] of doc.nodes.entries()) {
+    const current = index ? key + ' [fragment 2]' : key;
+    holder.nodes[0].nodes[0].val = original;
+    assert.deepEqual(probeScalar(doc, holder, current), [
+      {filename: current, line: 3, column: 5, source: 'override'},
+    ]);
+  }
+});
+
 test('an inactive locked scalar keeps the last committed source name', () => {
   const scalarBody = Symbol.for('pugneum.scalarBody');
   for (const rollback of [false, true]) {

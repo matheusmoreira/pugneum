@@ -713,6 +713,15 @@ module.exports = function createBoundaries(viableGroup) {
       parent.siblingLimit = end;
   }
 
+  // A complete but invalid proposal and an unfinished one both belong to
+  // the literal parent. Preserve only the extent of fields actually read.
+  function rejectSibling(state, frame, after) {
+    const start = state.end - frame.position;
+    state.stack.length = state.stack.lastIndexOf(frame);
+    state.stack.at(-1).rejectedUntil = after;
+    return start;
+  }
+
   function finishInlineFrame(str, state, frame, index) {
     // A marker at the edge of a mixed key can instead be an unfinished
     // example in the name. Its ')' cannot come from a complete element
@@ -735,9 +744,7 @@ module.exports = function createBoundaries(viableGroup) {
       if (!candidate.accepted) {
         // Re-read exactly this proposal in the enclosing literal grammar.
         // A different completed sibling says nothing about this one.
-        state.stack.pop();
-        state.stack.at(-1).rejectedUntil = candidate.after;
-        return {next: start};
+        return {next: rejectSibling(state, frame, candidate.after)};
       }
       after = candidate.after;
     }
@@ -907,10 +914,12 @@ module.exports = function createBoundaries(viableGroup) {
     const borrowed = [];
     let disputed;
     let possibleSibling;
+    let trial;
     for (const frame of state.stack) {
       if (frame.afterEscape !== undefined) {
         // This provisional sibling can protect its delimiters only if it
         // closes. First recover anything unfinished inside the sibling itself.
+        trial = frame;
         possibleSibling = frame.afterEscape;
         openers = [];
         borrowed.length = 0;
@@ -938,6 +947,11 @@ module.exports = function createBoundaries(viableGroup) {
     if (disputed !== undefined) {
       cacheable = borrowed.at(-1) === disputed;
       openers = cacheable ? borrowed : [disputed];
+    } else if (!openers.length && state.exhausted && trial) {
+      // Reaching the end of the input leaves the trial unfinished. A
+      // conflict over an enclosing delimiter instead needs bracket recovery.
+      state.resume = rejectSibling(state, trial, state.end);
+      return true;
     } else if (!openers.length && state.closedSiblings?.has(possibleSibling)) {
       // An earlier sibling for this opener completed. Let it keep its own
       // delimiters before discarding all sibling interpretations for the image.
@@ -989,12 +1003,15 @@ module.exports = function createBoundaries(viableGroup) {
       literalProbe: frame.literalProbe,
     };
     do {
-      keyProbe?.results.clear();
-      state.stack = [
-        {...frame, requiredParens: frame.kind === 'bracket' ? 0 : 1},
-      ];
-      state.images = undefined;
-      state.children = frame.competing ? new Map() : undefined;
+      if (state.resume === undefined) {
+        keyProbe?.results.clear();
+        state.stack = [
+          {...frame, requiredParens: frame.kind === 'bracket' ? 0 : 1},
+        ];
+        state.images = undefined;
+        state.children = frame.competing ? new Map() : undefined;
+      }
+      state.exhausted = false;
       const end = scanInlineContexts(str, state, start);
       if (cache?.pending || keyProbe?.cache.pending) return -1;
       if (end !== -1) {
@@ -1005,10 +1022,11 @@ module.exports = function createBoundaries(viableGroup) {
         return end;
       }
     } while (recoverEscapedBrackets(state));
-    // An incomplete primary can still have consumed a lexical prefix
-    // (tag head, arguments or quoted resource). Resume sibling trials
-    // after that prefix. Unfinished prose can contain independent groups.
-    if (frame.competing) frame.fieldEnd = state.stack[0]?.fieldEnd;
+    // A trial that reached the end consumed its whole input. Its children
+    // cannot stand alone. If an enclosing delimiter blocked the trial first,
+    // only the tag head or quoted resource is known to belong to this field.
+    if (frame.competing)
+      frame.fieldEnd = state.exhausted ? state.end : state.stack[0]?.fieldEnd;
     if (keyProbe) {
       for (const remaining of state.stack) {
         if (remaining.keyEscape) continue;
@@ -1244,7 +1262,8 @@ module.exports = function createBoundaries(viableGroup) {
   }
 
   function scanInlineContexts(str, state, start) {
-    let i = start;
+    let i = state.resume ?? start;
+    state.resume = undefined;
     let disputedEnd = state.literalProbe
       ? undefined
       : state.stack[0].disputedEnd;
@@ -1364,7 +1383,7 @@ module.exports = function createBoundaries(viableGroup) {
         frame.headRead = true;
         const head = inlineHead(str, i);
         if (frame.competing) frame.fieldEnd = head?.body ?? str.length;
-        if (!head) return -1;
+        if (!head) break;
         frame.rich = head.rich;
         i = head.body;
         continue;
@@ -1729,6 +1748,7 @@ module.exports = function createBoundaries(viableGroup) {
       }
     }
 
+    state.exhausted = true;
     return -1;
   }
 

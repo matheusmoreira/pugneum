@@ -68,8 +68,12 @@ const compactSvg = nameSet(
 );
 const svgHtmlIntegrationPoint = nameSet('foreignobject, desc, title');
 
-function isFootnoteSeparator(node, type) {
-  return type === 'Text' && node.isFootnoteSeparator === true;
+// The linker owns its syntax. Direct rendering supplies the values already
+// observed by schema validation, including list entries and optional flags.
+const property = (record, key) => record[key];
+
+function isFootnoteSeparator(node, type, read = property) {
+  return type === 'Text' && read(node, 'isFootnoteSeparator') === true;
 }
 
 // Indentation and blank definition lines contribute no output. Preserve
@@ -78,11 +82,13 @@ function hasFootnoteContent(value) {
   return /[^ \t\r\n\f]/.test(value);
 }
 
-function emitAttributes(attrs, resolve, write) {
+function emitAttributes(attrs, resolve, write, read = property) {
   const classes = [];
   const others = [];
-  for (const [index, attr] of attrs.entries()) {
-    if (asciiLowerCase(attr.name) === 'class') {
+  const length = read(attrs, 'length');
+  for (let index = 0; index < length; index++) {
+    const attr = read(attrs, index);
+    if (asciiLowerCase(read(attr, 'name')) === 'class') {
       classes.push(index);
     } else {
       others.push(index);
@@ -92,8 +98,8 @@ function emitAttributes(attrs, resolve, write) {
     const resolved = [];
     let hasValuelessClass = false;
     for (const index of classes) {
-      const attr = attrs[index];
-      if (attr.val === true) {
+      const attr = read(attrs, index);
+      if (read(attr, 'val') === true) {
         hasValuelessClass = true;
         continue;
       }
@@ -109,15 +115,15 @@ function emitAttributes(attrs, resolve, write) {
     }
   }
   for (const index of others) {
-    const attr = attrs[index];
-    if (attr.val === true) {
+    const attr = read(attrs, index);
+    if (read(attr, 'val') === true) {
       write(' ');
-      write(attr.name);
+      write(read(attr, 'name'));
     } else {
       const val = resolve(attr, index);
       if (val === null) continue;
       write(' ');
-      write(attr.name);
+      write(read(attr, 'name'));
       write('="');
       write(escapeAttrValue(val));
       write('"');

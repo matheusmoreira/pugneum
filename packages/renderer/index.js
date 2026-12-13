@@ -53,9 +53,9 @@ const upstreamNodeStages = Object.freeze(
   }),
 );
 
-function requiredStage(node, type) {
+function requiredStage(node, type, read) {
   if (type === 'RawInclude') {
-    return Array.isArray(node.filters) && node.filters.length > 0
+    return read(read(node, 'filters'), 'length') > 0
       ? 'filter'
       : 'load -> link.assemble';
   }
@@ -174,13 +174,19 @@ class Compiler {
     this.node = node;
     this.compilation = makeError.getCompilationContext(options);
     this.fields = new WeakMap();
+    // Rendering and slot discovery must follow the same scalar values and
+    // attachments as validation. The walker records list indices as strings.
+    this.read = (record, key) =>
+      readField(
+        record,
+        typeof key === 'number' ? String(key) : key,
+        this.fields,
+      );
     this.locations =
       options[Symbol.for('pugneum.sourceLocations')] ||
-      sourceRegistry.trackLocations(node, options, (record, key) =>
-        readField(record, key, this.fields),
-      );
-    this.typeOf = (node) => readField(node, 'type', this.fields);
-    this.isCall = (node) => readField(node, 'call', this.fields);
+      sourceRegistry.trackLocations(node, options, this.read);
+    this.typeOf = (node) => this.read(node, 'type');
+    this.isCall = (node) => this.read(node, 'call');
     // Validation can skip a subtree already accepted at a sufficient depth.
     // Reuse its accepted children while keeping fresh coordinates at the
     // incoming edge. A deeper validation records its own children's readings.
@@ -337,7 +343,7 @@ class Compiler {
       }
       this.warn(
         'UNUSED_MIXIN',
-        "Mixin '" + mixin.name + "' is defined but never called",
+        "Mixin '" + this.read(mixin, 'name') + "' is defined but never called",
         site,
       );
     }
@@ -418,7 +424,7 @@ class Compiler {
     site = this.childSite(node, this.currentSite, 'block'),
     finishLine,
   ) {
-    if (finishLine && isFootnoteSeparator(node, this.typeOf(node))) {
+    if (finishLine && isFootnoteSeparator(node, this.typeOf(node), this.read)) {
       finishLine();
       return;
     }
@@ -449,7 +455,7 @@ class Compiler {
     const type = this.typeOf(node);
     const visitor = this['visit' + type];
     if (!visitor) {
-      const stage = requiredStage(node, type);
+      const stage = requiredStage(node, type, this.read);
       if (stage) {
         this.error(
           'UNRESOLVED_AST_NODE',
@@ -487,18 +493,19 @@ class Compiler {
   }
 
   visitInterpolatedTag(interp) {
-    return this.renderTag(interp, interp.expr);
+    return this.renderTag(interp, this.read(interp, 'expr'));
   }
 
   visitNamedBlock(namedBlock, finishLine) {
     if (this.callStack.length > 0) {
       const frame = this.callStack.at(-1);
       if (frame.namedBlocks) {
-        const callerBlocks = frame.namedBlocks[namedBlock.name];
+        const name = this.read(namedBlock, 'name');
+        const callerBlocks = frame.namedBlocks[name];
         if (callerBlocks) {
-          delete frame.namedBlocks[namedBlock.name];
+          delete frame.namedBlocks[name];
           let base = {
-            nodes: namedBlock.nodes,
+            nodes: this.read(namedBlock, 'nodes'),
             scope: 'callee',
             site: this.currentSite,
           };
@@ -513,11 +520,12 @@ class Compiler {
           try {
             for (const [index, callerBlock] of callerBlocks.entries()) {
               const fragment = {
-                nodes: callerBlock.nodes,
+                nodes: this.read(callerBlock, 'nodes'),
                 scope: 'caller',
                 site: this.callerSources.get(callerBlocks)[index],
               };
-              switch (callerBlock.mode) {
+              const mode = this.read(callerBlock, 'mode');
+              switch (mode) {
                 case 'replace':
                   base = fragment;
                   prepends.length = 0;
@@ -532,7 +540,7 @@ class Compiler {
                 default:
                   this.error(
                     'UNKNOWN_BLOCK_MODE',
-                    `Unknown block mode '${callerBlock.mode}'`,
+                    `Unknown block mode '${mode}'`,
                     fragment.site,
                   );
               }
@@ -561,7 +569,7 @@ class Compiler {
               renderFragment(fragment);
             }
           } finally {
-            frame.namedBlocks[namedBlock.name] = callerBlocks;
+            frame.namedBlocks[name] = callerBlocks;
           }
           return;
         }
@@ -573,17 +581,23 @@ class Compiler {
   }
 
   visitBlock(block, finishLine) {
-    if (this.typeOf(block) === 'Block' && block.isFootnoteBody) {
+    if (this.typeOf(block) === 'Block' && this.read(block, 'isFootnoteBody')) {
       this.renderFootnoteBody(block);
       return;
     }
-    this.renderChildren(block, block.nodes, this.currentSite, finishLine);
+    this.renderChildren(
+      block,
+      this.read(block, 'nodes'),
+      this.currentSite,
+      finishLine,
+    );
   }
 
   renderChildren(parent, nodes, site, finishLine) {
     const sources = this.callerSources.get(nodes);
-    for (let index = 0; index < nodes.length; index++) {
-      const node = nodes[index];
+    const length = this.read(nodes, 'length');
+    for (let index = 0; index < length; index++) {
+      const node = this.read(nodes, index);
       // Mixin declarations and slot contents are spliced into the current
       // sequence. An actual child Block has its own separator semantics.
       this.visit(
@@ -611,17 +625,16 @@ class Compiler {
         this.buffer(rendered, output, site);
         wroteContent = true;
       };
-      this.renderChildren(block, block.nodes, site, finishLine);
+      this.renderChildren(block, this.read(block, 'nodes'), site, finishLine);
       finishLine();
     });
   }
 
   visitTag(tag) {
-    return this.renderTag(tag);
+    return this.renderTag(tag, this.read(tag, 'name'));
   }
 
-  renderTag(tag, explicitName) {
-    const name = explicitName === undefined ? tag.name : explicitName;
+  renderTag(tag, name) {
     if (typeof name !== 'string' || !tagNamePattern.test(name)) {
       this.error(
         'INVALID_TAG_NAME',
@@ -645,24 +658,24 @@ class Compiler {
     if (namespace === 'html' && ['svg', 'math'].includes(normalizedName))
       namespace = normalizedName;
     const isHtmlVoid = namespace === 'html' && htmlVoid[normalizedName];
-    const nodes = !tag.block
-      ? []
-      : this.typeOf(tag.block) === 'Block'
-      ? tag.block.nodes
-      : [tag.block];
+    const block = this.read(tag, 'block');
+    const attrs = this.read(tag, 'attrs');
+    const empty =
+      this.typeOf(block) === 'Block' &&
+      this.read(this.read(block, 'nodes'), 'length') === 0;
 
     this.buffer('<');
     this.buffer(name);
-    this.visitAttributes(tag.attrs);
+    this.visitAttributes(attrs);
 
     if (isHtmlVoid) {
       // Resolve slots, yields and variables in their normal scopes. While the
       // body is active, buffer discards formatting and rejects the first
       // substantive chunk without capturing or charging nonexistent output.
-      if (nodes.length > 0) {
+      if (!empty) {
         this.voidParent = {name, site: this.currentSite};
         try {
-          this.visit(tag.block, tag);
+          this.visit(block, tag);
         } finally {
           this.voidParent = null;
         }
@@ -674,8 +687,8 @@ class Compiler {
 
     if (
       namespace === 'svg' &&
-      nodes.length === 0 &&
-      (tag.selfClosing || compactSvg[normalizedName])
+      empty &&
+      (this.read(tag, 'selfClosing') || compactSvg[normalizedName])
     ) {
       this.buffer(' />');
       return;
@@ -686,21 +699,23 @@ class Compiler {
     this.namespace = namespace;
     let htmlEncoding = false;
     if (namespace === 'math' && normalizedName === 'annotation-xml') {
-      const index = tag.attrs.findIndex(
-        (attr) => asciiLowerCase(attr.name) === 'encoding',
-      );
-      const encoding = index === -1 ? undefined : tag.attrs[index];
-      const value =
-        encoding && encoding.val !== true
-          ? this.resolveAttrValue(encoding, index)
-          : null;
-      htmlEncoding =
-        value !== null &&
-        ['text/html', 'application/xhtml+xml'].includes(asciiLowerCase(value));
+      const length = this.read(attrs, 'length');
+      for (let index = 0; index < length; index++) {
+        const attr = this.read(attrs, index);
+        if (asciiLowerCase(this.read(attr, 'name')) !== 'encoding') continue;
+        if (this.read(attr, 'val') === true) break;
+        const value = this.resolveAttrValue(attr, index);
+        htmlEncoding =
+          value !== null &&
+          ['text/html', 'application/xhtml+xml'].includes(
+            asciiLowerCase(value),
+          );
+        break;
+      }
     }
     this.parentTag = {name: normalizedName, htmlEncoding};
     try {
-      this.visit(tag.block, tag);
+      this.visit(block, tag);
     } finally {
       this.namespace = parentNamespace;
       this.parentTag = parent;
@@ -711,16 +726,18 @@ class Compiler {
   }
 
   visitText(text) {
-    this.buffer(text.val);
+    this.buffer(this.read(text, 'val'));
   }
 
   // The single HTML-comment envelope: guard, delimiters, and the
   // security-relevant sanitize step (§13.1.6) live here so the plain and
   // block comment paths cannot drift apart.
   emitComment(node, extra) {
-    if (!node.buffer) return;
+    if (!this.read(node, 'buffer')) return;
     this.buffer('<!--');
-    this.buffer(sanitizeCommentContent((node.val || '') + (extra || '')));
+    this.buffer(
+      sanitizeCommentContent((this.read(node, 'val') || '') + (extra || '')),
+    );
     this.buffer('-->');
   }
 
@@ -737,12 +754,12 @@ class Compiler {
     // An unbuffered comment is opaque discarded source. Avoid evaluating its
     // descendants, which could otherwise throw or mutate compiler state even
     // though emitComment would discard the rendered bytes.
-    if (!comment.buffer) return;
+    if (!this.read(comment, 'buffer')) return;
     // The comment envelope itself is substantive, regardless of its body.
     if (this.voidParent) this.rejectVoidContent();
     this.emitComment(
       comment,
-      this.captureOutput(() => this.visit(comment.block)),
+      this.captureOutput(() => this.visit(this.read(comment, 'block'))),
     );
   }
 
@@ -751,6 +768,7 @@ class Compiler {
       attrs,
       (attr, index) => this.resolveAttrValue(attr, index),
       (chunk) => this.buffer(chunk),
+      this.read,
     );
   }
 
@@ -770,7 +788,7 @@ class Compiler {
   }
 
   resolveAttrValue(attr, index) {
-    const str = String(attr.val);
+    const str = String(this.read(attr, 'val'));
     if (attr[attributeInterpolationResolved]) return str;
     return this.resolveInterpolatedValue(
       str,
@@ -838,14 +856,15 @@ class Compiler {
   }
 
   visitMixin(mixin, finishLine) {
+    const name = this.read(mixin, 'name');
     if (this.isCall(mixin)) {
-      const binding = resolveMixinBinding(this.mixinScope, mixin.name);
+      const binding = resolveMixinBinding(this.mixinScope, name);
       if (!binding) {
-        this.error('UNDEFINED_MIXIN', `Undefined mixin '${mixin.name}'`);
+        this.error('UNDEFINED_MIXIN', `Undefined mixin '${name}'`);
       }
       const declared = binding.declaration;
       this.usedMixinDeclarations.add(binding.identity);
-      const block = mixin.block;
+      const block = this.read(mixin, 'block');
       const blockSite =
         block && this.childSite(block, this.currentSite, 'block');
       let slots = binding.slots;
@@ -859,6 +878,7 @@ class Compiler {
           {
             typeOf: this.typeOf,
             isCall: this.isCall,
+            read: this.read,
             maxDepth: MAX_MIXIN_DEPTH,
             scope: this.mixinScope,
             callStack: this.callStack,
@@ -885,24 +905,26 @@ class Compiler {
       // Direct AST calls have no target for attributes. The validated list
       // lengths suffice even when a provider supplies the list.
       const hasEntries = (key) => {
-        const list = readField(mixin, key, this.fields);
-        return list && readField(list, 'length', this.fields) > 0;
+        const list = this.read(mixin, key);
+        return list && this.read(list, 'length') > 0;
       };
       if (hasEntries('attrs') || hasEntries('attributeBlocks')) {
         this.error(
           'UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
-          `Attributes on a call to mixin '${mixin.name}' are not supported; ` +
+          `Attributes on a call to mixin '${name}' are not supported; ` +
             'apply classes, ids and attributes to an element inside the mixin instead',
         );
       }
 
-      const rawArgs = mixin.args,
-        len = declared.args.length;
+      const rawArgs = this.read(mixin, 'args');
+      const count = this.read(rawArgs, 'length');
+      const parameters = this.read(declared, 'args');
+      const parameterCount = this.read(parameters, 'length');
 
-      if (rawArgs.length > len) {
+      if (count > parameterCount) {
         this.error(
           'MIXIN_ARGUMENT_COUNT_MISMATCH',
-          `Too many arguments: mixin '${mixin.name}' declared ${len} called ${rawArgs.length}`,
+          `Too many arguments: mixin '${name}' declared ${parameterCount} called ${count}`,
         );
       }
 
@@ -910,7 +932,7 @@ class Compiler {
         if (frame.declarationIdentity === binding.identity) {
           this.error(
             'RECURSIVE_MIXIN',
-            `Recursive call to mixin '${mixin.name}' detected`,
+            `Recursive call to mixin '${name}' detected`,
           );
         }
       }
@@ -925,35 +947,36 @@ class Compiler {
         'mixinInvocations',
         1,
         this.locate(),
-        "rendering mixin '" + mixin.name + "'",
+        "rendering mixin '" + name + "'",
       );
 
-      const args =
-        this.callStack.length === 0 &&
-        !this.options[Symbol.for('pugneum.enclosingMixinCall')]
-          ? rawArgs
-          : rawArgs.map((argument, index) => {
-              const retained = rawArgs[mixinArgumentInterpolation]?.[index];
-              const source =
-                typeof retained?.source === 'string' &&
-                retained.value === argument
-                  ? retained.source
-                  : String(argument);
-              return this.resolveInterpolatedValue(
-                String(argument),
-                mixin,
-                source,
-              );
-            });
+      const interpolate =
+        this.callStack.length > 0 ||
+        this.options[Symbol.for('pugneum.enclosingMixinCall')];
       const environment = Object.create(null);
 
-      for (let i = 0; i < len; ++i) {
-        const param = declared.args[i];
-        if (i < args.length) {
-          environment[param.name] = args[i];
-        } else {
-          environment[param.name] = param.default ?? null;
+      for (let i = 0; i < parameterCount; ++i) {
+        const param = this.read(parameters, i);
+        const key = this.read(param, 'name');
+        if (i >= count) {
+          environment[key] = this.read(param, 'default') ?? null;
+          continue;
         }
+        const argument = this.read(rawArgs, i);
+        if (!interpolate) {
+          environment[key] = argument;
+          continue;
+        }
+        const retained = rawArgs[mixinArgumentInterpolation]?.[i];
+        const source =
+          typeof retained?.source === 'string' && retained.value === argument
+            ? retained.source
+            : argument;
+        environment[key] = this.resolveInterpolatedValue(
+          argument,
+          mixin,
+          source,
+        );
       }
 
       let namedBlocks = null;
@@ -969,13 +992,19 @@ class Compiler {
             undefined,
             blockSite,
             this.childSite,
+            undefined,
+            false,
+            this.read,
           )) {
             const {node, carrier: site} = part;
             const type = this.typeOf(node);
-            if ((type === 'Comment' || type === 'BlockComment') && !node.buffer)
+            if (
+              (type === 'Comment' || type === 'BlockComment') &&
+              !this.read(node, 'buffer')
+            )
               continue;
             if (type === 'NamedBlock') {
-              const nodes = (namedBlocks[node.name] ??= []);
+              const nodes = (namedBlocks[this.read(node, 'name')] ??= []);
               appendCallerContent(
                 nodes,
                 {node, carrier: site},
@@ -984,11 +1013,11 @@ class Compiler {
             } else if (slots.usesUnnamedBlock) {
               appendCallerContent(unnamedNodes, part, this.callerSources);
             } else if (
-              !(part.group?.lines && isFootnoteSeparator(node, type))
+              !(part.group?.lines && isFootnoteSeparator(node, type, this.read))
             ) {
               this.error(
                 'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
-                `Content outside named blocks in call to mixin '${mixin.name}' which uses named blocks`,
+                `Content outside named blocks in call to mixin '${name}' which uses named blocks`,
                 site,
               );
             }
@@ -1001,13 +1030,13 @@ class Compiler {
             nodes: unnamedNodes,
           };
         }
-        this.validateNamedBlocks(declared, namedBlocks, slots.namedBlockNames);
+        this.validateNamedBlocks(name, namedBlocks, slots.namedBlockNames);
       }
 
       const callerScope = this.mixinScope;
       const calleeScope = createMixinScope(binding.scope);
       this.callStack.push({
-        name: mixin.name,
+        name,
         declarationIdentity: binding.identity,
         environment,
         block,
@@ -1021,10 +1050,11 @@ class Compiler {
       });
       this.mixinScope = calleeScope;
       try {
+        const body = this.read(declared, 'block');
         this.visit(
-          declared.block,
+          body,
           declared,
-          this.childSite(declared.block, binding.site, 'block'),
+          this.childSite(body, binding.site, 'block'),
           finishLine,
         );
       } finally {
@@ -1042,7 +1072,7 @@ class Compiler {
       // Parser flags describe the declaration when it was first parsed, but
       // includes and structured filters can replace its body before render.
       // Cache capabilities from the final declaration shape instead.
-      this.mixinScope.bindings[mixin.name] = {
+      this.mixinScope.bindings[name] = {
         declaration: mixin,
         site: this.currentSite,
         identity,
@@ -1053,7 +1083,7 @@ class Compiler {
   }
 
   visitVariable(variable) {
-    const value = this.resolveVariable(variable.name);
+    const value = this.resolveVariable(this.read(variable, 'name'));
     if (value === null) return;
     this.buffer(value);
   }
@@ -1087,17 +1117,17 @@ class Compiler {
       this.error('GIVEN_OUTSIDE_CALL', 'Given used outside mixin call');
     }
     const frame = this.callStack.at(-1);
-    if (frame.suppliedBlockNames.has(given.name)) {
-      this.visit(given.block, undefined, undefined, finishLine);
+    if (frame.suppliedBlockNames.has(this.read(given, 'name'))) {
+      this.visit(this.read(given, 'block'), undefined, undefined, finishLine);
     }
   }
 
-  validateNamedBlocks(declared, callerBlocks, declaredNames) {
+  validateNamedBlocks(mixinName, callerBlocks, declaredNames) {
     for (const name of Object.keys(callerBlocks)) {
       if (!declaredNames.has(name)) {
         this.error(
           'UNEXPECTED_NAMED_BLOCK',
-          `Mixin '${declared.name}' does not define named block '${name}'`,
+          `Mixin '${mixinName}' does not define named block '${name}'`,
           this.callerSources.get(callerBlocks[name])[0],
         );
       }

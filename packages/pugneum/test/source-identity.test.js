@@ -326,10 +326,11 @@ test('scalar reservations reuse the accepted Text value', () => {
           },
           options,
         );
+      } else if (stage === render) {
+        assert.equal(render(doc, options), edited ? 'Edited' : 'Scalar');
       } else stage(doc, options);
-      // The renderer visits the original Text after validating it, and
-      // filtering validates again after rewriting the invocation.
-      assert.equal(reads, stage === link.resolve ? 1 : 2);
+      // Filtering validates again after rewriting the invocation.
+      assert.equal(reads, stage === filter ? 2 : 1);
       assert.equal(warnings[0].filename, edited ? key : key + ' [fragment 2]');
     }
   }

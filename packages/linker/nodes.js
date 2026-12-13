@@ -163,21 +163,7 @@ function mixinIdentity(identities, mixin) {
   return identity;
 }
 
-// Install a separately materialized child on its incoming edge. Structural
-// lists can be frozen or shared with another parent.
-function installTemplate(target, {field, index, template}, copiedLists) {
-  if (index === undefined) target[field] = template;
-  else {
-    if (!copiedLists.has(target[field])) {
-      target[field] = Array.from(target[field]);
-      copiedLists.add(target[field]);
-    }
-    target[field][index] = template;
-  }
-}
-
 module.exports = {
-  installTemplate,
   mixinIdentity,
   asciiLowerCase,
   childNamespaceMode,

@@ -888,3 +888,78 @@ test('another registry without generated entries cannot obscure an equivalent pu
     }
   }
 });
+
+test('extending a source map preserves surviving publishers after a refresh', () => {
+  const source = 'mixin local\n  p X';
+  for (const frozen of [false, true]) {
+    for (const mode of ['extra', 'edited', 'independent', 'both', 'lazy']) {
+      const first = make(source);
+      const declaration = first.nodes[0].nodes.pop();
+      const key = declaration.filename;
+      const original = filter.sources(first);
+      let reads = 0;
+      if (mode === 'lazy') {
+        for (const [receiver, value] of [
+          [original, source],
+          [original[origins], 'host.pg'],
+        ]) {
+          Object.defineProperty(receiver, key, {
+            get() {
+              assert.equal(this, receiver);
+              reads++;
+              return value;
+            },
+          });
+        }
+      }
+      const donor = mode === 'independent' ? make(source) : first;
+      const sources = filter.sources(walk(donor, null, {clone: true}));
+      if (frozen) Object.freeze(sources);
+      const mixed = filter(
+        parseAt(':other'),
+        {other: {type: 'pugneum', filter: () => 'p Other'}},
+        {sources},
+      );
+      const filename = mixed.nodes.pop().filename;
+      assert.equal(Object.hasOwn(sources, filename), !frozen);
+      for (const root of mode === 'extra' ? [first] : [first, mixed]) {
+        load(parseAt('p File', filename), {
+          lex,
+          parse,
+          sources: filter.sources(root),
+          filename,
+          source: 'p File',
+          canonicalize: (name) => name,
+        });
+      }
+      if (mode === 'edited') filter.sources(mixed)[key] = 'p Edited';
+      declaration.block = parseAt(':probe', key);
+      const doc = block(mixed, declaration);
+      const seen = [];
+      filter(doc, {
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation}) {
+            assert.equal(reads, mode === 'lazy' ? 1 : 0);
+            seen.push([attrs.filename, invocation.filename, invocation.source]);
+            return invocation.source ? 'ok' : 'missing';
+          },
+        },
+      });
+      const live = mode === 'both' || mode === 'lazy';
+      assert.deepEqual(seen, [[key, key, live ? source : '']], mode);
+      for (const stage of [render, link.resolve]) {
+        const warnings = [];
+        stage(doc, {filename: 'host.pg', warnings});
+        assert.deepEqual(
+          warnings.map((w) => [w.code, w.filename, w.source]),
+          live ? [['PUGNEUM:UNUSED_MIXIN', key, source]] : [],
+          mode,
+        );
+      }
+      doc.nodes.push(...parseAt('+local').nodes);
+      for (const tree of [doc, link.resolve(doc)])
+        assert.equal(render(tree), live ? 'ok' : 'missing', mode);
+    }
+  }
+});

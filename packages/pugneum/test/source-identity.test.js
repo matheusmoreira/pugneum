@@ -390,6 +390,76 @@ for (const [label, copy] of [
   ['resolution', link.resolve],
   ['linking', link],
 ]) {
+  test(`${label} follows the registration that survives composition`, () => {
+    const source = 'mixin local\n  p X';
+    for (const mode of ['duplicate', 'overlay', 'inactive', 'physical']) {
+      const publisher = make(source);
+      const declaration = publisher.nodes[0].nodes.pop();
+      const key = declaration.filename;
+      const original = filter.sources(publisher);
+      let other = make(source);
+      const independent = other.nodes[0].nodes.pop();
+      if (mode === 'overlay' || mode === 'inactive') publisher.nodes.pop();
+      if (mode === 'inactive') {
+        other.nodes.pop();
+        delete filter.sources(other)[key];
+        delete filter.sources(other)[origins][key];
+      }
+      if (mode === 'physical') {
+        other = filter(parseAt(':extra'), {
+          extra: {type: 'pugneum', filter: () => 'p Extra'},
+        });
+        const filename = other.nodes.pop().filename;
+        load(parseAt('p File', filename), {
+          lex,
+          parse,
+          sources: original,
+          filename,
+          source: 'p File',
+          canonicalize: (name) => name,
+        });
+      }
+      // Equal generated entries keep the first registration. An inactive
+      // overlay replaces it, and a physical file masks a generated origin.
+      const input =
+        mode === 'duplicate'
+          ? block(publisher, other)
+          : block(other, publisher);
+      const sources = mode === 'duplicate' ? undefined : original;
+      const result = copy(input, {sources});
+      const active = walk(result, null, {clone: true});
+      const retained = filter.sources(active);
+      assert.equal(retained[key], source);
+      for (const [item, text, expected] of [
+        [independent, source, ''],
+        [declaration, 'p Changed', ''],
+        [declaration, source, source],
+      ]) {
+        retained[key] = text;
+        item.block = parseAt(':probe', key);
+        const doc = block(active, item);
+        const seen = [];
+        filter(doc, {
+          probe: {
+            type: 'text',
+            filter(_, attrs, {invocation}) {
+              seen.push([invocation.filename, invocation.source]);
+              return invocation.source || 'missing';
+            },
+          },
+        });
+        assert.deepEqual(seen, [[key, expected]], mode);
+        const warnings = [];
+        link.resolve(doc, {filename: 'host.pg', warnings});
+        assert.deepEqual(
+          warnings.map((w) => [w.filename, w.source]),
+          expected ? [[key, source]] : [],
+          mode,
+        );
+      }
+    }
+  });
+
   test(`a publisher copied by ${label} can still supply a detached declaration`, () => {
     const source = 'mixin local\n  p X';
     for (const mode of [

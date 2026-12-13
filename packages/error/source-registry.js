@@ -47,6 +47,12 @@ function syntaxFamily(registry) {
   return syntaxCopies.get(registry);
 }
 
+function copyFamily(copy, original) {
+  const family = syntaxFamily(original);
+  family.copied = true;
+  syntaxCopies.set(copy, family);
+}
+
 // A late syntax fragment can introduce a real filename already used by
 // generated output. A resolved terminal origin with that spelling must
 // stay literal when the generated key moves. An edit revokes the match.
@@ -91,11 +97,8 @@ function copySourceIdentities(copy, original, isRegistry) {
   if (generated) generatedEntries.set(copy, new Map(generated));
   // The validator identifies actual registry copies even before any reader
   // has observed them. Later graph-only copies can preserve that ancestry.
-  if (isRegistry || syntaxCopies.get(original)?.copied) {
-    const family = syntaxFamily(original);
-    family.copied = true;
-    syntaxCopies.set(copy, family);
-  }
+  if (isRegistry || syntaxCopies.get(original)?.copied)
+    copyFamily(copy, original);
   // The declaration and its privately owned metadata can be cloned between
   // filter passes. Preserve the boundary without holding any graph alive.
   if (syntaxOwners.has(original))
@@ -431,15 +434,17 @@ function mergeAllocations(sources, allocations, registry, origins, active) {
 // original receiver. Physical refreshes can also remove the text entirely.
 function equivalentSources(left, right) {
   const identify = sourceEntryIdentities();
-  function sameEntries(a, b) {
-    if (a === b) return true;
-    if (!a || !b) return false;
+  function sameEntries(a, b, origins = false) {
+    if (!a || !b) return a === b;
     const names = Object.getOwnPropertyNames(a);
     return (
       names.length === Object.getOwnPropertyNames(b).length &&
       names.every(
         (name) =>
-          Object.hasOwn(b, name) && identify(a, name) === identify(b, name),
+          Object.hasOwn(b, name) &&
+          (!origins ||
+            generatedEntry(left, name) === generatedEntry(right, name)) &&
+          identify(a, name) === identify(b, name),
       )
     );
   }
@@ -453,7 +458,7 @@ function equivalentSources(left, right) {
     !a?.get &&
     !b?.get &&
     sameEntries(left, right) &&
-    sameEntries(a?.value, b?.value)
+    sameEntries(a?.value, b?.value, true)
   );
 }
 
@@ -1529,6 +1534,17 @@ function compose(registries, overlay, authoredNames, active) {
   }
   if (allocations.size)
     Object.defineProperty(sources, allocationsKey, {value: allocations});
+  // Composition substitutes its map directly into graph copies. Carry
+  // ancestry through that substitution when all publishers are related.
+  // A declaration must still match the current entries before using it.
+  const first = carriers[0]?.registry;
+  if (
+    first &&
+    carriers.every(
+      ({registry}) => syntaxFamily(registry) === syntaxFamily(first),
+    )
+  )
+    copyFamily(sources, first);
   return {sources, registryCopies, carrierNames};
 }
 

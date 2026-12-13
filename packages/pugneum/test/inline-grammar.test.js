@@ -1947,6 +1947,44 @@ test('a shared wrapper keeps the delimiters of a complete nested child', () => {
     }
 });
 
+test('the active abbreviation term owns its child resource delimiters', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const ch of ['(', ')']) {
+    for (const word of [
+      '!("p' + ch + '")',
+      '!(p)(title="' + ch + '")',
+      '#(img(src="p' + ch + '"))',
+      '*(!("p' + ch + '"))',
+    ]) {
+      const expected = '<abbr title="title">' + render(word) + '</abbr>';
+      for (const term of [word, "'" + word + "'"]) {
+        const item = '?(' + term + ' title)';
+        assert.equal(parse.scanInlineGroup(item, 0), item.length, item);
+        checkNeighbors(defs, item, '#(b ok)', expected, '<b>ok</b>');
+        assert.equal(
+          pg.render(defs + 'p.\r\n  ?(' + term + '\r\n    title)', {
+            warnings: [],
+          }),
+          '<p>' + expected + '</p>',
+        );
+        const tokens = lex('p ' + item);
+        assert.deepEqual(parse(tokens), parse(parse.expandInline(tokens)));
+        for (const first of ['![r \\@[x]', '![k@[x]']) {
+          const body = first + ' #(i(a="]"b) ' + item + ')';
+          assert.equal(parse.scanInlineGroup(body, 0), first.length, body);
+          assert.throws(
+            () => paragraph(body),
+            {code: 'PUGNEUM:MALFORMED_ATTRIBUTE'},
+            body,
+          );
+        }
+      }
+    }
+  }
+  assert.equal(render('?(term !(p))'), '<abbr title="!(p)">term</abbr>');
+});
+
 test('all reference and wrapper trials keep a child tag diagnostic', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const failed = '#(i(a A) !(p))';

@@ -510,8 +510,23 @@ function acceptGeneratedOutput(
       .originDescriptors)
       if (previous && (ownedRegistries.has(sources) || registries.has(sources)))
         (aliases ??= new Map()).set(previous, origins);
+  let projected;
   for (const registry of registries || []) {
-    const published = !incoming.has(registry) && locations.publisher(registry);
+    let published;
+    if (!incoming.has(registry)) {
+      published = locations.publisher(registry);
+      if (!published) {
+        projected ??= locations.projectedDeclarations(
+          invocation,
+          records,
+          parents,
+          schemaFields,
+          incoming,
+          context.sourceState.completedSources,
+        );
+        published = projected.get(registry);
+      }
+    }
     if (published && published !== registry) {
       aliases ??= new Map();
       aliases.set(registry, published);

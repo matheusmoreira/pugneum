@@ -1357,10 +1357,15 @@ function trackLocations(
     const scopes = [outer];
     const owners = new Map();
 
-    function select(record, role, parentRecord, key) {
+    function select(
+      record,
+      role,
+      parentRecord,
+      key,
+      carrier = carriers.rootFor(record, role),
+    ) {
       if (role === 'MixinParameter') return;
       const parent = owners.get(parentRecord) || outer;
-      const carrier = carriers.rootFor(record, role);
       const token =
         role === 'Block' &&
         Object.getOwnPropertyDescriptor(record, generatedOutput)?.value;
@@ -1448,6 +1453,43 @@ function trackLocations(
 
   return {
     add,
+    // An absent declaration publisher can return after this candidate has
+    // already adopted a new spelling. Transfer the reference and all its
+    // aliases together, only for a verified enclosing registration.
+    projectedDeclarations(
+      invocation,
+      records,
+      parents,
+      fields,
+      incoming,
+      completed,
+    ) {
+      const {select} = syntaxScopes(invocation, completed);
+      const aliases = new Map();
+      const identify = sourceEntryIdentities();
+      for (const [record, role] of records) {
+        if (role === 'MixinParameter') continue;
+        const reference =
+          role === 'Mixin' && Object.hasOwn(record, registryKey);
+        const registry =
+          (reference || role === 'Block') && read(record, registryKey, fields);
+        const carrier =
+          registry &&
+          (incoming.has(registry) ? registry : carriers.publisher(registry));
+        const key = read(record, 'filename', fields);
+        const scope = select(record, role, parents.get(record), key, carrier);
+        if (!reference || !registry || carrier) continue;
+        const name = scope.names?.get(key);
+        const target = scope.registry;
+        if (
+          name &&
+          carriers.registries.has(target) &&
+          localRegistration(registry, target, name, identify) === key
+        )
+          aliases.set(registry, target);
+      }
+      return aliases;
+    },
     addSyntax(records, parents, fields) {
       for (const [record, role] of records)
         add(record, role, parents.get(record), fields);

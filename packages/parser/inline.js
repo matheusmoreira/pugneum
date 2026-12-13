@@ -27,10 +27,41 @@ const {
   parseBracketContent,
   parseTextUntil,
   scanInlineGroupAt,
-} = require('./inline-boundaries');
+} = require('./inline-boundaries')(viableInlineHead);
 
-const {MAX_PARSE_DEPTH} = require('./parser');
+const {MAX_PARSE_DEPTH, Parser} = require('./parser');
 const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
+
+// A candidate already has a delimited body. Tokenize its head once, keeping
+// the prose opaque. The ordinary expression parser consumes those tokens, so
+// shorthand, tag and filter policies have one implementation. Re-entering the
+// full inline parser here would rescan every nested body on each trial.
+function viableInlineHead(str, start, end) {
+  const source = str.slice(start, end + 1);
+  const trial = new Lexer(
+    source,
+    {},
+    {originalInput: source, interpolated: true, boundedText: true},
+  );
+  try {
+    const open = trial.tokEnd(trial.tok('start-interpolation'));
+    const tokens = trial.getTokens();
+    if (trial.input) return false;
+    for (const token of tokens)
+      if (token.type === 'inline-source') token.type = 'text';
+    tokens.unshift(open);
+    tokens.push(
+      trial.tokEnd(trial.tok('end-interpolation')),
+      trial.tokEnd(trial.tok('eos')),
+    );
+    const parser = new Parser(tokens, {mixinContext: ['def']});
+    parser.parseInlineInterpolation();
+    return true;
+  } catch (error) {
+    if (!error.code?.startsWith('PUGNEUM:')) throw error;
+    return false;
+  }
+}
 
 // Outside groups, physical lines retain their authored indentation. Every
 // continuation inside a group contributes one space and its unindented tail.

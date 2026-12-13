@@ -1827,15 +1827,17 @@ module.exports = function createBoundaries(assessGroup) {
           if (state.keyProbe) frame.keyEscape = true;
           const child = bracketFrame(next, true, false, frame);
           const opener = escapedBracketOpener(str, state, i, frame);
-          // This example cannot pair inside the image. If the wrapper
-          // has closed, it can still be a complete pair in outside prose.
+          // A later example can pair in the prose outside a closed wrapper.
+          // Before replacing the earlier exit, check for a free bracket
+          // or enough spare parentheses beyond the complete groups.
           if (
-            opener === undefined &&
             frame.image &&
             !state.literalProbe &&
             !state.keyProbe &&
             followsClosedWrapper(str, frame, i, state.cache?.reserve) &&
-            outsideBoundary(str, state, i, {literal: ']'}) === -1
+            outsideBoundary(str, state, i, {literal: ']'}) === -1 &&
+            (opener === undefined ||
+              outsideClosingParen(str, state, i, frame.requiredParens) === -1)
           )
             return -1;
           if (

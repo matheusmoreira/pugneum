@@ -343,3 +343,43 @@ test('new entries generated separately in related registries have distinct missi
     [name, name + ' [fragment 2]'],
   );
 });
+
+test('reintroduced syntax publishes only its current registry', () => {
+  const registry = Symbol.for('pugneum.sourceRegistry');
+  for (const split of [true, false]) {
+    for (const mode of ['keep', 'remove', 'replace']) {
+      const item = make('p First');
+      const filename = item.nodes[0].filename;
+      const doc = parseAt(
+        split ? ':verbatim:first' : ':verbatim:first\n:again',
+      );
+      const filters = {
+        first: {type: 'syntax', filter: () => [item]},
+        again: {
+          type: 'syntax',
+          filter() {
+            if (mode === 'remove') delete item[registry];
+            if (mode === 'replace')
+              Object.defineProperty(item, registry, {
+                value: filter.sources(make('p New')),
+              });
+            item.nodes[0].nodes = parseAt(':probe', filename).nodes;
+            return [item];
+          },
+        },
+        probe: {
+          type: 'text',
+          filter: (_, attrs, {invocation}) => invocation.source || 'missing',
+        },
+      };
+      filter(doc, filters);
+      if (split) {
+        doc.nodes.push(...parseAt(':again').nodes);
+        filter(doc, filters);
+      }
+      const expected = {keep: 'p First', remove: 'missing', replace: 'p New'};
+      assert.equal(doc.nodes[1].nodes[0], item);
+      assert.equal(render(doc), '<p>First</p>' + expected[mode]);
+    }
+  }
+});

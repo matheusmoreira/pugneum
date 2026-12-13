@@ -1467,6 +1467,26 @@ test('a real image preserves a malformed tag error even after quoted examples', 
   }
 });
 
+test('only images in the malformed tag count as its children', () => {
+  for (const first of ['![r \\@[x]', '![k@[x]']) {
+    const head = '#(i(a A t="]")';
+    for (const image of ['![r \\@[x] a]', '#(img(src="a"))']) {
+      const inside = first + ' *(' + head + ' ' + image + '))';
+      const outside = first + ' *(' + head + ') ' + image + ')';
+      assert.equal(parse.scanInlineGroup(inside, 0), first.length, inside);
+      assert.throws(() => paragraph(inside), {
+        code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+      });
+      assert.equal(
+        parse.scanInlineGroup(outside, 0),
+        outside.indexOf('"]') + 2,
+        outside,
+      );
+      assert.equal(paragraph(outside).nodes[0].type, 'ReferenceImage');
+    }
+  }
+});
+
 test('a malformed tag keeps its diagnostic when its child is a real image', () => {
   for (const left of ['![r \\@[x]', '![k@[x]']) {
     for (const nested of ['![r \\@[x] ]', '![r \\@[x] a]']) {

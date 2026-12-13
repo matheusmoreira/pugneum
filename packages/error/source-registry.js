@@ -72,6 +72,10 @@ function copySourceIdentities(copy, original) {
 
 function markChanged(registry) {
   revisions.byRegistry.set(registry, ++revisions.current);
+  // Editing either side can invalidate a match or make a different copy
+  // eligible. Track this on the shared token without retaining the copies.
+  const family = syntaxCopies.get(registry);
+  if (family) family.revision = revisions.lastFamilyChange = revisions.current;
 }
 
 // Both source composition and AST graph copies keep a reader bound to the
@@ -409,13 +413,28 @@ function equivalentSources(left, right) {
 
 // A retained Block publishes a registry. A generated declaration can
 // identify that registry after moving, but cannot republish a removed map.
-function trackCarriers(read = (record) => record[registryKey], fallback) {
+function trackCarriers(
+  read = (record) => record[registryKey],
+  fallback,
+  refresh,
+) {
   const roots = new WeakMap();
   const owners = new Map();
   const registries = new Set();
   const families = new Map();
   const aliases = new Map();
+  let checked = revisions.current;
+  function synchronize() {
+    if (!(revisions.lastFamilyChange > checked)) return;
+    const previous = checked;
+    checked = revisions.current;
+    for (const alias of aliases.keys())
+      if (syntaxCopies.get(alias).revision > previous) aliases.delete(alias);
+    for (const family of families.keys())
+      if (family.revision > previous) refresh?.(family);
+  }
   function publisher(registry) {
+    synchronize();
     if (registries.has(registry)) return registry;
     const family = families.get(syntaxCopies.get(registry));
     if (!family) return;
@@ -455,7 +474,11 @@ function trackCarriers(read = (record) => record[registryKey], fallback) {
     publisher,
     withdraw,
     rootFor,
-    owners,
+    synchronize,
+    get owners() {
+      synchronize();
+      return owners;
+    },
     roots,
     // The validator captures coordinates on each incoming edge. If it reuses
     // a schema, its descendants belong to the previously expanded occurrence.
@@ -531,8 +554,10 @@ function trackLocations(
   read = (record, key) => record[key],
   overlay = options.sources,
 ) {
-  const carriers = trackCarriers((record, fields) =>
-    read(record, registryKey, fields),
+  const carriers = trackCarriers(
+    (record, fields) => read(record, registryKey, fields),
+    undefined,
+    refresh,
   );
   const initialSources = options.sources;
   const pending = [];
@@ -668,6 +693,7 @@ function trackLocations(
   }
 
   function reserveAuthoredNames() {
+    carriers.synchronize();
     for (const entry of pending)
       reserve(filenameOf(entry), entry.carrier || options.sources);
     pending.length = 0;
@@ -763,7 +789,9 @@ function trackLocations(
     add,
     consume,
     publisher: carriers.publisher,
-    owners: carriers.owners,
+    get owners() {
+      return carriers.owners;
+    },
     roots: carriers.roots,
     rootFor: carriers.rootFor,
     atFailure: carriers.atFailure,

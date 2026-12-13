@@ -4217,3 +4217,82 @@ test('copied syntax reads its live carrier after coordinate inheritance', () => 
     assert.equal(seen.body.source, frozen ? source : 'saved body');
   }
 });
+
+test('a resolved include path expires with its last live attachment', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const filename = 'host.pg';
+  const source = 'include:echo foo.txt\n:end';
+  const key = '<filter end output #1 from host.pg:2:1>';
+  for (const mode of [
+    'pending',
+    'registered',
+    'accessor',
+    'direct',
+    'loader',
+  ]) {
+    for (const split of [true, false]) {
+      const options = {
+        lex,
+        parse,
+        filename,
+        source,
+        sources: {},
+        allowUncontainedPathsForTrustedInput: true,
+        resolve: () => key,
+        read: () => Buffer.from('Hi'),
+      };
+      let doc = parseAt(source, filename);
+      let reads = 0;
+      if (mode === 'loader' || mode === 'registered') doc = load(doc, options);
+      else {
+        const file = doc.nodes[0].file;
+        file.raw = Buffer.from('Hi');
+        if (mode === 'accessor')
+          Object.defineProperty(file, 'fullPath', {
+            get() {
+              reads++;
+              return key;
+            },
+          });
+        else file.fullPath = key;
+      }
+      if (mode === 'pending') {
+        const [pending] = parseAt('include:echo bar.txt', filename).nodes;
+        Object.assign(pending.file, {fullPath: key, raw: Buffer.from('Hi')});
+        doc.nodes.push(pending);
+      }
+      let selected;
+      const filters = {
+        echo: {type: 'text', binary: true, filter: (bytes) => bytes.toString()},
+        end: {type: 'pugneum', filter: () => ':probe'},
+        probe: {
+          type: 'text',
+          filter(_, attrs) {
+            selected = attrs.filename;
+            return selected;
+          },
+        },
+      };
+      const apply = () =>
+        filter(doc, filters, mode === 'registered' ? options : {});
+      if (split) {
+        const rest = doc.nodes.splice(1);
+        apply();
+        doc.nodes.push(...rest);
+      }
+      apply();
+      const reserved = mode === 'registered' || mode === 'pending';
+      const expected = reserved ? key.replace('#1', '#2') : key;
+      assert.equal(selected, expected, mode);
+      assert.equal(doc.nodes[1].filename, expected);
+      assert.equal(reads, mode === 'accessor' ? 1 : 0);
+      const html =
+        'Hi' +
+        expected.replace('<', '&lt;').replace('>', '&gt;') +
+        (mode === 'pending' ? 'Hi' : '');
+      for (const tree of [doc, link.resolve(doc)])
+        assert.equal(render(tree), html);
+    }
+  }
+});

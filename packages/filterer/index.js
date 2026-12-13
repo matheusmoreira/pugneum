@@ -1383,6 +1383,11 @@ function assertCanRewrite(node, type, options) {
     const descriptor = Object.getOwnPropertyDescriptor(node, key);
     if (descriptor && (!descriptor.configurable || !extensible)) invalid(key);
   }
+  for (const key of filterFields.scalarAnnotations) {
+    const descriptor = Object.getOwnPropertyDescriptor(node, key);
+    if (descriptor ? !descriptor.configurable : !extensible && key in node)
+      invalid(String(key));
+  }
   if (!extensible && (type === 'text' || type === 'html'))
     invalid('output type');
 }
@@ -1404,6 +1409,11 @@ function rewriteFilter(node, type, value, context, location) {
   const {remove} = filterFields[node.type].outputs[type];
   const scalar = type === 'text' || type === 'html';
   rememberNode(node, context, remove);
+  // Invalidate the old interpretation before any nested consumer runs. An
+  // own null also shadows inherited annotations and keeps key order on undo.
+  for (const key of filterFields.scalarAnnotations)
+    if (key in node)
+      Object.defineProperty(node, key, {configurable: true, value: null});
   writeFilterField(node, 'type', scalar ? 'Text' : 'Block');
   writeFilterField(node, scalar ? 'val' : 'nodes', value);
   if (location)

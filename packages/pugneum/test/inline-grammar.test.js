@@ -112,6 +112,44 @@ test('a reference ends before an expression accepted on its own', () => {
     }
 });
 
+test('generated text at expression heads leaves authored variables alone', () => {
+  const defs = 'mixin show(x)\n  em #{x}\n';
+  for (const marker of ['#{v}', '#{x1}', '#{}']) {
+    const call = '#(+show(' + marker + '))';
+    const source = '#(b' + marker + ') #(i: ' + marker + ') ' + call;
+    const raw = lex('p ' + source);
+    const literal = parse.escapeInlineInterpolations(source);
+    const quoted = marker === '#{v}' ? '#(+show("\\#{v}"))' : call;
+    assert.equal(
+      literal,
+      '#(b| \\' + marker + ') #(i: | \\' + marker + ') ' + quoted,
+    );
+    assert.equal(parse.escapeInlineInterpolations(literal), literal);
+    assert.equal(
+      pg.render(defs + ':table\n  | ' + source + ' |'),
+      '<table><tbody><tr><td><b>' +
+        marker +
+        '</b> <i>' +
+        marker +
+        '</i> <em>' +
+        marker +
+        '</em></td></tr></tbody></table>',
+    );
+    assert.deepEqual(lex('p ' + source), raw);
+    if (marker === '#{v}') {
+      const variables = parse
+        .expandInline(raw)
+        .filter((token) => token.type === 'variable');
+      assert.deepEqual(
+        variables.map((token) => token.val),
+        ['v', 'v'],
+      );
+    } else {
+      assert.throws(() => parse(raw), {code: 'PUGNEUM:INVALID_VARIABLE_NAME'});
+    }
+  }
+});
+
 test('inline filters choose literal input before scanning the body', () => {
   for (const [item, html] of [
     ['#(:text @[x)', '@[x'],

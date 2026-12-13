@@ -818,7 +818,7 @@ module.exports = function createBoundaries(viableGroup) {
     }
     if (state.keyProbe && !frame.keyEscape && frame.keySuffixes)
       for (const position of frame.keySuffixes)
-        state.keyProbe.results.set(position, true);
+        state.keyProbe.results.set(position, state.end - index);
     // A trial can replay a completed child at its own opener. Keep these
     // spans private to this reading, including when an escape is retried.
     if (state.children && frame.position !== undefined && !frame.escaped) {
@@ -1041,7 +1041,7 @@ module.exports = function createBoundaries(viableGroup) {
           keyProbe.unclosed.add(remaining.position);
         if (remaining.keySuffixes)
           for (const position of remaining.keySuffixes)
-            keyProbe.results.set(position, false);
+            keyProbe.results.set(position, -1);
       }
     }
     return -1;
@@ -1093,7 +1093,9 @@ module.exports = function createBoundaries(viableGroup) {
   // A closer inside a punctuation-bearing key belongs to that key only if the
   // reference can still end beyond it. Complete elements following that point
   // keep their own delimiters, including those in attached attributes.
-  function hasReferenceCloser(str, start, wordEnd, parent, state) {
+  // Store suffix distances so a reader can commit the very same closer,
+  // including across independent slices ending at the same boundary.
+  function referenceCloser(str, start, wordEnd, parent, state) {
     if (str[start - 1] === ']' && str[start] === '(') {
       const attributes = prospectiveAttributes(str, state, start, parent);
       if (attributes) start = attributes.end;
@@ -1107,7 +1109,11 @@ module.exports = function createBoundaries(viableGroup) {
       unclosed: new Set(),
     });
     const position = keySuffix(str.length, start, wordEnd);
-    if (closers.has(position)) return closers.get(position);
+    function selected() {
+      const distance = closers.get(position);
+      return distance === -1 ? -1 : str.length - distance;
+    }
+    if (closers.has(position)) return selected();
 
     // An adjacent element can itself contain an opaque reference. Resolve its
     // suffix first, without recursive scans down the rest of the line. Each
@@ -1115,7 +1121,7 @@ module.exports = function createBoundaries(viableGroup) {
     const task = {rich: parent.rich, start, wordEnd, closers, unclosed};
     if (cache.probing) {
       cache.pending = task;
-      return false;
+      return -1;
     }
     const work = [task];
     const probes = {
@@ -1134,8 +1140,8 @@ module.exports = function createBoundaries(viableGroup) {
         current.start >= current.wordEnd &&
         outsideBoundary(str, state, current.start, {bracket: true}) === -1
       ) {
-        if (cache.pending) return false;
-        current.closers.set(suffix, false);
+        if (cache.pending) return -1;
+        current.closers.set(suffix, -1);
         work.pop();
         continue;
       }
@@ -1157,10 +1163,10 @@ module.exports = function createBoundaries(viableGroup) {
       // Publish only suffixes independent of a sibling's escape choices.
       for (const [suffix, result] of probe.results)
         current.closers.set(suffix, result);
-      current.closers.set(suffix, found !== -1);
+      current.closers.set(suffix, found === -1 ? -1 : str.length - found);
       work.pop();
     }
-    return closers.get(position);
+    return selected();
   }
 
   // Escaping a marker preserves its spelling in a name. Its paired
@@ -1249,19 +1255,22 @@ module.exports = function createBoundaries(viableGroup) {
           (delimiter === '[' || nextClose < lastParen)
         ) {
           const end = opaqueGroupEnd(word, marker + 1 - start);
-          if (
-            end >= nextClose &&
-            end < lastBracket &&
-            hasReferenceCloser(
+          if (end >= nextClose && end < lastBracket) {
+            const close = referenceCloser(
               str,
               start + end + 1,
               start + word.length,
               parent,
               state,
-            )
-          ) {
-            i = start + end + 1;
-            continue;
+            );
+            if (close !== -1) {
+              // A closer inside this word still needs the opaque name
+              // grammar. Beyond the separator the winning literal label is
+              // complete. Re-reading it would forget protected siblings.
+              if (parent.image && close >= wordEnd) return close;
+              i = start + end + 1;
+              continue;
+            }
           }
         }
       }
@@ -1304,7 +1313,7 @@ module.exports = function createBoundaries(viableGroup) {
             open.kind === 'bracket' &&
             open.directEscape === undefined &&
             open.innerBracket === undefined &&
-            !hasReferenceCloser(str, disputedEnd, disputedEnd, open, state)
+            referenceCloser(str, disputedEnd, disputedEnd, open, state) === -1
           )
             return -1;
         if (i >= disputedEnd) disputedEnd = undefined;
@@ -1323,7 +1332,7 @@ module.exports = function createBoundaries(viableGroup) {
           const known = state.keyProbe.closers.get(
             keySuffix(state.end, i, state.keyProbe.wordEnd),
           );
-          if (known !== undefined) return known ? i : -1;
+          if (known !== undefined) return known === -1 ? -1 : state.end - known;
         }
         if (
           i < state.keyProbe.wordEnd &&

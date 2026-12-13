@@ -3881,3 +3881,146 @@ test('source projection preserves the final text and HTML boundaries', () => {
     }
   }
 });
+
+test('every live field receives the same projected syntax list', () => {
+  const walk = require('pugneum-walker');
+  for (const mode of ['single', 'before', 'after', 'locked']) {
+    const root = make('p base');
+    const registry = Object.freeze(filter.sources(root));
+    const list = [Object.freeze({type: 'Text', val: 'one'})];
+    list.data = Object.freeze({registry});
+    const [bring, more] = parseAt(':bring\n:more', 'host.pg').nodes;
+    root.nodes.push(bring);
+    filter(root, {bring: {type: 'syntax', filter: () => list}});
+    const prior = bring.nodes;
+    const other = {type: 'Block', nodes: prior};
+    if (mode !== 'single') {
+      if (mode === 'before') root.nodes.unshift(other);
+      else root.nodes.push(other);
+      assert.throws(() => walk.validate(root, {allowAliases: false}), {
+        code: 'INVALID_AST',
+      });
+    }
+    prior.pop();
+    root.nodes.push(more);
+    walk.validate(root, {allowAliases: false});
+    const publish = () =>
+      filter(root, {more: {type: 'pugneum', filter: () => 'p More'}});
+    if (mode === 'locked') {
+      Object.freeze(other);
+      assert.throws(publish, {code: 'PUGNEUM:INVALID_AST'});
+      assert.equal(more.type, 'Filter');
+      assert.equal(bring.nodes, prior);
+      assert.equal(other.nodes, prior);
+      assert.equal(filter.sources(root), registry);
+    } else {
+      publish();
+      assert.equal(bring.nodes.data.registry, filter.sources(root));
+      assert.equal(bring.nodes.data.registry[more.filename], 'p More');
+      assert.equal(bring.nodes === other.nodes, mode !== 'single');
+      walk.validate(root, {allowAliases: false});
+    }
+    assert.equal(list.data.registry, registry);
+    assert.equal(prior.data.registry, registry);
+  }
+});
+
+test('owned prototypes, properties and Map keys follow a replaced origin table', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const mode of ['direct', 'map', 'prototype', 'intermediate']) {
+    for (const split of [false, true]) {
+      const root = make('p base');
+      const previous = Object.freeze(filter.sources(root)[origins]);
+      const data =
+        mode === 'direct'
+          ? {origins: previous}
+          : mode === 'map'
+          ? new Map([[previous, 1]])
+          : Object.create(
+              mode === 'prototype' ? previous : Object.create(previous),
+            );
+      Object.defineProperty(data, 'lazy', {
+        get() {
+          assert.fail('unexpected application getter');
+        },
+      });
+      const read = (value) => {
+        if (mode === 'direct') return value.origins;
+        if (mode === 'map') return value.keys().next().value;
+        const proto = Object.getPrototypeOf(value);
+        return mode === 'prototype' ? proto : Object.getPrototypeOf(proto);
+      };
+      const item = Object.freeze({type: 'Text', val: 'one', data});
+      const [bring, more] = parseAt(':bring\n:more', 'host.pg').nodes;
+      const filters = {
+        bring: {type: 'syntax', filter: () => [item]},
+        more: {type: 'pugneum', filter: () => 'p More'},
+      };
+      root.nodes.push(bring);
+      if (split) filter(root, filters);
+      root.nodes.push(more);
+      filter(root, filters);
+      const current = read(bring.nodes[0].data);
+      assert.equal(current, filter.sources(root)[origins], mode);
+      assert.equal(current[more.filename], 'host.pg');
+      assert.equal(read(data), previous);
+      assert.equal(previous[more.filename], undefined);
+    }
+  }
+});
+
+test('an owned Block keeps its metadata aliases when filtered as a root', () => {
+  for (const mode of ['unchanged', 'shared', 'alone', 'locked']) {
+    const donor = make('p Local');
+    const original = filter.sources(donor);
+    if (mode !== 'unchanged') Object.freeze(original);
+    const data = Object.freeze({registry: original, root: donor});
+    donor.data = data;
+    if (mode !== 'alone') donor.nodes[0].data = data;
+    Object.freeze(donor.nodes[0]);
+    const parent = filter(parseAt(':bring', 'host.pg'), {
+      bring: {type: 'syntax', filter: () => [donor]},
+    });
+    const [root] = parent.nodes[0].nodes;
+    const before = root.data;
+    const registry = filter.sources(root);
+    const unrelated = Object.freeze({note: 'unchanged'});
+    Object.defineProperty(root, 'external', {value: unrelated});
+    Object.defineProperty(root, 'alias', {
+      value: before,
+      configurable: mode !== 'locked',
+    });
+    const [more] = parseAt(':more', 'host.pg').nodes;
+    const previous = root.nodes;
+    previous.push(more);
+    const publish = () =>
+      filter(root, {more: {type: 'pugneum', filter: () => 'p More'}});
+    if (mode === 'locked') {
+      assert.throws(publish, {
+        code: 'PUGNEUM:INVALID_AST',
+        filename: 'host.pg',
+      });
+      assert.equal(more.type, 'Filter');
+      assert.equal(filter.sources(root), registry);
+      assert.equal(root.data, before);
+      assert.equal(root.nodes, previous);
+    } else {
+      assert.equal(publish(), root);
+      const current = filter.sources(root);
+      assert.equal(root.data.registry, current);
+      assert.equal(root.data.registry[more.filename], 'p More');
+      if (mode !== 'alone') assert.equal(root.nodes[0].data, root.data);
+      assert.equal(root.data.root, root);
+      assert.ok(Object.isFrozen(root.data));
+      assert.equal(
+        Object.getOwnPropertyDescriptor(root, 'alias').writable,
+        false,
+      );
+    }
+    assert.equal(root.external, unrelated);
+    assert.equal(root.alias, root.data);
+    assert.equal(donor.data, data);
+    assert.equal(data.registry, original);
+    assert.equal(Object.hasOwn(original, more.filename), false);
+  }
+});

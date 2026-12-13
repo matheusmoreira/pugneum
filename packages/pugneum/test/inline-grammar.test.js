@@ -1101,6 +1101,38 @@ test('a complete child of an unfinished proposal cannot escape its parent', () =
   }
 });
 
+test('a rejected quoted resource gives its examples back to the image label', () => {
+  const example = '![r \\@[x] a]';
+  for (const sigil of ['!', '@', '?']) {
+    const field = sigil + '("' + example + '"';
+    for (const left of ['![r \\@[x] ', '![k@[x] ']) {
+      assert.equal(
+        parse.scanInlineGroup(left + field + ')', 0),
+        left.length - 1,
+      );
+      for (const suffix of ['', ' #(b hi])']) {
+        const input = left + field + suffix;
+        const end = left.length + field.lastIndexOf(']') + 1;
+        assert.equal(parse.scanInlineGroup(input, 0), end, input);
+        const raw = lex('p ' + input);
+        const tokens = parse.expandInline(raw);
+        assert.equal(
+          tokens.find((t) => t.type === 'end-ref-image').loc.start.column,
+          end + 2,
+        );
+        assert.deepEqual(parse(tokens), parse(raw));
+        assert.equal(
+          paragraph(input).nodes[0].block.nodes[0].val.endsWith(
+            field.slice(0, -2),
+          ),
+          true,
+        );
+        if (suffix) assert.equal(paragraph(input).nodes.at(-1).name, 'b');
+      }
+    }
+  }
+});
+
 test('a malformed tag keeps its diagnostic when its child is a real image', () => {
   for (const left of ['![r \\@[x]', '![k@[x]']) {
     for (const nested of ['![r \\@[x] ]', '![r \\@[x] a]']) {

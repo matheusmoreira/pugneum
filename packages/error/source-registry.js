@@ -137,15 +137,32 @@ function generatedToken(registry, filename) {
   if (token && isGeneratedFilename(registry, filename)) return token;
 }
 
+// The first publisher still owns the map. A display entry can nevertheless
+// serve multiple registrations whose source and origin coalesced.
+function registrationsOf(record, primary) {
+  return record?.registrations.has(primary) ? record.registrations : [primary];
+}
+
+function hasGeneratedToken(registry, filename, token) {
+  const primary = generatedToken(registry, filename);
+  if (!primary) return false;
+  if (primary === token) return true;
+  const tokens = allocationRecords(registry)?.get(filename)?.registrations;
+  return !!tokens?.has(primary) && tokens.has(token);
+}
+
 function registrationNames(registry, token) {
   const entries = generatedEntries.get(registry);
   if (!entries) return [];
   let names = generatedNames.get(registry);
   if (!names) {
     generatedNames.set(registry, (names = new Map()));
-    for (const [name, registration] of entries) {
-      if (!names.has(registration)) names.set(registration, []);
-      names.get(registration).push(name);
+    const records = allocationRecords(registry);
+    for (const [name, primary] of entries) {
+      for (const registration of registrationsOf(records?.get(name), primary)) {
+        if (!names.has(registration)) names.set(registration, []);
+        names.get(registration).push(name);
+      }
     }
   }
   return names.get(token) || [];
@@ -200,20 +217,16 @@ function generatedAllocation(block, registry, token, filename) {
   const records = allocationRecords(registry);
   const location = generatedLocations.get(block);
   const allocation = location?.token === token && location.allocation;
-  if (!records?.size)
-    return !allocation && generatedToken(registry, filename) === token
-      ? filename
-      : undefined;
   const candidates = [];
   for (const name of registrationNames(registry, token)) {
     if (!isGeneratedFilename(registry, name)) continue;
-    const record = records.get(name);
-    if (
-      allocation &&
-      !record?.identities.has(allocation) &&
-      !record?.predecessors?.has(allocation)
-    )
-      continue;
+    const record = records?.get(name);
+    if (allocation) {
+      const current = record
+        ? record.identities.has(allocation)
+        : allocation === token;
+      if (!current && !record?.predecessors?.has(allocation)) continue;
+    }
     if (
       filename === name ||
       record?.base === filename ||
@@ -232,15 +245,18 @@ function generatedAllocation(block, registry, token, filename) {
   let selected;
   let ambiguous = false;
   for (const name of candidates) {
-    const record = records.get(name);
+    const record = records?.get(name);
     const provider = allocation
-      ? record.predecessors?.get(allocation) ?? record.provider
+      ? record?.predecessors?.get(allocation) ??
+        record?.provider ??
+        generatedProviders.get(token)
       : candidates.length === 1
       ? record?.historical ?? record?.provider
       : generatedProviders.get(token);
     if (!sameProvider(provider, registry, origins, name, identify)) continue;
     // An unchanged copy can appear after any number of overrides.
-    if (allocation && record.identities.has(allocation)) return name;
+    if (allocation && (!record || record.identities.has(allocation)))
+      return name;
     if (selected !== undefined) ambiguous = true;
     selected = name;
   }
@@ -299,10 +315,12 @@ function acceptGeneratedAllocation(block, registry, filename, remember) {
   const identities = allocationRecords(registry)?.get(filename)?.identities;
   if (!identities) return;
   const token = Object.getOwnPropertyDescriptor(block, generatedOutput)?.value;
-  if (!token || generatedToken(registry, filename) !== token) return;
+  if (!token || !hasGeneratedToken(registry, filename, token)) return;
   const location = generatedLocation(block, token, remember);
   if (!identities.has(location.allocation))
-    location.allocation = identities.values().next().value;
+    location.allocation = identities.has(token)
+      ? token
+      : identities.values().next().value;
 }
 
 function copySourceIdentities(copy, original, isRegistry) {
@@ -1999,7 +2017,7 @@ function allocateNames(
       }
     }
   }
-  for (const {entries, names} of carriers) {
+  for (const {registry, entries, names} of carriers) {
     for (const entry of entries) {
       const {key, group, providers, origin, record} = entry;
       let provider = providers.current.get(origin);
@@ -2031,6 +2049,14 @@ function allocateNames(
         (provider.previous ??= new Set()).add(prior);
       if (key !== group.base && key !== provider.name)
         (provider.previous ??= new Set()).add(key);
+      // A shared name alone is insufficient. Only entries grouped by
+      // both descriptors contribute registrations to the same provider.
+      const registrations = (provider.registrations ??= new Set());
+      for (const token of registrationsOf(
+        record,
+        generatedEntry(registry, key),
+      ))
+        registrations.add(token);
       entry.provider = provider;
     }
   }
@@ -2104,7 +2130,10 @@ function compose(registries, overlay, authoredNames, active) {
         identify(original, originalKey) !== identify(originsOut, name);
       // Every projection accepts a provider, even before the first
       // collision. Only an allocated name gets priority in the next pass.
-      const record = {identities: new Set()};
+      const record = {
+        identities: new Set(),
+        registrations: provider.registrations,
+      };
       if (group.disambiguated || projected) record.base = group.base;
       if (provider.previous) record.previous = provider.previous;
       // A copy alone cannot reestablish a historical match revoked by
@@ -2122,44 +2151,34 @@ function compose(registries, overlay, authoredNames, active) {
       allocations.set(name, record);
     }
     // An occurrence can be absent while its map is copied, merged or
-    // split. Only predecessors of the surviving registration contribute.
-    for (const {key, record: previous} of entries) {
-      if (!previous) continue;
+    // split. Retain each contributor's history under its own identity.
+    for (const {key, record: previous, provider} of entries) {
       const name = names.get(key) ?? key;
       const record = allocations.get(name);
-      if (
-        !record ||
-        generatedEntry(registry, key) !== generatedEntry(sources, name)
-      )
-        continue;
-      const live = sameProvider(
-        previous.provider,
-        registry,
-        origins,
-        key,
-        identify,
-      );
-      for (const identity of previous.identities) {
+      if (record.registrations !== provider.registrations) continue;
+      // The generation token is the original provider's identity. A
+      // projected copy can return to it while its descriptors still agree.
+      const token = generatedEntry(registry, key);
+      const accepted = previous?.provider ?? generatedProviders.get(token);
+      if (!accepted) continue;
+      const live = sameProvider(accepted, registry, origins, key, identify);
+      for (const identity of previous?.identities ?? [token]) {
         if (!live) {
-          inheritAllocation(record, identity, previous.provider);
+          inheritAllocation(record, identity, accepted);
           continue;
         }
         if (!successors.has(identity))
           successors.set(identity, {
-            provider: previous.provider,
+            provider: accepted,
             records: new Map(),
           });
         successors.get(identity).records.set(record, name);
       }
-      for (const [id, guard] of previous.predecessors || []) {
+      for (const [id, guard] of previous?.predecessors || []) {
         const matches = guard
           ? sameProvider(guard, registry, origins, key, identify)
           : live;
-        inheritAllocation(
-          record,
-          id,
-          matches ? undefined : guard ?? previous.provider,
-        );
+        inheritAllocation(record, id, matches ? undefined : guard ?? accepted);
       }
     }
     registryCopies.set(registry, sources);
@@ -2212,20 +2231,8 @@ function compose(registries, overlay, authoredNames, active) {
       } else inheritAllocation(record, identity);
     }
   }
-  for (const [name, record] of allocations) {
-    if (record.identities.size) continue;
-    // A singleton still supplied by its original generation can return
-    // directly to that publisher. Compare after the overlay has selected
-    // the accepted descriptors, before introducing a distinct identity.
-    if (record.base === undefined && !record.predecessors) {
-      const provider = generatedProviders.get(generatedEntry(sources, name));
-      if (sameProvider(provider, sources, originsOut, name, identify)) {
-        allocations.delete(name);
-        continue;
-      }
-    }
-    record.identities.add(Symbol());
-  }
+  for (const {identities} of allocations.values())
+    if (!identities.size) identities.add(Symbol());
   finishRegistry(sources, allocations, publishers, registries);
   return {sources, registryCopies, carrierNames};
 }
@@ -2290,6 +2297,7 @@ module.exports = {
   filterInputLocation,
   forgetScalarInput,
   generatedToken,
+  hasGeneratedToken,
   hasPhysicalSource,
   lazySourceRevisions,
   lookup,

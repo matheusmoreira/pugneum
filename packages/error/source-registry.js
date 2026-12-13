@@ -1196,12 +1196,24 @@ function trackLocations(
     }
   }
 
-  function sources(filename, carrier) {
+  function displaySources(registries) {
+    // Only this pass's new registrations need an additional carrier.
+    // The caller's overlay may also contain unrelated physical overrides.
+    const output = generated.size && !registries.has(options.sources);
+    return compose(
+      output ? new Set([options.sources, ...registries]) : registries,
+      overlay,
+      authoredNames(),
+      active,
+    );
+  }
+
+  function sources(filename, carrier, preview) {
     // Syntax output can introduce an independent input after a filter has
     // already generated the same name. Include that output in allocation
     // even when the input's original registry was consumed.
     if (
-      !carriers.registries.size &&
+      !(preview || carriers.registries).size &&
       !(generated.size && carrier === independentInput)
     )
       return {sources: options.sources};
@@ -1210,29 +1222,23 @@ function trackLocations(
     // permanent claim after the corresponding occurrence is consumed.
     const lookup = {};
     reserve(lookup, filename, carrier || options.sources);
-    if (
-      !view ||
-      registryCount !== carriers.registries.size ||
-      outputRegistry !== options.sources ||
-      stale()
-    ) {
-      // Only this pass's new registrations need an additional carrier.
-      // The caller's overlay may also contain unrelated physical overrides.
-      const output =
-        generated.size && !carriers.registries.has(options.sources);
-      revision = revisions.current;
-      view = compose(
-        output
-          ? new Set([options.sources, ...carriers.registries])
-          : carriers.registries,
-        overlay,
-        authoredNames(),
-        active,
-      );
-      registryCount = carriers.registries.size;
-      outputRegistry = options.sources;
+    let result;
+    if (preview) {
+      result = displaySources(preview);
+    } else {
+      if (
+        !view ||
+        registryCount !== carriers.registries.size ||
+        outputRegistry !== options.sources ||
+        stale()
+      ) {
+        revision = revisions.current;
+        view = displaySources(carriers.registries);
+        registryCount = carriers.registries.size;
+        outputRegistry = options.sources;
+      }
+      result = view;
     }
-    const result = view;
     release(lookup);
     return result;
   }
@@ -1241,9 +1247,10 @@ function trackLocations(
     let view, filename;
     function resolve() {
       if (view) return;
-      if (prepare) ({carrier, coordinates} = prepare());
+      let preview;
+      if (prepare) ({carrier, coordinates, preview} = prepare());
       const original = coordinates.filename;
-      view = sources(original, carrier);
+      view = sources(original, carrier, preview);
       filename =
         view.carrierNames?.get(carrier || options.sources)?.get(original) ??
         original;
@@ -1523,10 +1530,10 @@ function trackLocations(
     // A validation charge can precede registration of the current node.
     // Classify the available prefix and that last edge together, without
     // projecting names or publishing private maps onto the rejected tree.
-    preflightSyntax(record, coordinates, parent, preview) {
+    preflightSyntax(record, coordinates, parent, candidate) {
       return location(coordinates, undefined, () => {
         const {invocation, records, parents, fields, project, completed} =
-          preview;
+          candidate;
         this.addSyntax(records, parents, fields);
         let role = records.get(record);
         if (
@@ -1552,13 +1559,31 @@ function trackLocations(
         const scope =
           owners.get(record) ?? select(record, role, parent, current.filename);
         localize();
-        for (const [node, owner] of owners)
-          if (owner.local !== owner.registry)
-            carriers.owners.set(node, owner.local);
+        // Compose the visible publishers with the private maps that would
+        // own the accepted prefix. Keep these display names out of the cache
+        // and leave the caller's bindings unpublished.
+        let preview;
+        for (const [node, owner] of owners) {
+          if (owner.local === owner.registry) continue;
+          carriers.owners.set(node, owner.local);
+          (preview ??= new Set(carriers.registries)).add(owner.local);
+        }
+        if (preview) {
+          for (const [registry, blocks] of publishers) {
+            if (
+              [...blocks].every((block) => {
+                const owner = owners.get(block);
+                return owner && owner.local !== registry;
+              })
+            )
+              preview.delete(registry);
+          }
+        }
         current.filename =
           scope.names?.get(current.filename) ?? current.filename;
         return {
           coordinates: current,
+          preview,
           carrier: scope.local === scope.registry ? carrier : scope.local,
         };
       });

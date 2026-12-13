@@ -153,6 +153,8 @@ test('generated text at expression heads leaves authored variables alone', () =>
 test('inline filters choose literal input before scanning the body', () => {
   for (const [item, html] of [
     ['#(:text @[x)', '@[x'],
+    ['#(:text(x=")") @[)', '@['],
+    ['#(b(x=")"): :text @[)', '<b x=")">@[</b>'],
     ['#(:text ]@[)', ']@['],
     ['#(:text (unfinished @[x))', '(unfinished @[x)'],
     ['#(b: :text:verbatim @[x)', '<b>@[x</b>'],
@@ -180,6 +182,7 @@ test('inline filters choose literal input before scanning the body', () => {
     '<p><a href="/s">k@[x</a>]@[</p>',
   );
   assert.equal(parse.scanInlineGroup('#(b @[x)', 0), -1);
+  assert.equal(parse.scanInlineGroup('*(#(b(x=")"y): i @[))', 0), -1);
   assert.throws(() => paragraph('#(b @[x)'), {code: 'PUGNEUM:NO_END_BRACKET'});
 });
 
@@ -260,6 +263,11 @@ test('a complete group reports its malformed child at the authored position', ()
     ["#(1bad *(it's text))", 'PUGNEUM:INVALID_TAG_NAME', 7],
     ['#(1bad (its text))', 'PUGNEUM:INVALID_TAG_NAME', 7],
     ['#(i(a=")"z) text)', 'PUGNEUM:MALFORMED_ATTRIBUTE', 14],
+    ['#(:text(x=")"y) @[)', 'PUGNEUM:MALFORMED_ATTRIBUTE', 18],
+    ['#(b: :text(x=")"y) @[)', 'PUGNEUM:MALFORMED_ATTRIBUTE', 21],
+    ['#(b(x=")"y): :text @[)', 'PUGNEUM:MALFORMED_ATTRIBUTE', 14],
+    ['#(+call(")"y): :text @[)', 'PUGNEUM:INVALID_MIXIN_ARGUMENT', 16],
+    ['#(1bad: :text @[)', 'PUGNEUM:INVALID_TAG_NAME', 7],
     ['#(1bad(a=")") hi)', 'PUGNEUM:INVALID_TAG_NAME', 7],
     ['#(+call  ("a"y) hi)', 'PUGNEUM:INVALID_MIXIN_ARGUMENT', 18],
     [`#(+call(")"y it's) hi)`, 'PUGNEUM:INVALID_MIXIN_ARGUMENT', 16],

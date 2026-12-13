@@ -46,7 +46,15 @@ function viableInlineHead(str, start, end) {
   }
 }
 
-function scanInlineGroupAt(str, start, cache, disputedEnd) {
+// Ordinary consumers need the complete structural extent for diagnostics.
+// A competing sibling can claim a delimiter only with a valid suffix.
+function scanInlineGroupAt(
+  str,
+  start,
+  cache,
+  suffix = scanExpressionGroup,
+  disputedEnd,
+) {
   if (!isInlineStart(str, start)) return -1;
   const sigil = str[start];
   const bracket = str[start + 1] === '[';
@@ -59,7 +67,7 @@ function scanInlineGroupAt(str, start, cache, disputedEnd) {
   const end = scanCompleteInline(str, start + 2, frame, cache);
   if (end === -1) return -1;
   return attributes && str[end + 1] === '('
-    ? scanExpressionGroup(str, end + 1)
+    ? suffix(str, end + 1, bracket ? frame : {image: true})
     : end + 1;
 }
 
@@ -229,6 +237,12 @@ function outsideBoundary(
   }
 }
 
+function acceptedAttributeEnd(str, start, owner) {
+  if (str[start] !== '(') return start;
+  const end = scanExpressionGroup(str, start);
+  return viableAttributes(str, start, end, owner) ? end : start;
+}
+
 function viableAttributes(str, start, end, reference) {
   if (end === -1) return false;
   try {
@@ -323,7 +337,13 @@ function endsInSibling(str, after, end, {quote, cache}) {
       i += 2;
       continue;
     }
-    const sibling = scanInlineGroupAt(str, i, cache, cache && end);
+    const sibling = scanInlineGroupAt(
+      str,
+      i,
+      cache,
+      acceptedAttributeEnd,
+      cache && end,
+    );
     if (cache?.pending || sibling >= end) return true;
     if (sibling !== -1) {
       i = sibling;
@@ -627,9 +647,14 @@ function finishInlineFrame(str, state, frame, index) {
       // own this ')'. An unfinished example within literal text needs no
       // closer of its own, just as it does in a disputed reference name.
       if (
-        endsInSibling(str, literal + 1, index + 1, {
-          cache: state.cache ?? state,
-        })
+        endsInSibling(
+          str,
+          acceptedAttributeEnd(str, literal + 1, reference),
+          index + 1,
+          {
+            cache: state.cache ?? state,
+          },
+        )
       )
         return {end: -1};
       // Only a plain formatting example ending directly at the bracket
@@ -733,7 +758,7 @@ function finishInlineFrame(str, state, frame, index) {
       frame.trailingAttributes &&
       (!state.keyProbe ||
         !frame.attributes ||
-        viableAttributes(str, index + 1, scanExpressionGroup(str, index + 1)));
+        acceptedAttributeEnd(str, index + 1, frame) > index + 1);
     if (!attached && possibleSibling === undefined) return {next: index + 1};
     const attributes = expressionFrame();
     attributes.afterEscape = possibleSibling;
@@ -1112,7 +1137,7 @@ function scanInlineContexts(str, state, start) {
       state.outside.visited.push(position);
       const groups = state.outside.groups;
       if (groups && (next === '(' || next === '[')) {
-        const group = scanInlineGroupAt(str, i, groups);
+        const group = scanInlineGroupAt(str, i, groups, acceptedAttributeEnd);
         if (groups.pending !== undefined) return -1;
         if (group !== -1) {
           // A complete intervening element keeps its closing parenthesis.

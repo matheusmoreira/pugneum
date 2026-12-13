@@ -3970,10 +3970,15 @@ test('owned prototypes, properties and Map keys follow a replaced origin table',
 });
 
 test('an owned Block keeps its metadata aliases when filtered as a root', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
   for (const mode of ['unchanged', 'shared', 'alone', 'locked']) {
     const donor = make('p Local');
     const original = filter.sources(donor);
     if (mode !== 'unchanged') Object.freeze(original);
+    Object.setPrototypeOf(donor, original[origins]);
+    Object.defineProperty(donor, 'external', {
+      value: Object.freeze({note: 'unchanged'}),
+    });
     const data = Object.freeze({registry: original, root: donor});
     donor.data = data;
     if (mode !== 'alone') donor.nodes[0].data = data;
@@ -3984,8 +3989,7 @@ test('an owned Block keeps its metadata aliases when filtered as a root', () => 
     const [root] = parent.nodes[0].nodes;
     const before = root.data;
     const registry = filter.sources(root);
-    const unrelated = Object.freeze({note: 'unchanged'});
-    Object.defineProperty(root, 'external', {value: unrelated});
+    const unrelated = root.external;
     Object.defineProperty(root, 'alias', {
       value: before,
       configurable: mode !== 'locked',
@@ -4017,6 +4021,8 @@ test('an owned Block keeps its metadata aliases when filtered as a root', () => 
         false,
       );
     }
+    assert.equal(Object.getPrototypeOf(root), filter.sources(root)[origins]);
+    assert.equal(Object.getPrototypeOf(donor), original[origins]);
     assert.equal(root.external, unrelated);
     assert.equal(root.alias, root.data);
     assert.equal(donor.data, data);

@@ -623,3 +623,129 @@ test('a writable invocation can keep its registration on the parsed Block', () =
   const [key] = Object.keys(filter.sources(doc));
   assert.deepEqual(imageWarnings(doc), [[key, source]]);
 });
+
+function priorPublisher(mixed = true) {
+  const prior = generate('img(src=stale)');
+  const item = prior.nodes.pop();
+  prior.nodes.push(...parseAt(':reuse').nodes);
+  const fresh = parseAt('img(src=fresh)', item.filename);
+  filter(prior, {
+    reuse: {type: 'syntax', filter: () => (mixed ? [item, fresh] : [item])},
+  });
+  const key = item.filename;
+  assert.deepEqual(
+    imageWarnings(prior),
+    mixed
+      ? [
+          [key + ' [fragment 2]', 'img(src=stale)'],
+          [key, ''],
+        ]
+      : [[key, 'img(src=stale)']],
+  );
+  return prior.nodes[0].nodes.shift();
+}
+
+test('a replacement invocation retires its prior publisher on success and retry', () => {
+  for (const mixed of [false, true]) {
+    for (const mode of ['direct', 'assembly', 'syntax']) {
+      const source = 'img(src=new)';
+      const item = priorPublisher(mixed);
+      item.alias = filter.sources(item);
+      Object.assign(item, parseAt(':make').nodes[0]);
+      if (mode !== 'direct') Object.freeze(item);
+      const before = Object.getOwnPropertyDescriptors(item);
+      const doc = parseAt(':reuse\n:late');
+      if (mode === 'direct') doc.nodes[0] = item;
+      if (mode === 'assembly')
+        doc.nodes[0] = link.assemble({type: 'Block', nodes: [item]}).nodes[0];
+      const invocation = doc.nodes[0];
+      const previous = Object.getOwnPropertyDescriptors(invocation);
+      let fail = true;
+      const run = () =>
+        filter(doc, {
+          reuse: {type: 'syntax', filter: () => [item]},
+          make: {type: 'pugneum', filter: () => source},
+          late: {
+            type: 'text',
+            filter() {
+              if (fail) throw Error('late');
+              return '';
+            },
+          },
+        });
+      assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR', message: /late/});
+      assert.equal(filter.sources(doc), undefined);
+      assert.equal(doc.nodes[0], invocation);
+      assert.deepEqual(Object.getOwnPropertyDescriptors(invocation), previous);
+      assert.deepEqual(Object.getOwnPropertyDescriptors(item), before);
+      if (mode !== 'syntax')
+        assert.equal(filter.sources(invocation), invocation.alias);
+      fail = false;
+      run();
+      const result = mode === 'syntax' ? invocation.nodes[0] : invocation;
+      const key = result.filename;
+      assert.equal(filter.sources(doc)[key], source);
+      assert.deepEqual(imageWarnings(doc), [[key, source]], mode);
+      if (mixed) assert.equal(result.alias[key], 'img(src=stale)');
+      if (mode !== 'direct')
+        assert.deepEqual(Object.getOwnPropertyDescriptors(item), before);
+      result.nodes.push(...parseAt(':probe', key).nodes);
+      filter(doc, {
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation}) {
+            assert.equal(attrs.filename, key);
+            assert.equal(invocation.filename, key);
+            return invocation.source;
+          },
+        },
+      });
+      assert.equal(render(doc), '<img src="new">' + source);
+    }
+  }
+});
+
+test('retiring a publisher is checked before all filter output types', () => {
+  const registry = Symbol.for('pugneum.sourceRegistry');
+  for (const type of ['pugneum', 'syntax', 'text', 'html']) {
+    for (const locked of [false, true]) {
+      const item = priorPublisher();
+      const doc = parseAt(':replace');
+      doc.nodes[0] = Object.assign(item, doc.nodes[0]);
+      if (locked)
+        Object.defineProperty(item, registry, {
+          configurable: false,
+          writable: false,
+        });
+      const before = Object.getOwnPropertyDescriptors(item);
+      let calls = 0;
+      const run = () =>
+        filter(doc, {
+          replace: {
+            type,
+            filter() {
+              calls++;
+              return type === 'syntax' ? [] : '';
+            },
+          },
+        });
+      if (locked) {
+        assert.throws(run, {code: 'PUGNEUM:INVALID_AST'});
+        assert.equal(calls, 0);
+        assert.deepEqual(Object.getOwnPropertyDescriptors(item), before);
+      } else {
+        run();
+        assert.equal(calls, 1);
+        assert.equal(filter.sources(item), undefined);
+      }
+    }
+  }
+  const root = generate('p Prior');
+  const retained = filter.sources(root);
+  const key = root.nodes[0].filename;
+  Object.assign(root, parseAt(':make').nodes[0]);
+  filter(root, {make: {type: 'pugneum', filter: () => 'img(src=current)'}});
+  assert.equal(filter.sources(root), retained);
+  assert.equal(retained[key], 'p Prior');
+  assert.deepEqual(imageWarnings(root), [[root.filename, 'img(src=current)']]);
+});

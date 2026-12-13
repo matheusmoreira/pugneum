@@ -58,7 +58,7 @@ const recordRoles = new Set([
   'ReferenceDefinition',
 ]);
 
-function syntaxOwnership(roles, fields, shared) {
+function syntaxOwnership(roles, fields, shared, sourceRegistries) {
   const types = new WeakMap();
   const structuredFiles = new WeakSet();
   function remember(source, key, value) {
@@ -100,6 +100,11 @@ function syntaxOwnership(roles, fields, shared) {
     fields,
     structuredFiles,
     shared,
+    sourceRegistries,
+    recordCopy(source, copy) {
+      if (types.has(source)) types.set(copy, types.get(source));
+      if (sourceRegistries.has(source)) sourceRegistries.add(copy);
+    },
     sharedContainers: new WeakSet(),
     mixinIdentities: new WeakMap(),
     sourceRoots: new WeakMap(),
@@ -467,6 +472,7 @@ function cloneAst(
   const result = cloneGraph(value, {
     copies,
     sharedCopies: ownership.registryCopies,
+    sourceRegistries: ownership.sourceRegistries,
     compilationContext: compilation,
     location,
     detail,
@@ -523,7 +529,7 @@ function cloneAst(
       ownership.sharedContainers.add(copy);
     },
     copied(source, copy) {
-      if (nodeTypes.has(source)) nodeTypes.set(copy, nodeTypes.get(source));
+      ownership.recordCopy(source, copy);
       if (ownership.shared.has(source)) ownership.shared.add(copy);
       if (
         carriers &&

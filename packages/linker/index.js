@@ -386,6 +386,9 @@ function prepareLink(ast, options) {
   normalized.compilationContext = compilation;
   normalized.warnings = compilation.wrapWarnings(options.warnings);
   const roles = new Map();
+  // A detached declaration refers to a source map without publishing it.
+  // Retain its registry and origin table even when composition has no work.
+  const sourceRegistries = new WeakSet();
   const shared = new WeakSet();
   const carriers = sourceRegistry.trackCarriers((record) =>
     readField(record, retainedSources, fields),
@@ -511,6 +514,7 @@ function prepareLink(ast, options) {
       locate: preflightLocation,
       maxDepth: walk.MAX_AST_DEPTH,
       [Symbol.for('pugneum.collectCloneFields')]: fields,
+      [Symbol.for('pugneum.collectSourceRegistries')]: sourceRegistries,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         occurrence(entry, role) {
           if (roles.has(entry.node)) shared.add(entry.node);
@@ -529,7 +533,12 @@ function prepareLink(ast, options) {
         },
       },
     });
-    const ownership = assemble.syntaxOwnership(roles, fields, shared);
+    const ownership = assemble.syntaxOwnership(
+      roles,
+      fields,
+      shared,
+      sourceRegistries,
+    );
     const composed = composeSources(undefined, undefined, true);
     if (composed) {
       normalized.filename = sourceRegistry.entryFilename(
@@ -539,6 +548,8 @@ function prepareLink(ast, options) {
         composed.carrierNames,
       );
       ownership.registryCopies = composed.registryCopies;
+      for (const registry of composed.registryCopies.values())
+        sourceRegistries.add(registry);
       if (composed.carrierNames.size)
         ownership.carrierNames = composed.carrierNames;
       if (!carriers.owners.get(ast)) {

@@ -706,6 +706,8 @@ class MixinExpander {
   cloneAst(value, node, detail) {
     const {
       types,
+      sourceRegistries,
+      recordCopy,
       sharedContainers,
       sourceRoots,
       sharedFilenames,
@@ -715,6 +717,7 @@ class MixinExpander {
     const frame = this.callStack.at(-1);
     if (!Array.isArray(value) && consumesTemplate(value, frame)) return value;
     return cloneGraph(value, {
+      sourceRegistries,
       compilationContext: this.compilation,
       location: this.locate(node),
       detail,
@@ -724,14 +727,13 @@ class MixinExpander {
         sharedContainers.add(copy);
       },
       copied(source, copy) {
-        const type = types.get(source);
-        if (type) types.set(copy, type);
+        recordCopy(source, copy);
         if (sourceRoots.has(source))
           sourceRoots.set(copy, sourceRoots.get(source));
         if (sharedFilenames?.has(source))
           sharedFilenames.set(copy, sharedFilenames.get(source));
         if (fixedCoordinates.has(source)) fixedCoordinates.add(copy);
-        if (type === 'Mixin' && source.call === false)
+        if (types.get(source) === 'Mixin' && source.call === false)
           mixinIdentities.set(copy, mixinIdentity(mixinIdentities, source));
       },
     });

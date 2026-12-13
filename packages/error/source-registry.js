@@ -48,10 +48,43 @@ function syntaxFamily(registry) {
   return syntaxCopies.get(registry);
 }
 
-function copyFamily(copy, original) {
-  const family = syntaxFamily(original);
+function assignFamily(copy, family) {
   family.copied = true;
   syntaxCopies.set(copy, family);
+}
+
+// A composition can retain registrations from several independent maps.
+// Index it under each contributing family so that a later physical refresh
+// can reveal a match. These are candidates only. A cross-family match
+// requires at least one surviving registration and exact live equivalence.
+function sourceFamilies(family) {
+  return family.contributors || [family];
+}
+
+function familyIndex() {
+  const index = new Map();
+  return {
+    add(family, member) {
+      for (const group of sourceFamilies(family)) {
+        if (!index.has(group)) index.set(group, new Set());
+        index.get(group).add(member);
+      }
+    },
+    delete(family, member) {
+      for (const group of sourceFamilies(family)) {
+        const members = index.get(group);
+        if (members?.delete(member) && !members.size) index.delete(group);
+      }
+    },
+    get(family) {
+      if (!family?.contributors) return index.get(family);
+      let members;
+      for (const group of family.contributors)
+        for (const member of index.get(group) || [])
+          (members ??= new Set()).add(member);
+      return members;
+    },
+  };
 }
 
 // A late syntax fragment can introduce a real filename already used by
@@ -108,7 +141,7 @@ function copySourceIdentities(copy, original, isRegistry) {
   // The validator identifies actual registry copies even before any reader
   // has observed them. Later graph-only copies can preserve that ancestry.
   if (isRegistry || syntaxCopies.get(original)?.copied)
-    copyFamily(copy, original);
+    assignFamily(copy, syntaxFamily(original));
   // The declaration and its privately owned metadata can be cloned between
   // filter passes. Preserve the boundary without holding any graph alive.
   if (syntaxOwners.has(original))
@@ -122,8 +155,11 @@ function markChanged(registry) {
   // Editing either side can invalidate a match or make a different copy
   // eligible. Track this on the shared token without retaining the copies.
   const family = syntaxCopies.get(registry);
-  if (family?.copied)
-    family.revision = revisions.lastFamilyChange = revisions.current;
+  if (family?.copied) {
+    revisions.lastFamilyChange = revisions.current;
+    for (const contributor of sourceFamilies(family))
+      contributor.revision = revisions.current;
+  }
 }
 
 // Both source composition and AST graph copies keep a reader bound to the
@@ -468,8 +504,9 @@ function mergeAllocations(
 // original receiver. Physical refreshes can also remove the text entirely.
 function equivalentSources(left, right) {
   const identify = sourceEntryIdentities();
+  const sameFamily = syntaxCopies.get(left) === syntaxCopies.get(right);
   function sameEntries(a, b, origins = false) {
-    if (!a || !b) return a === b;
+    if (!a || !b) return a === b && (!origins || sameFamily);
     // Physical publication masks an old origin in place. Composition
     // removes it from the copy. Compare only the effective origin keys.
     function keys(table) {
@@ -480,6 +517,7 @@ function equivalentSources(left, right) {
     }
     const names = keys(a);
     return (
+      (!origins || sameFamily || names.length > 0) &&
       names.length === keys(b).length &&
       names.every(
         (name) =>
@@ -514,20 +552,24 @@ function trackCarriers(
   const roots = new WeakMap();
   const owners = new Map();
   const registries = new Set();
-  const families = new Map();
+  const families = familyIndex();
+  const queries = familyIndex();
   const aliases = new Map();
   let checked = revisions.current;
   function match(registry, family) {
     const selected = family
       .values()
       .find((candidate) => equivalentSources(registry, candidate));
+    if (!aliases.has(registry)) queries.add(syntaxFamily(registry), registry);
     aliases.set(registry, selected);
     if (selected) publishedAliases.set(registries, aliases);
     return selected;
   }
   function invalidate(family) {
-    for (const alias of aliases.keys())
-      if (syntaxCopies.get(alias) === family) aliases.delete(alias);
+    for (const alias of queries.get(family) || []) {
+      aliases.delete(alias);
+      queries.delete(syntaxFamily(alias), alias);
+    }
   }
   // A callback can edit an exposed map without using a revisioned writer.
   // Recheck only references with related publishers (including prior misses).
@@ -543,7 +585,13 @@ function trackCarriers(
     const changed = new Set();
     for (const [alias, prior] of aliases) {
       const family = syntaxCopies.get(alias);
-      if (!afterCallback && previous >= (family.revision || 0)) continue;
+      if (
+        !afterCallback &&
+        sourceFamilies(family).every(
+          (group) => previous >= (group.revision || 0),
+        )
+      )
+        continue;
       if (match(alias, families.get(family)) !== prior) changed.add(family);
     }
     for (const family of changed) refresh?.(family);
@@ -551,25 +599,22 @@ function trackCarriers(
   function publisher(registry) {
     synchronize();
     if (registries.has(registry)) return registry;
+    if (aliases.has(registry)) return aliases.get(registry);
     const family = families.get(syntaxCopies.get(registry));
     if (!family) return;
-    if (!aliases.has(registry)) return match(registry, family);
-    return aliases.get(registry);
+    return match(registry, family);
   }
   function publish(registry) {
     if (registries.has(registry)) return;
     registries.add(registry);
     const family = syntaxFamily(registry);
-    if (!families.has(family)) families.set(family, new Set());
-    else invalidate(family);
-    families.get(family).add(registry);
+    invalidate(family);
+    families.add(family, registry);
   }
   function withdraw(registry) {
     registries.delete(registry);
-    const family = syntaxCopies.get(registry);
-    const candidates = families.get(family);
-    if (!candidates?.delete(registry)) return;
-    if (!candidates.size) families.delete(family);
+    const family = syntaxFamily(registry);
+    families.delete(family, registry);
     invalidate(family);
   }
   const entries = [];
@@ -717,6 +762,7 @@ function trackLocations(
   // through both publication and consumption of structured filter bodies.
   const publishers = new Map();
   const references = new Map();
+  const dependents = familyIndex();
   const deferred = new Map();
   const edges = new WeakMap();
   function filenameOf(entry) {
@@ -768,8 +814,10 @@ function trackLocations(
 
   function refresh(family) {
     view = undefined;
-    const uses = references.get(family);
-    if (!uses) return;
+    for (const uses of dependents.get(family) || []) refreshReferences(uses);
+  }
+
+  function refreshReferences(uses) {
     // Visit dependencies in parent order, including a declaration nested
     // inside another reference to this same registry.
     const affected = [...uses].reverse();
@@ -862,7 +910,12 @@ function trackLocations(
       if (reference || ancestor) {
         deferred.set(record, entry);
         if (reference) {
-          if (!references.has(reference)) references.set(reference, new Set());
+          // Index the set once even if many declarations use a mixed map.
+          if (!references.has(reference)) {
+            const uses = new Set();
+            references.set(reference, uses);
+            dependents.add(reference, uses);
+          }
           references.get(reference).add(entry);
         }
       } else deferred.delete(record);
@@ -1584,14 +1637,15 @@ function compose(registries, overlay, authoredNames, active) {
   // Only retained registrations identify the generated publisher. A
   // duplicate can lose to an earlier entry, an overlay or a physical file.
   // Every descriptor still participates in the live equivalence check.
-  const contributors = publishers.size
-    ? publishers.values()
-    : registries.values();
-  const first = contributors.next().value;
-  if (first) {
-    const family = syntaxFamily(first);
-    if (contributors.every((registry) => syntaxFamily(registry) === family))
-      copyFamily(sources, first);
+  const retained = publishers.size ? publishers.values() : registries.values();
+  const families = new Set(retained.map(syntaxFamily));
+  if (families.size === 1) {
+    const [family] = families;
+    assignFamily(sources, family);
+  } else if (publishers.size) {
+    const contributors = [...new Set([...families].flatMap(sourceFamilies))];
+    for (const family of contributors) family.copied = true;
+    assignFamily(sources, {contributors});
   }
   return {sources, registryCopies, carrierNames};
 }

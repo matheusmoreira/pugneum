@@ -290,6 +290,20 @@ test('a complete group reports its malformed child at the authored position', ()
   assert.throws(() => paragraph('*(#(b hi)'), {code: 'PUGNEUM:NO_END_BRACKET'});
 });
 
+test('a missing argument quote consumes the remaining source with any allowed padding', () => {
+  for (const gap of ['', ' ', '\t ']) {
+    for (const args of ['"unclosed', '"ok"y "unclosed']) {
+      const group = '*(#(+call' + gap + '(' + args + ')))';
+      assert.equal(parse.scanInlineGroup(group, 0), -1, group);
+      assert.throws(() => paragraph(group), {
+        code: 'PUGNEUM:NO_END_BRACKET',
+        line: 1,
+        column: 3,
+      });
+    }
+  }
+});
+
 test('balanced punctuation in a reference name cannot silently change its target', () => {
   for (const name of [
     'doc#(a]b)',

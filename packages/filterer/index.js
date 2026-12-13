@@ -200,18 +200,31 @@ function validateGeneratedAst(
     !syntax || syntax.local(owner)
       ? nodeCoordinates(coordinates, input, syntax?.filename)
       : nodeCoordinates(coordinates);
-  const prepare =
-    syntaxParents &&
-    (() => locations.addSyntax(records, syntaxParents, fields, project));
-  const locate = (record, coordinates, parent) =>
-    locations.preflight(
+  const preview = syntaxParents && {
+    invocation,
+    records,
+    parents: syntaxParents,
+    fields,
+    project,
+    completed: context.sourceState.completedSources,
+  };
+  const locate = (record, coordinates, parent) => {
+    if (preview)
+      return locations.preflightSyntax(
+        record,
+        coordinates,
+        parent === root ? invocation : parent || invocation,
+        preview,
+      );
+    return locations.preflight(
       record,
       coordinates,
-      syntaxParents && parent === root ? invocation : parent || invocation,
+      parent || invocation,
       fields,
-      prepare,
+      undefined,
       project,
     );
+  };
   let unsupported;
   try {
     const remainingDepth = walk.MAX_AST_DEPTH - invocationDepth;

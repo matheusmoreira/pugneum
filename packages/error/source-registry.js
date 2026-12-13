@@ -1443,21 +1443,52 @@ function trackLocations(
 
   return {
     add,
-    addSyntax(records, parents, fields, project) {
+    addSyntax(records, parents, fields) {
       for (const [record, role] of records)
         add(record, role, parents.get(record), fields);
-      // A rejected syntax candidate is never annotated. Reserve the names
-      // it would have used after acceptance, once all its publishers are known.
-      if (project) {
-        for (const record of records.keys()) {
-          const entry = edges.get(record);
-          if (entry)
-            entry.filename = project(
-              {filename: filenameOf(entry)},
-              carriers.owners.get(record),
-            ).filename;
+    },
+    // A validation charge can precede registration of the current node.
+    // Classify the available prefix and that last edge together, without
+    // projecting names or publishing private maps onto the rejected tree.
+    preflightSyntax(record, coordinates, parent, preview) {
+      return location(coordinates, undefined, () => {
+        const {invocation, records, parents, fields, project, completed} =
+          preview;
+        this.addSyntax(records, parents, fields);
+        let role = records.get(record);
+        if (
+          !role &&
+          (registryKey in record || Object.hasOwn(record, generatedOutput))
+        ) {
+          role = read(record, 'type', fields);
+          add(record, role, parent, fields, false);
         }
-      }
+        const carrier = carriers.atCharge(record, parent);
+        const current = project(coordinates, carrier);
+        const {owners, select, localize} = syntaxScopes(invocation, completed);
+        for (const [node, type] of records) {
+          if (type === 'MixinParameter') continue;
+          const edge = edges.get(node);
+          const {filename} = project(
+            {filename: filenameOf(edge)},
+            carriers.owners.get(node),
+          );
+          const scope = select(node, type, edge.parent, filename);
+          edge.filename = scope.names?.get(filename) ?? filename;
+        }
+        const scope =
+          owners.get(record) ?? select(record, role, parent, current.filename);
+        localize();
+        for (const [node, owner] of owners)
+          if (owner.local !== owner.registry)
+            carriers.owners.set(node, owner.local);
+        current.filename =
+          scope.names?.get(current.filename) ?? current.filename;
+        return {
+          coordinates: current,
+          carrier: scope.local === scope.registry ? carrier : scope.local,
+        };
+      });
     },
     consume(record) {
       const entry = edges.get(record);

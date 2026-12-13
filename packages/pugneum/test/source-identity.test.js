@@ -795,12 +795,16 @@ test('a physical refresh can restore a match after distinct sources were combine
       'both',
       'copy',
       'late',
+      'publish',
       'edited',
       'independent',
     ]) {
       const first = make(source);
       const input = mode === 'independent' ? make(source) : first;
-      const mixed = link.assemble(block(input, make('p Other')));
+      const other = filter(parseAt(':other'), {
+        other: {type: 'pugneum', filter: () => 'p Other'},
+      });
+      const mixed = link.assemble(block(input, other));
       const filename = mixed.nodes.pop().nodes[0].filename;
       const original = first.nodes[0].nodes.pop();
       const combined = mixed.nodes[0].nodes[0].nodes.pop();
@@ -822,14 +826,19 @@ test('a physical refresh can restore a match after distinct sources were combine
       const publisher = reverse ? first : mixed;
       const active = mode === 'copy' ? link.assemble(publisher) : publisher;
       declaration.block = parseAt(':probe', key);
-      const doc = block(...parseAt(':change').nodes, declaration, active);
+      // The other contributor can already have failed to match before
+      // syntax brings the effective publisher back into the document.
+      const publish = mode === 'publish';
+      const doc = block(...parseAt(':change').nodes, declaration);
+      if (publish) doc.nodes.unshift(other);
+      else doc.nodes.push(active);
       const seen = [];
       filter(doc, {
         change: {
-          type: 'text',
+          type: 'syntax',
           filter() {
             if (mode === 'late') refresh(mixed);
-            return '';
+            return publish ? [active] : [];
           },
         },
         probe: {
@@ -840,7 +849,7 @@ test('a physical refresh can restore a match after distinct sources were combine
           },
         },
       });
-      const live = ['both', 'copy', 'late'].includes(mode);
+      const live = ['both', 'copy', 'late', 'publish'].includes(mode);
       assert.deepEqual(seen, [live ? source : ''], mode);
       const warnings = [];
       link.resolve(doc, {filename: 'host.pg', warnings});

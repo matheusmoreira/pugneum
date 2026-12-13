@@ -512,6 +512,153 @@ test('new entries generated separately in related registries have distinct missi
   );
 });
 
+function reuseAllocation(doc, holder, item, expected, images = [expected]) {
+  const seen = [];
+  const before = item.filename;
+  item.nodes.push(...parseAt(':probe', before).nodes);
+  holder.nodes.push(...parseAt(':reuse\n:late').nodes);
+  let retry = false;
+  const run = () =>
+    filter(doc, {
+      reuse: {type: 'syntax', filter: () => [item]},
+      probe: {
+        type: 'text',
+        filter(_, attrs, {invocation}) {
+          assert.equal(attrs.filename, invocation.filename);
+          seen.push([attrs.filename, invocation.source]);
+          return invocation.source ? 'found' : 'missing';
+        },
+      },
+      late: {
+        type: 'text',
+        filter() {
+          if (!retry) throw Error('late');
+          return '';
+        },
+      },
+    });
+  assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR', message: /late/});
+  assert.equal(item.filename, before);
+  retry = true;
+  run();
+  assert.deepEqual(seen, [expected, expected]);
+  const warnings = [];
+  link.resolve(doc, {warnings});
+  assert.deepEqual(
+    warnings.map(({filename, source}) => [filename, source]),
+    images,
+  );
+  assert.ok(render(doc).includes(expected[1] ? 'found' : 'missing'));
+}
+
+test('a detached allocation follows the provider accepted at projection', () => {
+  const source = 'img(src=x)';
+  for (const mode of [
+    'unchanged',
+    'override',
+    'stale',
+    'edited',
+    'origin',
+    'lazy',
+    'revised',
+  ]) {
+    const start = make(source);
+    const key = start.nodes[0].filename;
+    const before = link.assemble(block(start, parseAt('p First', key)));
+    const current = before.nodes[0].nodes[0].filename;
+    const registry = filter.sources(before);
+    let item = mode === 'stale' && before.nodes[0].nodes.pop();
+    const changed = 'p Changed';
+    const options = {};
+    let reads = 0;
+    if (mode === 'override') options.sources = {[current]: changed};
+    else if (mode === 'origin') registry[origins][current] = 'other.pg';
+    else if (mode === 'lazy') {
+      Object.defineProperty(registry, current, {
+        get() {
+          assert.equal(this, registry);
+          reads++;
+          return changed;
+        },
+      });
+      Object.defineProperty(registry[origins], current, {
+        get() {
+          assert.fail('allocation read the origin');
+        },
+      });
+    } else if (mode !== 'unchanged') registry[current] = changed;
+    const projected = link.assemble(before, options);
+    item ||= projected.nodes[0].nodes.pop();
+    if (mode === 'revised') filter.sources(projected)[current] = 'p Later';
+    const copy = walk(projected, null, {clone: true});
+    const doc = link.assemble(block(copy, parseAt('p Second', current)));
+    assert.equal(reads, 0);
+    const expected = ['stale', 'revised'].includes(mode)
+      ? [current, '']
+      : [
+          key + ' [fragment 3]',
+          ['unchanged', 'origin'].includes(mode) ? source : changed,
+        ];
+    reuseAllocation(doc, doc.nodes[0].nodes[0], item, expected);
+  }
+});
+
+test('independently accepted providers stay distinct across a split', () => {
+  for (const index of [0, 1]) {
+    for (const reserve of [false, true]) {
+      for (const mode of ['after', 'ambiguous', 'before', 'edit', 'reader']) {
+        const original = link.assemble(
+          block(make('p First'), make('img(src=x)')),
+        );
+        const key = original.nodes[0].nodes[0].filename;
+        const current = original.nodes[1].nodes[0].filename;
+        let item = mode === 'ambiguous' && original.nodes[1].nodes.pop();
+        const values = index ? ['p A', 'p B'] : ['p B', 'p A'];
+        const readers = new Map();
+        function get() {
+          assert.ok(readers.has(this));
+          return readers.get(this);
+        }
+        const branches = values.map((value) => {
+          if (mode === 'edit') {
+            const tree = walk(original, null, {clone: true});
+            filter.sources(tree)[current] = value;
+            return link.assemble(tree);
+          }
+          const sources = {[current]: value};
+          if (mode === 'reader') {
+            readers.set(sources, value);
+            Object.defineProperty(sources, current, {get});
+          }
+          return link.assemble(original, {sources});
+        });
+        if (mode !== 'after') item ||= branches[index].nodes[1].nodes.pop();
+        const joined = link.assemble(block(...branches));
+        item ||= joined.nodes[index].nodes[1].nodes.pop();
+        const doc = reserve
+          ? link.assemble(
+              block(
+                joined,
+                parseAt('p Reserve', current),
+                parseAt('p Reserve', key + ' [fragment 3]'),
+              ),
+            )
+          : joined;
+        const holder = (reserve ? doc.nodes[0] : doc).nodes[index].nodes[1];
+        if (mode === 'ambiguous') {
+          reuseAllocation(doc, holder, item, [current, '']);
+          continue;
+        }
+        const images = values.map((value, i) => [
+          key + ' [fragment ' + ((reserve ? 4 : 2) + i) + ']',
+          value,
+        ]);
+        reuseAllocation(doc, holder, item, images[index], images);
+      }
+    }
+  }
+});
+
 test('reintroduced syntax publishes only its current registry', () => {
   const registry = Symbol.for('pugneum.sourceRegistry');
   for (const split of [true, false]) {

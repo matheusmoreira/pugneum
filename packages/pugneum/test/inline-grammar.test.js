@@ -843,6 +843,47 @@ test('a literal probe inside an expression cannot reject its own enclosing group
   }
 });
 
+test('earlier and later groups leave each candidate to its own parser', () => {
+  const literal = '![r word ';
+  for (const head of ['!(x)', '@[r]', '![r label]', '#(i', '#(b: :text']) {
+    for (const fields of ['lang=fr', 'a A', 'alt=x', 'href=x']) {
+      for (const example of ['hi]', '*(hi])', '@[s](d[y])']) {
+        const open = head + '(' + fields + ' t="' + example + '"';
+        const closed = open + (head.startsWith('#') ? '))' : ')');
+        for (const candidate of [open, closed]) {
+          // Compare with both unambiguous readings. The expression parser
+          // determines validity and a plain image supplies the literal span.
+          const accepted = independentExpression(candidate);
+          const end = parse.scanInlineGroup(literal + candidate, 0);
+          assert.ok(end > literal.length, candidate);
+          for (const image of ['![r \\@[x]', '![k@[x]']) {
+            for (const between of [' ', ' *(x) ', ' #(i ok) *(one) ']) {
+              const start = image + between;
+              const expected = accepted
+                ? image.length
+                : start.length + end - literal.length;
+              for (const suffix of ['', ' #(i next])']) {
+                const content = start + candidate + suffix;
+                assert.equal(
+                  parse.scanInlineGroup(content, 0),
+                  expected,
+                  content,
+                );
+                const tokens = parse.expandInline(lex('p ' + content));
+                const close = tokens.find(
+                  (token) => token.type === 'end-ref-image',
+                );
+                assert.equal(close.loc.start.column, expected + 2, content);
+                assert.doesNotThrow(() => parse(tokens), content);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
 test('a rejected expression cannot promote its quoted data to a sibling', () => {
   const defs = 'references\n  k@[x /short\n  k@[x] /long\n';
   for (const [candidate, alt, rest] of [

@@ -32,6 +32,7 @@ if (!Object.hasOwn(globalThis, revisionsKey))
 const revisions = globalThis[revisionsKey];
 const publications = (revisions.physical ??= new WeakMap());
 const scalarInputs = (revisions.scalarInputs ??= new WeakMap());
+const generatedEntries = (revisions.generatedEntries ??= new WeakMap());
 const terminalOrigins = (revisions.terminalOrigins ??= new WeakMap());
 const syntaxCopies = (revisions.syntaxCopies ??= new WeakMap());
 const syntaxOwners = (revisions.syntaxOwners ??= new WeakMap());
@@ -66,8 +67,28 @@ function isTerminal(origins, name, value) {
   );
 }
 
+// A generated entry may lose its text after the first copy. Keep a token
+// for the registration, independent of subsequent source and origin edits.
+// Registries supplied without a registration share their initial keys only
+// with verified graph copies. New registrations always get fresh tokens.
+function generatedEntry(registry, key) {
+  const token = generatedEntries.get(registry)?.get(key);
+  if (token) return token;
+  const initial = (syntaxFamily(registry).entries ??= new Map());
+  if (!initial.has(key)) initial.set(key, Symbol());
+  return initial.get(key);
+}
+
+function rememberEntry(registry, key, token) {
+  let entries = generatedEntries.get(registry);
+  if (!entries) generatedEntries.set(registry, (entries = new Map()));
+  entries.set(key, token);
+}
+
 function copySourceIdentities(copy, original, isRegistry) {
   copyScalarInputs(copy, original);
+  const generated = generatedEntries.get(original);
+  if (generated) generatedEntries.set(copy, new Map(generated));
   // The validator identifies actual registry copies even before any reader
   // has observed them. Later graph-only copies can preserve that ancestry.
   if (isRegistry || syntaxCopies.get(original)?.copied) {
@@ -277,7 +298,7 @@ function merge(...registries) {
     const excluded = physicalNames(registry);
     copyEntries(origins, incoming, undefined, false, false, excluded);
     for (const key of excluded || []) Reflect.deleteProperty(origins, key);
-    mergeAllocations(allocations, registry, incoming);
+    mergeAllocations(sources, allocations, registry, incoming);
   }
   for (const key of physicalNames(sources) || []) {
     Reflect.deleteProperty(origins, key);
@@ -336,8 +357,10 @@ function copyScalarInputs(target, registry, names) {
   }
 }
 
+// Both a rollback and a private syntax scope remove the registration.
 function forgetScalarInput(registry, filename) {
   scalarInputs.get(registry)?.delete(filename);
+  generatedEntries.get(registry)?.delete(filename);
 }
 
 function scalarBodyCarrier(saved, carrier) {
@@ -390,13 +413,14 @@ function entryFilename(filename, rootFilename, carrier, carrierNames) {
   return carrierNames?.get(carrier)?.get(filename) ?? filename;
 }
 
-function mergeAllocations(allocations, registry, origins, active) {
+function mergeAllocations(sources, allocations, registry, origins, active) {
   const retained = allocationRecords(registry);
   const excluded = physicalNames(registry);
   for (const key of excluded || []) allocations.delete(key);
-  if (!origins || (!allocations.size && !retained?.size)) return;
+  if (!origins) return;
   for (const key of Object.getOwnPropertyNames(origins)) {
     if (excluded?.has(key) || active?.has(key)) continue;
+    rememberEntry(sources, key, generatedEntry(registry, key));
     if (retained?.has(key)) allocations.set(key, retained.get(key));
     else allocations.delete(key);
   }
@@ -1143,6 +1167,7 @@ function trackLocations(
       indexedRevision = current;
     },
     registerGenerated(filename, origin) {
+      rememberEntry(options.sources, filename, Symbol());
       markChanged(options.sources);
       if (indexedRegistry === options.sources)
         indexedRevision = revisions.byRegistry.get(options.sources);
@@ -1218,7 +1243,7 @@ function sourceEntryIdentities() {
   const readers = new WeakMap();
   return (registry, key) => {
     const descriptor = Object.getOwnPropertyDescriptor(registry, key);
-    if (!descriptor) return {};
+    if (!descriptor) return generatedEntry(registry, key);
     if (Object.hasOwn(descriptor, 'value')) {
       const value = descriptor.value;
       if (Number.isNaN(value)) return {};
@@ -1447,6 +1472,7 @@ function compose(registries, overlay, authoredNames, active) {
       const name = names.get(key) ?? key;
       if (seen.has(name)) continue;
       seen.add(name);
+      rememberEntry(sources, name, generatedEntry(registry, key));
       // If this allocation changed the origin provider, its unprojected
       // original can still join this copy. Editing the retained origin revokes
       // the association without evaluating either provider.
@@ -1488,6 +1514,7 @@ function compose(registries, overlay, authoredNames, active) {
     // from the rest of the overlay as in a plain registry copy.
     if (!registries.has(overlay) || active)
       mergeAllocations(
+        sources,
         allocations,
         overlay,
         overlayOrigins,

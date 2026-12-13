@@ -32,6 +32,40 @@ const {
 const {MAX_PARSE_DEPTH} = require('./parser');
 const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
 
+// Outside groups, physical lines retain their authored indentation. Every
+// continuation inside a group contributes one space and its unindented tail.
+function foldedLine(value, first) {
+  return first ? value : trimAsciiWhitespaceStart(value);
+}
+
+// Public helpers accept authored strings, including CRLF. Keep the boundary
+// after each logical unit so generated escapes and returned spans still index
+// the original UTF-16 source.
+function foldedSource(source) {
+  if (!/[\r\n]/.test(source)) return {line: source, offset: (i) => i};
+  const pieces = source.split(/(\r\n?|\n)/);
+  const offsets = [];
+  let start = 0;
+  let line = '';
+  for (let i = 0; i < pieces.length; i += 2) {
+    const value = pieces[i];
+    const text = foldedLine(value, i === 0);
+    if (i) line += ' ';
+    line += text;
+    for (let j = value.length - text.length; j <= value.length; j++)
+      offsets.push(start + j);
+    start += value.length + (pieces[i + 1]?.length ?? 0);
+  }
+  return {line, offset: (i) => offsets[i]};
+}
+
+function scanInlineGroup(source, start) {
+  if (!isInlineStart(source, start)) return -1;
+  const {line, offset} = foldedSource(source.slice(start));
+  const end = scanInlineGroupAt(line, 0);
+  return end === -1 ? -1 : start + offset(end);
+}
+
 // A top-level call receives an unquoted argument verbatim, whereas a nested
 // call decodes its interpolation escapes. Quoted literal arguments have the
 // same value in both positions. Ask the inline parser which calls actually
@@ -41,10 +75,9 @@ function escapeInlineInterpolations(source) {
   assertInterpolationSource(source);
   if (!source.includes('#{')) return source;
 
-  // Discover folded inline syntax while retaining one string index per
-  // authored UTF-16 unit. Only the grammar consuming a field can mark it:
-  // reference identifiers and attribute names keep their exact spelling.
-  const line = source.replace(/[\r\n]/g, ' ');
+  // Only the grammar consuming a field can mark it. Reference identifiers
+  // and attribute names keep their exact spelling.
+  const {line, offset} = foldedSource(source);
   const inlineMarkers = new Map();
   const reader = new InlineReader(
     line,
@@ -59,11 +92,14 @@ function escapeInlineInterpolations(source) {
     return escapeLiveInterpolations(source);
   }
 
+  const authoredMarkers = new Map();
+  for (const [index, marker] of inlineMarkers)
+    authoredMarkers.set(offset(index), marker);
   const pieces = [];
   let copied = 0;
   function escapeRange(start, end) {
     return escapeInterpolationOpeners(source.slice(start, end), (marker) =>
-      inlineMarkers.get(start + marker),
+      authoredMarkers.get(start + marker),
     );
   }
   for (const token of reader.tokens) {
@@ -78,14 +114,14 @@ function escapeInlineInterpolations(source) {
     // unquoted portion of the list to preserve these argument boundaries.
     for (const {start, value} of unquoted) {
       const end = start + value.length;
-      const escaped = escapeRange(start, end);
+      const escaped = escapeRange(offset(start), offset(end));
       const literal = escaped.replace(/\\+|"/g, (match, offset) => {
         if (match !== '"' && validVariableAt(escaped, offset + match.length))
           return match;
         return match === '"' ? '\\"' : match + match;
       });
-      pieces.push(escapeRange(copied, start), '"', literal, '"');
-      copied = end;
+      pieces.push(escapeRange(copied, offset(start)), '"', literal, '"');
+      copied = offset(end);
     }
   }
   return pieces.join('') + escapeRange(copied, source.length);
@@ -1017,14 +1053,15 @@ class InlineReader extends Lexer {
 // Pipeless text still has physical line breaks here. Find groups in one
 // pass, keeping a separate map back to the authored columns of folded lines.
 function pipelessGroups(lines) {
-  const source = lines.map((line) => line.val).join(' ');
+  const values = lines.map((line, i) => foldedLine(line.val, i === 0));
+  const source = values.join(' ');
   const cache = {};
   const groups = [];
   let scan = 0;
   let lineStart = 0;
   let first = 0;
   for (let i = 0; i < lines.length; i++) {
-    const lineEnd = lineStart + lines[i].val.length;
+    const lineEnd = lineStart + values[i].length;
     while (scan < lineEnd) {
       if (source[scan] === '\\') {
         scan += 2;
@@ -1051,7 +1088,7 @@ function foldLines(lines, first, last) {
   for (let i = first; i <= last; i++) {
     const token = lines[i];
     const {line, column} = token.loc.start;
-    const text = i === first ? token.val : token.val.replace(/^[ \t]+/, '');
+    const text = foldedLine(token.val, i === first);
     const trim = token.val.length - text.length;
     if (i !== first) value += ' ';
     value += text;
@@ -1118,4 +1155,4 @@ for (const table of [parenShorthandBySigil, bracketShorthandBySigil]) {
   }
 }
 
-module.exports = {expandInline, escapeInlineInterpolations};
+module.exports = {expandInline, escapeInlineInterpolations, scanInlineGroup};

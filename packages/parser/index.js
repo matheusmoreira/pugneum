@@ -1,8 +1,11 @@
 'use strict';
 
 const {Parser} = require('./parser');
-const {expandInline, escapeInlineInterpolations} = require('./inline');
-const {scanInlineGroup} = require('./inline-boundaries');
+const {
+  expandInline,
+  escapeInlineInterpolations,
+  scanInlineGroup,
+} = require('./inline');
 
 module.exports = parse;
 

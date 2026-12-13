@@ -20,7 +20,7 @@ const {Parser} = require('./parser');
 // shorthand, tag and filter policies have one implementation. Re-entering the
 // full inline parser here would rescan every nested body on each trial.
 function viableInlineHead(str, start, end) {
-  const source = str.slice(start, end + 1).replace(/(?:\r\n?|\n)[ \t]*/g, ' ');
+  const source = str.slice(start, end + 1);
   const trial = new Lexer(
     source,
     {},
@@ -52,13 +52,6 @@ function hasCallAttributes(node) {
   if (node.type === 'Mixin' && node.call && node.attrs.length) return true;
   if (node.type === 'Block') return node.nodes.some(hasCallAttributes);
   return !!node.block && hasCallAttributes(node.block);
-}
-
-// Scan one inline construct, including an immediately appended attribute group
-// where its grammar permits one. Its prose, resource and literal payloads use
-// the same context rules as ordinary lexing.
-function scanInlineGroup(str, start) {
-  return scanInlineGroupAt(str, start);
 }
 
 function scanInlineGroupAt(str, start, cache, disputedEnd) {
@@ -1561,6 +1554,5 @@ module.exports = {
   findInterpolationEnd,
   parseBracketContent,
   parseTextUntil,
-  scanInlineGroup,
   scanInlineGroupAt,
 };

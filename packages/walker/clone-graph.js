@@ -26,7 +26,11 @@ const getter = (prototype, name, value) =>
 // A copied record can outlive the data edge that made its prototype part
 // of the graph. Track only the installed edge on that copy. Replacing it
 // must neither claim the new prototype nor keep the old one alive.
-const installedPrototypes = new WeakMap();
+// Separate installations can copy the same AST in this realm.
+const prototypesKey = Symbol.for('pugneum.walker.installedPrototypes');
+if (!Object.hasOwn(globalThis, prototypesKey))
+  Object.defineProperty(globalThis, prototypesKey, {value: new WeakMap()});
+const installedPrototypes = globalThis[prototypesKey];
 
 function ownsPrototype(value, prototype) {
   return prototype && installedPrototypes.get(value)?.deref() === prototype;

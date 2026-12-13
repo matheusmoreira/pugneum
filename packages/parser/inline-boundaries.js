@@ -107,22 +107,34 @@ module.exports = function createBoundaries(viableGroup) {
     };
   }
 
+  // The same input prefix can be tried more than once after recovering
+  // an enclosing closer. A different end changes every suffix offset.
+  function prefixCache(state, distance) {
+    const cache = state.cache ?? state;
+    const suffixes = (cache.suffixes ??= {});
+    const bounded = (suffixes.bounded ??= new Map());
+    if (!bounded.has(distance)) bounded.set(distance, {});
+    return bounded.get(distance);
+  }
+
   function scanSibling(str, start, cache, disputedEnd, keyCandidate = false) {
     if (!isInlineStart(str, start)) return;
     // Direct label recovery and outside lookahead can request the same
-    // independent bracketed sibling. Only reuse complete decisions in the
-    // same suffix, without a disputed closer or an ancestor reservation.
+    // independent bracketed sibling. Reuse only complete decisions on the
+    // same suffix with the same enclosing delimiter requirements.
     const offset = str.length - start;
+    const key = cache?.reserve
+      ? offset + ':' + cache.reserve + ':' + cache.required
+      : offset;
     const memo =
       cache &&
       disputedEnd === undefined &&
-      !cache.reserve &&
       !keyCandidate &&
       str[start + 1] === '['
         ? ((cache.suffixes ??= {}).bracketGroups ??= new Map())
         : undefined;
-    if (memo?.has(offset)) {
-      const prior = memo.get(offset);
+    if (memo?.has(key)) {
+      const prior = memo.get(key);
       return prior && {accepted: prior.accepted, after: start + prior.after};
     }
     const frame = openingFrame(str, start);
@@ -137,7 +149,7 @@ module.exports = function createBoundaries(viableGroup) {
       result = {accepted: false, after: frame.fieldEnd};
     if (memo && !cache.pending)
       memo.set(
-        offset,
+        key,
         result && {accepted: result.accepted, after: result.after - start},
       );
     return result;
@@ -711,15 +723,22 @@ module.exports = function createBoundaries(viableGroup) {
     )
       return {end: -1};
     let after = index + 1;
-    if (frame.trialStart !== undefined) {
+    if (frame.afterEscape !== undefined) {
+      const start = state.end - frame.position;
       const candidate = proposal(
         str,
-        frame.trialStart,
+        start,
         index,
         frame.referenceText,
         state.children,
       );
-      if (!candidate.accepted) return {end: -1};
+      if (!candidate.accepted) {
+        // Re-read exactly this proposal in the enclosing literal grammar.
+        // A different completed sibling says nothing about this one.
+        state.stack.pop();
+        state.stack.at(-1).rejectedUntil = candidate.after;
+        return {next: start};
+      }
       after = candidate.after;
     }
     const reference = state.stack.at(-2);
@@ -1611,10 +1630,7 @@ module.exports = function createBoundaries(viableGroup) {
               : state.stack.at(-2)?.referenceText;
           const child = parenFrame(ch, false, referenceText);
           child.afterEscape = possibleSibling;
-          if (possibleSibling !== undefined) {
-            child.trialStart = i;
-            state.children ??= new Map();
-          }
+          if (possibleSibling !== undefined) state.children ??= new Map();
           pushInlineFrame(state, child, i);
           i += 2;
           continue;
@@ -1626,18 +1642,34 @@ module.exports = function createBoundaries(viableGroup) {
         // the entire reference. It can stay open only with a bracket outside
         // the following independent groups, even inside another wrapper.
         const claim = frame.directEscape ?? frame.innerBracket;
+        // A bracket in a rejected field is still part of its enclosing
+        // label. It cannot start an independent trial or own attributes.
+        const rejected = i < frame.rejectedUntil;
         let owner =
-          frame.directEscape === undefined ? frame : state.stack.at(-2);
+          rejected || frame.directEscape === undefined
+            ? frame
+            : state.stack.at(-2);
         if (
           claim !== undefined &&
+          !rejected &&
           !state.literalProbe &&
-          !state.keyProbe &&
-          !state.closedSiblings?.has(claim)
+          !state.keyProbe
         ) {
-          if (outsideBoundary(str, state, i, {bracket: true}) === -1) return -1;
-          if (frame.directEscape !== undefined && !(i < frame.rejectedUntil)) {
-            const cache = state.cache ?? state;
-            const sibling = scanSibling(str, i, cache);
+          // If the enclosing scope already has a closer, this proposal
+          // can only use the prefix before it. Otherwise a later free
+          // bracket is still needed to keep the current label open.
+          const limit = frame.siblingLimit;
+          if (
+            limit === undefined &&
+            outsideBoundary(str, state, i, {bracket: true}) === -1
+          )
+            return -1;
+          if (frame.directEscape !== undefined) {
+            const cache =
+              limit === undefined
+                ? state.cache ?? state
+                : prefixCache(state, str.length - limit);
+            const sibling = scanSibling(str.slice(0, limit), i, cache);
             if (cache.pending) return -1;
             // A rejected reference belongs to the literal label. Keep its
             // interior fields in that grammar through the entire proposal.

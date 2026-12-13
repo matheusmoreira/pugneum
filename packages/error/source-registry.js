@@ -91,6 +91,13 @@ function rememberEntry(registry, key, token) {
   entries.set(key, token);
 }
 
+// A returning filter output needs the actual registration, even after
+// allocation renamed it. A matching spelling alone cannot establish one.
+function generatedToken(registry, filename) {
+  const token = generatedEntries.get(registry)?.get(filename);
+  if (token && isGeneratedFilename(registry, filename)) return token;
+}
+
 function copySourceIdentities(copy, original, isRegistry) {
   copyScalarInputs(copy, original);
   const generated = generatedEntries.get(original);
@@ -1188,7 +1195,8 @@ function trackLocations(
       indexedRevision = current;
     },
     registerGenerated(filename, origin) {
-      rememberEntry(options.sources, filename, Symbol());
+      const token = Symbol();
+      rememberEntry(options.sources, filename, token);
       markChanged(options.sources);
       if (indexedRegistry === options.sources)
         indexedRevision = revisions.byRegistry.get(options.sources);
@@ -1196,6 +1204,7 @@ function trackLocations(
       generated.add(filename);
       if (overlay === options.sources) reserve(undefined, filename, overlay);
       view = undefined;
+      return token;
     },
     location,
     preflight(record, coordinates, parent, fields, prepare, project) {
@@ -1578,6 +1587,7 @@ module.exports = {
   entryFilename,
   filterInputLocation,
   forgetScalarInput,
+  generatedToken,
   hasPhysicalSource,
   lazySourceRevisions,
   lookup,

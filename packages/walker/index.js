@@ -1793,7 +1793,7 @@ function validateNodeShape(node, type, path, state) {
       break;
     case 'FileReference': {
       expectString(node, 'path', path, state);
-      const dependency = readEdge(node, 'ast', state);
+      const dependency = readAttachment(node, 'ast', state);
       if (dependency != null) {
         if (
           !isNode(dependency) ||
@@ -1862,8 +1862,16 @@ function readEdge(record, key, state) {
   return cloneGraph.readField(record, key, state.cloneFields);
 }
 
+// A validated list is an attachment even when it has no members. Expose its
+// incoming field alongside single-child fields to phases projecting aliases.
+function readAttachment(record, field, state) {
+  const value = readEdge(record, field, state);
+  if (value != null) state.objectCollector?.attachment?.(record, field);
+  return value;
+}
+
 function addNode(node, field, path, children, state, expectedType) {
-  const child = readEdge(node, field, state);
+  const child = readAttachment(node, field, state);
   if (!isNode(child))
     throw invalidField(state, node, field, path, 'a node object');
   if (expectedType && readEdge(child, 'type', state) !== expectedType) {
@@ -2047,7 +2055,7 @@ function validateFootnoteDefinitions(node, path, children, state) {
         definition,
       );
     }
-    const body = readEdge(definition, 'block', state);
+    const body = readAttachment(definition, 'block', state);
     if (!isNode(body) || readEdge(body, 'type', state) !== 'Block') {
       throw validationError(
         state,
@@ -2195,7 +2203,7 @@ function validateLocation(record, path, state) {
 }
 
 function expectArray(node, field, path, state) {
-  const value = readEdge(node, field, state);
+  const value = readAttachment(node, field, state);
   if (!Array.isArray(value)) {
     throw invalidField(state, node, field, path, 'an array');
   }

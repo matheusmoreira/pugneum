@@ -198,6 +198,7 @@ function validateGeneratedAst(
       [Symbol.for('pugneum.collectCloneFields')]: fields,
       [Symbol.for('pugneum.collectSourceRegistries')]: registries,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
+        attachment: fields && syntax.attachments.add,
         add(record, role, parent) {
           // A syntax result can be replaced by an owned copy. Register only
           // the accepted tree, with the invocation as its actual parent.
@@ -245,29 +246,19 @@ function validateGeneratedAst(
 
 const locationFields = filterFields.location;
 
-// Accepted syntax edges can be inherited, or exposed through a getter. Their
-// values must belong to the same graph as aliases held in application data.
-const syntaxEdges = {
-  Block: ['nodes'],
-  NamedBlock: ['nodes'],
-  Tag: ['attrs', 'block'],
-  InterpolatedTag: ['attrs', 'block'],
-  Filter: ['attrs', 'block'],
-  Mixin: ['args', 'attrs', 'block'],
-  BlockComment: ['block'],
-  Include: ['block', 'file'],
-  Extends: ['file'],
-  RawInclude: ['filters', 'file'],
-  IncludeFilter: ['attrs'],
-  FileReference: ['ast'],
-  ReferenceLink: ['attrs', 'block'],
-  ReferenceImage: ['attrs', 'block'],
-  FootnoteRef: ['block'],
-  Footnotes: ['definitions'],
-  References: ['definitions'],
-  Given: ['block'],
-  FootnoteDefinition: ['block'],
-};
+// Collect the walker's actual schema attachments. Their accepted values can
+// be inherited or accessor-backed, and may also occur in application data.
+function syntaxAttachments() {
+  const keys = new WeakMap();
+  return {
+    add(record, key) {
+      if (!keys.has(record)) keys.set(record, []);
+      keys.get(record).push(key);
+    },
+    get: (record) => keys.get(record) || [],
+  };
+}
+
 const schemaRecordRoles = new Set([
   'Attribute',
   'MixinParameter',
@@ -275,7 +266,7 @@ const schemaRecordRoles = new Set([
   'ReferenceDefinition',
 ]);
 
-function syntaxProjection(ast, records, fields) {
+function syntaxProjection(ast, records, fields, attachments) {
   const arrays = new Set([ast]);
   let requiresCopy = false;
   function select(record, key, edge) {
@@ -296,7 +287,7 @@ function syntaxProjection(ast, records, fields) {
   for (const [record, role] of records) {
     if (!Object.isExtensible(record)) requiresCopy = true;
     if (!schemaRecordRoles.has(role)) select(record, 'type', false);
-    for (const key of syntaxEdges[role] || []) select(record, key, true);
+    for (const key of attachments.get(record)) select(record, key, true);
     for (const key of role === 'Filter'
       ? filterFields.Filter.input
       : locationFields)
@@ -326,12 +317,11 @@ function acceptGeneratedOutput(
   invocation,
   context,
   validateCopy,
-  schemaFields,
-  registries,
-  bindings,
+  {fields: schemaFields, registries, bindings, attachments} = {},
 ) {
   let copies;
-  let fields = validateCopy && syntaxProjection(ast, records, schemaFields);
+  let fields =
+    validateCopy && syntaxProjection(ast, records, schemaFields, attachments);
   const {ownedRegistries} = context.sourceState;
   const locations = context.sourceState.options[filterLocations];
   let aliases;
@@ -501,6 +491,7 @@ function rootSourceProjection(root, retained, options) {
   const locations = options[filterLocations];
   const occurrences = [];
   const fields = new WeakMap();
+  const attachments = syntaxAttachments();
   const references = new Set([retained]);
   const prototype = Symbol('prototype');
   const fixed = new WeakSet([root]);
@@ -535,12 +526,12 @@ function rootSourceProjection(root, retained, options) {
     const owned = new Set();
     const edges = [];
     const lists = new Set();
-    for (const {node, type, role} of occurrences) {
+    for (const {node} of occurrences) {
       if (syntaxOwners.has(node)) owned.add(node);
       // Even an empty list may carry its own metadata and appear in more
       // than one field. Use every validated attachment, including new lists
       // inserted between passes and accessor-backed structural fields.
-      for (const key of syntaxEdges[type || role] || []) {
+      for (const key of attachments.get(node)) {
         const value = cloneGraph.readField(node, key, fields);
         if (Array.isArray(value)) {
           lists.add(value);
@@ -590,12 +581,12 @@ function rootSourceProjection(root, retained, options) {
       if (fixed.has(value)) {
         // Writable application fields on a retained root are also incoming
         // edges. Keep their descriptors and never evaluate a getter.
-        const keys = syntaxEdges[cloneGraph.readField(value, 'type', fields)];
+        const keys = attachments.get(value);
         for (const key of Reflect.ownKeys(value)) {
           if (
             (value === root && key === sourceRegistry) ||
             removed.get(value)?.includes(key) ||
-            keys?.includes(key)
+            keys.includes(key)
           )
             continue;
           const descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -640,6 +631,7 @@ function rootSourceProjection(root, retained, options) {
     fixed,
     // The validator captures coordinates and incoming fields on occurrences.
     add() {},
+    attachment: attachments.add,
     occurrence(entry, role) {
       occurrences.push(entry);
       // A declaration copied in another document may still physically
@@ -1507,6 +1499,10 @@ function applyFilterResult(
       const bindings = new WeakMap();
       const parents = new WeakMap();
       const syntax = {
+        fields,
+        registries,
+        bindings,
+        attachments: syntaxAttachments(),
         parents,
         filename: invocation.filename,
         local: (carrier) =>
@@ -1539,9 +1535,7 @@ function applyFilterResult(
         node,
         context,
         validate,
-        fields,
-        registries,
-        bindings,
+        syntax,
       );
       locations.addSyntax(records, parents);
       // A local key identifies a source only inside its publisher. Restore

@@ -216,6 +216,62 @@ test('slot discovery preserves caller sources across transparent blocks and repe
   }
 });
 
+test('preflight and traversal agree on the source of returned syntax', () => {
+  const opts = {filename: 'host.pg'};
+  for (const kind of ['attached', 'returning', 'independent']) {
+    const source = 'img(src=x)';
+    const second = generatedFragment(source);
+    const key = second.nodes[0].filename;
+    const detached = kind === 'attached' ? undefined : second.nodes.pop();
+    const doc = link.assemble({
+      type: 'Block',
+      nodes: [generatedFragment('p Other'), second],
+    });
+    const slot = doc.nodes[1];
+    const independent = kind === 'independent';
+    const output = independent
+      ? generatedFragment('img(src=y)').nodes.pop()
+      : detached ?? slot.nodes.pop();
+    const original = output.filename;
+    const invocation = parse(lex(':reuse', opts), opts).nodes[0];
+    slot.nodes.push(invocation);
+    const filters = {reuse: {type: 'syntax', filter: () => [output]}};
+    const frame = {
+      filename: independent ? key : key + ' [fragment 2]',
+      source: independent ? '' : source,
+      line: 1,
+      column: 1,
+    };
+    for (const [astNodes, msg] of [
+      [27, /validating AST nodes/],
+      [49, /applying filters to AST nodes/],
+    ]) {
+      assert.throws(
+        () => filter(doc, filters, {compilationLimits: {astNodes}}),
+        {
+          code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+          resource: 'astNodes',
+          msg,
+          ...frame,
+        },
+        kind,
+      );
+      assert.equal(output.filename, original);
+      assert.equal(slot.nodes[0], invocation);
+      assert.equal(invocation.type, 'Filter');
+    }
+    filter(doc, filters);
+    const warnings = [];
+    link.resolve(doc, {warnings});
+    assert.equal(warnings.length, 1);
+    const [{code, filename, source: actual, line, column}] = warnings;
+    assert.deepEqual(
+      {code, filename, source: actual, line, column},
+      {code: 'PUGNEUM:IMG_WITHOUT_ALT', ...frame},
+    );
+  }
+});
+
 test('preflight resource diagnostics use the current shared-node source context', () => {
   const sourceRegistry = Symbol.for('pugneum.sourceRegistry');
   function fragment(source) {

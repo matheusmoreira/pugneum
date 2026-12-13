@@ -4177,11 +4177,15 @@ test('copied syntax reads its live carrier after coordinate inheritance', () => 
   for (const frozen of [false, true]) {
     const sources = {'host.pg': source};
     const part = make('p Before', sources);
-    const [change, outer] = parseAt(
-      ':change\n:outer\n  input',
-      'host.pg',
-    ).nodes;
+    const [change, outer] = parseAt(':change\n:outer', 'host.pg').nodes;
     delete outer.line;
+    outer.block = filter(
+      parseAt(':text\n  input', 'host.pg'),
+      {},
+      {
+        sources: {'host.pg': 'saved body'},
+      },
+    );
     part.nodes.push(change, outer);
     let seen;
     filter(
@@ -4210,6 +4214,6 @@ test('copied syntax reads its live carrier after coordinate inheritance', () => 
     );
     assert.equal(seen.invocation.line, 2);
     assert.equal(seen.invocation.source, frozen ? source : '');
-    assert.equal(seen.body.source, frozen ? source : '');
+    assert.equal(seen.body.source, frozen ? source : 'saved body');
   }
 });

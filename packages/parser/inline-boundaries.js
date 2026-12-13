@@ -1123,6 +1123,26 @@ module.exports = function createBoundaries(viableGroup) {
     return closers.get(position);
   }
 
+  // Only delimiters and escapes have meaning within an identifier. Do not
+  // dispatch into tag heads, resource fields, attributes or label grammars.
+  function opaqueGroupEnd(word, first) {
+    const closers = [word[first] === '(' ? ')' : ']'];
+    for (let i = first + 1; i < word.length; i++) {
+      const ch = word[i];
+      if (ch === '\\') {
+        i++;
+      } else if (ch === closers.at(-1)) {
+        closers.pop();
+        if (!closers.length) return i;
+      } else if (isInlineStart(word, i)) {
+        closers.push(word[++i] === '(' ? ')' : ']');
+      } else if (ch === '(' && closers.at(-1) === ')') {
+        closers.push(')');
+      }
+    }
+    return -1;
+  }
+
   // A reference key is one opaque word. A complete group wholly inside the key
   // can protect a literal ']', just as it does in existing bracketed spellings.
   // An incomplete example in the name cannot consume its rich label or closer.
@@ -1144,18 +1164,10 @@ module.exports = function createBoundaries(viableGroup) {
       )
         return i;
       const escaped = ch === '\\';
-      const sigil = escaped ? str[i + 1] : ch;
-      const payload = i + (escaped ? 3 : 2);
-      const delimiter = str[payload - 1];
-      let frame;
-      if (delimiter === '(' && parenShorthandBySigil[sigil] !== undefined)
-        frame = parenFrame(sigil, escaped, true);
-      else if (
-        delimiter === '[' &&
-        bracketShorthandBySigil[sigil] !== undefined
-      )
-        frame = bracketFrame(sigil, escaped, true, parent);
-      if (frame) {
+      const marker = escaped ? i + 1 : i;
+      if (isInlineStart(str, marker)) {
+        const payload = marker + 2;
+        const delimiter = str[marker + 1];
         if (word === undefined) {
           // Adjacent references may all be part of the same whitespace-free
           // word. Its endpoint and last parenthesis are shared by suffix scans.
@@ -1187,11 +1199,7 @@ module.exports = function createBoundaries(viableGroup) {
           nextClose < lastBracket &&
           (delimiter === '[' || nextClose < lastParen)
         ) {
-          frame.stop = true;
-          // The entire group is punctuation inside one opaque identifier.
-          // No descendant in the word is an active tag or filter.
-          frame.opaque = true;
-          const end = scanCompleteInline(word, payload - start, frame);
+          const end = opaqueGroupEnd(word, marker + 1 - start);
           if (
             end >= nextClose &&
             end < lastBracket &&
@@ -1332,16 +1340,11 @@ module.exports = function createBoundaries(viableGroup) {
 
       if (frame.kind === 'interpolation' && !frame.headRead) {
         frame.headRead = true;
-        if (state.stack[0].opaque) {
-          // This word has no expression head or quoted attribute lists.
-          frame.rich = false;
-        } else {
-          const head = inlineHead(str, i);
-          if (frame.competing) frame.fieldEnd = head?.body ?? str.length;
-          if (!head) return -1;
-          frame.rich = head.rich;
-          i = head.body;
-        }
+        const head = inlineHead(str, i);
+        if (frame.competing) frame.fieldEnd = head?.body ?? str.length;
+        if (!head) return -1;
+        frame.rich = head.rich;
+        i = head.body;
         continue;
       }
 

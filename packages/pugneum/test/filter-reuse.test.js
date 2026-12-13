@@ -937,3 +937,27 @@ test('a returning registration requires an unambiguous live allocation', () => {
     assert.deepEqual(imageWarnings(doc), [expected], mode);
   }
 });
+
+test('an allocated Block keeps its current provider when a registration diverges', () => {
+  for (const index of [0, 1]) {
+    const first = generate('img(src=x)');
+    const second = walk(first, null, {clone: true});
+    const key = first.nodes[0].filename;
+    filter.sources(first)[key] = 'p Changed';
+    const doc = link.assemble({type: 'Block', nodes: [first, second]});
+    const holder = doc.nodes[index];
+    const item = holder.nodes.pop();
+    const current = item.filename;
+    const expected = [current, filter.sources(doc)[current]];
+    const seen = [];
+    item.nodes.push(...parseAt(':probe', current).nodes);
+    holder.nodes.push(...parseAt(':reuse').nodes);
+    filter(doc, {
+      reuse: {type: 'syntax', filter: () => [item]},
+      probe: probeSource(seen),
+    });
+    assert.deepEqual(seen, [expected]);
+    assert.equal(item.filename, current);
+    assert.deepEqual(imageWarnings(doc)[index], expected);
+  }
+});

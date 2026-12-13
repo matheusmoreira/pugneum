@@ -786,6 +786,33 @@ test('each intervening group keeps only its own delimiters during image recovery
   }
 });
 
+test('an accepted field does not decide the next bracketed proposal', () => {
+  const defs = 'references\n  r /r\n';
+  const left = '![r \\@[x]';
+  const render = (content) => pg.render(defs + 'p ' + content);
+  for (const field of ['(t=x)', '(lang=fr id=a)']) {
+    for (const gap of [' ', ' *(hi) ']) {
+      const pair = left + field + gap;
+      const good = '@[r #(b hi])]';
+      const bad = '@[r #(1bad hi])]';
+      assert.equal(
+        parse.scanInlineGroup(pair + good, 0),
+        left.length + field.length,
+      );
+      assert.equal(
+        render(pair + good),
+        render(left + field).slice(0, -4) +
+          ' ' +
+          render(gap.slice(1) + good).slice(3),
+      );
+      const first = pair + bad;
+      const text = '\\@[x]' + field + gap + bad.slice(0, -1);
+      assert.equal(parse.scanInlineGroup(first, 0), first.length);
+      assert.equal(render(first), '<p><img src="/r" alt="' + text + '"></p>');
+    }
+  }
+});
+
 test('a rejected expression cannot promote its quoted data to a sibling', () => {
   const defs = 'references\n  k@[x /short\n  k@[x] /long\n';
   for (const [candidate, alt, rest] of [

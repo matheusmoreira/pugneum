@@ -387,6 +387,46 @@ test('a literal image owns its complete attributes during sibling recovery', () 
   }
 });
 
+test('a literal image protects its escaped text and complete suffix before another wrapper', () => {
+  const defs = 'references\n  r /r\n';
+  const second = '*(![r \\@[x] #(b ok]))';
+  const right = '<strong><img src="/r" alt="\\@[x"> <b>ok]</b></strong>';
+  for (const [first, left] of [
+    ['![r \\@[x] *(\\@[x]', '<img src="/r" alt="\\@[x] *(\\@[x">'],
+    ['![r \\@[x] *(\\@[x]]', '<img src="/r" alt="\\@[x] *(\\@[x]">'],
+    ['![r \\@[x] *(open]', '<img src="/r" alt="\\@[x] *(open">'],
+    [
+      '*(![r \\@[x] ?(](t="@["))',
+      '<strong><img src="/r" alt="\\@[x] ?(" t="@["></strong>',
+    ],
+    [
+      '*(![r \\@[x] ?(](t="xx"))',
+      '<strong><img src="/r" alt="\\@[x] ?(" t="xx"></strong>',
+    ],
+  ]) {
+    const pair = first + ' ' + second;
+    assert.equal(parse.scanInlineGroup(first, 0), first.length);
+    assert.equal(pg.render(defs + 'p ' + first), '<p>' + left + '</p>');
+    assert.equal(parse.scanInlineGroup(pair, 0), first.length, pair);
+    assert.equal(
+      pg.render(defs + 'p ' + pair),
+      '<p>' + left + ' ' + right + '</p>',
+    );
+    assert.equal(
+      pg.render(defs + 'p.\n  ' + first + '\n  ' + second),
+      '<p>' + left + '\n' + right + '</p>',
+    );
+    assert.equal(
+      pg.render(defs + ':table\n  | ' + first + ' | ' + second + ' |'),
+      '<table><tbody><tr><td>' +
+        left +
+        '</td><td>' +
+        right +
+        '</td></tr></tbody></table>',
+    );
+  }
+});
+
 test('one wrapper cannot spend the closing parenthesis of the next', () => {
   const defs = 'references\n  r /r\n';
   const left = '*(![r \\@[x](d[y])';

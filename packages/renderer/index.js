@@ -19,7 +19,7 @@ const {
   appendCallerContent,
 } = require('pugneum-walker/mixin-slots');
 const {readField} = require('pugneum-walker/clone-graph');
-const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
+const collectValidatedFields = Symbol.for('pugneum.collectValidatedFields');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
@@ -258,7 +258,9 @@ class Compiler {
           },
         },
         maxDepth: walk.MAX_AST_DEPTH,
-        [collectCloneFields]: this.fields,
+        // Rendering, including filter body serialization, leaves opaque
+        // list entries for a later ownership transfer.
+        [collectValidatedFields]: this.fields,
       });
     } catch (failure) {
       if (!failure || failure.code !== 'INVALID_AST') throw failure;
@@ -880,14 +882,13 @@ class Compiler {
           };
       }
 
-      // Class/id/attribute shorthand on a call (e.g. +box.highlight, +box#main)
-      // is parsed onto mixin.attrs but has no defined target element, so it
-      // would otherwise be silently dropped. Reject it explicitly rather than
-      // lose the author's intent without a trace.
-      if (
-        (mixin.attrs && mixin.attrs.length > 0) ||
-        (mixin.attributeBlocks && mixin.attributeBlocks.length > 0)
-      ) {
+      // Direct AST calls have no target for attributes. The validated list
+      // lengths suffice even when a provider supplies the list.
+      const hasEntries = (key) => {
+        const list = readField(mixin, key, this.fields);
+        return list && readField(list, 'length', this.fields) > 0;
+      };
+      if (hasEntries('attrs') || hasEntries('attributeBlocks')) {
         this.error(
           'UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
           `Attributes on a call to mixin '${mixin.name}' are not supported; ` +

@@ -2728,11 +2728,11 @@ function hasInterpolation(source) {
 
 function getAttributes(node, options) {
   const view = options[filterLocations].input;
-  node = view(node);
+  const input = view(node);
   const attrs = Object.create(null);
   const sources = Object.create(null);
   Object.defineProperty(attrs, filterAttributeSources, {value: sources});
-  (node.attrs || []).forEach(function (record) {
+  (input.attrs || []).forEach(function (record) {
     const attr = view(record);
     attrs[attr.name] = attr.val;
     delete sources[attr.name];
@@ -2775,13 +2775,16 @@ function getAttributes(node, options) {
   let hasOptions;
   let selected;
   try {
-    hasOptions = Object.prototype.hasOwnProperty.call(filterOptions, node.name);
-    if (hasOptions) selected = filterOptions[node.name];
+    hasOptions = Object.prototype.hasOwnProperty.call(
+      filterOptions,
+      input.name,
+    );
+    if (hasOptions) selected = filterOptions[input.name];
   } catch (cause) {
     throw invalidFilterOptions(
       node,
       options,
-      `could not read options for '${node.name}': ${thrownDetail(cause)}`,
+      `could not read options for '${input.name}': ${thrownDetail(cause)}`,
       cause,
     );
   }
@@ -2798,7 +2801,7 @@ function getAttributes(node, options) {
     throw invalidFilterOptions(
       node,
       options,
-      `could not inspect options for '${node.name}': ${thrownDetail(cause)}`,
+      `could not inspect options for '${input.name}': ${thrownDetail(cause)}`,
       cause,
     );
   }
@@ -2806,7 +2809,7 @@ function getAttributes(node, options) {
     throw invalidFilterOptions(
       node,
       options,
-      `options for '${node.name}' must be an object-like option bag`,
+      `options for '${input.name}' must be an object-like option bag`,
     );
   }
 
@@ -2822,7 +2825,7 @@ function getAttributes(node, options) {
     throw invalidFilterOptions(
       node,
       options,
-      `could not copy options for '${node.name}': ${thrownDetail(cause)}`,
+      `could not copy options for '${input.name}': ${thrownDetail(cause)}`,
       cause,
     );
   }

@@ -1896,7 +1896,7 @@ function applyFilters(ast, filters, options, context) {
             options,
             callback,
           );
-          if (node.block) options[filterLocations].consume(node.block);
+          options[filterLocations].consumeInputs(node);
           applyFilterResult(
             node,
             resolved.type,
@@ -1908,6 +1908,7 @@ function applyFilters(ast, filters, options, context) {
             mixinContext,
             callback.invocation,
           );
+          options[filterLocations].rewritten(node);
           if (resolved.type === 'text' || resolved.type === 'html') {
             const scalar = {
               value: result,
@@ -1976,7 +1977,9 @@ function applyFilters(ast, filters, options, context) {
               context,
             );
           }
+          options[filterLocations].consumeInputs(node);
           rewriteFilter(node, typed.type, typed.value, context);
+          options[filterLocations].rewritten(node);
           context.inputOrigins.set(node, {value: typed.value});
         }
       },

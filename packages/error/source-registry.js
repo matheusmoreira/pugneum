@@ -687,11 +687,8 @@ function trackLocations(
     }
   }
 
-  function consume(record) {
-    const root = edges.get(record);
-    if (!root) return;
+  function consume(stack) {
     const removed = new Set();
-    const stack = [root];
     while (stack.length) {
       const entry = stack.pop();
       const {record, role} = entry;
@@ -862,7 +859,21 @@ function trackLocations(
 
   return {
     add,
-    consume,
+    consume(record) {
+      const entry = edges.get(record);
+      if (entry) consume([entry]);
+    },
+    // A rewrite keeps the invocation and replaces all its outgoing edges.
+    // Retire the old inputs before registering any children of the result,
+    // even when rollback requires keeping the actual fields until commit.
+    consumeInputs(record) {
+      const children = edges.get(record)?.children;
+      if (children) consume(children);
+    },
+    rewritten(record) {
+      const entry = edges.get(record);
+      if (entry) add(record, record.type, entry.parent);
+    },
     afterCallback() {
       // User code may edit a published map directly. A matching publisher
       // can retain its identity even though its copied descriptors changed.

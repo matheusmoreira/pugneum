@@ -101,6 +101,42 @@ test('phase-owned fields use snapshot values while other clone descriptors remai
   );
 });
 
+test('the graph copier reports reuse of owned values across native and data edges', () => {
+  const list = [text('original')];
+  const root = {
+    map: new Map([['list', list]]),
+    aliases: new Set([list]),
+    list,
+    get borrowed() {
+      assert.fail('re-read a materialized property');
+    },
+  };
+  for (const observe of [false, true]) {
+    const seen = [];
+    const copy = cloneGraph(root, {
+      materialize: (value) =>
+        value === root ? new Map([['borrowed', list]]) : undefined,
+      reference(source, key, child) {
+        if (key !== 'borrowed') return false;
+        assert.equal(child, list);
+        return true;
+      },
+      reused: observe
+        ? (source, target) => seen.push([source, target])
+        : undefined,
+    });
+    assert.notEqual(copy.list, list);
+    assert.equal(copy.map.get('list'), copy.list);
+    assert.ok(copy.aliases.has(copy.list));
+    assert.equal(copy.borrowed, list);
+    assert.equal(seen.length, observe ? 2 : 0);
+    for (const [source, target] of seen) {
+      assert.equal(source, list);
+      assert.equal(target, copy.list);
+    }
+  }
+});
+
 test('transactional walks own inherited children, record bodies and accessor-backed list entries', () => {
   const child = text('original');
   const members = [];

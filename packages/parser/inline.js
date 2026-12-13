@@ -69,35 +69,45 @@ function assessGroup(str, start, close, end, referenceText, children) {
 // or reference will emit an image. Keep each interpolation's own token list
 // while its child reader fills it, even when a later token fails.
 class TrialEvidence {
-  heads = [];
+  readers = [];
+
+  track(child, parent) {
+    const entry = {tokens: child.tokens, parent};
+    this.readers.push(entry);
+    return entry;
+  }
 
   read(child) {
     const head = readHead(child);
     if (head) {
       if (head.malformedAt !== undefined) this.malformed = true;
-      this.heads.push({
-        ...head,
-        tokens: child.tokens,
-        eos: child.tokEnd(child.tok('eos')),
-      });
+      child.trial.head = head;
+      child.trial.eos = child.tokEnd(child.tok('eos'));
     }
     child.getTokens();
   }
 
   hasInvalidOwner() {
-    for (const {tokens, end, malformedAt, eos} of this.heads) {
+    // Readers hand off tokens only on success. Walk the original reader
+    // tree from leaves to root so completed children survive a later error
+    // in a mapped field or an interpolated expression.
+    for (let i = this.readers.length - 1; i >= 0; i--) {
+      const {tokens, parent, head, eos, descendant} = this.readers[i];
       const image = tokens.findLastIndex(
         (token) =>
           token.type === 'start-ref-image' ||
           (token.type === 'tag' && token.val.toLowerCase() === 'img'),
       );
-      if (image < 0) continue;
+      if (image < 0 && !descendant) continue;
+      if (parent) parent.descendant = true;
+      if (!head) continue;
+      const {end, malformedAt} = head;
       // Colon expressions form a chain. The deepest image has all the
       // preceding owners. An image in the body belongs to the whole chain.
       // Exclude the image itself and the separator before the child.
       // A plain text expression has no tag head to validate.
       let limit = end;
-      if (image < end) {
+      if (!descendant && image < end) {
         if (tokens[image - 1]?.type !== ':') continue;
         limit = image;
       }
@@ -366,13 +376,33 @@ class InlineReader extends Lexer {
         return;
       }
 
-      const remainder = this._processInlineElement(
-        type,
-        value,
-        prefix,
-        escaped,
-        earliest,
-      );
+      let remainder;
+      try {
+        remainder = this._processInlineElement(
+          type,
+          value,
+          prefix,
+          escaped,
+          earliest,
+        );
+      } catch (error) {
+        if (!this.evidence || !error.code?.startsWith('PUGNEUM:')) throw error;
+        // Only a trial can resume after a failed sibling. The same grammar
+        // must have a complete boundary before we visit any later children.
+        this.evidence.malformed = true;
+        const end =
+          earliest.kind === 'invalid-variable'
+            ? earliest.variable.length ?? -1
+            : scanInlineGroupAt(
+                value,
+                0,
+                this.inlineBoundaryCache,
+                this.referenceText,
+              );
+        if (end < 0) throw error;
+        remainder = value.slice(end);
+        this.colno = endColumn - this.inlineOffset - remainder.length;
+      }
       sawInlineConstruct = true;
       value = remainder;
       prefix = '';
@@ -569,6 +599,7 @@ class InlineReader extends Lexer {
         locationMap,
       },
     );
+    if (this.evidence) child.trial = this.evidence.track(child, this.trial);
     return child;
   }
 

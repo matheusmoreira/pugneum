@@ -283,7 +283,7 @@ function parseVariableAt(str, start) {
     // A valid candidate cannot contain a newline. Check only the candidate
     // when invalid, retaining unclosed-before-invalid diagnostic precedence.
     if (name.includes('\n')) return {error: 'unclosed'};
-    return {error: 'invalid', name};
+    return {error: 'invalid', name, length: close - start + 1};
   }
 
   return {length: close - start + 1, name};

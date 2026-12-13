@@ -44,6 +44,9 @@ function inlineHead(str, start) {
 // The boundary scan needs the body mode. The trial reader also keeps the
 // token boundary between the head (including colon children) and its body.
 function readHead(reader) {
+  // Trials operate on one folded logical line. A lexical failure can leave
+  // the diagnostic column inside a field whose entire input was consumed.
+  const endColumn = reader.colno + reader.input.length;
   let malformedAt;
   while (!endsHead(reader.input, 0)) {
     const before = reader.input;
@@ -55,14 +58,17 @@ function readHead(reader) {
       // A delimited field can fail after consuming its entire spelling.
       // Continue with the actual lexer so a following colon child still
       // chooses its own text mode. The committed reader reports the error.
-      if (before !== reader.input) continue;
-      // An unclosed field has no boundary. For an unrecognized head,
-      // resume at the next attached field, colon or text separator.
-      if (before[0] === '(') return;
-      let i = 1;
-      while (!endsHead(before, i) && before[i] !== '(' && before[i] !== ':')
-        i++;
-      reader.consume(i);
+      if (before === reader.input) {
+        // An unclosed field has no boundary. For an unrecognized head,
+        // resume at the next attached field, colon or text separator.
+        if (before[0] === '(') return;
+        let i = 1;
+        while (!endsHead(before, i) && before[i] !== '(' && before[i] !== ':')
+          i++;
+        reader.consume(i);
+      }
+      // Replay child spans from the actual cursor, including explicit skips.
+      reader.colno = endColumn - reader.input.length;
     }
   }
   return {malformedAt, end: reader.tokens.length};
@@ -141,12 +147,12 @@ function inFieldRange({fields, start}, index) {
 }
 
 module.exports = function createBoundaries(assessGroup) {
-  function openingFrame(str, start) {
+  function openingFrame(str, start, referenceText) {
     const sigil = str[start];
     const frame =
       str[start + 1] === '['
         ? bracketFrame(sigil, false, true)
-        : parenFrame(sigil, false);
+        : parenFrame(sigil, false, referenceText);
     frame.stop = true;
     return frame;
   }
@@ -167,9 +173,9 @@ module.exports = function createBoundaries(assessGroup) {
   }
 
   // Committed input needs its structural extent even when a field is invalid.
-  function scanInlineGroupAt(str, start, cache) {
+  function scanInlineGroupAt(str, start, cache, referenceText) {
     if (!isInlineStart(str, start)) return -1;
-    const frame = openingFrame(str, start);
+    const frame = openingFrame(str, start, referenceText);
     const close = scanCompleteInline(str, start + 2, frame, cache);
     return close === -1 ? -1 : groupExtent(str, start, close).end;
   }

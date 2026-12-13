@@ -1066,6 +1066,41 @@ test('each identity callback resolves its body in the current source view', () =
   }
 });
 
+test('forwarded bodies follow the live output map before root publication', () => {
+  const source = ':outer:middle:inner\n  input';
+  const sources = {};
+  const seen = [];
+  const pass = {
+    type: 'text',
+    filter(input, attrs, {invocation, body}) {
+      seen.push([invocation, body]);
+      sources[attrs.filename] += '\n//- updated';
+      return input;
+    },
+  };
+  const doc = filter(
+    parseAt(':make', 'host.pg'),
+    {
+      make: {type: 'pugneum', filter: () => source},
+      outer: pass,
+      middle: pass,
+      inner: pass,
+    },
+    {sources},
+  );
+  assert.equal(seen.length, 3);
+  for (const [index, [invocation, body]] of seen.entries()) {
+    const current = source + '\n//- updated'.repeat(index);
+    assert.equal(invocation.source, current);
+    assert.deepEqual(body, {
+      filename: doc.nodes[0].filename,
+      line: 2,
+      column: 3,
+      source: current,
+    });
+  }
+});
+
 test('identity bodies follow their own fragment through composition and copying', () => {
   const link = require('pugneum-linker');
   const walk = require('pugneum-walker');

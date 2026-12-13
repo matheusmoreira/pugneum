@@ -1003,6 +1003,138 @@ test('nested defaults use the source of the enclosing selection', () => {
         }
 });
 
+function slotOccurrences(body, {shared = true, reverse = false} = {}) {
+  const sources = ['A', 'B'].map(
+    (label) => 'mixin source\n  block shared\n    ' + body + '\n//- ' + label,
+  );
+  const parts = sources.map(generatedFragment);
+  for (const part of parts) {
+    const [mixin] = part.nodes[0].nodes;
+    part.nodes[0].nodes = mixin.block.nodes;
+  }
+  if (shared) parts[1].nodes[0].nodes[0] = parts[0].nodes[0].nodes[0];
+  if (reverse) {
+    parts.reverse();
+    sources.reverse();
+  }
+  return {parts, sources};
+}
+
+function assertSlotSources(doc, expected) {
+  const root = link.resolve(doc);
+  assert.equal(render(root), render(doc));
+  const sources = filter.sources(root);
+  const actual = [];
+  walk(root, (node) => {
+    if (node.type !== 'Tag') return;
+    const source = sources[node.filename];
+    actual.push(source);
+    for (const record of [...node.attrs, node.block, ...node.block.nodes])
+      assert.equal(sources[record.filename], source);
+  });
+  assert.deepEqual(actual, expected);
+}
+
+test('the first incoming slot reports its own error before and after resolution', () => {
+  for (const reverse of [false, true])
+    for (const shared of [true, false])
+      for (const [body, code] of [
+        ['p(title="#{missing}") body', 'PUGNEUM:UNDEFINED_VARIABLE'],
+        ['br bad', 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT'],
+      ]) {
+        const doc = parse(
+          lex(
+            'mixin local\n  block shared\n+local\n  append shared\n    | extra',
+          ),
+        );
+        const {parts, sources} = slotOccurrences(body, {shared, reverse});
+        doc.nodes[0].block.nodes = parts;
+        const expected = {code, source: sources[0]};
+        assert.throws(() => render(doc), expected);
+        assert.throws(() => render(link.resolve(doc)), expected);
+      }
+});
+
+test('each selected default keeps its incoming source and existing ownership', () => {
+  for (const [prefix, aliased] of [
+    ['', true],
+    ['block nested\n      ', true],
+    ['+relay\n      ', false],
+  ])
+    for (const mode of ['append', 'prepend', 'replace', 'none']) {
+      const doc = parse(
+        lex(
+          'mixin relay\n  block\nmixin local\n  block shared\n+local' +
+            (mode === 'none'
+              ? ''
+              : '\n  ' +
+                (mode === 'replace' ? 'block' : mode) +
+                ' shared\n    | extra'),
+        ),
+      );
+      const {parts, sources} = slotOccurrences(prefix + 'p(title="ok") body');
+      doc.nodes[1].block.nodes = parts;
+      if (mode === 'none' && aliased) {
+        assert.throws(() => link.resolve(doc), {
+          code: 'INVALID_AST',
+          kind: 'alias',
+        });
+      } else assertSlotSources(doc, mode === 'replace' ? [] : sources);
+    }
+});
+
+test('each repeated caller contribution keeps its source through selection', () => {
+  for (const mode of ['append', 'prepend', 'replace'])
+    for (const sharedWrapper of [false, true]) {
+      const doc = parse(
+        lex(
+          'mixin local\n  block shared\n  block shared\n+local\n  block shared',
+        ),
+      );
+      const {parts, sources} = slotOccurrences('p(title="ok") body');
+      const [first, second] = parts;
+      first.nodes[0].nodes[0].mode = mode;
+      if (sharedWrapper) second.nodes[0] = first.nodes[0];
+      doc.nodes[1].block.nodes = parts;
+      const selected =
+        mode === 'replace'
+          ? sources.slice(1)
+          : mode === 'prepend'
+          ? sources.reverse()
+          : sources;
+      assertSlotSources(doc, [...selected, ...selected]);
+    }
+});
+
+test('skipping a given block leaves an active occurrence of its body intact', () => {
+  for (const name of ['first', 'last']) {
+    const doc = parse(
+      lex(
+        'mixin local\n  given first\n    p Live\n  given last\n    p Unused\n+local\n  block ' +
+          name,
+      ),
+    );
+    const [first, last] = doc.nodes[0].block.nodes;
+    last.block = first.block;
+    assert.equal(render(doc), '<p>Live</p>');
+    assert.equal(render(link.resolve(doc)), '<p>Live</p>');
+  }
+});
+
+test('mixed unnamed caller wrappers keep the incoming source on repeated yields', () => {
+  const doc = parse(
+    lex(
+      'mixin relay\n  block\nmixin local\n  block shared\n  block\n  block\n+local\n  block shared',
+    ),
+  );
+  const {parts, sources} = slotOccurrences('+relay\n      p(title="ok") body');
+  const [first, second] = parts;
+  first.nodes[0].nodes = first.nodes[0].nodes[0].nodes;
+  second.nodes[0] = first.nodes[0];
+  doc.nodes[2].block.nodes.push(...parts);
+  assertSlotSources(doc, [...sources, ...sources]);
+});
+
 test('source projection keeps in-place slot defaults under the same ownership check', () => {
   for (const name of ['a', 'b'])
     for (const mode of ['replace', 'append', 'none']) {

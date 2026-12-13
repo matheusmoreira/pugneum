@@ -961,3 +961,33 @@ test('an allocated Block keeps its current provider when a registration diverges
     assert.deepEqual(imageWarnings(doc)[index], expected);
   }
 });
+
+test('an owned returning Block can reacquire a publisher after a role change', () => {
+  const item = Object.assign(priorPublisher(), parseAt(':make').nodes[0]);
+  const source = 'img(src=new)';
+  const doc = filter(
+    {type: 'Block', nodes: [item]},
+    {
+      make: {type: 'pugneum', filter: () => source},
+    },
+  );
+  doc.nodes.pop();
+  const key = item.filename;
+  Object.freeze(item);
+  const before = Object.getOwnPropertyDescriptors(item);
+  doc.nodes.push(...parseAt(':again').nodes);
+  filter(doc, {
+    again: {
+      type: 'syntax',
+      filter: () => [item, parseAt('img(src=fresh)', key)],
+    },
+  });
+  const accepted = doc.nodes[0].nodes[0];
+  assert.notEqual(accepted, item);
+  assert.equal(filter.sources(accepted), filter.sources(doc));
+  assert.deepEqual(Object.getOwnPropertyDescriptors(item), before);
+  assert.deepEqual(imageWarnings(doc), [
+    [key + ' [fragment 2]', source],
+    [key, ''],
+  ]);
+});

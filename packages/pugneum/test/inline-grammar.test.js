@@ -1141,6 +1141,26 @@ test('a disputed image leaves the surrounding prose its required closers', () =>
         );
         assert.deepEqual(parse(raw), parse(expanded));
         assert.equal(render(input), html + extra, input);
+        for (const next of [
+          '*(ok)',
+          '#(i hi])',
+          '![r ok]',
+          '*(#(i hi]) )',
+          '@[r x](title="]")',
+          '*(ok) *(hi)',
+        ]) {
+          const together = input + ' ' + next;
+          assert.equal(
+            parse.scanInlineGroup(together, 0),
+            input.length - extra.length,
+            together,
+          );
+          assert.equal(
+            render(together),
+            html + extra + ' ' + render(next),
+            together,
+          );
+        }
         assert.equal(
           pg.render(defs + ':table\n  | ' + input + ' | next |', {
             warnings: [],

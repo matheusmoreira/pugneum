@@ -12,9 +12,19 @@ const outputAnnotations = [
   Symbol.for('pugneum.generatedOutput'),
 ];
 const remove = ['block', 'attrs', 'attributeBlocks', 'name'];
-const text = {write: ['type', 'val'], remove};
-const syntax = {write: ['type', 'nodes'], remove: [...remove, 'val']};
-const raw = {write: ['type', 'val'], remove: ['file', 'filters']};
+// A line flag belongs to the Text or Block that supplied it. An invocation
+// can reuse that record, but its new result starts without a line role.
+const text = {
+  write: ['type', 'val'],
+  remove,
+  lineFlag: 'isFootnoteSeparator',
+};
+const syntax = {
+  write: ['type', 'nodes'],
+  remove: [...remove, 'val'],
+  lineFlag: 'isFootnoteBody',
+};
+const raw = {...text, remove: ['file', 'filters']};
 
 function fields(input, outputs) {
   // A nested invocation can inherit a publisher from a former Block role.
@@ -23,8 +33,8 @@ function fields(input, outputs) {
     ...outputAnnotations,
     Symbol.for('pugneum.sourceRegistry'),
   ]);
-  for (const {write, remove} of Object.values(outputs)) {
-    for (const key of [...write, ...remove])
+  for (const {write, remove, lineFlag} of Object.values(outputs)) {
+    for (const key of [...write, ...remove, lineFlag])
       if (!input.includes(key)) destinations.add(key);
   }
   return {input, outputs, destinations};
@@ -36,7 +46,7 @@ exports.Filter = fields(['type', 'name', 'attrs', 'block', ...location], {
   text,
   html: text,
   syntax,
-  pugneum: {write: [...syntax.write, ...location], remove: syntax.remove},
+  pugneum: {...syntax, write: [...syntax.write, ...location]},
 });
 exports.RawInclude = fields(['type', 'file', 'filters'], {
   text: raw,

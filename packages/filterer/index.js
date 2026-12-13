@@ -1448,7 +1448,7 @@ function retiresPublisher(node, context) {
 }
 
 function assertCanRewrite(node, type, options, context) {
-  const {write, remove} = filterFields[node.type].outputs[type];
+  const {write, remove, lineFlag} = filterFields[node.type].outputs[type];
   const extensible = Object.isExtensible(node);
   function invalid(key) {
     throw error(
@@ -1457,7 +1457,7 @@ function assertCanRewrite(node, type, options, context) {
       nodeLocation(node, options),
     );
   }
-  for (const key of write) {
+  for (const key of lineFlag in node ? [...write, lineFlag] : write) {
     const descriptor = Object.getOwnPropertyDescriptor(node, key);
     if (
       descriptor
@@ -1496,7 +1496,7 @@ function writeFilterField(node, key, value) {
 }
 
 function rewriteFilter(node, type, value, context, location) {
-  const {remove} = filterFields[node.type].outputs[type];
+  const {remove, lineFlag} = filterFields[node.type].outputs[type];
   const scalar = type === 'text' || type === 'html';
   // Roll back to the first snapshot, but commit the latest rewrite. Later
   // source remaps can use the same snapshot without changing this plan.
@@ -1508,6 +1508,7 @@ function rewriteFilter(node, type, value, context, location) {
   for (const key of filterFields.outputAnnotations)
     if (key in node)
       Object.defineProperty(node, key, {configurable: true, value: null});
+  if (lineFlag in node) writeFilterField(node, lineFlag, undefined);
   if (retiresPublisher(node, context)) writeSourceRegistry(node, undefined);
   writeFilterField(node, 'type', change.output);
   writeFilterField(node, scalar ? 'val' : 'nodes', value);

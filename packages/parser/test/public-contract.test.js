@@ -352,6 +352,30 @@ test('inline errors and warnings originate in expansion and honor parser options
   }
 });
 
+test('mixin calls accept arguments and reject HTML attributes at parse time', () => {
+  for (const [source, line, column] of [
+    ['+box.highlight', 1, 5],
+    ['p #(+box#main)', 1, 9],
+    ['mixin unused\n  +box()(id=x)', 2, 9],
+    ['+box(x)()', 1, 8],
+  ]) {
+    const options = {filename: 'box.pg', source};
+    const raw = JSON.parse(JSON.stringify(lex(source, options)));
+    for (const tokens of [raw, parse.expandInline(raw, options)])
+      assert.throws(() => parse(tokens, options), {
+        code: 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
+        line,
+        column,
+        filename: 'box.pg',
+        source,
+      });
+  }
+  const call = parse(lex('+box(x=y): p.highlight Hi')).nodes[0];
+  assert.deepEqual(call.args, ['x=y']);
+  assert.deepEqual(call.attrs, []);
+  assert.equal(call.block.nodes[0].attrs[0].val, 'highlight');
+});
+
 test('parse rejects non-array token containers at the public boundary', () => {
   [
     undefined,

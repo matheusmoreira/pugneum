@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const parse = require('pugneum-parser');
-const walk = require('pugneum-walker');
 const pg = require('../');
 
 function paragraph(content) {
@@ -13,21 +12,15 @@ function paragraph(content) {
   return parse(lex(source, options), options).nodes[0].block;
 }
 
-// Use the actual independent parse as the oracle. The one additional
-// restriction is checked against the full compiler below.
+// The same parser must make the same decision on a standalone expression.
 function independentExpression(source) {
-  let body;
   try {
-    body = paragraph(source);
+    paragraph(source);
+    return true;
   } catch (error) {
     assert.match(error.code, /^PUGNEUM:/);
     return false;
   }
-  let valid = true;
-  walk(body, (node) => {
-    if (node.type === 'Mixin' && node.call && node.attrs.length) valid = false;
-  });
-  return valid;
 }
 
 test('a reference ends before an expression accepted on its own', () => {

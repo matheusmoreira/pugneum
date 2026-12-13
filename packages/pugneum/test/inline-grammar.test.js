@@ -717,6 +717,60 @@ test('a bracketed candidate must accept its active label before owning its brack
   }
 });
 
+test('rejected reference fields remain data through literal image recovery', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  for (const [prefix, url, before] of [
+    ['![k@[x] ', '/long', ''],
+    ['![r \\@[x] ', '/r', '\\@[x] '],
+  ]) {
+    const previous = pg
+      .render(defs + 'p ' + prefix.trim(), {warnings: []})
+      .slice(3, -4);
+    for (const head of ['@[r]', '![r]', '![r x]']) {
+      for (const data of ['*(hi])', '#(b hi])', 'hi]']) {
+        const trial = head + '(a A title="' + data + '")';
+        const good = trial.replace('a A', 'a b');
+        assert.throws(() => paragraph(trial), {
+          code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+        });
+        const first = prefix + trial;
+        const close = first.lastIndexOf(']');
+        const expected =
+          '<img src="' +
+          url +
+          '" alt="' +
+          before +
+          trial.slice(0, trial.lastIndexOf(']')).replace('"', '&quot;') +
+          '">' +
+          first.slice(close + 1);
+        const right = ' #(b next])';
+        assert.equal(parse.scanInlineGroup(first + right, 0), close + 1, first);
+        assert.equal(
+          pg.render(defs + 'p ' + first + right, {warnings: []}),
+          '<p>' + expected + ' <b>next]</b></p>',
+        );
+        assert.equal(
+          pg.render(defs + 'p ' + prefix + good, {warnings: []}),
+          '<p>' +
+            previous +
+            ' ' +
+            pg.render(defs + 'p ' + good, {warnings: []}).slice(3),
+        );
+      }
+    }
+    const end = prefix + '@[r #(b hi])](href=z)';
+    assert.equal(parse.scanInlineGroup(end, 0), end.length, end);
+    assert.equal(
+      pg.render(defs + 'p ' + end, {warnings: []}),
+      '<p><img src="' +
+        url +
+        '" alt="' +
+        before +
+        '@[r #(b hi])" href="z"></p>',
+    );
+  }
+});
+
 test('only attributes accepted by the proposed reference can hide a bracket', () => {
   const definitions = 'references\n  k@[x /s\n  k@[x] /full\n  r /r\n';
   for (const [suffix, code] of [

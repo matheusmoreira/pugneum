@@ -296,8 +296,23 @@ class InlineReader extends Lexer {
       this.recordInlineMarker(offset + marker);
   }
 
+  // Both expression heads and inline text can meet a malformed variable.
+  // Only a trial may continue, and only at a known closing brace.
+  skipInvalidVariable(variable) {
+    if (!this.evidence || variable.length === undefined)
+      this.raiseVariableError(variable);
+    this.evidence.malformed = true;
+    this.incrementColumn(variable.length);
+    return variable.length;
+  }
+
   emitVariable() {
-    if (!this.inlineMarkers) return super.emitVariable();
+    if (!this.inlineMarkers) {
+      const variable = parseVariableAt(this.input, 0);
+      if (variable.error)
+        return this.consume(this.skipInvalidVariable(variable));
+      return super.emitVariable(variable);
+    }
     // Generated text needs a text introducer at an expression head. It
     // supplies no visible bytes, including immediately after a tag name.
     this.recordInlineMarker(0, '| \\#{');
@@ -390,15 +405,12 @@ class InlineReader extends Lexer {
         // Only a trial can resume after a failed sibling. The same grammar
         // must have a complete boundary before we visit any later children.
         this.evidence.malformed = true;
-        const end =
-          earliest.kind === 'invalid-variable'
-            ? earliest.variable.length ?? -1
-            : scanInlineGroupAt(
-                value,
-                0,
-                this.inlineBoundaryCache,
-                this.referenceText,
-              );
+        const end = scanInlineGroupAt(
+          value,
+          0,
+          this.inlineBoundaryCache,
+          this.referenceText,
+        );
         if (end < 0) throw error;
         remainder = value.slice(end);
         this.colno = endColumn - this.inlineOffset - remainder.length;
@@ -422,8 +434,7 @@ class InlineReader extends Lexer {
     }
     if (earliest.kind === 'invalid-variable') {
       this.incrementColumn(prefix.length + earliest.pos + escaped);
-      this.raiseVariableError(earliest.variable);
-      return;
+      return value.slice(this.skipInvalidVariable(earliest.variable));
     }
 
     const descriptor = inlineShorthandByKind[earliest.kind];

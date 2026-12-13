@@ -1461,8 +1461,7 @@ class Lexer {
     );
   }
 
-  emitVariable() {
-    const variable = parseVariableAt(this.input, 0);
+  emitVariable(variable = parseVariableAt(this.input, 0)) {
     if (variable.error) this.raiseVariableError(variable);
     const tok = this.tok('variable', variable.name);
     this.tokens.push(tok);

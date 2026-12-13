@@ -1443,11 +1443,9 @@ test('selective copies keep earlier owned prototypes and inherited aliases', () 
     external: Object.create(external),
     alias: Object.create(template),
   };
-  const owned = new WeakSet();
-  const initial = cloneGraph(graph, {owned});
-  for (const source of [initial, cloneGraph(initial, {owned})]) {
+  const initial = cloneGraph(graph);
+  for (const source of [initial, cloneGraph(initial)]) {
     const copy = cloneGraph(source, {
-      owned,
       reference: (_, key) => key === 'template',
     });
     const retained = Object.getPrototypeOf(copy.alias);
@@ -1466,6 +1464,34 @@ test('selective copies keep earlier owned prototypes and inherited aliases', () 
     retained.history.push('copy');
     assert.deepEqual(source.template.history, []);
     assert.deepEqual(template.history, []);
+  }
+});
+
+test('ownership follows installed prototype edges without changing the donor', () => {
+  const template = {history: []};
+  const donor = Object.create(template);
+  const external = {unrelated: {}};
+  const graph = {template, donor};
+  for (const substitute of [false, true]) {
+    const published = {history: []};
+    const sharedCopies = substitute
+      ? new Map([[template, published]])
+      : undefined;
+    const {donor: owned, template: target} = cloneGraph(graph, {sharedCopies});
+    assert.equal(Object.getPrototypeOf(owned), target);
+    if (substitute) assert.equal(target, published);
+    assert.equal(Object.getPrototypeOf(cloneGraph(donor)), template);
+    const shared = cloneGraph(owned, {
+      sharedCopies: new Map([[target, target]]),
+    });
+    assert.equal(Object.getPrototypeOf(shared), target);
+    for (const value of [owned, shared]) {
+      const next = cloneGraph(value);
+      next.history.push('one');
+      assert.deepEqual(target.history, []);
+      Object.setPrototypeOf(value, external);
+      assert.equal(Object.getPrototypeOf(cloneGraph(value)), external);
+    }
   }
 });
 

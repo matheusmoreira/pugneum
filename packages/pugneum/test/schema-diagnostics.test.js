@@ -1491,7 +1491,9 @@ test('each call owns metadata inherited from a consumed template or its contents
             External.prototype,
           );
           assert.ok(Object.isFrozen(first.data));
+          const again = walk(first, null, {clone: true});
           part(first).history.push('one');
+          assert.deepEqual(part(again).history, []);
           assert.deepEqual(
             part(second).history,
             [],

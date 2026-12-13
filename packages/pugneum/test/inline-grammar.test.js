@@ -1947,6 +1947,31 @@ test('a shared wrapper keeps the delimiters of a complete nested child', () => {
     }
 });
 
+test('complete and unfinished siblings recover locally in either order', () => {
+  const defs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  const titled = image + '(title="]") ' + image;
+  const groups = [
+    '*(*(' + image + ' *(((x])))) *(' + image + ' *(y]))',
+    '*(*(' + titled + ' `(a]) end)',
+    '*(' + titled + ' `(a] end)',
+    '*(' + image + ' `(a]) ' + image + ' *(hi])',
+  ];
+  const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  const controls = groups.map((s) => {
+    assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
+    return [s, render(s)];
+  });
+  for (const [first, left] of controls) {
+    for (const [second, right] of controls) {
+      const joined = first + second;
+      assert.equal(parse.scanInlineGroup(joined, 0), first.length, joined);
+      assert.equal(render(joined), left + right, joined);
+      checkNeighbors(defs, first, second, left, right);
+    }
+  }
+});
+
 test('the active abbreviation term owns its child resource delimiters', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);

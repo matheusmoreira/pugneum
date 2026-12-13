@@ -327,8 +327,9 @@ function filterInputs(fields) {
     // Preflight accepts the length alone on an optional attribute block list.
     if (key === 'attributeBlocks')
       return length === list.length ? list : new Array(length);
-    let changed = !!cloneGraph.materializedFields(list, fields);
-    if (!changed && !descend) return list;
+    // Shallow views drive traversal across callbacks. Snapshot the accepted
+    // child identities even if every slot still matches when traversal starts.
+    let changed = !descend || !!cloneGraph.materializedFields(list, fields);
     const values = new Array(length);
     for (let i = 0; i < length; i++) {
       const item = cloneGraph.readField(list, String(i), fields);
@@ -2360,8 +2361,11 @@ function applyFilters(ast, filters, options, context) {
           assertCanRewrite(node, resolved.type, options, context);
           if (resolved.type === 'pugneum' && context.sourceState.root)
             assertCanRetainSources(context.sourceState.root, node, options);
+          // Nested callbacks and descriptor lookups can change the original
+          // invocation after we first read it. Reapply its accepted fields
+          // while retaining the compiler's rewrites of the physical children.
           const body = getBodyAsTypedValue(
-            input,
+            context.inputs.view(node),
             options,
             context,
             resolved.type,

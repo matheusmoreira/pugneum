@@ -1226,6 +1226,75 @@ test('a malformed tag keeps its diagnostic when its child is a real image', () =
   }
 });
 
+test('rejected groups retain the lexical fields of their descendants', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /long\n';
+  const example = '![r \\@[x] a]';
+  const render = (source) => pg.render(defs + source, {warnings: []});
+  for (const wrap of [
+    (s) => '*(' + s + ')',
+    (s) => '#(b *(@(/url ' + s + ')))',
+  ]) {
+    for (const head of [
+      (pair) => '#(i(' + pair + ' t="' + example + '"))',
+      (pair) => '!(x)(' + pair + ' t="' + example + '")',
+      (pair) => '@[r](' + pair + ' t="' + example + '")',
+      (pair) => '![r alt](' + pair + ' t="' + example + '")',
+      (pair) => '!("' + example + '")(' + pair + ')',
+    ]) {
+      const accepted = wrap(head('a b'));
+      const rejected = wrap(head('a A'));
+      const open = accepted.slice(0, -1);
+      assert.throws(() => paragraph(rejected), {
+        code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+      });
+      assert.throws(() => paragraph(open), {code: 'PUGNEUM:NO_END_BRACKET'});
+      for (const image of ['![r \\@[x]', '![k@[x]']) {
+        assert.equal(
+          parse.scanInlineGroup(image + ' ' + accepted, 0),
+          image.length,
+          accepted,
+        );
+        for (const trial of [rejected, open]) {
+          const control = '![r word ' + trial;
+          const input = image + ' ' + trial;
+          const end = image.length + 1 + parse.scanInlineGroup(control, 0) - 9;
+          assert.equal(end, input.lastIndexOf(']') + 1, control);
+          assert.equal(parse.scanInlineGroup(input, 0), end, input);
+          const raw = lex('p ' + input);
+          const expanded = parse.expandInline(raw);
+          assert.equal(
+            expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
+            end + 2,
+          );
+          assert.deepEqual(parse(raw), parse(expanded));
+          const alt = paragraph(input).nodes[0].block.nodes[0].val;
+          assert.equal(
+            alt,
+            (image === '![k@[x]' ? '' : '\\@[x] ') +
+              trial.slice(0, trial.lastIndexOf(']')),
+            input,
+          );
+          const html = render('p ' + input).slice(3, -4);
+          assert.equal(render('p.\r\n  ' + input), '<p>' + html + '</p>');
+          assert.equal(
+            render(':table\n  | ' + input + ' | next |'),
+            '<table><tbody><tr><td>' +
+              html +
+              '</td><td>next</td></tr></tbody></table>',
+          );
+        }
+        const active = image + ' ' + wrap('#(i(a A) ' + example + ')');
+        assert.equal(parse.scanInlineGroup(active, 0), image.length, active);
+        assert.throws(
+          () => paragraph(active),
+          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
+          active,
+        );
+      }
+    }
+  }
+});
+
 test('escaped examples in rejected fields retain plain image grammar', () => {
   const literal = '![r word ';
   const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';

@@ -1135,6 +1135,44 @@ test('mixed unnamed caller wrappers keep the incoming source on repeated yields'
   assertSlotSources(doc, [...sources, ...sources]);
 });
 
+test('retained comment content follows the selected slot even when unbuffered', () => {
+  for (const comment of ['//', '//-']) {
+    const doc = parse(
+      lex('mixin local\n  block shared\n+local\n  append shared\n    | extra'),
+    );
+    const {parts, sources} = slotOccurrences(
+      comment + ' comment\n      content',
+    );
+    doc.nodes[0].block.nodes = parts;
+    const root = link.resolve(doc);
+    assert.equal(render(root), render(doc));
+    const map = filter.sources(root);
+    const actual = [];
+    walk(root, (node) => {
+      if (node.type !== 'BlockComment') return;
+      actual.push(map[node.filename]);
+      assert.equal(map[node.block.filename], actual.at(-1));
+      assert.equal(map[node.block.nodes[0].filename], actual.at(-1));
+    });
+    assert.deepEqual(actual, sources);
+  }
+});
+
+test('a nested declaration can carry a local source or inherit the incoming slot', () => {
+  for (const local of [false, true]) {
+    const doc = parse(
+      lex('mixin local\n  block shared\n+local\n  append shared\n    | extra'),
+    );
+    const {parts, sources} = slotOccurrences(
+      'mixin inner\n      p(title="ok") body\n    +inner',
+    );
+    const declaration = parts[0].nodes[0].nodes[0].nodes[0];
+    if (!local) delete declaration[Symbol.for('pugneum.sourceRegistry')];
+    doc.nodes[0].block.nodes = parts;
+    assertSlotSources(doc, local ? [sources[0], sources[0]] : sources);
+  }
+});
+
 test('source projection keeps in-place slot defaults under the same ownership check', () => {
   for (const name of ['a', 'b'])
     for (const mode of ['replace', 'append', 'none']) {

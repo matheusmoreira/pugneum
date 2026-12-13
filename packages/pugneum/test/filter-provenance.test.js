@@ -4485,3 +4485,113 @@ test('a missing generated frame keeps its own invocation, body and warning', () 
     }
   }
 });
+
+function observeOptionalEntry(node) {
+  const entries = [];
+  let reads = 0;
+  Object.defineProperty(entries, 0, {
+    get() {
+      assert.equal(this, entries);
+      if (++reads > 1) throw Error('optional entry read twice');
+      return {data: 'accepted'};
+    },
+  });
+  node.attributeBlocks = entries;
+  Object.defineProperty(node, 'metadata', {
+    get() {
+      assert.fail('read unrelated metadata');
+    },
+  });
+  return () => reads;
+}
+
+test('filter preflight leaves opaque entries for the next ownership copy', () => {
+  const walk = require('pugneum-walker');
+  const link = require('pugneum-linker');
+  for (const type of ['Tag', 'InterpolatedTag', 'Mixin']) {
+    for (const copy of [
+      (root) => walk(root, null, {clone: true}),
+      (root) => link.resolve(root, {warnings: []}),
+    ]) {
+      const root = parseAt(
+        type === 'Mixin' ? 'mixin local\n  p body' : 'p body',
+        'host.pg',
+      );
+      const [node] = root.nodes;
+      if (type === 'InterpolatedTag') Object.assign(node, {type, expr: 'p'});
+      const reads = observeOptionalEntry(node);
+      filter(root, {});
+      assert.equal(reads(), 0, type);
+      copy(root);
+      assert.equal(reads(), 1, type);
+    }
+  }
+});
+
+test('publication observes optional entries once after successful filtering', () => {
+  for (const frozen of [false, true]) {
+    const root = make('p base');
+    const registry = filter.sources(root);
+    if (frozen) Object.freeze(registry);
+    const reads = observeOptionalEntry(root.nodes[0].nodes[0]);
+    filter(root, {});
+    assert.equal(reads(), 0);
+    const [more, late] = parseAt(':more\n:late', 'host.pg').nodes;
+    root.nodes.push(more, late);
+    let fail = true;
+    const run = () =>
+      filter(root, {
+        more: {type: 'pugneum', filter: () => 'p New'},
+        late: {
+          type: 'text',
+          filter() {
+            if (fail) throw Error('stop');
+            return '';
+          },
+        },
+      });
+    assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR', message: /stop/});
+    assert.equal(reads(), 0);
+    assert.equal(more.type, 'Filter');
+    assert.equal(filter.sources(root), registry);
+    fail = false;
+    run();
+    assert.equal(reads(), frozen ? 1 : 0);
+    assert.equal(filter.sources(root)[more.filename], 'p New');
+  }
+});
+
+test('a saved scalar reserves its accepted value before projection', () => {
+  const root = make('p base');
+  const key = root.nodes[0].filename;
+  const prior = parseAt(':text\n  body', 'holder.pg');
+  prior.nodes[0].block.nodes[0].filename = key;
+  const [saved] = filter(prior, {}).nodes;
+  let reads = 0;
+  Object.defineProperty(saved, 'val', {
+    configurable: true,
+    get() {
+      if (++reads > 1) throw Error('saved scalar read twice');
+      return 'body';
+    },
+  });
+  root.nodes.unshift(saved);
+  root.nodes[1].nodes = parseAt(':probe', key).nodes;
+  let seen;
+  filter(
+    root,
+    {
+      probe: {
+        type: 'text',
+        filter(_, attrs, {invocation}) {
+          seen = [reads, invocation.filename, invocation.source];
+          Object.defineProperty(saved, 'val', {value: 'edited'});
+          return '';
+        },
+      },
+    },
+    {sources: {[key]: 'override'}},
+  );
+  assert.deepEqual(seen, [1, key + ' [fragment 2]', 'p base']);
+  assert.equal(saved.val, 'edited');
+});

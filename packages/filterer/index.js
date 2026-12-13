@@ -1710,18 +1710,17 @@ function transformFilterTree(
   after,
   parents,
   mixins,
-  compilation,
+  context,
   options,
-  prevalidated,
-  projection,
+  rootCall,
 ) {
   const validation = {
     allowAliases: false,
-    compilationContext: compilation,
+    compilationContext: context.compilation,
     locate: options[filterLocations].preflight,
     maxDepth: walk.MAX_AST_DEPTH,
   };
-  if (!prevalidated) walk.validate(ast, validation);
+  if (!rootCall) walk.validate(ast, validation);
 
   function visit(node) {
     before(node);
@@ -1770,6 +1769,12 @@ function transformFilterTree(
   }
 
   visit(ast);
+  // Nested consumers still choose the transition for each input. At the
+  // document boundary, validate and project the final escaped values.
+  if (rootCall)
+    for (const node of context.typedOutputs)
+      finalizeTypedFilterOutput(node, context);
+  const projection = context.rootProjection;
   if (projection) {
     validation[Symbol.for('pugneum.collectValidatedObjects')] = projection;
     validation[Symbol.for('pugneum.collectCloneFields')] = projection.fields;
@@ -2028,14 +2033,11 @@ function applyFilters(ast, filters, options, context) {
       },
       parents,
       mixinContext,
-      context.compilation,
+      context,
       options,
       rootCall,
-      rootCall && context.rootProjection,
     );
     if (rootCall) {
-      for (const node of context.typedOutputs)
-        finalizeTypedFilterOutput(node, context);
       if (
         context.sourceState.root &&
         (context.sourceState.entries.length ||

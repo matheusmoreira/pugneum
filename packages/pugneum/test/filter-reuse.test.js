@@ -5,6 +5,7 @@ const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const parse = require('pugneum-parser');
 const filter = require('pugneum-filterer');
+const link = require('pugneum-linker');
 const render = require('pugneum-renderer');
 const walk = require('pugneum-walker');
 const pg = require('../');
@@ -104,4 +105,148 @@ test('a later failure rolls back reintroduced syntax and permits a retry', () =>
   fail = false;
   assert.equal(render(run()), 'wordwordok');
   assert.equal(doc.nodes[1].nodes[0], word);
+});
+
+function finalizedText() {
+  return filter(parseAt(':text\n  <'), {}).nodes[0];
+}
+
+function consumeAsText(block) {
+  const doc = parseAt(':outer', 'outer.pg');
+  doc.nodes[0].block = block;
+  let seen;
+  filter(doc, {
+    outer: {
+      type: 'text',
+      filter(input, attrs, {body}) {
+        seen = [input, body.line, body.column];
+        return input;
+      },
+    },
+  });
+  return [render(doc), ...seen];
+}
+
+test('a new HTML result supersedes an earlier text result with the same bytes', () => {
+  const expected = ['&amp;lt;', '&lt;', 2, 3];
+  for (const mode of ['fresh', 'unchanged', 'different', 'same', 'inherited']) {
+    const doc = parseAt(':verbatim\n  &lt;');
+    const prior = finalizedText();
+    if (mode === 'unchanged') doc.nodes[0] = prior;
+    else if (mode === 'inherited') Object.setPrototypeOf(doc.nodes[0], prior);
+    else if (mode !== 'fresh') {
+      if (mode === 'different') doc.nodes[0].block.nodes[0].val = '&gt;';
+      doc.nodes[0] = Object.assign(prior, doc.nodes[0]);
+    }
+    filter(doc, {});
+    assert.equal(render(doc), mode === 'different' ? '&gt;' : '&lt;');
+    const result = consumeAsText(doc);
+    if (mode === 'unchanged') assert.deepEqual(result, ['&lt;', '<', 2, 3]);
+    else if (mode === 'different')
+      assert.deepEqual(result, ['&amp;gt;', '&gt;', 2, 3]);
+    else assert.deepEqual(result, expected, mode);
+  }
+});
+
+test('nested and include rewrites retire the previous literal interpretation', () => {
+  for (const include of [false, true]) {
+    const doc = parseAt(
+      include ? 'include:verbatim file' : ':verbatim\n  &lt;',
+    );
+    doc.nodes[0] = Object.assign(finalizedText(), doc.nodes[0]);
+    if (include) {
+      doc.nodes[0].file.str = '&lt;';
+      filter(doc, {});
+    }
+    assert.deepEqual(consumeAsText(doc), [
+      '&amp;lt;',
+      '&lt;',
+      ...(include ? [1, 1] : [2, 3]),
+    ]);
+  }
+});
+
+test('owned invocation copies can replace frozen output annotations', () => {
+  for (const owner of ['assembly', 'syntax']) {
+    for (const name of ['text', 'verbatim']) {
+      const invocation = finalizedText();
+      delete invocation.val;
+      Object.assign(invocation, parseAt(':' + name + '\n  &lt;').nodes[0]);
+      Object.freeze(invocation);
+      const before = Object.getOwnPropertyDescriptors(invocation);
+      const doc =
+        owner === 'assembly'
+          ? link.assemble({type: 'Block', nodes: [invocation]})
+          : parseAt(':bring');
+      filter(doc, {bring: {type: 'syntax', filter: () => [invocation]}});
+      const block = owner === 'assembly' ? doc : doc.nodes[0];
+      assert.notEqual(block.nodes[0], invocation);
+      assert.equal(render(block), name === 'text' ? '&amp;lt;' : '&lt;');
+      const [html, input] = consumeAsText(block);
+      assert.deepEqual([html, input], ['&amp;lt;', '&lt;']);
+      assert.deepEqual(Object.getOwnPropertyDescriptors(invocation), before);
+    }
+  }
+});
+
+test('projection preserves the current type of a rewritten scalar', () => {
+  const root = filter(parseAt(':make'), {
+    make: {type: 'pugneum', filter: () => 'p Local'},
+  });
+  const registry = Object.freeze(filter.sources(root));
+  const [first, more] = parseAt(':first\n:more').nodes;
+  const prior = finalizedText();
+  prior.data = Object.freeze({registry});
+  root.nodes.push(first);
+  filter(root, {
+    first: {
+      type: 'syntax',
+      filter: () => [prior, Object.freeze({type: 'Text', val: ''})],
+    },
+  });
+  first.nodes.pop();
+  const [node] = first.nodes;
+  Object.assign(node, parseAt(':verbatim\n  &lt;').nodes[0]);
+  root.nodes.push(more);
+  filter(root, {more: {type: 'pugneum', filter: () => 'p More'}});
+  assert.equal(first.nodes[0], node);
+  assert.equal(node.data.registry, filter.sources(root));
+  assert.equal(node.data.registry[more.filename], 'p More');
+  assert.deepEqual(consumeAsText(first), ['&amp;lt;', '&lt;', 2, 3]);
+});
+
+test('locked scalar annotations fail before callbacks and a later error restores them', () => {
+  for (const mode of ['literalText', 'scalarBody', 'rollback']) {
+    const doc = parseAt(':replace\n  &lt;\n:late');
+    const node = Object.assign(finalizedText(), doc.nodes[0]);
+    doc.nodes[0] = node;
+    if (mode !== 'rollback')
+      Object.defineProperty(node, Symbol.for('pugneum.' + mode), {
+        configurable: false,
+      });
+    const before = Object.getOwnPropertyDescriptors(node);
+    let calls = 0;
+    const run = () =>
+      filter(doc, {
+        replace: {
+          type: 'html',
+          filter(input) {
+            calls++;
+            return input;
+          },
+        },
+        late: {
+          type: 'text',
+          filter() {
+            throw Error('stop');
+          },
+        },
+      });
+    assert.throws(run, {
+      code:
+        mode === 'rollback' ? 'PUGNEUM:FILTER_ERROR' : 'PUGNEUM:INVALID_AST',
+    });
+    assert.equal(calls, mode === 'rollback' ? 1 : 0);
+    assert.deepEqual(Object.getOwnPropertyDescriptors(node), before);
+  }
 });

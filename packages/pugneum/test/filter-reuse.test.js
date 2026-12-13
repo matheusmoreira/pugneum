@@ -1318,6 +1318,128 @@ test('a declaration keeps its own spelling across a different enclosing rename',
   }
 });
 
+test('a declaration rename requires a match for each reference to its map', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const pair = (a, b) =>
+    filter(parseAt(':make\n:other'), {
+      make: {type: 'pugneum', filter: () => a},
+      other: {type: 'pugneum', filter: () => b},
+    });
+  const sources = ['mixin a\n  img(src=a)', 'mixin b\n  img(src=b)'];
+  for (const mode of ['separate', 'combined', 'shared']) {
+    for (const order of ['first', 'last', 'absent']) {
+      for (const frozen of [false, true]) {
+        const donor = pair(...sources);
+        const items = donor.nodes.splice(0);
+        const names = items.map((item) => item.filename);
+        const doc = link.assemble({
+          type: 'Block',
+          nodes: [pair('p First', 'p Second'), donor],
+        });
+        const registry = filter.sources(donor);
+        const changed = frozen ? 0 : 1;
+        registry[names[changed]] = 'changed';
+        const metadata = () =>
+          Object.freeze({registry, origins: registry[origins]});
+        const original = items.map((item) => item.nodes[0]);
+        original[0].metadata = metadata();
+        original[1].metadata =
+          mode === 'shared' ? original[0].metadata : metadata();
+        if (frozen) items.forEach(Object.freeze);
+        const before = original.map(Object.getOwnPropertyDescriptors);
+        const [reuse, more, publish, ...calls] = parseAt(
+          ':reuse\n:more\n:publish\n+a\n+b',
+        ).nodes;
+        const separate = mode === 'separate';
+        if (order === 'first') doc.nodes.push(publish);
+        doc.nodes.push(reuse);
+        if (separate) doc.nodes.push(more);
+        if (order === 'last') doc.nodes.push(publish);
+        doc.nodes.push(...calls);
+        const filters = {
+          reuse: {
+            type: 'syntax',
+            filter: () => (separate ? [items[0]] : items),
+          },
+          more: {type: 'syntax', filter: () => [items[1]]},
+          publish: {type: 'syntax', filter: () => [donor]},
+          late: {
+            type: 'text',
+            filter() {
+              throw Error('late');
+            },
+          },
+        };
+        if (order === 'last') {
+          doc.nodes.push(...parseAt(':late').nodes);
+          assert.throws(() => filter(doc, filters), {
+            code: 'PUGNEUM:FILTER_ERROR',
+            message: /late/,
+          });
+          assert.deepEqual(
+            original.map(Object.getOwnPropertyDescriptors),
+            before,
+          );
+          assert.deepEqual(
+            original.map((d) => d.block.filename),
+            names,
+          );
+          doc.nodes.pop();
+        }
+        filter(doc, filters);
+        const expected = names.map((key, i) =>
+          i !== changed
+            ? [key + ' [fragment 2]', sources[i]]
+            : order === 'absent'
+            ? [key, '']
+            : [key + ' [fragment 3]', 'changed'],
+        );
+        assert.deepEqual(imageWarnings(doc), expected, mode);
+        const declarations = (
+          separate ? [...reuse.nodes, ...more.nodes] : reuse.nodes
+        ).map((item) => item.nodes[0]);
+        if (mode === 'shared')
+          assert.equal(declarations[0].metadata, declarations[1].metadata);
+        for (const [i, declaration] of declarations.entries()) {
+          const retained = filter.sources(declaration);
+          assert.equal(retained[declaration.filename], registry[names[i]]);
+          if (mode !== 'shared' || i === changed) {
+            assert.equal(declaration.metadata.registry, retained);
+            assert.equal(declaration.metadata.origins, retained[origins]);
+          }
+          declaration.block.nodes.push(
+            ...parseAt(':probe', declaration.filename).nodes,
+          );
+        }
+        const seen = [];
+        filter(doc, {
+          probe: {
+            type: 'text',
+            filter(_, attrs, {invocation}) {
+              seen.push([invocation.filename, invocation.source]);
+              return invocation.source;
+            },
+          },
+        });
+        assert.deepEqual(seen, expected);
+        assert.deepEqual(imageWarnings(doc), expected);
+        assert.equal(
+          render(doc),
+          '<p>First</p><p>Second</p><img src="a">' +
+            expected[0][1] +
+            '<img src="b">' +
+            expected[1][1],
+        );
+        if (frozen)
+          assert.deepEqual(
+            original.map(Object.getOwnPropertyDescriptors),
+            before,
+          );
+      }
+    }
+  }
+});
+
 test('nested syntax inherits verified ancestors across a private source map', () => {
   for (const mode of [
     'shared',

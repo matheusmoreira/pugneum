@@ -394,6 +394,10 @@ test('a literal image protects its escaped text and complete suffix before anoth
   for (const [first, left] of [
     ['![r \\@[x] *(\\@[x]', '<img src="/r" alt="\\@[x] *(\\@[x">'],
     ['![r \\@[x] *(\\@[x]]', '<img src="/r" alt="\\@[x] *(\\@[x]">'],
+    [
+      '*(![r \\@[x] ?(\\@[x](t="]"))',
+      '<strong><img src="/r" alt="\\@[x] ?(\\@[x" t="]"></strong>',
+    ],
     ['![r \\@[x] *(open]', '<img src="/r" alt="\\@[x] *(open">'],
     [
       '*(![r \\@[x] ?(](t="@["))',
@@ -404,26 +408,9 @@ test('a literal image protects its escaped text and complete suffix before anoth
       '<strong><img src="/r" alt="\\@[x] ?(" t="xx"></strong>',
     ],
   ]) {
-    const pair = first + ' ' + second;
     assert.equal(parse.scanInlineGroup(first, 0), first.length);
     assert.equal(pg.render(defs + 'p ' + first), '<p>' + left + '</p>');
-    assert.equal(parse.scanInlineGroup(pair, 0), first.length, pair);
-    assert.equal(
-      pg.render(defs + 'p ' + pair),
-      '<p>' + left + ' ' + right + '</p>',
-    );
-    assert.equal(
-      pg.render(defs + 'p.\n  ' + first + '\n  ' + second),
-      '<p>' + left + '\n' + right + '</p>',
-    );
-    assert.equal(
-      pg.render(defs + ':table\n  | ' + first + ' | ' + second + ' |'),
-      '<table><tbody><tr><td>' +
-        left +
-        '</td><td>' +
-        right +
-        '</td></tr></tbody></table>',
-    );
+    checkNeighbors(defs, first, second, left, right);
   }
 });
 

@@ -37,7 +37,13 @@ module.exports = function cloneGraph(root, options = {}) {
     if (value === null || typeof value !== 'object') return value;
     if (options.sharedCopies?.has(value))
       return options.sharedCopies.get(value);
-    if (copies.has(value)) return copies.get(value);
+    if (copies.has(value)) {
+      // Reuse can come from metadata, native containers or a structural
+      // attachment. Report the same owned identity whichever path led here.
+      const copy = copies.get(value);
+      options.reused?.(value, copy);
+      return copy;
+    }
     options.compilationContext?.charge(
       'materializedNodes',
       1,
@@ -226,7 +232,7 @@ module.exports = function cloneGraph(root, options = {}) {
         descriptor.get = bindReader(descriptor.get, value);
       if (
         Object.hasOwn(descriptor, 'value') &&
-        !options.reference?.(value, key)
+        !options.reference?.(value, key, descriptor.value)
       )
         descriptor.value = allocate(descriptor.value);
       ownDescriptors.set(key, descriptor);

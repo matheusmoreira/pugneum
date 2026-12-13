@@ -1214,3 +1214,40 @@ test('a nested generation retains verified ancestor renames through syntax reuse
     }
   }
 });
+
+test('a private mixin body stays scoped when assembly combines its sources', () => {
+  const own = 'mixin card\n  img(src=own)';
+  const other = 'img(src=other)';
+  let doc = generate(own);
+  doc.nodes.push(...parseAt(':other').nodes);
+  filter(doc, {other: {type: 'pugneum', filter: () => other}});
+  let [parent, previous] = doc.nodes.splice(0);
+  const key = previous.filename;
+  for (const pass of ['initial', 'copy', 'assembled']) {
+    const body = parent.nodes[0].block;
+    if (pass !== 'initial') body.nodes.pop();
+    const name = pass === 'assembled' ? key + ' [fragment 2]' : key;
+    assert.equal(filter.sources(doc)[name], other);
+    body.nodes.push(parseAt('img(src=fresh)\n:probe', name));
+    doc.nodes = parseAt(':reuse\n+card').nodes;
+    const seen = [];
+    filter(doc, {
+      reuse: {type: 'syntax', filter: () => [parent]},
+      probe: probeSource(seen),
+    });
+    assert.deepEqual(seen, [[name, '']], pass);
+    assert.deepEqual(
+      imageWarnings(doc),
+      [
+        [parent.filename, own],
+        [name, ''],
+      ],
+      pass,
+    );
+    assert.equal(render(doc), '<img src="own"><img src="fresh">missing', pass);
+    if (pass === 'assembled') break;
+    doc =
+      pass === 'initial' ? walk(doc, null, {clone: true}) : link.assemble(doc);
+    parent = doc.nodes[0].nodes[0];
+  }
+});

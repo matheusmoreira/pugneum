@@ -210,7 +210,7 @@ function generatedAllocation(block, registry, token, filename) {
     const record = records.get(name);
     if (
       allocation &&
-      record?.identity !== allocation &&
+      !record?.identities.has(allocation) &&
       !record?.predecessors?.has(allocation)
     )
       continue;
@@ -222,7 +222,9 @@ function generatedAllocation(block, registry, token, filename) {
       candidates.push(name);
   }
   if (!candidates.length) return;
-  if (candidates.length === 1 && candidates[0] === filename) return filename;
+  // An accepted allocation can have a stale descriptor at the same name.
+  if (!allocation && candidates.length === 1 && candidates[0] === filename)
+    return filename;
   // Divergent copies can have the same token and former spelling. Only
   // an identifiable provider can distinguish them. Never choose by order.
   const identify = sourceEntryIdentities();
@@ -238,7 +240,7 @@ function generatedAllocation(block, registry, token, filename) {
       : generatedProviders.get(token);
     if (!sameProvider(provider, registry, origins, name, identify)) continue;
     // An unchanged copy can appear after any number of overrides.
-    if (allocation && record.identity === allocation) return name;
+    if (allocation && record.identities.has(allocation)) return name;
     if (selected !== undefined) ambiguous = true;
     selected = name;
   }
@@ -294,11 +296,13 @@ function isGeneratedBinding(block, registry) {
 // evidence than the provider it had when first generated. Keep that evidence
 // even for an unchanged spelling, without keeping the source graph alive.
 function acceptGeneratedAllocation(block, registry, filename, remember) {
-  const allocation = allocationRecords(registry)?.get(filename)?.identity;
-  if (!allocation) return;
+  const identities = allocationRecords(registry)?.get(filename)?.identities;
+  if (!identities) return;
   const token = Object.getOwnPropertyDescriptor(block, generatedOutput)?.value;
   if (!token || generatedToken(registry, filename) !== token) return;
-  generatedLocation(block, token, remember).allocation = allocation;
+  const location = generatedLocation(block, token, remember);
+  if (!identities.has(location.allocation))
+    location.allocation = identities.values().next().value;
 }
 
 function copySourceIdentities(copy, original, isRegistry) {
@@ -1944,7 +1948,7 @@ function allocateNames(
   for (const {entries} of carriers) {
     for (const entry of entries) {
       const {key, group, providers, origin, record, prior} = entry;
-      if (!record) continue;
+      if (record?.base === undefined) continue;
       group.disambiguated = true;
       if (!providers.current.has(origin))
         providers.current.set(origin, {wasSuffix: key !== group.base});
@@ -2068,8 +2072,10 @@ function compose(registries, overlay, authoredNames, active) {
       const originalKey = prior ? 'original' : key;
       const projected =
         identify(original, originalKey) !== identify(originsOut, name);
-      if (!group.disambiguated && !projected) continue;
-      const record = {base: group.base};
+      // Every projection accepts a provider, even before the first
+      // collision. Only an allocated name gets priority in the next pass.
+      const record = {identities: new Set()};
+      if (group.disambiguated || projected) record.base = group.base;
       if (provider.previous) record.previous = provider.previous;
       // A copy alone cannot reestablish a historical match revoked by
       // directly editing either provider. Restoring the descriptors can.
@@ -2088,7 +2094,7 @@ function compose(registries, overlay, authoredNames, active) {
     // An occurrence can be absent while its map is copied, merged or
     // split. Only predecessors of the surviving registration contribute.
     for (const {key, record: previous} of entries) {
-      if (!previous?.identity) continue;
+      if (!previous) continue;
       const name = names.get(key) ?? key;
       const record = allocations.get(name);
       if (
@@ -2103,14 +2109,18 @@ function compose(registries, overlay, authoredNames, active) {
         key,
         identify,
       );
-      if (live) {
-        if (!successors.has(previous.identity))
-          successors.set(previous.identity, {
+      for (const identity of previous.identities) {
+        if (!live) {
+          inheritAllocation(record, identity, previous.provider);
+          continue;
+        }
+        if (!successors.has(identity))
+          successors.set(identity, {
             provider: previous.provider,
             records: new Map(),
           });
-        successors.get(previous.identity).records.set(record, name);
-      } else inheritAllocation(record, previous.identity, previous.provider);
+        successors.get(identity).records.set(record, name);
+      }
       for (const [id, guard] of previous.predecessors || []) {
         const matches = guard
           ? sameProvider(guard, registry, origins, key, identify)
@@ -2159,20 +2169,33 @@ function compose(registries, overlay, authoredNames, active) {
   }
   // An explicit override can fork two otherwise identical copies before
   // they are composed together. Keep the prior identity on ordinary copies
-  // and renames only. An off-tree occurrence can follow a unique override.
+  // and renames only. Equal providers can converge here, so retain every
+  // unchanged identity. An off-tree occurrence can follow a unique override.
   for (const [identity, {provider, records}] of successors) {
     for (const [record, name] of records) {
       if (
         records.size === 1 &&
-        !record.identity &&
         sameSourceEntry(provider, sources, name, identify)
       ) {
-        record.identity = identity;
+        record.identities.add(identity);
         record.predecessors?.delete(identity);
       } else inheritAllocation(record, identity);
     }
   }
-  for (const record of allocations.values()) record.identity ??= Symbol();
+  for (const [name, record] of allocations) {
+    if (record.identities.size) continue;
+    // A singleton still supplied by its original generation can return
+    // directly to that publisher. Compare after the overlay has selected
+    // the accepted descriptors, before introducing a distinct identity.
+    if (record.base === undefined && !record.predecessors) {
+      const provider = generatedProviders.get(generatedEntry(sources, name));
+      if (sameProvider(provider, sources, originsOut, name, identify)) {
+        allocations.delete(name);
+        continue;
+      }
+    }
+    record.identities.add(Symbol());
+  }
   finishRegistry(sources, allocations, publishers, registries);
   return {sources, registryCopies, carrierNames};
 }

@@ -106,6 +106,7 @@ test('the graph copier reports reuse of owned values across native and data edge
   const root = {
     map: new Map([['list', list]]),
     aliases: new Set([list]),
+    decorator: Object.create(list),
     list,
     get borrowed() {
       assert.fail('re-read a materialized property');
@@ -128,8 +129,9 @@ test('the graph copier reports reuse of owned values across native and data edge
     assert.notEqual(copy.list, list);
     assert.equal(copy.map.get('list'), copy.list);
     assert.ok(copy.aliases.has(copy.list));
+    assert.equal(Object.getPrototypeOf(copy.decorator), copy.list);
     assert.equal(copy.borrowed, list);
-    assert.equal(seen.length, observe ? 2 : 0);
+    assert.equal(seen.length, observe ? 3 : 0);
     for (const [source, target] of seen) {
       assert.equal(source, list);
       assert.equal(target, copy.list);

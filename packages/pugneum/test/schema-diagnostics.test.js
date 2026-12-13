@@ -1278,7 +1278,7 @@ test('replacing a slot preserves its default at a retained occurrence', () => {
 
 test('retained metadata can reach the same given through its active child list', () => {
   for (const first of [false, true])
-    for (const sharedList of [false, true]) {
+    for (const via of ['map', 'prototype', 'structural']) {
       const doc = parse(
         lex(
           'mixin box\n  block wrap\n    given slot\n      p Keep\n+box\n  block slot\n+box\n  block slot',
@@ -1288,7 +1288,10 @@ test('retained metadata can reach the same given through its active child list',
       const wrapper = body.nodes[0];
       const [given] = wrapper.nodes;
       const data = Object.freeze({
-        list: new Map([['items', wrapper.nodes]]),
+        list:
+          via === 'prototype'
+            ? Object.create(wrapper.nodes)
+            : new Map([['items', wrapper.nodes]]),
         given,
         body: given.block,
         get unused() {
@@ -1299,7 +1302,10 @@ test('retained metadata can reach the same given through its active child list',
         type: 'BlockComment',
         buffer: false,
         val: '',
-        block: {type: 'Block', nodes: sharedList ? wrapper.nodes : []},
+        block: {
+          type: 'Block',
+          nodes: via === 'structural' ? wrapper.nodes : [],
+        },
         data,
       });
       const result = link.resolve(doc);
@@ -1308,9 +1314,14 @@ test('retained metadata can reach the same given through its active child list',
       for (const node of result.nodes) {
         if (node.type !== 'BlockComment') continue;
         const retained = node.data;
-        assert.equal(retained.list.get('items')[0], retained.given);
+        const items =
+          via === 'prototype'
+            ? Object.getPrototypeOf(retained.list)
+            : retained.list.get('items');
+        assert.equal(items[0], retained.given);
         assert.equal(retained.given.block, retained.body);
-        if (sharedList) assert.equal(node.block.nodes[0], retained.given);
+        if (via === 'structural')
+          assert.equal(node.block.nodes[0], retained.given);
         bodies.add(retained.body);
       }
       assert.equal(bodies.size, 2);

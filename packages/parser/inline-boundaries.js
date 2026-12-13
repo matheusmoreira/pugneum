@@ -94,7 +94,10 @@ module.exports = function createBoundaries(viableGroup) {
   function proposal(str, start, close, referenceText, children) {
     const end = groupEnd(str, start, close);
     return {
-      after: end === -1 ? close + 1 : end,
+      // An unfinished attached field was scanned through the end of this
+      // input. Its brackets are still literal candidates, but its interior
+      // cannot open an independent group.
+      after: end === -1 ? str.length : end,
       accepted:
         end !== -1 &&
         viableGroup(str, start, close, end, referenceText, children),
@@ -124,10 +127,11 @@ module.exports = function createBoundaries(viableGroup) {
     frame.keyCandidate = keyCandidate;
     if (disputedEnd !== undefined) frame.disputedEnd = disputedEnd;
     const close = scanCompleteInline(str, start + 2, frame, cache);
-    const result =
-      close === -1
-        ? undefined
-        : proposal(str, start, close, false, frame.children);
+    let result;
+    if (close !== -1)
+      result = proposal(str, start, close, false, frame.children);
+    else if (frame.fieldEnd !== undefined)
+      result = {accepted: false, after: frame.fieldEnd};
     if (memo && !cache.pending)
       memo.set(
         offset,
@@ -979,6 +983,10 @@ module.exports = function createBoundaries(viableGroup) {
         return end;
       }
     } while (recoverEscapedBrackets(state));
+    // An incomplete primary can still have consumed a lexical prefix
+    // (tag head, arguments or quoted resource). Resume sibling trials
+    // after that prefix. Unfinished prose can contain independent groups.
+    if (frame.competing) frame.fieldEnd = state.stack[0]?.fieldEnd;
     if (keyProbe) {
       for (const remaining of state.stack) {
         if (remaining.keyEscape) continue;
@@ -1329,6 +1337,7 @@ module.exports = function createBoundaries(viableGroup) {
           frame.rich = false;
         } else {
           const head = inlineHead(str, i);
+          if (frame.competing) frame.fieldEnd = head?.body ?? str.length;
           if (!head) return -1;
           frame.rich = head.rich;
           i = head.body;
@@ -1403,6 +1412,7 @@ module.exports = function createBoundaries(viableGroup) {
           }
           if (ch === '"' || ch === "'") {
             frame.resource = ch;
+            if (frame.competing) frame.fieldEnd = str.length;
             i++;
             continue;
           }
@@ -1414,7 +1424,10 @@ module.exports = function createBoundaries(viableGroup) {
             i += 2;
             continue;
           }
-          if (ch === frame.resource) frame.resource = null;
+          if (ch === frame.resource) {
+            frame.resource = null;
+            if (frame.competing) frame.fieldEnd = i + 1;
+          }
           i++;
           continue;
         }

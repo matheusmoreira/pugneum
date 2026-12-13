@@ -603,6 +603,43 @@ test('a detached allocation follows the provider accepted at projection', () => 
   }
 });
 
+test('a singleton projection accepts its provider before the first split', () => {
+  const source = 'img(src=x)';
+  const changed = 'p Changed';
+  for (const index of [1, 0]) {
+    for (const mode of ['before', 'after', 'override', 'edit', 'reader']) {
+      const original = make(source);
+      const key = original.nodes[0].filename;
+      const copy = walk(original, null, {clone: true});
+      let item = mode === 'before' && copy.nodes.pop();
+      let reads = 0;
+      const sources = {[key]: changed};
+      if (mode === 'reader')
+        Object.defineProperty(sources, key, {
+          get() {
+            assert.equal(this, sources);
+            reads++;
+            return changed;
+          },
+        });
+      if (mode === 'edit') filter.sources(copy)[key] = changed;
+      const accepted = link.assemble(copy, mode === 'edit' ? {} : {sources});
+      if (mode !== 'after') item ||= accepted.nodes.pop();
+      const branches = index ? [original, accepted] : [accepted, original];
+      const doc = link.assemble(block(...branches));
+      const holder = doc.nodes[index];
+      item ||= holder.nodes.pop();
+      assert.equal(reads, 0);
+      const images = branches.map((part, i) => [
+        i ? key + ' [fragment 2]' : key,
+        part === original ? source : changed,
+      ]);
+      if (mode === 'before') images[index] = images[1 - index];
+      reuseAllocation(doc, holder, item, images[index], images);
+    }
+  }
+});
+
 test('independently accepted providers stay distinct across a split', () => {
   for (const index of [0, 1]) {
     for (const reserve of [false, true]) {
@@ -655,6 +692,32 @@ test('independently accepted providers stay distinct across a split', () => {
         ]);
         reuseAllocation(doc, holder, item, images[index], images);
       }
+    }
+  }
+});
+
+test('merging equal overrides preserves both accepted providers on a split', () => {
+  const accepted = 'img(src=accepted)';
+  const other = 'img(src=other)';
+  for (const index of [1, 0]) {
+    for (const reverse of [false, true]) {
+      const first = link.assemble(block(make('p First'), make('img(src=x)')));
+      const key = first.nodes[0].nodes[0].filename;
+      const name = first.nodes[1].nodes[0].filename;
+      const branches = [0, 1].map(() =>
+        link.assemble(first, {sources: {[name]: accepted}}),
+      );
+      const item = branches[index].nodes[1].nodes.pop();
+      const joined = link.assemble(block(...branches));
+      const fork = link.assemble(joined, {sources: {[name]: other}});
+      const parts = reverse ? [fork, joined] : [joined, fork];
+      const doc = link.assemble(block(...parts));
+      const images = parts.map((part, i) => [
+        i ? key + ' [fragment 3]' : name,
+        part === joined ? accepted : other,
+      ]);
+      const expected = images[reverse ? 1 : 0];
+      reuseAllocation(doc, doc, item, expected, [...images, expected]);
     }
   }
 });

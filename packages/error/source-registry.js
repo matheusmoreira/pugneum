@@ -416,7 +416,14 @@ function entryFilename(filename, rootFilename, carrier, carrierNames) {
   return carrierNames?.get(carrier)?.get(filename) ?? filename;
 }
 
-function mergeAllocations(sources, allocations, registry, origins, active) {
+function mergeAllocations(
+  sources,
+  allocations,
+  registry,
+  origins,
+  active,
+  publishers,
+) {
   const retained = allocationRecords(registry);
   const excluded = physicalNames(registry);
   for (const key of excluded || []) allocations.delete(key);
@@ -424,6 +431,7 @@ function mergeAllocations(sources, allocations, registry, origins, active) {
   for (const key of Object.getOwnPropertyNames(origins)) {
     if (excluded?.has(key) || active?.has(key)) continue;
     rememberEntry(sources, key, generatedEntry(registry, key));
+    publishers?.set(key, registry);
     if (retained?.has(key)) allocations.set(key, retained.get(key));
     else allocations.delete(key);
   }
@@ -1458,7 +1466,7 @@ function compose(registries, overlay, authoredNames, active) {
   ]);
   const carrierNames = new Map();
   const allocations = new Map();
-  const seen = new Set();
+  const publishers = new Map();
   const overlayOrigins = originsOf(overlay);
   const identify = sourceEntryIdentities();
   const carriers = allocateNames(
@@ -1483,8 +1491,8 @@ function compose(registries, overlay, authoredNames, active) {
     );
     for (const {key, group, prior, provider} of entries) {
       const name = names.get(key) ?? key;
-      if (seen.has(name)) continue;
-      seen.add(name);
+      if (publishers.has(name)) continue;
+      publishers.set(name, registry);
       rememberEntry(sources, name, generatedEntry(registry, key));
       // If this allocation changed the origin provider, its unprojected
       // original can still join this copy. Editing the retained origin revokes
@@ -1532,6 +1540,7 @@ function compose(registries, overlay, authoredNames, active) {
         overlay,
         overlayOrigins,
         registries.has(overlay) ? active : undefined,
+        publishers,
       );
     registryCopies.set(overlay, sources);
     if (overlayOrigins) registryCopies.set(overlayOrigins, originsOut);
@@ -1539,18 +1548,20 @@ function compose(registries, overlay, authoredNames, active) {
   for (const key of physicalNames(sources) || []) {
     Reflect.deleteProperty(originsOut, key);
     allocations.delete(key);
+    publishers.delete(key);
   }
   if (allocations.size)
     Object.defineProperty(sources, allocationsKey, {value: allocations});
-  // Composition substitutes its map directly into graph copies. Follow
-  // the publishers of the generated entries through that substitution.
-  // Physical overlays still participate in the live equivalence check.
-  const generated = carriers.filter(({entries}) => entries.length);
-  const contributors = generated.length ? generated : carriers;
-  if (contributors.length) {
-    const first = contributors[0].registry;
+  // Only retained registrations identify the generated publisher. A
+  // duplicate can lose to an earlier entry, an overlay or a physical file.
+  // Every descriptor still participates in the live equivalence check.
+  const contributors = publishers.size
+    ? publishers.values()
+    : registries.values();
+  const first = contributors.next().value;
+  if (first) {
     const family = syntaxFamily(first);
-    if (contributors.every(({registry}) => syntaxFamily(registry) === family))
+    if (contributors.every((registry) => syntaxFamily(registry) === family))
       copyFamily(sources, first);
   }
   return {sources, registryCopies, carrierNames};

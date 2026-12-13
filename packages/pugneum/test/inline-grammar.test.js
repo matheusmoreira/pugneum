@@ -1283,11 +1283,22 @@ test('a reclaimed field leaves the following wrapper and its image intact', () =
   const before =
     '<strong><img src="/r" alt="\\@[x] !(x)(a b t=&quot;@[s \\@[x]a">"</strong>';
   assert.equal(pg.render(defs + 'p ' + first), '<p>' + before + '</p>');
-  for (const child of ['!(pic ])', '*(ok])', '*(open]']) {
-    const second = '*(![r \\@[x] ' + child + ')';
-    const after = pg.render(defs + 'p ' + second).slice(3, -4);
-    checkNeighbors(defs, first, second, before, after);
+  for (const child of [
+    '!(pic ])',
+    '*(ok])',
+    '*(open]',
+    '*(#(b hi)])',
+    '*(open] \\@[)]',
+  ]) {
+    for (const second of [
+      '*(![r \\@[x] ' + child + ')',
+      '*(#(b ![r \\@[x] ' + child + '))',
+    ]) {
+      const after = pg.render(defs + 'p ' + second).slice(3, -4);
+      checkNeighbors(defs, first, second, before, after);
+    }
   }
+  checkNeighbors(defs, first, '(k\\@[)])', before, '(k@[)])', true);
 });
 
 test('an escaped example nested in prose cannot lengthen an earlier image', () => {

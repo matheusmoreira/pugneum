@@ -1885,9 +1885,23 @@ describe('context-aware reference shorthand boundaries', () => {
     const prose = '*((' + bare + '(t="]") ' + bare + '))';
     const rejected =
       '*(' + bare + '(t="]") ' + quoted + ' ' + bare + '(src=x d[y])';
+    const disputed = '*(![k@[x] *(open])';
+    const wrappedPair = '*(![k@[x] *(![r \\@[x] *(open]))';
     const row = '*(' + Array(count).fill(image).join(' ') + ')';
     for (const [source, expectedEnd, maxFrames] of [
       [row, row.length, 3 * count],
+      [
+        Array(count)
+          .fill(disputed + ' (ok)')
+          .join(' '),
+        disputed.length,
+        16 * count,
+      ],
+      [
+        Array(count).fill(wrappedPair).join(' '),
+        wrappedPair.length,
+        96 * count,
+      ],
       [
         Array(count)
           .fill(image + recovered)

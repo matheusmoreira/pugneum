@@ -461,3 +461,115 @@ test('structured input annotations are checked and restored with the invocation'
     }
   }
 });
+
+function imageWarnings(doc) {
+  const warnings = [];
+  link.resolve(doc, {warnings});
+  return warnings.map(({code, filename, source}) => {
+    assert.equal(code, 'PUGNEUM:IMG_WITHOUT_ALT');
+    return [filename, source];
+  });
+}
+
+test('a consumed generated Block keeps its frame when syntax accepts it again', () => {
+  const source = 'img(src=x)';
+  for (const split of [false, true]) {
+    for (const copied of [false, true]) {
+      const doc = parseAt(':verbatim:make');
+      const item = doc.nodes[0].block.nodes[0];
+      const make = {type: 'pugneum', filter: () => source};
+      if (split) filter(doc, {make});
+      doc.nodes.push(...parseAt(':verbatim:reuse\n:reuse\n:late').nodes);
+      const descriptors = Object.getOwnPropertyDescriptors(item);
+      const previous = filter.sources(doc);
+      let fail = true;
+      const run = () =>
+        filter(doc, {
+          make,
+          reuse: {
+            type: 'syntax',
+            filter() {
+              const result = [item];
+              if (copied) result.push(Object.freeze({type: 'Text', val: ''}));
+              return result;
+            },
+          },
+          late: {
+            type: 'text',
+            filter() {
+              if (fail) throw Error('stop');
+              return '';
+            },
+          },
+        });
+      assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR', message: /stop/});
+      assert.deepEqual(Object.getOwnPropertyDescriptors(item), descriptors);
+      assert.equal(filter.sources(doc), previous);
+      fail = false;
+      run();
+      assert.equal(doc.nodes[2].nodes[0] === item, !copied);
+      assert.equal(filter.sources(doc)[item.filename], source);
+      assert.deepEqual(imageWarnings(doc), [[item.filename, source]]);
+      walk.validate(doc, {allowAliases: false});
+    }
+  }
+});
+
+test('reaccepted generated Blocks follow copies and local source renames', () => {
+  const load = require('pugneum-loader');
+  const source = 'img(src=x)';
+  for (const copy of [
+    (doc) => walk(doc, null, {clone: true}),
+    (doc) => load(doc, {lex, parse}),
+    link.assemble,
+    link.resolve,
+    link,
+  ]) {
+    const other = generate('p Other');
+    const doc = copy(
+      {type: 'Block', nodes: [other, generate(source)]},
+      {warnings: []},
+    );
+    const holder = doc.nodes[1];
+    const item = holder.nodes.pop();
+    holder.nodes.push(...parseAt(':reuse').nodes);
+    filter(doc, {reuse: {type: 'syntax', filter: () => [item]}});
+    assert.deepEqual(imageWarnings(doc), [
+      [other.nodes[0].filename + ' [fragment 2]', source],
+    ]);
+  }
+});
+
+test('a reaccepted frame stays separate from fresh syntax and other publishers', () => {
+  const source = 'img(src=x)';
+  for (const mode of ['fresh', 'unpublished', 'published', 'new role']) {
+    const doc = generate(source);
+    const item = doc.nodes.pop();
+    const key = item.filename;
+    const foreign = generate('img(src=foreign)');
+    const [other] = foreign.nodes;
+    assert.equal(other.filename, key);
+    let sibling;
+    if (mode === 'fresh') sibling = parseAt('img(src=fresh)', key);
+    if (mode === 'unpublished') sibling = other;
+    if (mode === 'published') sibling = foreign;
+    if (mode === 'new role') {
+      sibling = walk(item, null, {clone: true});
+      Object.assign(sibling, parseAt('img(src=new)', key).nodes[0]);
+    }
+    doc.nodes.push(...parseAt(':reuse').nodes);
+    filter(doc, {reuse: {type: 'syntax', filter: () => [item, sibling]}});
+    const moved = key + ' [fragment 2]';
+    const expected =
+      mode === 'published'
+        ? [
+            [key, source],
+            [moved, 'img(src=foreign)'],
+          ]
+        : [
+            [moved, source],
+            [key, ''],
+          ];
+    assert.deepEqual(imageWarnings(doc), expected, mode);
+  }
+});

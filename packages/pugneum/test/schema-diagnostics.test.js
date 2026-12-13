@@ -1276,6 +1276,76 @@ test('replacing a slot preserves its default at a retained occurrence', () => {
     }
 });
 
+test('retained metadata can reach the same given through its active child list', () => {
+  for (const first of [false, true])
+    for (const sharedList of [false, true]) {
+      const doc = parse(
+        lex(
+          'mixin box\n  block wrap\n    given slot\n      p Keep\n+box\n  block slot\n+box\n  block slot',
+        ),
+      );
+      const body = doc.nodes[0].block;
+      const wrapper = body.nodes[0];
+      const [given] = wrapper.nodes;
+      const data = Object.freeze({
+        list: new Map([['items', wrapper.nodes]]),
+        given,
+        body: given.block,
+        get unused() {
+          assert.fail('read unused metadata');
+        },
+      });
+      body.nodes.splice(first ? 0 : 1, 0, {
+        type: 'BlockComment',
+        buffer: false,
+        val: '',
+        block: {type: 'Block', nodes: sharedList ? wrapper.nodes : []},
+        data,
+      });
+      const result = link.resolve(doc);
+      assert.equal(render(result), '<p>Keep</p><p>Keep</p>');
+      const bodies = new Set();
+      for (const node of result.nodes) {
+        if (node.type !== 'BlockComment') continue;
+        const retained = node.data;
+        assert.equal(retained.list.get('items')[0], retained.given);
+        assert.equal(retained.given.block, retained.body);
+        if (sharedList) assert.equal(node.block.nodes[0], retained.given);
+        bodies.add(retained.body);
+      }
+      assert.equal(bodies.size, 2);
+    }
+});
+
+test('a repeated discarded template does not multiply materialization per call', () => {
+  for (const given of [false, true]) {
+    const costs = [];
+    for (const size of [0, 20]) {
+      const counts = [];
+      for (const calls of [1, 4]) {
+        const doc = parse(
+          lex(
+            'mixin box\n  ' +
+              (given ? 'given' : 'block') +
+              ' slot\n' +
+              '    p Discarded\n'.repeat(size) +
+              '  i Live' +
+              (given ? '\n+box' : '\n+box\n  block slot').repeat(calls),
+          ),
+        );
+        const body = doc.nodes[0].block;
+        body.nodes.unshift(body.nodes[0]);
+        const compilationContext = pg.createCompilationContext();
+        const result = link.resolve(doc, {compilationContext});
+        assert.equal(render(result), '<i>Live</i>'.repeat(calls));
+        counts.push(compilationContext.snapshot().used.materializedNodes);
+      }
+      costs.push(counts[1] - counts[0]);
+    }
+    assert.equal(costs[0], costs[1]);
+  }
+});
+
 test('two retained occurrences of the same deferred body still fail ownership', () => {
   const doc = parse(
     lex('mixin x\n  given a\n    p Keep\n  given b\n    p Other\n+x'),

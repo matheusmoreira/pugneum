@@ -756,6 +756,14 @@ function trackLocations(
     }
   }
 
+  // A new generated source belongs to the current output map even before
+  // that map is published on the root. Retained Blocks take precedence.
+  function inputOwner(record) {
+    return (
+      carriers.owners.get(record) || (generated ? options.sources : undefined)
+    );
+  }
+
   function reserveAuthoredNames() {
     carriers.synchronize();
     for (const entry of pending) {
@@ -768,8 +776,11 @@ function trackLocations(
       const carrier = carriers.owners.get(record);
       reserve(entry, filenameOf(entry), carrier || options.sources);
       if (scalar) {
-        const owner = carrier || (generated ? options.sources : undefined);
-        reserve(entry, scalar.filename, scalarBodyCarrier(scalar, owner));
+        reserve(
+          entry,
+          scalar.filename,
+          scalarBodyCarrier(scalar, inputOwner(record)),
+        );
       } else {
         const input = filterInputLocation(record, role, carrier);
         if (input) reserve(entry, input.filename, input.carrier);
@@ -1017,8 +1028,8 @@ function trackLocations(
         )
       );
     },
-    inputToken(filename, carrier) {
-      const registry = carrier || (generated ? options.sources : undefined);
+    inputOwner,
+    inputToken(filename, registry) {
       if (!isGeneratedFilename(registry, filename)) return;
       const tokens = inputTokens(registry, filename);
       if (!tokens.size) {

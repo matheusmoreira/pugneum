@@ -1053,14 +1053,14 @@ function createFilterContext(node, options, context, input) {
     const inherited =
       children.length === 1 && context && context.inputOrigins.get(children[0]);
     if (inherited && inherited.value === input && inherited.origin) {
-      owner = locations.owners.get(children[0]);
+      owner = locations.inputOwner(children[0]);
       filename = inherited.filename;
       inputToken = inherited.inputToken;
       let origin = inherited.origin;
-      // A finalized scalar crosses a pass boundary. Re-resolve authored
-      // input in the child's current carrier, including explicit overrides.
-      // Anonymous bodies have no lookup key in the receiving document.
-      if (filename && Object.hasOwn(inherited, 'html')) {
+      // Resolve every forwarded input at the new callback boundary. The
+      // previous snapshot still supplies a fallback if its source vanished
+      // or the input has no lookup key in this document.
+      if (filename) {
         owner = sourceRegistries.scalarBodyCarrier(inherited, owner);
         origin = locations.location(
           {...origin, filename},
@@ -1079,7 +1079,7 @@ function createFilterContext(node, options, context, input) {
     ) {
       const start = firstBodyLocation(node);
       if (start !== undefined) {
-        owner = locations.owners.get(start);
+        owner = locations.inputOwner(start);
         const coordinates = nodeCoordinates(start);
         filename = coordinates.filename;
         if (filename) inputToken = locations.inputToken(filename, owner);
@@ -1098,7 +1098,7 @@ function createFilterContext(node, options, context, input) {
     }
     // Inside one carrier keep its local key. If the input crosses a source
     // boundary, the consuming node inherits the projected name instead.
-    if (filename !== undefined && owner !== locations.owners.get(node)) {
+    if (filename !== undefined && owner !== locations.inputOwner(node)) {
       filename = body.filename;
       inputToken = undefined;
     }

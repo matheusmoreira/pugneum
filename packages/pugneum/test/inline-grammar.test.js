@@ -284,6 +284,32 @@ test('one wrapper cannot spend the closing parenthesis of the next', () => {
   }
 });
 
+test('complete structured children keep their own closing parentheses at any depth', () => {
+  const image = '![r \\@[x]';
+  for (const child of [
+    '!(pic ])',
+    '@(/url ])',
+    '?(abbr ])',
+    '#(b hi])',
+    '*(#(i hi)])',
+    '!("/url" ])',
+    '!(pic ])(t="[")',
+  ]) {
+    for (const left of [1, 2, 3])
+      for (const right of [1, 2, 3]) {
+        const first = '*('.repeat(left) + image + '(d[y]' + ')'.repeat(left);
+        const second =
+          '*('.repeat(right) + image + ' ' + child + ')'.repeat(right);
+        for (const join of [' ', ' | ', '\n  '])
+          assert.equal(
+            parse.scanInlineGroup(first + join + second, 0),
+            first.length,
+            first + join + second,
+          );
+      }
+  }
+});
+
 test('only attributes accepted by the proposed reference can hide a bracket', () => {
   const definitions = 'references\n  k@[x /s\n  k@[x] /full\n  r /r\n';
   for (const [suffix, code] of [

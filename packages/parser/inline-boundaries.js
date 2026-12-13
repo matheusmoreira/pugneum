@@ -93,13 +93,15 @@ function parenFrame(sigil, escaped, referenceText = false) {
       referenceText,
       stop: false,
     };
+  const resource = !escaped && ['@', '!', '?'].includes(sigil);
   return {
     kind: 'text-paren',
+    hasMarkup: resource,
     depth: 1,
     escaped,
     referenceText,
     rich: escaped || (sigil !== '!' && sigil !== '?' && sigil !== '`'),
-    resource: !escaped && ['@', '!', '?'].includes(sigil) ? 'start' : null,
+    resource: resource ? 'start' : null,
     trailingAttributes: !escaped && sigil === '!',
     stop: false,
   };
@@ -416,14 +418,13 @@ function possibleSiblingOpener(str, state, index, opener) {
     start !== index
       ? viableAttributes(str, index, start, parent)
       : !parenFrame(str[index], false).rich;
-  // A viable attribute list in a complete following wrapper owes its own
-  // closers. Only an earlier mandatory reading can add to that count.
+  // Only a mandatory earlier reading can reserve a closer before the
+  // candidate is complete. Attribute lists already have a known extent.
+  // For elements the completed body determines whether it is plain text.
   const reserve =
     cache.reserve &&
     !parent.followsBracketEscape &&
-    ((required && start === index) ||
-      cache.reserve === 'protected' ||
-      !protectedContent) &&
+    (cache.reserve === 'protected' || (attributes && !protectedContent)) &&
     (!attributes || attributes.literal)
       ? cache.required
       : 0;
@@ -629,20 +630,23 @@ function finishInlineFrame(str, state, frame, index) {
       // plain formatting marker. Tags, resources and formatting with
       // nested markup each have independent structure to preserve.
       const reserved = state.cache?.reserve;
-      const prose =
-        frame.kind === 'text-paren' &&
-        frame.rich &&
-        !frame.hasMarkup &&
-        str[start] !== '@';
+      const plain = frame.kind === 'text-paren' && !frame.hasMarkup;
       let required =
         reference.siblingLimit === undefined ? reference.requiredParens : 0;
-      if (
-        (reserved === 'protected' || (reserved === 'literal' && prose)) &&
-        !reference.followsBracketEscape &&
-        reference.siblingLimit === undefined &&
-        !reference.requiredParens
-      )
-        required = state.cache.required;
+      if (reserved && !reference.followsBracketEscape) {
+        // Plain examples can belong to the same enclosing wrapper. A
+        // structured sibling owns its own closers. An earlier proposal
+        // cannot make its children pay for another level of nesting.
+        if (reference.requiredParens) {
+          if (plain && reserved !== 'protected')
+            required = reference.requiredParens + state.cache.required;
+        } else if (
+          reference.siblingLimit === undefined &&
+          (reserved === 'protected' ||
+            (reserved === 'literal' && plain && frame.rich))
+        )
+          required = state.cache.required;
+      }
       // Only a complete element after the alternative image boundary can
       // own this ')'. An unfinished example within literal text needs no
       // closer of its own, just as it does in a disputed reference name.

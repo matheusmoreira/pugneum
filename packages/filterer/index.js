@@ -511,6 +511,7 @@ function rootSourceProjection(root, retained, options) {
   const fields = new WeakMap();
   const owned = [];
   const affected = new Set();
+  const references = new Set([retained]);
   function remap(node, key, value, context) {
     if (value === undefined) return;
     const descriptor = Object.getOwnPropertyDescriptor(node, key);
@@ -533,9 +534,15 @@ function rootSourceProjection(root, retained, options) {
   // with the final substitutions. Keep separately accepted children shared.
   function projectSyntax(context, sources, priorOrigins) {
     if (!affected.size) return;
-    const aliases = new Map([[retained, sources]]);
-    const origins = priorOrigins || sourceRegistries.originsOf(retained);
-    if (origins) aliases.set(origins, sourceRegistries.originsOf(sources));
+    const aliases = new Map();
+    const publishedOrigins = sourceRegistries.originsOf(sources);
+    for (const registry of references) {
+      aliases.set(registry, sources);
+      const origins =
+        (registry === retained && priorOrigins) ||
+        sourceRegistries.originsOf(registry);
+      if (origins) aliases.set(origins, publishedOrigins);
+    }
     const copies = new Map();
     const removed = new Map(
       context.rollback.nodes.map(({node, remove}) => [node, remove]),
@@ -597,7 +604,12 @@ function rootSourceProjection(root, retained, options) {
         if (own) {
           if (role !== 'Mixin' || own !== retained) return;
           const owner = syntaxOwners.get(entry.node);
-          if (owner) affected.add(owner);
+          if (owner) {
+            affected.add(owner);
+            // A declaration copied in another document may still physically
+            // reference its own map while using this root as its publisher.
+            references.add(locations.roots.get(entry.node));
+          }
         } else if (!inherited.has(entry.parent)) return;
       }
       inherited.add(entry);

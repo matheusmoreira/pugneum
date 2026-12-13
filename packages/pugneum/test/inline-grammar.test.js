@@ -1260,6 +1260,45 @@ function checkImageWrapperContinuations(rights) {
   }
 }
 
+test('a following wrapper owns even a plain formatting child', () => {
+  const defs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  const html = '<img src="/r" alt="\\@[x">';
+  const first = '*(' + image + '(d[y])';
+  const before = '<strong><img src="/r" alt="\\@[x](d[y"></strong>';
+  for (const open of ['*(', '#(b ']) {
+    const second = open + image + ' *(ok]))';
+    const after =
+      open === '*('
+        ? '<strong>' + html + ' <strong>ok]</strong></strong>'
+        : '<b>' + html + ' <strong>ok]</strong></b>';
+    assert.equal(pg.render(defs + 'p ' + second), '<p>' + after + '</p>');
+    checkNeighbors(defs, first, second, before, after);
+  }
+});
+
+test('a reclaimed field leaves the following wrapper and its image intact', () => {
+  const defs = 'references\n  r /r\n';
+  const first = '*(![r \\@[x] !(x)(a b t="@[s \\@[x]a]")';
+  const before =
+    '<strong><img src="/r" alt="\\@[x] !(x)(a b t=&quot;@[s \\@[x]a">"</strong>';
+  assert.equal(pg.render(defs + 'p ' + first), '<p>' + before + '</p>');
+  for (const child of ['!(pic ])', '*(ok])', '*(open]']) {
+    const second = '*(![r \\@[x] ' + child + ')';
+    const after = pg.render(defs + 'p ' + second).slice(3, -4);
+    checkNeighbors(defs, first, second, before, after);
+  }
+});
+
+test('an escaped example nested in prose cannot lengthen an earlier image', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /full\n  r /r\n';
+  for (const first of ['*(![k@[x] *(open])', '*(![r \\@[x] !(pic "x"))']) {
+    const before = pg.render(defs + 'p ' + first, {warnings: []}).slice(3, -4);
+    const second = '(k\\@[)])';
+    checkNeighbors(defs, first, second, before, '(k@[)])', true);
+  }
+});
+
 test('a disputed image leaves the surrounding prose its required closers', () => {
   const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
   const render = (body) =>

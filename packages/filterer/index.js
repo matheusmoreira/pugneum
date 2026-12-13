@@ -255,6 +255,11 @@ const syntaxEdges = {
   Filter: ['attrs', 'block'],
   Mixin: ['args', 'attrs', 'block'],
   BlockComment: ['block'],
+  Include: ['block', 'file'],
+  Extends: ['file'],
+  RawInclude: ['filters', 'file'],
+  IncludeFilter: ['attrs'],
+  FileReference: ['ast'],
   ReferenceLink: ['attrs', 'block'],
   ReferenceImage: ['attrs', 'block'],
   FootnoteRef: ['block'],
@@ -497,6 +502,8 @@ function rootSourceProjection(root, retained, options) {
   const occurrences = [];
   const fields = new WeakMap();
   const references = new Set([retained]);
+  const prototype = Symbol('prototype');
+  const fixed = new WeakSet([root]);
   function remap(node, key, value, context) {
     if (value === undefined) return;
     const descriptor = Object.getOwnPropertyDescriptor(node, key);
@@ -507,11 +514,18 @@ function rootSourceProjection(root, retained, options) {
     )
       throw error(
         'INVALID_AST',
-        'Cannot remap the retained source filename in place',
+        'Cannot remap a retained source reference in place',
         nodeLocation(node, options),
       );
     rememberNode(node, context);
-    if (key === scalarBody) Object.defineProperty(node, key, {value});
+    if (key === prototype) {
+      (context.rollback.prototypes ??= new Map()).set(
+        node,
+        Object.getPrototypeOf(node),
+      );
+      Object.setPrototypeOf(node, value);
+    } else if (descriptor && Object.hasOwn(descriptor, 'value'))
+      Object.defineProperty(node, key, {value});
     else writeFilterField(node, key, value);
   }
   // A frozen metadata property, a Map key or a cycle can all refer to the
@@ -519,17 +533,20 @@ function rootSourceProjection(root, retained, options) {
   // with the final substitutions. Keep separately accepted children shared.
   function projectSyntax(context, sources, priorOrigins) {
     const owned = new Set();
-    const lists = new Map();
-    for (const entry of occurrences) {
-      const {node} = entry;
-      if (entry.parent && syntaxOwners.has(node)) owned.add(node);
-      // Lists can keep application data even when every child has moved.
-      for (const key of syntaxEdges[entry.type || entry.role] || []) {
-        const list = cloneGraph.readField(node, key, fields);
-        if (Array.isArray(list) && syntaxOwners.has(list)) {
-          owned.add(list);
-          lists.set(list, {parent: node, key});
-        }
+    const edges = [];
+    const lists = new Set();
+    for (const {node, type, role} of occurrences) {
+      if (syntaxOwners.has(node)) owned.add(node);
+      // Even an empty list may carry its own metadata and appear in more
+      // than one field. Use every validated attachment, including new lists
+      // inserted between passes and accessor-backed structural fields.
+      for (const key of syntaxEdges[type || role] || []) {
+        const value = cloneGraph.readField(node, key, fields);
+        if (Array.isArray(value)) {
+          lists.add(value);
+          if (syntaxOwners.has(value)) owned.add(value);
+        } else if (!syntaxOwners.has(value)) continue;
+        edges.push({parent: node, key, value});
       }
     }
     if (!owned.size) return;
@@ -542,74 +559,85 @@ function rootSourceProjection(root, retained, options) {
         sourceRegistries.originsOf(registry);
       if (origins) aliases.set(origins, publishedOrigins);
     }
-    // Discover aliases on the surviving private graph, independently of
-    // which records originally brought the maps into the document. Follow
-    // only data references within one ownership boundary, never getters.
-    const affected = new Set();
-    const prototypes = new WeakMap();
-    for (const value of owned) {
-      const owner = syntaxOwners.get(value);
-      if (affected.has(owner)) continue;
-      for (const child of cloneGraph.objectReferences(value, prototypes)) {
-        if (aliases.has(child) && aliases.get(child) !== child) {
-          affected.add(owner);
-          break;
-        }
-        if (syntaxOwners.get(child) === owner) owned.add(child);
-      }
-    }
-    if (!affected.size) return;
-    const copies = new Map();
+    // Work backwards from the substituted maps. Copy only the parts of
+    // the private graph that lead to one, keeping unrelated data intact.
+    // Roots and rewritten invocations stay in place even in metadata cycles.
     const removed = new Map(
       context.rollback.nodes.map(({node, remove}) => [node, remove]),
     );
-    // A caller may rebuild a list or move a declaration to another parent.
-    // Find the current incoming fields, including fresh lists between two
-    // owned records. Copy each affected graph once, leaving other children
-    // shared even when both arrive through the same list.
-    const projects = (value) =>
-      value !== root && affected.has(syntaxOwners.get(value));
-    const incoming = new Map();
-    for (const [list, edge] of lists)
-      if (projects(list) && !projects(edge.parent)) incoming.set(list, edge);
-    for (const entry of occurrences) {
-      if (!projects(entry.node)) continue;
-      const parent = entry.definition || entry.parent.node;
-      // Definition bodies and dependency roots have dedicated validator
-      // edges. Parameter and definition records belong to a collection.
-      let key = entry.field;
-      if (entry.definition) key = 'block';
-      else if (entry.dependencyFile) key = 'ast';
-      else if (!key)
-        key = entry.role === 'MixinParameter' ? 'args' : 'definitions';
-      const value = cloneGraph.readField(parent, key, fields);
-      if (!projects(parent) || !projects(value))
-        incoming.set(value, {parent, key});
+    const parents = new Map();
+    const owns = (value) => syntaxOwners.has(value) || aliases.has(value);
+    function follow(parent, value, key) {
+      if (!owns(value) && !lists.has(value)) return;
+      if (syntaxOwners.has(value) && !aliases.has(value)) owned.add(value);
+      if (fixed.has(parent)) {
+        if (key !== undefined) edges.push({parent, key, value});
+        return;
+      }
+      if (!parents.has(value)) parents.set(value, new Set());
+      parents.get(value).add(parent);
     }
-    const shared = (value) =>
-      aliases.has(value) || (!incoming.has(value) && !projects(value));
-    for (const [value, {parent}] of incoming) {
-      if (copies.has(value)) continue;
-      cloneGraph(value, {
-        copies,
-        sharedCopies: {
-          has: shared,
-          get: (value) =>
-            aliases.get(value) || (shared(value) ? value : undefined),
-        },
-        compilationContext: context.compilation,
-        location: nodeLocation(parent, options),
-        detail: 'publishing syntax source aliases',
-        property: (record, key) => !removed.get(record)?.includes(key),
-        materialize: (record) => cloneGraph.materializedFields(record, fields),
-      });
+    for (const {parent, value} of edges)
+      if (owned.has(parent)) follow(parent, value);
+    for (const list of lists) {
+      const length = cloneGraph.readField(list, 'length', fields);
+      for (let i = 0; i < length; i++)
+        follow(list, cloneGraph.readField(list, String(i), fields));
     }
-    for (const [value, {parent, key}] of incoming)
-      if (!copies.has(parent)) remap(parent, key, copies.get(value), context);
+    const prototypes = new WeakMap();
+    for (const value of owned) {
+      follow(value, Object.getPrototypeOf(value), prototype);
+      if (fixed.has(value)) {
+        // Writable application fields on a retained root are also incoming
+        // edges. Keep their descriptors and never evaluate a getter.
+        const keys = syntaxEdges[cloneGraph.readField(value, 'type', fields)];
+        for (const key of Reflect.ownKeys(value)) {
+          if (
+            (value === root && key === sourceRegistry) ||
+            removed.get(value)?.includes(key) ||
+            keys?.includes(key)
+          )
+            continue;
+          const descriptor = Object.getOwnPropertyDescriptor(value, key);
+          follow(value, descriptor.value, key);
+        }
+      } else {
+        for (const child of cloneGraph.objectReferences(value, prototypes))
+          follow(value, child);
+      }
+    }
+    const affected = new Set();
+    for (const [value, replacement] of aliases)
+      if (value !== replacement) affected.add(value);
+    for (const value of affected)
+      for (const parent of parents.get(value) || []) affected.add(parent);
+
+    const copies = new Map(aliases);
+    const shared = (value) => aliases.has(value) || !affected.has(value);
+    for (const {parent, key, value} of edges) {
+      if (affected.has(parent) || !affected.has(value)) continue;
+      if (!copies.has(value))
+        cloneGraph(value, {
+          copies,
+          sharedCopies: {
+            has: shared,
+            get: (value) =>
+              aliases.get(value) || (shared(value) ? value : undefined),
+          },
+          compilationContext: context.compilation,
+          location: nodeLocation(parent, options),
+          detail: 'publishing syntax source aliases',
+          property: (record, key) => !removed.get(record)?.includes(key),
+          materialize: (record) =>
+            cloneGraph.materializedFields(record, fields),
+        });
+      remap(parent, key, copies.get(value), context);
+    }
     return copies;
   }
   return {
     fields,
+    fixed,
     // The validator captures coordinates and incoming fields on occurrences.
     add() {},
     occurrence(entry, role) {
@@ -761,6 +789,8 @@ function rememberNode(node, context, remove = []) {
 
 function rollbackFilterPass(context) {
   restoreBinaryInputs(context.rollback.buffers);
+  for (const [node, prototype] of context.rollback.prototypes || [])
+    Object.setPrototypeOf(node, prototype);
   for (let index = context.rollback.nodes.length - 1; index >= 0; index--) {
     const record = context.rollback.nodes[index];
     for (const key of Reflect.ownKeys(record.node)) {
@@ -1825,6 +1855,12 @@ function applyFilters(ast, filters, options, context) {
       overlay ?? null,
     );
     Object.defineProperty(options, filterLocations, {value: locations});
+    const rootProjection =
+      remapRoot ||
+      origins?.get ||
+      (origins?.value && !Object.isExtensible(origins.value))
+        ? rootSourceProjection(ast, retained, options)
+        : undefined;
     walk.validate(ast, {
       allowAliases: false,
       compilationContext: compilation,
@@ -1849,6 +1885,7 @@ function applyFilters(ast, filters, options, context) {
               ownedRegistries.set(table, table);
           }
           ownedNodes.add(record);
+          if (filterFields[role]?.outputs) rootProjection?.fixed.add(record);
           if (role === 'FileReference') files.push(record);
         },
       },
@@ -1870,11 +1907,7 @@ function applyFilters(ast, filters, options, context) {
         ownedRegistries,
         files,
       ),
-      rootProjection:
-        (remapRoot ||
-          origins?.get ||
-          (origins?.value && !Object.isExtensible(origins.value))) &&
-        rootSourceProjection(ast, retained, options),
+      rootProjection,
       rollback: {
         nodes: [],
         seen: new WeakSet(),

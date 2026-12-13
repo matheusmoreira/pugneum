@@ -1279,6 +1279,45 @@ test('a renamed declaration keeps its source when its former publisher returns',
   }
 });
 
+test('a declaration keeps its own spelling across a different enclosing rename', () => {
+  for (const mode of ['unrelated', 'edited', 'override']) {
+    for (const late of [false, true]) {
+      const source = 'mixin card\n  img(src=x)';
+      const second = generate(source);
+      const item = second.nodes.pop();
+      const key = item.filename;
+      const other = 'mixin card\n  img(src=z)';
+      const publisher = mode === 'unrelated' ? generate(other) : second;
+      if (publisher !== second) item.nodes = publisher.nodes.pop().nodes;
+      const sources =
+        mode === 'override' ? {[key + ' [fragment 2]']: 'override'} : undefined;
+      const doc = link.assemble(
+        {type: 'Block', nodes: [generate('p First'), second]},
+        {sources},
+      );
+      if (mode === 'edited') filter.sources(publisher)[key] = other;
+      const [reuse, publish, call] = parseAt(':reuse\n:publish\n+card').nodes;
+      doc.nodes.push(...(late ? [reuse, publish] : [publish, reuse]), call);
+      filter(doc, {
+        reuse: {type: 'syntax', filter: () => [item]},
+        publish: {type: 'syntax', filter: () => [publisher]},
+      });
+      const expected = [
+        key + ' [fragment 3]',
+        mode === 'override' ? source : other,
+      ];
+      assert.deepEqual(imageWarnings(doc), [expected], mode);
+      const declaration = reuse.nodes[0].nodes[0];
+      declaration.block.nodes.push(
+        ...parseAt(':probe', declaration.filename).nodes,
+      );
+      const seen = [];
+      filter(doc, {probe: probeSource(seen)});
+      assert.deepEqual(seen, [expected], mode);
+    }
+  }
+});
+
 test('nested syntax inherits verified ancestors across a private source map', () => {
   for (const mode of [
     'shared',

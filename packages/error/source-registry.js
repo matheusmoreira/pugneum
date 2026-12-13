@@ -436,9 +436,17 @@ function equivalentSources(left, right) {
   const identify = sourceEntryIdentities();
   function sameEntries(a, b, origins = false) {
     if (!a || !b) return a === b;
-    const names = Object.getOwnPropertyNames(a);
+    // Physical publication masks an old origin in place. Composition
+    // removes it from the copy. Compare only the effective origin keys.
+    function keys(table) {
+      const names = Object.getOwnPropertyNames(table);
+      return origins && physical?.size
+        ? names.filter((key) => !physical.has(key))
+        : names;
+    }
+    const names = keys(a);
     return (
-      names.length === Object.getOwnPropertyNames(b).length &&
+      names.length === keys(b).length &&
       names.every(
         (name) =>
           Object.hasOwn(b, name) &&

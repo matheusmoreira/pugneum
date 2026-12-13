@@ -1095,6 +1095,9 @@ module.exports = function createBoundaries(viableGroup) {
           (delimiter === '[' || nextClose < lastParen)
         ) {
           frame.stop = true;
+          // The entire group is punctuation inside one opaque identifier.
+          // No descendant in the word is an active tag or filter.
+          frame.opaque = true;
           const end = scanCompleteInline(word, payload - start, frame);
           if (
             end >= nextClose &&
@@ -1224,12 +1227,14 @@ module.exports = function createBoundaries(viableGroup) {
         continue;
       }
 
-      if (frame.kind === 'interpolation' && frame.headStart === undefined) {
-        const head = inlineHead(str, i);
-        if (!head) return -1;
-        frame.headStart = i;
-        frame.rich = head.rich;
-        i = head.body;
+      if (frame.kind === 'interpolation' && frame.structural === undefined) {
+        const head = !state.stack[0].opaque && inlineHead(str, i);
+        // A bad head still has a structural extent. Leave its diagnostic to
+        // the committed reader, or let the full sibling trial reject it.
+        // Opaque names need the same pairing without trying to read a head.
+        frame.structural = !head;
+        frame.rich = head && head.rich;
+        if (head) i = head.body;
         continue;
       }
 
@@ -1408,6 +1413,12 @@ module.exports = function createBoundaries(viableGroup) {
         }
 
         if (ch === '(') {
+          if (frame.structural) {
+            // Paired argument and attribute groups own quoted parentheses.
+            i = scanExpressionGroup(str, i);
+            if (i === -1) return -1;
+            continue;
+          }
           frame.depth++;
           frame.requiredParens++;
           i++;

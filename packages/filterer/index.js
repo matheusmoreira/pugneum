@@ -182,6 +182,10 @@ function validateGeneratedAst(
   syntax,
 ) {
   const syntaxParents = syntax?.parents;
+  const accepted = {
+    fields: fields || new WeakMap(),
+    attachments: fields ? syntax.attachments : syntaxAttachments(),
+  };
   const input = context.inputs.view(invocation);
   const root = Array.isArray(ast)
     ? {
@@ -240,9 +244,10 @@ function validateGeneratedAst(
       forbiddenNodes: context.ownedNodes,
       maxDepth: remainingDepth,
       [collectCloneFields]: fields,
+      [collectValidatedFields]: accepted.fields,
       [Symbol.for('pugneum.collectSourceRegistries')]: registries,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
-        attachment: fields && syntax.attachments.add,
+        attachment: accepted.attachments.add,
         add(record, role, parent) {
           // A syntax result can be replaced by an owned copy. Register only
           // the accepted tree, with the invocation as its actual parent.
@@ -250,6 +255,7 @@ function validateGeneratedAst(
             if (record !== root)
               syntaxParents.set(record, parent === root ? invocation : parent);
           } else {
+            context.inputs.add(record, role, parent, accepted);
             locations.add(record, role, parent || invocation, fields);
             ownRecord(context.ownedNodes, record, parent || invocation);
           }
@@ -288,7 +294,7 @@ function validateGeneratedAst(
       nodeLocation(invocation, options),
     );
   }
-  return records;
+  return {records, accepted};
 }
 
 const locationFields = filterFields.location;
@@ -306,17 +312,17 @@ function syntaxAttachments() {
   };
 }
 
-// Direct bodies are borrowed, including the destinations of nested rewrites.
-// Follow only the schema edges accepted at preflight. A shallow view keeps
-// child identities for the transaction, while validation and serialization
-// can use a complete view of the same accepted subtree.
+// Each validation owns its accepted fields and edges. A later syntax result
+// may reuse a consumed record, so select the validation by live attachment.
+// A shallow view keeps child identities for the transaction. Validation
+// and serialization can use a complete view of the same accepted subtree.
 function filterInputs(fields) {
-  const live = new WeakSet();
+  const live = new WeakMap();
   const output = new WeakMap();
-  const attachments = syntaxAttachments();
+  const initial = {fields, attachments: syntaxAttachments()};
   let retainedCoordinates = false;
 
-  function listView(list, key, descend) {
+  function listView(list, key, descend, fields) {
     const length = cloneGraph.readField(list, 'length', fields);
     // Preflight accepts the length alone on an optional attribute block list.
     if (key === 'attributeBlocks')
@@ -335,9 +341,9 @@ function filterInputs(fields) {
   }
 
   function view(record, descend) {
-    const active = live.has(record);
+    const active = live.get(record);
     const changes = active
-      ? cloneGraph.materializedFields(record, fields)
+      ? cloneGraph.materializedFields(record, active.fields)
       : output.get(record);
     if (!active && !changes) return record;
     let descriptors;
@@ -346,10 +352,10 @@ function filterInputs(fields) {
       descriptors[key] = {value};
     }
     for (const [key, value] of changes || []) replace(key, value);
-    for (const key of active ? attachments.get(record) : []) {
-      const edge = cloneGraph.readField(record, key, fields);
+    for (const key of active?.attachments.get(record) || []) {
+      const edge = cloneGraph.readField(record, key, active.fields);
       const projected = Array.isArray(edge)
-        ? listView(edge, key, descend)
+        ? listView(edge, key, descend, active.fields)
         : descend
         ? descend(edge)
         : edge;
@@ -365,11 +371,20 @@ function filterInputs(fields) {
   }
 
   return {
-    add(record, role, parent) {
-      if (filterFields[role]?.outputs || live.has(parent)) live.add(record);
+    add(record, role, parent, accepted = initial) {
+      if (filterFields[role]?.outputs || live.has(parent))
+        live.set(record, accepted);
     },
     attachment(record, key) {
-      if (live.has(record)) attachments.add(record, key);
+      if (live.has(record)) initial.attachments.add(record, key);
+    },
+    // Coordinate inheritance and private source publication finish accepting
+    // the candidate. Replace only the fields the compiler actually writes.
+    project(record, key, value) {
+      const fields = live.get(record)?.fields;
+      if (!fields) return;
+      if (!fields.has(record)) fields.set(record, new Map());
+      fields.get(record).set(key, value);
     },
     release(record) {
       live.delete(record);
@@ -378,8 +393,9 @@ function filterInputs(fields) {
     // Rewrites have fresh values and children. Keep only the coordinates
     // that the new role inherited from the invocation.
     rewritten(record, location) {
+      const active = live.get(record);
       if (!live.delete(record) || location) return;
-      const captured = fields.get(record);
+      const captured = active.fields.get(record);
       if (!captured) return;
       const retained = new Map();
       for (const key of locationFields)
@@ -390,7 +406,7 @@ function filterInputs(fields) {
       }
     },
     fields: (record) =>
-      live.has(record) ? fields : output.has(record) ? output : undefined,
+      live.get(record)?.fields || (output.has(record) ? output : undefined),
     output,
     get retainedCoordinates() {
       return retainedCoordinates;
@@ -463,7 +479,7 @@ function syntaxProjection(ast, records, fields, attachments) {
 
 function acceptGeneratedOutput(
   ast,
-  records,
+  {records, accepted},
   invocation,
   context,
   validateCopy,
@@ -584,7 +600,7 @@ function acceptGeneratedOutput(
     });
     // A structural getter can return different objects on separate reads.
     // Check the exact retained graph against the roles accepted at preflight.
-    const actual = validateCopy(ast);
+    const {records: actual, accepted: owned} = validateCopy(ast);
     let changed = actual.size !== records.size;
     for (const [record, role] of records)
       if (actual.get(copies.get(record)) !== role) changed = true;
@@ -605,6 +621,7 @@ function acceptGeneratedOutput(
         syntaxOwners.set(prototype, owner);
     }
     records = actual;
+    accepted = owned;
   } else if (registries) {
     for (const registry of registries) ownedRegistries.set(registry, registry);
   }
@@ -627,11 +644,23 @@ function acceptGeneratedOutput(
           writable: true,
           value: location[field],
         });
+        context.inputs.project(record, field, location[field]);
       }
     }
   }
   for (const [record, role] of records) {
-    if (parents) ownRecord(context.ownedNodes, record, parents.get(record));
+    if (parents) {
+      const parent = parents.get(record);
+      ownRecord(context.ownedNodes, record, parent);
+      // The top level replaces the invocation's body. Start a new input
+      // lifetime only at a filter inside the accepted result.
+      context.inputs.add(
+        record,
+        role,
+        parent === invocation ? undefined : parent,
+        accepted,
+      );
+    }
     // A mutable syntax result transfers the invocation itself. Its metadata
     // can still belong to a private graph from an earlier public pass.
     if (validateCopy && !copies && filterFields[role]?.outputs)
@@ -927,6 +956,7 @@ function syntaxSources(node, records, parents, locations, context) {
           block = {type: 'Block', nodes: [record], ...nodeCoordinates(record)};
           rememberNode(declaration, context);
           writeFilterField(declaration, 'block', block);
+          context.inputs.project(declaration, 'block', block);
           const children = context.ownedNodes.get(declaration);
           children[children.indexOf(record)] = block;
           context.ownedNodes.set(block, [record]);
@@ -935,6 +965,7 @@ function syntaxSources(node, records, parents, locations, context) {
         } else rememberNode(record, context);
         locations.roots.set(block, registry);
         retainBlockSources(block, registry, locations, parents.get(block));
+        context.inputs.project(block, sourceRegistry, registry);
         return block;
       },
       project(record, role, names) {
@@ -942,6 +973,7 @@ function syntaxSources(node, records, parents, locations, context) {
         if (filename !== undefined) {
           rememberNode(record, context);
           writeFilterField(record, 'filename', filename);
+          context.inputs.project(record, 'filename', filename);
         }
         if (role === 'Text')
           sourceRegistries.remapScalarBody(record, names, (location) =>
@@ -1710,7 +1742,7 @@ function applyFilterResult(
           configurable: true,
           value: options.sources,
         });
-      const generatedRecords = validateGeneratedAst(
+      const candidate = validateGeneratedAst(
         ast,
         name,
         type,
@@ -1722,7 +1754,7 @@ function applyFilterResult(
       );
       context.compilation.charge(
         'astNodes',
-        generatedRecords.size + 1,
+        candidate.records.size + 1,
         nodeLocation(node, options),
         `accepting AST output from filter '${name}'`,
       );
@@ -1731,13 +1763,7 @@ function applyFilterResult(
         line: 1,
         column: 1,
       };
-      acceptGeneratedOutput(
-        ast,
-        generatedRecords,
-        generatedLocation,
-        context,
-        false,
-      );
+      acceptGeneratedOutput(ast, candidate, generatedLocation, context, false);
       // A newly parsed source belongs to this pass's registry, even inside
       // independently retained syntax. Keep the carrier on the rewritten
       // Block, or on the parser's own Block if the invocation cannot hold it.
@@ -1760,7 +1786,7 @@ function applyFilterResult(
         );
       // A declaration can leave its enclosing Block through assembly or
       // inter-stage edits. Keep its provider and authored input together.
-      for (const [record, role] of generatedRecords) {
+      for (const [record, role] of candidate.records) {
         if (role !== 'Mixin' || record.call) continue;
         Object.defineProperty(record, sourceRegistry, {
           configurable: true,
@@ -1815,16 +1841,16 @@ function applyFilterResult(
           schemaFields && registries,
           syntax,
         );
-      const generatedRecords = validate(result, fields);
+      const candidate = validate(result, fields);
       context.compilation.charge(
         'astNodes',
-        generatedRecords.size + 1,
+        candidate.records.size + 1,
         nodeLocation(node, options),
         `accepting AST output from filter '${name}'`,
       );
       const {ast, records, inheritLocation} = acceptGeneratedOutput(
         result,
-        generatedRecords,
+        candidate,
         node,
         context,
         validate,

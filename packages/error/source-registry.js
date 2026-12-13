@@ -1365,11 +1365,15 @@ function trackLocations(
         role === 'Block' &&
         Object.getOwnPropertyDescriptor(record, generatedOutput)?.value;
       let scope = parent;
-      // A declaration resolves a live reference. Its body is the Block
-      // that can carry a private map if ordinary children need one.
-      if (carrier || token || (role === 'Block' && parent.reference)) {
+      // The body's incoming edge starts a new scope even when its node
+      // is a single Filter or Tag. Attributes stay with the declaration.
+      const body =
+        parent.reference &&
+        parent.record === parentRecord &&
+        role !== 'Attribute';
+      if (carrier || token || body) {
         const registry = carrier || parent.registry;
-        const reference = role === 'Mixin';
+        const reference = role === 'Mixin' && !!carrier;
         const publisher =
           carrier && !reference && !isGeneratedBinding(record, carrier);
         const verified =
@@ -1391,6 +1395,7 @@ function trackLocations(
           publisher,
           reference,
           verified,
+          directBody: body && role !== 'Block',
         });
         scopes.push(scope);
         if (verified) {
@@ -1580,8 +1585,20 @@ function trackLocations(
         if (parent && scope.local !== (scope.carrier || parent.local)) {
           if (scope.carrier && unpublish(scope.record, scope.carrier))
             refresh(syntaxFamily(scope.carrier));
-          publish(scope.record, scope.local);
-          bindGeneratedSource(scope.record, scope.local, remember);
+          const block = publish(
+            scope.record,
+            scope.local,
+            scope.directBody && parent.record,
+          );
+          if (scope.directBody) {
+            // The inserted Block now owns the original incoming edge.
+            const child = edges.get(scope.record);
+            const siblings = edges.get(parent.record).children;
+            siblings.splice(siblings.indexOf(child), 1);
+            edges.get(block).children = [child];
+            child.parent = block;
+          }
+          bindGeneratedSource(block, scope.local, remember);
         }
         if (scope.verified)
           acceptGeneratedAllocation(

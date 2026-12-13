@@ -904,10 +904,23 @@ function syntaxSources(node, records, parents, locations, context) {
     context.sourceState.completedSources,
     {
       remember: (location) => rememberNode(location, context),
-      publish(record, registry) {
-        rememberNode(record, context);
-        locations.roots.set(record, registry);
-        retainBlockSources(record, registry, locations, parents.get(record));
+      publish(record, registry, declaration) {
+        // Only Blocks publish. If a direct declaration body needs a private
+        // map, put its original node inside a transparent Block.
+        let block = record;
+        if (declaration) {
+          block = {type: 'Block', nodes: [record], ...nodeCoordinates(record)};
+          rememberNode(declaration, context);
+          writeFilterField(declaration, 'block', block);
+          const children = context.ownedNodes.get(declaration);
+          children[children.indexOf(record)] = block;
+          context.ownedNodes.set(block, [record]);
+          parents.set(block, declaration);
+          parents.set(record, block);
+        } else rememberNode(record, context);
+        locations.roots.set(block, registry);
+        retainBlockSources(block, registry, locations, parents.get(block));
+        return block;
       },
       project(record, role, names) {
         const filename = names.get(record.filename);

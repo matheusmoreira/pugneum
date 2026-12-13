@@ -1101,6 +1101,61 @@ test('a complete child of an unfinished proposal cannot escape its parent', () =
   }
 });
 
+test('a disputed image leaves the surrounding prose its required closers', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  const render = (body) =>
+    pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
+  for (const field of [
+    '#(i(a b t="@[s \\@[x]a]"',
+    '#(i(a A t="@[s \\@[x]a]"))',
+    '!("![r \\@[x] a]"',
+    '@[r](a b t="@[s \\@[x]a]"',
+    '!(x)(a b t="@[s \\@[x]a]"',
+  ]) {
+    for (const image of ['![r \\@[x] ', '![k@[x] ']) {
+      const text = image + field;
+      // After the image's own bracket, the first free parenthesis closes
+      // the wrapper. Any extra parentheses remain ordinary following text.
+      const extra = field.endsWith('))') ? '))' : '';
+      const plain = render(text).replace(/\)+$/, '');
+      const expected = text.lastIndexOf(']') + 1;
+      assert.equal(parse.scanInlineGroup(text, 0), expected, text);
+      for (const [open, close, html] of [
+        ['*(', ')', '<strong>' + plain + '</strong>'],
+        ['#(b ', ')', '<b>' + plain + '</b>'],
+        ['*(*(', '))', '<strong><strong>' + plain + '</strong></strong>'],
+        ['*(#(b ', '))', '<strong><b>' + plain + '</b></strong>'],
+      ]) {
+        const input = open + text + close;
+        assert.equal(
+          parse.scanInlineGroup(input, 0),
+          input.length - extra.length,
+          input,
+        );
+        const raw = lex('p ' + input);
+        const expanded = parse.expandInline(raw);
+        assert.equal(
+          expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
+          open.length + expected + 2,
+          input,
+        );
+        assert.deepEqual(parse(raw), parse(expanded));
+        assert.equal(render(input), html + extra, input);
+        assert.equal(
+          pg.render(defs + ':table\n  | ' + input + ' | next |', {
+            warnings: [],
+          }),
+          '<table><tbody><tr><td>' +
+            html +
+            extra +
+            '</td><td>next</td></tr></tbody></table>',
+          input,
+        );
+      }
+    }
+  }
+});
+
 test('a rejected quoted resource gives its examples back to the image label', () => {
   const example = '![r \\@[x] a]';
   for (const sigil of ['!', '@', '?']) {

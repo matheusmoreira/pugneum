@@ -2728,3 +2728,78 @@ test('a closed invalid variable at the head boundary preserves later images', ()
           assert.throws(() => pg.render(defs + s, {warnings: []}), {code});
       }
 });
+
+test('escaped prose between complete wrappers preserves both children', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const start of ['![k@[x]', '![r \\@[x]']) {
+    const first = '*(' + start + ')';
+    const last = '*(x])';
+    for (const example of ['\\@[l]', '\\![l]']) {
+      const end = example + ' ' + last;
+      const full = first + ' ' + end;
+      const expected = [first, example, last].map(render).join(' ');
+      assert.equal(
+        render(first + ' ' + example),
+        render(first) + ' ' + render(example),
+      );
+      assert.equal(
+        render(first + ' ' + last),
+        render(first) + ' ' + render(last),
+      );
+      checkNeighbors(defs, first, end, render(first), render(end));
+      assert.equal(parse.scanInlineGroup(full, 0), first.length, full);
+      assert.equal(render(full), expected);
+      const raw = lex('p ' + full);
+      const expanded = parse.expandInline(raw);
+      assert.equal(
+        expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
+        first.length + 1,
+      );
+      assert.deepEqual(parse(raw), parse(expanded));
+      assert.equal(
+        pg.render(defs + 'p.\r\n  ' + first + '\r\n  ' + end, {warnings: []}),
+        '<p>' + render(first) + '\n' + render(end) + '</p>',
+      );
+      assert.equal(
+        pg.render(defs + ':table\n  | ' + full + ' | next |', {warnings: []}),
+        '<table><tbody><tr><td>' +
+          expected +
+          '</td><td>next</td></tr></tbody></table>',
+      );
+    }
+  }
+});
+
+test('a spare closer beyond escaped prose can still enclose both children', () => {
+  const defs = 'references\n  r /r\n';
+  const input = '*(![r \\@[x]) \\@[l] *(x]) extra)';
+  assert.equal(parse.scanInlineGroup(input, 0), input.length);
+  assert.equal(
+    pg.render(defs + 'p ' + input, {warnings: []}),
+    '<p><strong><img src="/r" alt="\\@[x]) \\@[l"> <strong>x]</strong> extra</strong></p>',
+  );
+});
+
+test('repeated bracket recovery preserves examples inside a rejected reference field', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const group = '#(b(a A) !(p))';
+  const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const first of ['![r \\@[x]', '![k@[x]'])
+    for (const pair of ['\\@[x]', '\\@[x] \\@[y]', '\\![x] \\@[y]']) {
+      const quoted = '@[r #(i(a A t="' + pair + ' ' + group + '"))]';
+      const input = first + ' ' + quoted;
+      const expected = render(input.replace('!(p)', '*(p)')).replace(
+        '*(p)',
+        '!(p)',
+      );
+      assert.equal(parse.scanInlineGroup(input, 0), input.length, input);
+      assert.equal(render(input), expected, input);
+      const raw = lex('p ' + input);
+      assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
+      checkNeighbors(defs, input, '*(next)', expected, '<strong>next</strong>');
+      assert.throws(() => paragraph(first + ' @[r ' + group + ']'), {
+        code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+      });
+    }
+});

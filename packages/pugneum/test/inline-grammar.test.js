@@ -830,7 +830,10 @@ test('a literal probe inside an expression cannot reject its own enclosing group
       const input = lex(source);
       if (code) {
         assert.throws(() => parse(input, {source}), {code});
-        assert.throws(() => parse.expandInline(input, {source}), {code});
+        assert.throws(
+          () => parse(parse.expandInline(input, {source}), {source}),
+          {code},
+        );
       } else {
         const expanded = parse.expandInline(input, {source});
         assert.deepEqual(parse(input, {source}), parse(expanded, {source}));

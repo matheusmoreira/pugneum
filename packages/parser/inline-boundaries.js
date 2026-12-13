@@ -254,14 +254,14 @@ module.exports = function createBoundaries(viableGroup) {
     str,
     state,
     start,
-    {limit, referenceText, bracket, reserve, required} = {},
+    {limit, referenceText, literal, reserve, required} = {},
   ) {
     const cache = state.cache ?? state;
     if (start >= (limit ?? str.length)) return -1;
-    if (str[start] === (bracket ? ']' : ')')) return start;
+    if (str[start] === (literal ?? ')')) return start;
     const suffixes = (cache.suffixes ??= {});
-    const key = bracket
-      ? 'brackets'
+    const key = literal
+      ? 'literal' + literal
       : referenceText
       ? 'referenceParens'
       : reserve
@@ -274,7 +274,7 @@ module.exports = function createBoundaries(viableGroup) {
     // An independent following group can have its own disputed closing
     // bracket. Resolve its outside prose first without recursing down a line
     // of such groups. Dependencies always start farther to the right.
-    const task = {start, boundaries, bracket, reserve, required, key};
+    const task = {start, boundaries, literal, reserve, required, key};
     const independent = limit === undefined && !referenceText;
     if (independent && cache.probingOutside) {
       cache.pending = task;
@@ -307,7 +307,7 @@ module.exports = function createBoundaries(viableGroup) {
         literalProbe: true,
         outside: {
           boundaries: current.boundaries,
-          bracket: current.bracket,
+          literal: current.literal,
           visited: [],
           groups,
         },
@@ -731,7 +731,7 @@ module.exports = function createBoundaries(viableGroup) {
   function limitSibling(str, state, parent, end) {
     if (
       parent.siblingLimit === undefined &&
-      outsideBoundary(str, state, end, {bracket: true}) === -1
+      outsideBoundary(str, state, end, {literal: ']'}) === -1
     )
       parent.siblingLimit = end;
   }
@@ -1217,7 +1217,7 @@ module.exports = function createBoundaries(viableGroup) {
       // Only publish the result once the outside scan has finished.
       if (
         current.start >= current.wordEnd &&
-        outsideBoundary(str, state, current.start, {bracket: true}) === -1
+        outsideBoundary(str, state, current.start, {literal: ']'}) === -1
       ) {
         if (cache.pending) return -1;
         current.closers.set(suffix, -1);
@@ -1363,10 +1363,25 @@ module.exports = function createBoundaries(viableGroup) {
   // Bound every part of the image grammar, including name lookahead, to
   // the same prefix, with its own cache of suffix positions.
   function enclosedImageEnd(str, state, start, required) {
-    const offsets = (state.parenOffsets ??= []);
-    if (!hasSiblingCloser(str, start, str.length, required - 1, offsets))
-      return -1;
-    const distance = offsets[required - 1];
+    // The first ')' could already end the image's wrapper. Beyond that
+    // point complete siblings keep their delimiters. A plain opening
+    // parenthesis can still be image text, including in unfinished fields.
+    const first = str.indexOf(')', start);
+    if (first === -1) return -1;
+    // Later images on the same reading can reuse the tail whenever
+    // their first candidate was outside the same complete groups.
+    let free = state.freeClosers;
+    if (!free?.available.has(first)) {
+      const positions = [first];
+      let at = first;
+      while ((at = outsideBoundary(str, state, at + 1, {literal: ')'})) !== -1)
+        positions.push(at);
+      if (state.cache?.pending) return -1;
+      state.freeClosers = free = {positions, available: new Set(positions)};
+    }
+    const end = free.positions.at(-required);
+    if (end === undefined || end < first) return -1;
+    const distance = str.length - end;
     return scanCompleteInline(
       str.slice(0, str.length - distance),
       start,
@@ -1465,18 +1480,18 @@ module.exports = function createBoundaries(viableGroup) {
             i = group;
             continue;
           }
-          if (sibling && state.outside.bracket) {
-            // Only the enclosing literal reading can own a bracket here.
+          if (sibling && state.outside.literal) {
+            // Only the enclosing literal reading can own a delimiter here.
             // Don't cache the interior as independently scanned prose.
             while (i < sibling.after) {
-              if (str[i] === ']') return i;
+              if (str[i] === state.outside.literal) return i;
               i += str[i] === '\\' ? 2 : 1;
             }
             continue;
           }
         }
-        if (state.outside.bracket) {
-          if (ch === ']') return i;
+        if (state.outside.literal) {
+          if (ch === state.outside.literal) return i;
           i += ch === '\\' ? 2 : 1;
           continue;
         }
@@ -1807,7 +1822,7 @@ module.exports = function createBoundaries(viableGroup) {
           const limit = frame.siblingLimit;
           if (
             limit === undefined &&
-            outsideBoundary(str, state, i, {bracket: true}) === -1
+            outsideBoundary(str, state, i, {literal: ']'}) === -1
           )
             return -1;
           if (frame.directEscape !== undefined) {

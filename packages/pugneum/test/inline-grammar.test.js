@@ -354,6 +354,50 @@ test('balanced punctuation in a reference name cannot silently change its target
   assert.equal(paragraph('@[doc#(a]#(i ok)').nodes[0].name, 'doc#(a');
 });
 
+test('escaped groups in opaque names keep their own punctuation at every depth', () => {
+  for (const slashes of ['', '\\', '\\\\', '\\\\\\']) {
+    for (const nested of ['@[a]', '![a]', '^[a]', '*(a]b)', '@(a]b)']) {
+      const part = slashes + nested;
+      for (const name of ['doc@[' + part + 'b]', 'doc![^[' + part + ']]']) {
+        const short = name.slice(0, -1);
+        const defs =
+          'references\n  ' + name + ' /right\n  ' + short + ' /short\n';
+        for (const [sigil, html] of [
+          ['@', '<a href="/right">Label</a>'],
+          ['!', '<img src="/right" alt="Label">'],
+        ]) {
+          const group = sigil + '[' + name + ' Label]';
+          const later = ' #(i next])';
+          const input = group + later;
+          assert.equal(parse.scanInlineGroup(input, 0), group.length, input);
+          assert.equal(paragraph(input).nodes[0].name, name);
+          assert.equal(parse.expandInline(lex('p ' + input))[1].val, name);
+          for (const prefix of ['p ', 'p.\r\n  ']) {
+            assert.equal(
+              pg.render(defs + prefix + input, {warnings: []}),
+              '<p>' + html + ' <i>next]</i></p>',
+              input,
+            );
+          }
+          assert.equal(
+            pg.render(defs + ':table\n  | ' + group + ' |', {warnings: []}),
+            '<table><tbody><tr><td>' + html + '</td></tr></tbody></table>',
+            input,
+          );
+        }
+      }
+    }
+  }
+  for (const sigil of ['@', '!']) {
+    const key = 'doc@[\\@[a]b';
+    const short = sigil + '[' + key + ']';
+    for (const suffix of ['', ' #(i next])']) {
+      assert.equal(parse.scanInlineGroup(short + suffix, 0), short.length);
+      assert.equal(paragraph(short + suffix).nodes[0].name, key);
+    }
+  }
+});
+
 test('every disputed sibling uses the standalone grammar across surrounding prose', () => {
   const image = '![k@[x]';
   const children = [

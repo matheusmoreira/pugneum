@@ -4104,3 +4104,112 @@ test('syntax ownership limits use the projected invocation source', () => {
     );
   }
 });
+
+test('syntax inherits its caller’s coordinates through the same source binding', () => {
+  const render = require('pugneum-renderer');
+  const link = require('pugneum-linker');
+  const filename = 'host.pg';
+  const source = ':extra\narticle\n  :bring';
+  for (const shared of [false, true]) {
+    for (const frozen of [false, true]) {
+      for (const type of ['text', 'pugneum']) {
+        const sources = {[filename]: source};
+        const provider = shared ? sources : {...sources};
+        const part = make('p Before', provider);
+        const [probe, br] = parseAt(':probe\nbr bad', filename).nodes;
+        delete br.line;
+        delete br.column;
+        delete probe.line;
+        probe.column = 7;
+        const seen = [];
+        const filters = {
+          extra: {type, filter: () => ''},
+          bring: {type: 'syntax', filter: () => [part]},
+          probe: {
+            type: 'text',
+            filter(_, attrs, {invocation}) {
+              seen.push(invocation);
+              return '';
+            },
+          },
+        };
+        part.nodes.push(br);
+        if (frozen) Object.freeze(part);
+        const expected = {
+          filename,
+          source,
+          line: shared ? 3 : undefined,
+          column: shared ? 3 : undefined,
+        };
+        const check = (operation, code) =>
+          assert.throws(operation, (failure) => {
+            assert.equal(failure.code, 'PUGNEUM:' + code);
+            for (const [key, value] of Object.entries(expected))
+              assert.equal(failure[key], value, key);
+            return true;
+          });
+        // Intercept the unlocated Tag during the returned tree's preflight.
+        const astNodes = type === 'text' ? 26 : 30;
+        check(
+          () =>
+            filter(parseAt(source, filename), filters, {
+              sources,
+              compilationLimits: {astNodes},
+            }),
+          'COMPILATION_LIMIT_EXCEEDED',
+        );
+        part.nodes.unshift(probe);
+        const doc = filter(parseAt(source, filename), filters, {sources});
+        assert.deepEqual(seen, [{...expected, column: 7}]);
+        for (const tree of [doc, link.resolve(doc)])
+          check(() => render(tree), 'VOID_ELEMENT_WITH_CONTENT');
+        if (frozen) {
+          assert.equal(br.line, undefined);
+          assert.equal(probe.line, undefined);
+        }
+      }
+    }
+  }
+});
+
+test('copied syntax reads its live carrier after coordinate inheritance', () => {
+  const source = 'article\n  :bring';
+  for (const frozen of [false, true]) {
+    const sources = {'host.pg': source};
+    const part = make('p Before', sources);
+    const [change, outer] = parseAt(
+      ':change\n:outer\n  input',
+      'host.pg',
+    ).nodes;
+    delete outer.line;
+    part.nodes.push(change, outer);
+    let seen;
+    filter(
+      parseAt(source, 'host.pg'),
+      {
+        bring: {
+          type: 'syntax',
+          filter: () => [frozen ? Object.freeze(part) : part],
+        },
+        change: {
+          type: 'text',
+          filter() {
+            delete sources['host.pg'];
+            return '';
+          },
+        },
+        outer: {
+          type: 'text',
+          filter(input, attrs, context) {
+            seen = context;
+            return input;
+          },
+        },
+      },
+      {sources},
+    );
+    assert.equal(seen.invocation.line, 2);
+    assert.equal(seen.invocation.source, frozen ? source : '');
+    assert.equal(seen.body.source, frozen ? source : '');
+  }
+});

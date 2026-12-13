@@ -666,6 +666,7 @@ class MixinExpander {
             mixinContents(given.block),
             given,
             "materializing given block '" + given.name + "'",
+            selectMixinBodies(given.block, frame),
           ),
         )
       : [];
@@ -845,6 +846,12 @@ function appendItems(target, items) {
   for (const item of items) target.push(item);
 }
 
+// Each call or active given materializes its own body. An inactive given
+// must not discard the same Block reached through a different edge.
+function deferredBody(type) {
+  return type === 'Mixin' || type === 'Given';
+}
+
 // Avoid copying bodies already known to be discarded. The executing
 // slot owns source selection, including for bodies reached later.
 function selectMixinBodies(block, frame) {
@@ -852,15 +859,11 @@ function selectMixinBodies(block, frame) {
   const activeSlots = new Set();
   function inspect(node) {
     if (
-      node.type === 'Mixin' ||
+      deferredBody(node.type) ||
       node.type === 'Footnotes' ||
       node.type === 'BlockComment'
     )
       return;
-    if (node.type === 'Given' && !frame.suppliedBlockNames.has(node.name)) {
-      discarded.add(node.block);
-      return;
-    }
     const contributions =
       node.type === 'NamedBlock' &&
       !activeSlots.has(node.name) &&
@@ -883,7 +886,6 @@ function selectMixinBodies(block, frame) {
         'Filter',
         'ReferenceLink',
         'ReferenceImage',
-        'Given',
         'Include',
       ].includes(node.type) &&
       node.block
@@ -1030,10 +1032,8 @@ function cloneAst(
     location,
     detail,
     extensible: (source) => nodeTypes.has(source),
-    // Nested declarations and call contributions are immutable templates.
-    // Their selected output receives its own copy when that call executes.
     reference: (source, key) =>
-      key === 'block' && nodeTypes.get(source) === 'Mixin',
+      key === 'block' && deferredBody(nodeTypes.get(source)),
     copied(source, copy) {
       const type = nodeTypes.get(source);
       if (nodeTypes.has(source)) nodeTypes.set(copy, type);

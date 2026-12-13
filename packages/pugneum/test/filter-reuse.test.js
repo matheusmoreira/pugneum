@@ -107,6 +107,90 @@ test('a later failure rolls back reintroduced syntax and permits a retry', () =>
   assert.equal(doc.nodes[1].nodes[0], word);
 });
 
+test('the last rewrite controls cleanup when a consumed invocation returns', () => {
+  for (const last of ['syntax', 'text']) {
+    const doc = parseAt(':verbatim:first\n:reuse\n:late');
+    const before = structuredClone(doc);
+    const inner = doc.nodes[0].block.nodes[0];
+    const descriptors = Object.getOwnPropertyDescriptors(inner);
+    const text = {type: 'text', filter: () => '<text>'};
+    const syntax = {
+      type: 'syntax',
+      filter: () => [{type: 'Text', val: 'syntax'}],
+    };
+    const observed = [];
+    let fail = true;
+    const run = () =>
+      filter(doc, {
+        first: last === 'text' ? syntax : text,
+        reuse: {
+          type: 'syntax',
+          filter: () => [Object.assign(inner, parseAt(':last').nodes[0])],
+        },
+        last: last === 'text' ? text : syntax,
+        late: {
+          type: 'text',
+          filter() {
+            observed.push(
+              inner.type === 'Text' ? inner.val : inner.nodes[0].val,
+            );
+            if (fail) throw Error('after second rewrite');
+            return '';
+          },
+        },
+      });
+    assert.throws(run, {
+      code: 'PUGNEUM:FILTER_ERROR',
+      message: /after second rewrite/,
+    });
+    assert.deepEqual(doc, before);
+    assert.equal(doc.nodes[0].block.nodes[0], inner);
+    assert.deepEqual(Object.getOwnPropertyDescriptors(inner), descriptors);
+    fail = false;
+    run();
+    const value = last === 'text' ? '<text>' : 'syntax';
+    assert.deepEqual(observed, [value, value]);
+    assert.equal(doc.nodes[1].nodes[0], inner);
+    assert.equal(Object.hasOwn(inner, 'val'), last === 'text');
+    walk.validate(doc, {allowAliases: false});
+    assert.equal(
+      render(doc),
+      last === 'text' ? 'syntax&lt;text&gt;' : '&lt;text&gt;syntax',
+    );
+  }
+});
+
+test('reaccepted syntax keeps the fields of its current role on transfer or copy', () => {
+  for (const copied of [false, true]) {
+    for (const rebuilt of [false, true]) {
+      const doc = parseAt(':verbatim:first\n:reuse');
+      const inner = doc.nodes[0].block.nodes[0];
+      filter(doc, {
+        first: {
+          type: 'syntax',
+          filter: () => [{type: 'Text', val: 'first'}],
+        },
+        reuse: {
+          type: 'syntax',
+          filter() {
+            if (rebuilt) Object.assign(inner, parseAt('p Second').nodes[0]);
+            const result = [inner];
+            if (copied) result.push(Object.freeze({type: 'Text', val: ''}));
+            return result;
+          },
+        },
+      });
+      const [output] = doc.nodes[1].nodes;
+      assert.equal(output === inner, !copied);
+      for (const record of [inner, output])
+        for (const key of ['name', 'attrs', 'block'])
+          assert.equal(Object.hasOwn(record, key), rebuilt, key);
+      walk.validate(doc, {allowAliases: false});
+      assert.equal(render(doc), rebuilt ? 'first<p>Second</p>' : 'firstfirst');
+    }
+  }
+});
+
 function finalizedText() {
   return filter(parseAt(':text\n  <'), {}).nodes[0];
 }
@@ -210,6 +294,7 @@ test('projection preserves the current type of a rewritten scalar', () => {
   root.nodes.push(more);
   filter(root, {more: {type: 'pugneum', filter: () => 'p More'}});
   assert.equal(first.nodes[0], node);
+  assert.equal(Object.hasOwn(node, 'name'), false);
   assert.equal(node.data.registry, filter.sources(root));
   assert.equal(node.data.registry[more.filename], 'p More');
   assert.deepEqual(consumeAsText(first), ['&amp;lt;', '&lt;', 2, 3]);

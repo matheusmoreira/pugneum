@@ -1625,6 +1625,50 @@ test('a scalar keeps its consumed filename only while it retains the input', () 
   }
 });
 
+test('a source changing between authored and generated updates live filename claims', () => {
+  const render = require('pugneum-renderer');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = 'mixin local\n  p Local';
+  for (const generated of [true, false]) {
+    const first = make('p Other');
+    const second = make(source);
+    const filename = second.nodes[0].filename;
+    const registry = filter.sources(first);
+    const definition = second.nodes[0].nodes[0];
+    definition.block = parseAt(':probe', filename);
+    const doc = parseAt(':edit', 'host.pg');
+    doc.nodes.unshift(first);
+    doc.nodes.push(second);
+    if (generated) delete registry[origins][filename];
+    const seen = [];
+    filter(doc, {
+      edit: {
+        type: 'text',
+        filter() {
+          if (generated) registry[origins][filename] = 'host.pg';
+          else delete registry[origins][filename];
+          return '';
+        },
+      },
+      probe: {
+        type: 'text',
+        filter(_, attrs, {invocation}) {
+          seen.push([invocation.filename, invocation.source]);
+          return '';
+        },
+      },
+    });
+    const warnings = [];
+    render(doc, {filename: 'host.pg', warnings});
+    const expected = [[filename + ' [fragment 2]', source]];
+    assert.deepEqual(
+      warnings.map((w) => [w.filename, w.source]),
+      expected,
+    );
+    assert.deepEqual(seen, expected);
+  }
+});
+
 test('direct edits to a shared origin change its reservation before the next allocation', () => {
   const key = '<filter end output #2 from host.pg:2:1>';
   const origins = Symbol.for('pugneum.generatedSourceOrigins');

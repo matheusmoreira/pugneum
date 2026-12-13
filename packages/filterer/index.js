@@ -987,7 +987,7 @@ function retainBlockSources(node, sources, locations, parent) {
 
 function hasGeneratedSource(record, registry, filename) {
   const token = Object.getOwnPropertyDescriptor(record, generatedOutput)?.value;
-  return token && token === sourceRegistries.generatedToken(registry, filename);
+  return token && sourceRegistries.hasGeneratedToken(registry, filename, token);
 }
 
 // A reaccepted output inherits its original registration across copies and

@@ -252,6 +252,66 @@ test('a disputed expression must also accept its active children', () => {
   });
 });
 
+test('a complete group reports its malformed child at the authored position', () => {
+  for (const [child, code, column] of [
+    ['#(1bad text)', 'PUGNEUM:INVALID_TAG_NAME', 7],
+    ["#(1bad it's text)", 'PUGNEUM:INVALID_TAG_NAME', 7],
+    ['#(+call("x"y))', 'PUGNEUM:INVALID_MIXIN_ARGUMENT', 16],
+    ['#(+call(")"y))', 'PUGNEUM:INVALID_MIXIN_ARGUMENT', 16],
+  ]) {
+    const group = '*(' + child + ')';
+    assert.equal(parse.scanInlineGroup(group + ' after', 0), group.length);
+    for (const [source, line] of [
+      ['p ' + group, 1],
+      ['p.\r\n  🌾 *(\r\n    ' + child + ')\r\n  after', 3],
+    ]) {
+      const tokens = lex(source);
+      assert.throws(() => parse(tokens, {source}), {code, line, column});
+      assert.throws(() => parse.expandInline(tokens, {source}), {
+        code,
+        line,
+        column,
+      });
+    }
+    assert.throws(() => pg.render(':table\n  | ' + group + ' | next |'), {
+      code,
+    });
+  }
+  assert.equal(parse.scanInlineGroup('*(#(b hi))', 0), 10);
+  assert.equal(parse.scanInlineGroup('*(#(b hi)', 0), -1);
+  assert.throws(() => paragraph('*(#(b hi)'), {code: 'PUGNEUM:NO_END_BRACKET'});
+});
+
+test('balanced punctuation in a reference name cannot silently change its target', () => {
+  for (const name of [
+    'doc#(a]b)',
+    'doc*(a]b)',
+    'doc*(#(a]b))',
+    "doc#(it's]b)",
+  ]) {
+    const short = name.slice(0, name.indexOf(']'));
+    const defs = 'references\n  ' + name + ' /right\n  ' + short + ' /wrong\n';
+    for (const [sigil, expected] of [
+      ['@', '<a href="/right">Label</a>'],
+      ['!', '<img src="/right" alt="Label">'],
+    ]) {
+      const item = sigil + '[' + name + ' Label]';
+      assert.equal(parse.scanInlineGroup(item, 0), item.length, name);
+      assert.equal(paragraph(item).nodes[0].name, name);
+      for (const head of ['p ', 'p.\n  '])
+        assert.equal(
+          pg.render(defs + head + item, {warnings: []}),
+          '<p>' + expected + '</p>',
+        );
+      assert.equal(
+        pg.render(defs + ':table\n  | ' + item + ' |', {warnings: []}),
+        '<table><tbody><tr><td>' + expected + '</td></tr></tbody></table>',
+      );
+    }
+  }
+  assert.equal(paragraph('@[doc#(a]#(i ok)').nodes[0].name, 'doc#(a');
+});
+
 test('every disputed sibling uses the standalone grammar across surrounding prose', () => {
   const image = '![k@[x]';
   const children = [

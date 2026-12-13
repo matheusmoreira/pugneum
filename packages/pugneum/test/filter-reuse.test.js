@@ -749,3 +749,133 @@ test('retiring a publisher is checked before all filter output types', () => {
   assert.equal(retained[key], 'p Prior');
   assert.deepEqual(imageWarnings(root), [[root.filename, 'img(src=current)']]);
 });
+
+function probeSource(seen) {
+  return {
+    type: 'text',
+    filter(_, attrs, {invocation}) {
+      assert.equal(attrs.filename, invocation.filename);
+      seen.push([invocation.filename, invocation.source]);
+      return invocation.source ? 'found' : 'missing';
+    },
+  };
+}
+
+test('syntax finds an allocation made before or after detaching a Block', () => {
+  const source = 'img(src=x)';
+  for (const copy of [link.assemble, link.resolve, link]) {
+    for (const mode of ['after', 'before', 'clone', 'frozen', 'independent']) {
+      const first = generate('p First');
+      const second = generate(source);
+      const key = second.nodes[0].filename;
+      const current = key + ' [fragment 2]';
+      let item = mode === 'after' ? undefined : second.nodes.pop();
+      const doc = copy({type: 'Block', nodes: [first, second]}, {warnings: []});
+      const holder = doc.nodes[1];
+      if (mode === 'after') item = holder.nodes.pop();
+      if (mode === 'independent') item = generate(source).nodes.pop();
+      if (mode === 'clone') item = walk(item, null, {clone: true});
+      const probe = parseAt(':probe', item.filename).nodes[0];
+      item.nodes.push(probe);
+      item.alias = item.nodes[0].attrs[0];
+      if (mode === 'frozen') Object.freeze(item);
+      const before = Object.getOwnPropertyDescriptors(item);
+      const attr = Object.getOwnPropertyDescriptors(item.alias);
+      const invocation = Object.getOwnPropertyDescriptors(probe);
+      holder.nodes.push(...parseAt(':reuse\n:late').nodes);
+      const seen = [];
+      let fail = true;
+      const run = () =>
+        filter(doc, {
+          reuse: {type: 'syntax', filter: () => [item]},
+          probe: probeSource(seen),
+          late: {
+            type: 'text',
+            filter() {
+              if (fail) throw Error('late');
+              return '';
+            },
+          },
+        });
+      assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR', message: /late/});
+      assert.deepEqual(Object.getOwnPropertyDescriptors(item), before);
+      assert.deepEqual(Object.getOwnPropertyDescriptors(item.alias), attr);
+      assert.deepEqual(Object.getOwnPropertyDescriptors(probe), invocation);
+      fail = false;
+      run();
+      const live = mode !== 'independent';
+      const expected = live ? [current, source] : [key, ''];
+      assert.deepEqual(seen, [expected, expected], mode);
+      assert.deepEqual(imageWarnings(doc), [expected], mode);
+      const [accepted] = holder.nodes[0].nodes;
+      assert.equal(accepted === item, mode !== 'frozen');
+      assert.equal(accepted.alias, accepted.nodes[0].attrs[0]);
+      for (const record of [accepted, ...accepted.nodes, accepted.alias])
+        assert.equal(record.filename, expected[0]);
+      if (mode === 'frozen') {
+        assert.equal(item.filename, key);
+        assert.equal(item.alias.filename, key);
+        assert.equal(probe.type, 'Filter');
+      }
+      assert.equal(filter.sources(doc)[current], source);
+      assert.equal(
+        render(doc),
+        '<p>First</p><img src="x">' + (live ? 'found' : 'missing'),
+      );
+    }
+  }
+});
+
+test('a verified generated parent cannot publish a nested independent result', () => {
+  for (const nested of [false, true]) {
+    for (const mode of ['matched', 'independent', 'same name', 'ordinary']) {
+      const own = 'img(src=own)';
+      const other = 'img(src=other)';
+      const doc = generate(own);
+      doc.nodes.push(...parseAt(':other').nodes);
+      const filters = {other: {type: 'pugneum', filter: () => other}};
+      filter(doc, filters);
+      const [parent, child] = doc.nodes.splice(0);
+      const item =
+        mode === 'matched'
+          ? child
+          : mode === 'ordinary'
+          ? parseAt('img(src=other)', child.filename)
+          : mode === 'same name'
+          ? generate(other).nodes.pop()
+          : filter(parseAt(':other'), filters).nodes.pop();
+      const first = parent.filename;
+      const second = item.filename;
+      assert.equal(second, mode === 'same name' ? first : child.filename);
+      for (const record of [parent, item])
+        record.nodes.push(...parseAt(':probe', record.filename).nodes);
+      if (nested) parent.nodes.push({type: 'Block', nodes: [item]});
+      const seen = [];
+      doc.nodes.push(...parseAt(':reuse').nodes);
+      filter(doc, {
+        reuse: {
+          type: 'syntax',
+          filter: () => (nested ? [parent] : [parent, item]),
+        },
+        probe: probeSource(seen),
+      });
+      const expected = [
+        [first === second ? first + ' [fragment 2]' : first, own],
+        [second, mode === 'matched' ? other : ''],
+      ];
+      assert.deepEqual(seen, expected, mode);
+      for (const tree of [
+        doc,
+        walk(doc, null, {clone: true}),
+        link.assemble(doc),
+      ]) {
+        assert.deepEqual(imageWarnings(tree), expected, mode);
+        assert.equal(
+          render(tree),
+          '<img src="own">found<img src="other">' +
+            (mode === 'matched' ? 'found' : 'missing'),
+        );
+      }
+    }
+  }
+});

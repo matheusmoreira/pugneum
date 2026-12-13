@@ -1417,6 +1417,35 @@ test('a rejected quoted resource gives its examples back to the image label', ()
   }
 });
 
+test('every proposed sibling keeps its attached fields in the same reading', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const image of ['![r \\@[x]', '![k@[x]']) {
+    for (const group of ['@[r]', '![r]', '!(p)'])
+      for (const attrs of ['d[y]', 't="]"']) {
+        const field = group + '(' + attrs + ')';
+        const left = '*(' + image + ' ' + field;
+        const html = render(left);
+        assert.equal(parse.scanInlineGroup(left, 0), left.length, left);
+        assert.ok(html.includes(group), left);
+        const nested = left + ')';
+        assert.equal(
+          render(nested),
+          '<strong>' + render(image) + ' ' + render(field) + '</strong>',
+          nested,
+        );
+        for (const opening of ['*(', '`(']) {
+          const right = '*(![r \\@[x] ' + opening + 'ok]))';
+          const other = render(right);
+          assert.equal(parse.scanInlineGroup(right, 0), right.length, right);
+          checkNeighbors(defs, left, right, html, other);
+          checkNeighbors(defs, right, left, other, html);
+          checkNeighbors(defs, nested, right, render(nested), other);
+        }
+      }
+  }
+});
+
 test('independent image wrappers keep their common parent open', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const render = (value) => pg.render(defs + value, {warnings: []});

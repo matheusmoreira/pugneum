@@ -163,3 +163,47 @@ test('scalar reservations reuse the accepted Text value', () => {
     }
   }
 });
+
+test('validation charges follow the live publisher of a declaration', () => {
+  const filename = 'host.pg';
+  for (const mode of ['original', 'copy', 'published', 'detached']) {
+    const source = 'mixin helper\n  p X';
+    const target = make(source);
+    const name = target.nodes[0].filename + ' [fragment 2]';
+    const doc = block(make('p Other'), target);
+    const published = mode === 'published';
+    const expected = published ? 'mixin local\n  p Y' : source;
+    if (mode !== 'original') {
+      const donor = mode === 'copy' ? target : make(expected);
+      const declaration = donor.nodes[0].nodes.pop();
+      target.nodes[0].nodes = link.assemble(block(declaration)).nodes;
+      if (published) doc.nodes.splice(1, 0, donor);
+    }
+    const location = {filename: name, line: 1, column: 1};
+    // Charge the declaration at validation, then at source collection.
+    // The additional publisher occupies four AST units in either pass.
+    for (const stage of [render, link.resolve, link.assemble, link]) {
+      for (const limit of stage === render ? [15] : [25, 15]) {
+        const astNodes = published ? limit + 4 : limit;
+        assert.throws(
+          () => stage(doc, {filename, compilationLimits: {astNodes}}),
+          (failure) => {
+            assert.equal(failure.code, 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED');
+            assert.equal(failure.filename, name, mode);
+            assert.equal(failure.source, expected, mode);
+            const json = failure.toJSON({includeSource: true});
+            assert.deepEqual(json.location, location);
+            assert.equal(json.source, expected);
+            return true;
+          },
+        );
+      }
+    }
+    const warnings = [];
+    link.resolve(doc, {filename, warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.filename, w.source]),
+      [[name, expected]],
+    );
+  }
+});

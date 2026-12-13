@@ -137,6 +137,60 @@ function generatedToken(registry, filename) {
   if (token && isGeneratedFilename(registry, filename)) return token;
 }
 
+function registrationNames(registry, token) {
+  const entries = generatedEntries.get(registry);
+  if (!entries) return [];
+  let names = generatedNames.get(registry);
+  if (!names) {
+    generatedNames.set(registry, (names = new Map()));
+    for (const [name, registration] of entries) {
+      if (!names.has(registration)) names.set(registration, []);
+      names.get(registration).push(name);
+    }
+  }
+  return names.get(token) || [];
+}
+
+function retainedAllocation(record, origin, identify) {
+  return record &&
+    Object.hasOwn(record, 'retained') &&
+    identify(record, 'retained') === origin
+    ? record
+    : undefined;
+}
+
+// A private binding and its parent can each have a different allocation
+// for the same output. Compare live descriptors, including the original
+// origin when it was projected, without evaluating either provider.
+function registrationOrigin(registry, name, identify) {
+  const origin = identify(originsOf(registry), name);
+  const prior = retainedAllocation(
+    allocationRecords(registry)?.get(name),
+    origin,
+    identify,
+  );
+  return prior ? identify(prior, 'original') : origin;
+}
+
+function localRegistration(registry, parent, key, identify) {
+  const token = generatedToken(parent, key);
+  if (!token) return;
+  const source = identify(parent, key);
+  const origin = registrationOrigin(parent, key, identify);
+  let match;
+  for (const name of registrationNames(registry, token)) {
+    if (
+      !isGeneratedFilename(registry, name) ||
+      identify(registry, name) !== source ||
+      registrationOrigin(registry, name, identify) !== origin
+    )
+      continue;
+    if (match !== undefined) return;
+    match = name;
+  }
+  return match;
+}
+
 // A Block can be off-tree while its registry acquires a local name. Index
 // registrations in both directions. Entries can still be masked or edited
 // through a public registry, so check the descriptors at acceptance time.
@@ -150,16 +204,8 @@ function generatedAllocation(block, registry, token, filename) {
     return !allocation && generatedToken(registry, filename) === token
       ? filename
       : undefined;
-  let names = generatedNames.get(registry);
-  if (!names) {
-    generatedNames.set(registry, (names = new Map()));
-    for (const [name, registration] of entries) {
-      if (!names.has(registration)) names.set(registration, []);
-      names.get(registration).push(name);
-    }
-  }
   const candidates = [];
-  for (const name of names.get(token) || []) {
+  for (const name of registrationNames(registry, token)) {
     if (!isGeneratedFilename(registry, name)) continue;
     const record = records.get(name);
     if (
@@ -1229,43 +1275,87 @@ function trackLocations(
   // path without mutating the candidate or advancing the live transaction.
   function syntaxScopes(invocation, completed) {
     const inherited = carriers.owners.get(invocation);
-    const outer = {registry: inherited || options.sources};
+    let identify;
+
+    // A caller-supplied publisher starts its own path. A compiler-installed
+    // map can carry enclosing registrations under their own local names.
+    // The same rule applies to an already attached ancestor and to a new
+    // occurrence within the candidate.
+    function inherit(parent, registry) {
+      if (registry === parent.registry)
+        return {
+          registry,
+          enclosing: new Set(parent.enclosing),
+          names: parent.names,
+        };
+      const enclosing = new Set();
+      const local = new Map();
+      identify ??= sourceEntryIdentities();
+      for (const key of parent.enclosing) {
+        const name = localRegistration(
+          registry,
+          parent.registry,
+          key,
+          identify,
+        );
+        if (name === undefined) continue;
+        enclosing.add(name);
+        local.set(key, name);
+      }
+      let names;
+      function translate(from, to) {
+        if (
+          from === to ||
+          Object.hasOwn(registry, from) ||
+          isGeneratedFilename(registry, from) ||
+          hasPhysicalSource(registry, from)
+        )
+          return;
+        names = generatedSubstitutions(names, from, to, registry);
+      }
+      for (const [key, name] of local) translate(key, name);
+      for (const [key, name] of parent.names || [])
+        if (local.has(name)) translate(key, local.get(name));
+      return {registry, enclosing, names};
+    }
+
+    function invocationScope() {
+      const current = inherited || options.sources;
+      if (!current || !Object.hasOwn(current, originsKey))
+        return {registry: current, enclosing: new Set()};
+      const path = [];
+      for (
+        let edge = edges.get(invocation);
+        edge;
+        edge = edges.get(edge.parent)
+      ) {
+        if (
+          edge.record !== invocation &&
+          edge.role !== 'Block' &&
+          edge.role !== 'Mixin'
+        )
+          continue;
+        path.push(edge);
+        if (edge.role === 'Block') {
+          const own = carriers.rootFor(edge.record, edge.role);
+          if (own && !isGeneratedBinding(edge.record, own)) break;
+        }
+      }
+      let scope;
+      while (path.length) {
+        const edge = path.pop();
+        const registry = carriers.owners.get(edge.record) || options.sources;
+        if (!scope || (edge.role === 'Mixin' && scope.registry !== registry))
+          scope = {registry, enclosing: new Set()};
+        else if (scope.registry !== registry) scope = inherit(scope, registry);
+        scope.enclosing.add(filenameOf(edge));
+      }
+      return scope;
+    }
+
+    const outer = invocationScope();
     const scopes = [outer];
     const owners = new Map();
-    function enclosing(scope) {
-      if (scope.enclosing) return scope.enclosing;
-      const names = new Set();
-      if (scope === outer) {
-        names.add(invocation.filename);
-        for (
-          let edge = edges.get(invocation);
-          edge;
-          edge = edges.get(edge.parent)
-        ) {
-          if (carriers.owners.get(edge.record) !== inherited) break;
-          if (edge.role === 'Block' || edge.role === 'Mixin')
-            names.add(filenameOf(edge));
-          if (edge.role === 'Block') {
-            const own = carriers.rootFor(edge.record, edge.role);
-            if (own && !isGeneratedBinding(edge.record, own)) break;
-          }
-        }
-      } else if (!scope.publisher) {
-        for (const name of enclosing(scope.parent)) {
-          if (scope.registry === scope.parent.registry) names.add(name);
-          else if (!scope.reference) {
-            // A private map can retain registrations from its enclosing
-            // path. An unrelated publisher may use the same spelling.
-            const token = generatedToken(scope.registry, name);
-            if (token && token === generatedToken(scope.parent.registry, name))
-              names.add(name);
-          }
-        }
-        if (scope.verified) names.add(scope.verified);
-        if (scope.reference) names.add(scope.filename);
-      }
-      return (scope.enclosing = names);
-    }
 
     function select(record, role, parentRecord, key) {
       if (role === 'MixinParameter') return;
@@ -1290,27 +1380,29 @@ function trackLocations(
           owners.set(record, parent);
           return parent;
         }
-        scope = {
+        scope =
+          publisher || (reference && registry !== parent.registry)
+            ? {registry, enclosing: new Set()}
+            : inherit(parent, registry);
+        Object.assign(scope, {
           record,
           parent,
-          registry,
           carrier,
           publisher,
           reference,
           verified,
-        };
+        });
         scopes.push(scope);
-        const inheritedNames =
-          !publisher && registry === parent.registry ? parent.names : undefined;
-        if (verified)
+        if (verified) {
           scope.names = generatedSubstitutions(
-            inheritedNames,
+            scope.names,
             key,
             verified,
             registry,
           );
-        else if (!token) scope.names = inheritedNames;
-        if (reference) scope.filename = scope.names?.get(key) ?? key;
+          scope.enclosing.add(verified);
+        } else if (token) scope.names = undefined;
+        if (reference) scope.enclosing.add(scope.names?.get(key) ?? key);
       }
       owners.set(record, scope);
       const filename = scope.names?.get(key) ?? key;
@@ -1325,7 +1417,7 @@ function trackLocations(
       // Ordinary coordinates can refer to an enclosing output. A separate
       // generated occurrence must prove its own registration even when it
       // happens to have exactly its parent's local filename.
-      if (token ? !scope.verified : !enclosing(scope).has(filename))
+      if (token ? !scope.verified : !scope.enclosing.has(filename))
         (scope.independent ??= new Set()).add(filename);
       return scope;
     }
@@ -1337,7 +1429,7 @@ function trackLocations(
         if (independent) {
           scope.local = syntaxRegistry(
             registry,
-            enclosing(scope),
+            scope.enclosing,
             independent,
             overlay,
           );
@@ -1729,12 +1821,7 @@ function allocateNames(
       if (!group.providers.has(source))
         group.providers.set(source, {current: new Map(), original: new Map()});
       const providers = group.providers.get(source);
-      const prior =
-        record &&
-        Object.hasOwn(record, 'retained') &&
-        identify(record, 'retained') === origin
-          ? record
-          : undefined;
+      const prior = retainedAllocation(record, origin, identify);
       entries.push({key, group, providers, origin, record, prior});
     }
   }

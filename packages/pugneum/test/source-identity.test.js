@@ -207,3 +207,26 @@ test('validation charges follow the live publisher of a declaration', () => {
     );
   }
 });
+
+test('a publisher visited in a prior sibling is live at validation failure', () => {
+  const source = 'mixin helper\n  p X';
+  const publisher = make(source);
+  const target = make('p Target');
+  const declaration = publisher.nodes[0].nodes.pop();
+  declaration.block.nodes.unshift(publisher);
+  target.nodes[0].nodes = [declaration];
+  const doc = block(make('p Other'), target);
+  const name = declaration.filename + ' [fragment 3]';
+  for (const stage of [render, link.resolve]) {
+    // Visit p X after its containing declaration has acquired a publisher.
+    for (const astNodes of stage === render ? [22] : [31, 22]) {
+      assert.throws(() => stage(doc, {compilationLimits: {astNodes}}), {
+        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+        filename: name,
+        source,
+        line: 2,
+        column: 3,
+      });
+    }
+  }
+});

@@ -1340,7 +1340,11 @@ test('a declaration rename requires a match for each reference to its map', () =
         const changed = frozen ? 0 : 1;
         registry[names[changed]] = 'changed';
         const metadata = () =>
-          Object.freeze({registry, origins: registry[origins]});
+          Object.freeze({
+            registry,
+            origins: registry[origins],
+            aliases: new Map([[registry, new Set([registry[origins]])]]),
+          });
         const original = items.map((item) => item.nodes[0]);
         original[0].metadata = metadata();
         original[1].metadata =
@@ -1406,6 +1410,11 @@ test('a declaration rename requires a match for each reference to its map', () =
           if (mode !== 'shared' || i === changed) {
             assert.equal(declaration.metadata.registry, retained);
             assert.equal(declaration.metadata.origins, retained[origins]);
+            assert.ok(
+              declaration.metadata.aliases
+                .get(retained)
+                ?.has(retained[origins]),
+            );
           }
           declaration.block.nodes.push(
             ...parseAt(':probe', declaration.filename).nodes,

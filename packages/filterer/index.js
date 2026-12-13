@@ -351,6 +351,14 @@ function acceptGeneratedOutput(
   let copies;
   let fields =
     validateCopy && syntaxProjection(ast, records, schemaFields, attachments);
+  const changes = context.rollback.changes;
+  // A callback may rebuild a consumed output for a different schema role.
+  // Its old input fields can now be live attachments of the new record.
+  if (validateCopy)
+    for (const [record, role] of records) {
+      const prior = changes.get(record);
+      if (prior && prior.output !== role) prior.remove = [];
+    }
   const {ownedRegistries} = context.sourceState;
   const locations = context.sourceState.options[filterLocations];
   let aliases;
@@ -426,6 +434,7 @@ function acceptGeneratedOutput(
       extensible: (record) => records.has(record),
       materialize: (record) => cloneGraph.materializedFields(record, fields),
       property(record, key, descriptor) {
+        if (changes.get(record)?.remove.includes(key)) return false;
         if (
           (records.get(record) === 'Filter' &&
             filterFields.Filter.destinations.has(key)) ||
@@ -470,7 +479,8 @@ function acceptGeneratedOutput(
         (value == null || (field === 'filename' && value !== location.filename))
       ) {
         const descriptor = Object.getOwnPropertyDescriptor(record, field);
-        if (validateCopy && !copies)
+        // A snapshot taken before this attachment already owns these fields.
+        if (validateCopy && !copies && !changes.has(record))
           context.rollback.locations.push({record, field, descriptor});
         Object.defineProperty(record, field, {
           configurable: true,
@@ -582,9 +592,7 @@ function rootSourceProjection(root, retained, options) {
     // Work backwards from the substituted maps. Copy only the parts of
     // the private graph that lead to one, keeping unrelated data intact.
     // Roots and rewritten invocations stay in place even in metadata cycles.
-    const removed = new Map(
-      context.rollback.nodes.map(({node, remove}) => [node, remove]),
-    );
+    const changes = context.rollback.changes;
     const parents = new Map();
     const owns = (value) => syntaxOwners.has(value) || aliases.has(value);
     function follow(parent, value, key) {
@@ -614,7 +622,7 @@ function rootSourceProjection(root, retained, options) {
         for (const key of Reflect.ownKeys(value)) {
           if (
             (value === root && key === sourceRegistry) ||
-            removed.get(value)?.includes(key) ||
+            changes.get(value)?.remove.includes(key) ||
             keys.includes(key)
           )
             continue;
@@ -647,7 +655,7 @@ function rootSourceProjection(root, retained, options) {
           compilationContext: context.compilation,
           location: nodeLocation(parent, options),
           detail: 'publishing syntax source aliases',
-          property: (record, key) => !removed.get(record)?.includes(key),
+          property: (record, key) => !changes.get(record)?.remove.includes(key),
           materialize: (record) =>
             cloneGraph.materializedFields(record, fields),
         });
@@ -799,15 +807,19 @@ function restoreSourceState(state) {
   }
 }
 
-function rememberNode(node, context, remove = []) {
+function rememberNode(node, context) {
   const rollback = context.rollback;
-  if (rollback.seen.has(node)) return;
-  rollback.seen.add(node);
-  rollback.nodes.push({
-    node,
-    remove,
-    descriptors: Object.getOwnPropertyDescriptors(node),
-  });
+  let change = rollback.changes.get(node);
+  if (!change) {
+    change = {
+      node,
+      remove: [],
+      descriptors: Object.getOwnPropertyDescriptors(node),
+    };
+    rollback.changes.set(node, change);
+    rollback.nodes.push(change);
+  }
+  return change;
 }
 
 function rollbackFilterPass(context) {
@@ -1408,13 +1420,17 @@ function writeFilterField(node, key, value) {
 function rewriteFilter(node, type, value, context, location) {
   const {remove} = filterFields[node.type].outputs[type];
   const scalar = type === 'text' || type === 'html';
-  rememberNode(node, context, remove);
+  // Roll back to the first snapshot, but commit the latest rewrite. Later
+  // source remaps can use the same snapshot without changing this plan.
+  const change = rememberNode(node, context);
+  change.remove = remove;
+  change.output = scalar ? 'Text' : 'Block';
   // Invalidate the old interpretation before any nested consumer runs. An
   // own null also shadows inherited annotations and keeps key order on undo.
   for (const key of filterFields.scalarAnnotations)
     if (key in node)
       Object.defineProperty(node, key, {configurable: true, value: null});
-  writeFilterField(node, 'type', scalar ? 'Text' : 'Block');
+  writeFilterField(node, 'type', change.output);
   writeFilterField(node, scalar ? 'val' : 'nodes', value);
   if (location)
     for (const field of locationFields)
@@ -1955,7 +1971,7 @@ function applyFilters(ast, filters, options, context) {
       rootProjection,
       rollback: {
         nodes: [],
-        seen: new WeakSet(),
+        changes: new WeakMap(),
         lazyReads: [],
         locations: [],
         buffers: new Map(),

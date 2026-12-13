@@ -698,6 +698,113 @@ test('one record can describe an attribute and a disappearing mixin in different
   }
 });
 
+test('copied declarations find only a live matching publisher after assembly', () => {
+  const source = 'mixin local\n  p Local';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const prior of ['none', 'render', 'clone'])
+    for (const state of [
+      'live',
+      'missing',
+      'independent',
+      'edited',
+      'origin',
+    ]) {
+      const provider = generatedFragment(source);
+      const declaration = provider.nodes[0].nodes.pop();
+      if (prior === 'render') render(provider);
+      if (prior === 'clone') walk(provider, null, {clone: true});
+      const detached = link.assemble({type: 'Block', nodes: [declaration]});
+      assert.equal(filter.sources(detached), undefined);
+      const [copy] = detached.nodes;
+      const registry = filter.sources(copy);
+      assert.notEqual(registry, filter.sources(provider));
+      if (state === 'edited') registry[copy.filename] = 'p Edited';
+      if (state === 'origin') registry[origins][copy.filename] = 'other.pg';
+      if (state === 'independent') {
+        const other = generatedFragment(source);
+        other.nodes[0].nodes.pop();
+        detached.nodes.unshift(other);
+      } else if (state !== 'missing') detached.nodes.unshift(provider);
+
+      const options = {filename: copy.filename};
+      copy.block = parse(lex(':probe', options), options);
+      const seen = [];
+      filter(detached, {
+        probe: {
+          type: 'text',
+          filter(_, attrs, {invocation}) {
+            seen.push(invocation.source);
+            return '';
+          },
+        },
+      });
+      const live = state === 'live';
+      assert.deepEqual(seen, [live ? source : ''], prior + ' ' + state);
+      for (const consume of [render, link.resolve]) {
+        const warnings = [];
+        consume(detached, {filename: 'host.pg', warnings});
+        assert.deepEqual(
+          warnings.map((w) => [w.code, w.source]),
+          live ? [['PUGNEUM:UNUSED_MIXIN', source]] : [],
+        );
+      }
+      assert.equal(filter.sources(provider)[copy.filename], source);
+      assert.equal(filter.sources(provider)[origins][copy.filename], 'host.pg');
+    }
+});
+
+test('detached declaration registries keep lazy readers through each linker copy', () => {
+  const source = 'mixin local\n  p Local';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const stage of [link.assemble, link, link.resolve]) {
+    const provider = generatedFragment(source);
+    const declaration = provider.nodes[0].nodes.pop();
+    const registry = filter.sources(provider);
+    const table = registry[origins];
+    declaration.data = Object.freeze({registry, table});
+    const reads = [];
+    for (const [map, value] of [
+      [registry, source],
+      [table, 'host.pg'],
+    ]) {
+      Object.defineProperty(map, declaration.filename, {
+        get() {
+          assert.ok(this === map);
+          reads.push(value);
+          return value;
+        },
+      });
+      Object.defineProperty(map, 'unused', {
+        get() {
+          assert.fail('read unrelated source');
+        },
+      });
+    }
+    const host = parse(lex('mixin outer\n  //- hidden\n    p Old\n+outer'));
+    host.nodes[0].block.nodes[0].block.nodes = [declaration];
+    const result = stage(host);
+    const body = stage === link.assemble ? result.nodes[0].block : result;
+    const [copy] = body.nodes[0].block.nodes;
+    assert.deepEqual(reads, []);
+    assert.equal(copy.data.registry, filter.sources(copy));
+    assert.notEqual(copy.data.registry, registry);
+    assert.equal(copy.data.table, copy.data.registry[origins]);
+    assert.notEqual(copy.data.table, table);
+    assert.equal(copy.data.registry[copy.filename], source);
+    assert.equal(copy.data.table[copy.filename], 'host.pg');
+    assert.deepEqual(reads, [source, 'host.pg']);
+    const warnings = [];
+    link.resolve(
+      {type: 'Block', nodes: [provider, copy]},
+      {filename: 'host.pg', warnings},
+    );
+    assert.deepEqual(
+      warnings.map((w) => w.source),
+      [source],
+    );
+  }
+});
+
 test('a mixin body and a surviving attribute keep their own source locations', () => {
   const body = 'mixin title\n  | left';
   const source = 'p(title="#{missing}") Second';
@@ -1326,6 +1433,80 @@ test('retained metadata can reach the same given through its active child list',
       }
       assert.equal(bodies.size, 2);
     }
+});
+
+test('each call owns metadata inherited from a consumed template or its contents', () => {
+  class External {}
+  for (const directive of ['given', 'block'])
+    for (const target of ['template', 'body', 'record', 'metadata'])
+      for (const via of ['direct', 'prototype', 'intermediate', 'inherited']) {
+        const call = directive === 'given' ? '\n+box' : '\n+box\n  block slot';
+        const doc = parse(
+          lex(
+            'mixin box\n  ' +
+              directive +
+              ' slot\n    p Keep\n  i Live' +
+              call.repeat(2),
+          ),
+        );
+        const [template, visible] = doc.nodes[0].block.nodes;
+        const body = template.block || template.nodes;
+        const [record] = template.nodes || body.nodes;
+        const metadata = (record.data = {});
+        const original = {template, body, record, metadata}[target];
+        original.history = [];
+        const inherited = {items: new Map([['part', original]])};
+        visible.external = new External();
+        visible.data = Object.freeze(
+          via === 'direct'
+            ? {part: original}
+            : via === 'prototype'
+            ? Object.create(original)
+            : via === 'intermediate'
+            ? Object.create(Object.create(original))
+            : Object.create(inherited),
+        );
+        Object.defineProperty(original, 'unused', {
+          get() {
+            assert.fail('read unrelated metadata');
+          },
+        });
+        const part = ({data}) => {
+          if (via === 'direct') return data.part;
+          if (via === 'inherited') return data.items.get('part');
+          const proto = Object.getPrototypeOf(data);
+          return via === 'prototype' ? proto : Object.getPrototypeOf(proto);
+        };
+        for (const stage of [
+          link,
+          link.resolve,
+          (root) => link.resolve(link.assemble(root)),
+        ]) {
+          const result = stage(doc);
+          walk.validate(result, {allowAliases: false});
+          assert.equal(render(result), '<i>Live</i><i>Live</i>');
+          const [first, second] = result.nodes;
+          assert.equal(
+            Object.getPrototypeOf(first.external),
+            External.prototype,
+          );
+          assert.ok(Object.isFrozen(first.data));
+          part(first).history.push('one');
+          assert.deepEqual(
+            part(second).history,
+            [],
+            [directive, target, via].join(' '),
+          );
+          assert.deepEqual(original.history, []);
+          assert.notEqual(part(first), part(second));
+          if (target === 'template') {
+            assert.notEqual(
+              part(first).block || part(first).nodes,
+              part(second).block || part(second).nodes,
+            );
+          }
+        }
+      }
 });
 
 test('a repeated discarded template does not multiply materialization per call', () => {

@@ -252,6 +252,74 @@ test('a disputed expression must also accept its active children', () => {
   });
 });
 
+test('every disputed sibling uses the standalone grammar across surrounding prose', () => {
+  const image = '![k@[x]';
+  const children = [
+    '#(i(a A) x)',
+    '#(i(a b) x)',
+    '#(+call.css)',
+    '#(+call())',
+    '#{bad name}',
+    '#{a}',
+    '^(#(i(a A)))',
+    '#(:text #(i(a A)))',
+    '!(photo #(i(a A)))',
+    String.fromCharCode(96) + '(#(i(a A)))',
+  ];
+  for (const child of children)
+    for (const head of [
+      '#(b ',
+      '*( ',
+      '@(/url ',
+      '!(url ',
+      '?(name ',
+      '_(*( ',
+    ]) {
+      const sibling = head + child + ' hi])' + (head === '_(*( ' ? ')' : '');
+      const short = independentExpression(sibling);
+      for (const gap of ['', ' ', ' before ']) {
+        const source = image + gap + sibling;
+        const end = short
+          ? image.length
+          : source.indexOf(']', image.length) + 1;
+        assert.equal(parse.scanInlineGroup(source, 0), end, source);
+        const node = paragraph('(' + source).nodes[1];
+        assert.equal(
+          node.name,
+          short ? 'k@[x' : 'k@[x]' + (gap ? '' : head.trim()),
+          source,
+        );
+      }
+    }
+});
+
+test('invalid siblings leave a literal alternative in paragraphs and table cells', () => {
+  const defs =
+    'references\n  k@[x /short\n  k@[x] /long\n  k@[x]*( /formatted\n';
+  for (const [item, expected] of [
+    ['![k@[x] #(i(a A) hi])', '<img src="/long" alt="#(i(a A) hi">)'],
+    ['![k@[x] #(i(a b) hi])', '<img src="/short" alt=""> <i a b>hi]</i>'],
+    ['![k@[x]*( #(i(a A))])', '<img src="/formatted" alt="#(i(a A))">)'],
+    [
+      '![k@[x]*( #(i(a b))])',
+      '<img src="/short" alt=""><strong> <i a b></i>]</strong>',
+    ],
+  ]) {
+    for (const prefix of ['p ', 'p.\n  ']) {
+      assert.equal(
+        pg.render(defs + prefix + item, {warnings: []}),
+        '<p>' + expected + '</p>',
+      );
+    }
+    assert.equal(
+      pg.render(defs + ':table\n  | ' + item + ' | next |', {warnings: []}),
+      '<table><tbody><tr><td>' +
+        expected +
+        '</td><td>next</td></tr></tbody></table>',
+    );
+  }
+});
+
 test('alternate readings inherit completed children and keep their own suffix', () => {
   const defs = 'references\n  k@[x /short\n  r /rec\n';
   const image = '![k@[x]';

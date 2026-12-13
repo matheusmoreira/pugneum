@@ -256,17 +256,43 @@ module.exports = function createBoundaries(viableGroup) {
     }
   }
 
-  function literalReferenceEnd(str, state, parent, start, end) {
-    const bracket = str.indexOf(']', start + 1);
-    if (bracket === -1 || bracket >= end) return -1;
-    const reference = {...parent, stop: true, afterEscape: undefined};
-    const probe = {
-      stack: [reference],
-      end: state.end,
-      limit: end,
-      literalProbe: true,
+  // An alternative image label starts after the earlier escaped pair.
+  // Resolve only the new payload's escapes, within the proposed boundary.
+  // Its accepted attribute list belongs to the same reading everywhere
+  // that the caller resumes scanning the surrounding prose.
+  function literalReference(str, state, parent, start, end) {
+    const next = str.indexOf(']', start + 1);
+    if (next === -1 || next >= end) return;
+    // Ancestor reservations and completed sibling trials revisit the same
+    // bounded label. Cache its relative spans with the other suffix results.
+    const cache = state.cache ?? state;
+    const suffixes = (cache.suffixes ??= {});
+    const labels = (suffixes.labels ??= new Map());
+    const key = [
+      str.length - start,
+      end - start,
+      parent.rich,
+      parent.image,
+      parent.attributes,
+    ].join(':');
+    if (!labels.has(key))
+      labels.set(key, scanLiteralReference(str, parent, start, end));
+    const span = labels.get(key);
+    return span && {close: start + span.close, after: start + span.after};
+  }
+
+  function scanLiteralReference(str, parent, start, end) {
+    const frame = bracketFrame(parent.image ? '!' : '@', false, true);
+    frame.identifier = false;
+    frame.trailingAttributes = parent.attributes;
+    frame.rich = parent.rich;
+    frame.literalProbe = true;
+    const close = scanCompleteInline(str.slice(0, end), start, frame);
+    if (close === -1) return;
+    return {
+      close: close - start,
+      after: acceptedAttributeEnd(str, close + 1, parent) - start,
     };
-    return scanInlineContexts(str, probe, start);
   }
 
   // After a paired escaped bracket, '(' may be literal reference text or an
@@ -278,15 +304,15 @@ module.exports = function createBoundaries(viableGroup) {
     // Only an actual attribute list can move the start of an opaque key's
     // suffix scan. A balanced expression alone can end inside later prose.
     if (key && !viableAttributes(str, start, end, key)) return;
-    const literalEnd = literalReferenceEnd(
+    const literalRef = literalReference(
       str,
       state,
       state.stack.at(-1),
       start,
       end,
     );
-    if (literalEnd === -1) return {end};
-    const after = literalEnd + 1;
+    if (!literalRef) return {end};
+    const {after} = literalRef;
 
     // A rejected expression cannot decide which parenthesis is free. From
     // the literal reference boundary, prose owns escapes, nested pairs and
@@ -483,16 +509,10 @@ module.exports = function createBoundaries(viableGroup) {
       } else if (protectedContent) {
         // Code, abbreviation and image text can contain the literal image's
         // own ']'. Prose after that bracket may still close this same wrapper.
-        const bracket = literalReferenceEnd(
-          str,
-          state,
-          parent,
-          index,
-          boundary,
-        );
+        const image = literalReference(str, state, parent, index, boundary);
         const literal =
-          bracket !== -1 &&
-          outsideClosingParen(str, {}, bracket + 1, required - outside, {
+          image &&
+          outsideClosingParen(str, {}, image.after, required - outside, {
             referenceText: scope.referenceText,
             limit: boundary,
           }) ===
@@ -633,8 +653,8 @@ module.exports = function createBoundaries(viableGroup) {
       const start = state.end - frame.position;
       if (!leavesEnclosingClosers(str, state, reference, start, index + 1))
         return {end: -1};
-      const literal = literalReferenceEnd(str, state, reference, start, index);
-      if (literal !== -1) {
+      const literal = literalReference(str, state, reference, start, index);
+      if (literal) {
         // A complete literal span still takes priority over a competing
         // plain formatting marker. Tags, resources and formatting with
         // nested markup each have independent structure to preserve.
@@ -660,14 +680,9 @@ module.exports = function createBoundaries(viableGroup) {
         // own this ')'. An unfinished example within literal text needs no
         // closer of its own, just as it does in a disputed reference name.
         if (
-          endsInSibling(
-            str,
-            acceptedAttributeEnd(str, literal + 1, reference),
-            index + 1,
-            {
-              cache: state.cache ?? state,
-            },
-          )
+          endsInSibling(str, literal.after, index + 1, {
+            cache: state.cache ?? state,
+          })
         )
           return {end: -1};
         // Only a plain formatting example ending directly at the bracket
@@ -675,18 +690,18 @@ module.exports = function createBoundaries(viableGroup) {
         // wrapper can also close after trailing prose.
         if (
           required &&
-          (reserved !== 'literal' || literal + 1 === index) &&
+          (reserved !== 'literal' || literal.after === index) &&
           outsideClosingParen(str, state, index + 1, required) === -1
         ) {
           // The known literal boundary leaves this ')' for the wrapper.
           // Replaying the same image could borrow another group's bracket.
           state.stack.pop();
-          return finishInlineFrame(str, state, reference, literal);
+          return finishInlineFrame(str, state, reference, literal.close);
         }
       }
       // A top-level reference can only continue if some later bracket is
       // free, even when nested elements shielded every ']' in this sibling.
-      if (literal !== -1 || !reference.requiredParens)
+      if (literal || !reference.requiredParens)
         limitSibling(str, state, reference, index + 1);
     }
     if (
@@ -871,7 +886,12 @@ module.exports = function createBoundaries(viableGroup) {
     // The supplied span runs from the two-character opener to the closer.
     const span = cache?.childSpan?.(str.length - start + 2);
     if (span !== undefined) return start + span - 2;
-    const state = {cache, end: str.length, keyProbe};
+    const state = {
+      cache,
+      end: str.length,
+      keyProbe,
+      literalProbe: frame.literalProbe,
+    };
     do {
       keyProbe?.results.clear();
       state.stack = [

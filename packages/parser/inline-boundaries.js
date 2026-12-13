@@ -1177,8 +1177,10 @@ module.exports = function createBoundaries(assessGroup) {
         state.closedSiblings.delete(possibleSibling);
         state.literalOpeners?.delete(possibleSibling);
       }
-      // Its opening delimiter belongs to the original reference's literal
-      // payload. Keep this escaped pair on replay and use the parent grammar.
+      // Before returning a sibling's delimiters to a literal label, check
+      // whether the complete siblings can close under their shared parent.
+      if (state.canReserve && state.enclosedImage) return false;
+      // Otherwise replay the original reference with the escaped pair intact.
       state.pairedOpeners ??= new Set();
       state.pairedOpeners.add(possibleSibling);
       if (state.cache && !state.literalOpeners) {
@@ -1219,6 +1221,11 @@ module.exports = function createBoundaries(assessGroup) {
       end: str.length,
       keyProbe,
       reserveClosers,
+      canReserve:
+        !reserveClosers &&
+        !keyProbe &&
+        !frame.literalProbe &&
+        frame.kind !== 'bracket',
       literalProbe: frame.literalProbe,
     };
     do {
@@ -1259,13 +1266,7 @@ module.exports = function createBoundaries(assessGroup) {
     // An image can have spent the last parenthesis of a required wrapper
     // on a following group. After ordinary escape recovery fails, give the
     // enclosing prose one reading with its required closers reserved.
-    if (
-      !reserveClosers &&
-      state.enclosedImage &&
-      !keyProbe &&
-      !frame.literalProbe &&
-      frame.kind !== 'bracket'
-    )
+    if (state.canReserve && state.enclosedImage)
       return scanCompleteInline(str, start, frame, cache, keyProbe, true);
     // A trial that reached the end consumed its whole input. Its children
     // cannot stand alone. If an enclosing delimiter blocked the trial first,
@@ -1558,7 +1559,7 @@ module.exports = function createBoundaries(assessGroup) {
     // continuation grammar can tell us which ')' is free there. The
     // image reader then decides whether that prefix is actually viable.
     const bounds = new Set();
-    let shared;
+    let shared, fallback;
     for (
       let at = str.indexOf(']', start);
       at !== -1 && (!shared || at < shared.limit);
@@ -1575,11 +1576,15 @@ module.exports = function createBoundaries(assessGroup) {
         prefixCache(state, str.length - limit),
       );
       if (close === -1) continue;
-      if (
-        required <= 1 ||
-        outsideClosingParen(str, state, limit + 1, required - 1) !== -1
-      )
-        return close;
+      if (required <= 1) return close;
+      const end = outsideClosingParen(str, state, limit + 1, required - 1);
+      if (end !== -1) {
+        if (!shared || end >= shared.limit) return close;
+        // A shorter prefix would leave part of the complete child outside
+        // its wrapper. Keep it only if the shared parent cannot close.
+        fallback ??= close;
+        continue;
+      }
       if (state.cache?.pending) return -1;
       // This prefix can close the immediate wrapper. Prefer a reading
       // that also closes its ancestors independently, but never search
@@ -1591,7 +1596,7 @@ module.exports = function createBoundaries(assessGroup) {
       enclosingEnd(str, state, shared.limit + 1, required - 1) !== -1
     )
       return shared.close;
-    return -1;
+    return fallback ?? -1;
   }
 
   function scanInlineContexts(str, state, start) {

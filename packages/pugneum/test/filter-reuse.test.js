@@ -881,11 +881,14 @@ test('a verified generated parent cannot publish a nested independent result', (
 });
 
 test('a returning registration requires an unambiguous live allocation', () => {
+  const load = require('pugneum-loader');
   const origins = Symbol.for('pugneum.generatedSourceOrigins');
   const source = 'img(src=x)';
   for (const mode of [
     'edited',
     'origin',
+    'physical',
+    'overlay',
     'lazy',
     'diverged',
     'ambiguous',
@@ -910,8 +913,9 @@ test('a returning registration requires an unambiguous live allocation', () => {
           return source;
         },
       });
-    let doc = link.assemble({type: 'Block', nodes: [first, second]});
     let current = key + ' [fragment 2]';
+    const sources = mode === 'overlay' ? {[current]: 'override'} : undefined;
+    let doc = link.assemble({type: 'Block', nodes: [first, second]}, {sources});
     if (mode === 'twice') {
       doc = link.assemble({
         type: 'Block',
@@ -922,8 +926,17 @@ test('a returning registration requires an unambiguous live allocation', () => {
     const registry = filter.sources(doc);
     if (mode === 'edited') registry[current] = 'p Edited';
     if (mode === 'origin') registry[origins][current] = 'different.pg';
-    const live = ['lazy', 'diverged', 'twice'].includes(mode);
-    const expected = live ? [current, source] : [key, ''];
+    if (mode === 'physical')
+      load(parseAt('p File', current), {
+        lex,
+        parse,
+        sources: registry,
+        filename: current,
+        source: 'p File',
+        canonicalize: (name) => name,
+      });
+    const live = ['lazy', 'diverged', 'twice', 'overlay'].includes(mode);
+    const expected = live ? [current, sources?.[current] ?? source] : [key, ''];
     assert.equal(reads, 0);
     const seen = [];
     item.nodes.push(...parseAt(':probe', key).nodes);

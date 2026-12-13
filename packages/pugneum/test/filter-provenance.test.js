@@ -3322,6 +3322,39 @@ test('matching local names inherit coordinates only in the invoking source', () 
   }
 });
 
+test('preflight and accepted syntax agree on missing coordinates in a foreign source', () => {
+  // The same Tag is charged during validation, inspection and traversal.
+  for (const astNodes of [20, 30, 40, 52]) {
+    const target = make('p Target');
+    const key = target.nodes[0].filename;
+    const source = 'article\n  :bring';
+    filter.sources(target)[key] = source;
+    target.nodes[0].nodes = parseAt(source, key).nodes;
+    const foreign = make('br bad');
+    const br = foreign.nodes[0].nodes[0];
+    delete br.line;
+    delete br.column;
+    assert.throws(
+      () =>
+        filter(
+          target,
+          {
+            bring: {type: 'syntax', filter: () => [foreign]},
+          },
+          {compilationLimits: {astNodes}},
+        ),
+      (err) => {
+        assert.equal(err.code, 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED');
+        assert.equal(err.filename, key + ' [fragment 2]');
+        assert.equal(err.source, 'br bad');
+        assert.equal(err.line, undefined);
+        assert.equal(err.column, undefined);
+        return true;
+      },
+    );
+  }
+});
+
 test('a projected syntax name stops at a publisher and rolls back on failure', () => {
   const target = make('p Target');
   const child = target.nodes[0];

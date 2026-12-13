@@ -1376,9 +1376,26 @@ function trackLocations(
         parent.reference &&
         parent.record === parentRecord &&
         role !== 'Attribute';
-      if (carrier || token || body) {
+      // An unpublished declaration with a different provider must keep
+      // its own local coordinates until its publisher arrives. Reserve the
+      // spelling in the enclosing Block so it cannot borrow another frame.
+      const waiting =
+        role === 'Mixin' &&
+        !carrier &&
+        parent.names?.has(key) &&
+        carriers.roots.get(record);
+      const separate =
+        waiting &&
+        localRegistration(
+          waiting,
+          parent.registry,
+          parent.names.get(key),
+          (identify ??= sourceEntryIdentities()),
+        ) !== key;
+      if (carrier || token || body || separate) {
         const registry = carrier || parent.registry;
-        const reference = role === 'Mixin' && !!carrier;
+        const reference =
+          role === 'Mixin' && (!!carrier || (separate && !body));
         const publisher =
           carrier && !reference && !isGeneratedBinding(record, carrier);
         const verified =
@@ -1412,6 +1429,11 @@ function trackLocations(
           );
           scope.enclosing.add(verified);
         } else if (token) scope.names = undefined;
+        if (separate) {
+          scope.names = generatedSubstitutions(scope.names, key, key, registry);
+          if (reference && isGeneratedFilename(registry, key))
+            (parent.independent ??= new Set()).add(key);
+        }
         if (reference) scope.enclosing.add(scope.names?.get(key) ?? key);
       }
       owners.set(record, scope);

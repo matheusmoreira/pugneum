@@ -4024,3 +4024,25 @@ test('an owned Block keeps its metadata aliases when filtered as a root', () => 
     assert.equal(Object.hasOwn(original, more.filename), false);
   }
 });
+
+test('projecting source aliases preserves the caller’s filter invocation', () => {
+  const root = make('p Local');
+  const registry = Object.freeze(filter.sources(root));
+  const [bring, more] = parseAt(':bring\n:more', 'host.pg').nodes;
+  root.nodes.push(bring);
+  const item = {type: 'Text', val: '', data: Object.freeze({registry})};
+  filter(root, {
+    bring: {
+      type: 'syntax',
+      filter: () => [item, Object.freeze({type: 'Text', val: ''})],
+    },
+  });
+  const [invocation] = bring.nodes;
+  Object.assign(invocation, parseAt(':text\n  <one>', 'host.pg').nodes[0]);
+  root.nodes.push(more);
+  filter(root, {more: {type: 'pugneum', filter: () => 'p More'}});
+  assert.equal(bring.nodes[0], invocation);
+  assert.equal(invocation.val, '&lt;one&gt;');
+  assert.equal(invocation.data.registry, filter.sources(root));
+  assert.equal(item.data.registry, registry);
+});

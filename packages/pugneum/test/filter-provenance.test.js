@@ -3322,6 +3322,39 @@ test('matching local names inherit coordinates only in the invoking source', () 
   }
 });
 
+test('a projected invocation keeps its source during syntax preflight', () => {
+  for (const astNodes of [33, 36, 39, 42]) {
+    const target = make('p Target');
+    const key = target.nodes[0].filename;
+    const source = 'article\n  :bring';
+    filter.sources(target)[key] = source;
+    target.nodes[0].nodes = parseAt(source, key).nodes;
+    const doc = {type: 'Block', nodes: [make('p Other'), target]};
+    assert.throws(
+      () =>
+        filter(
+          doc,
+          {
+            bring: {
+              type: 'syntax',
+              filter: (_, attrs) => [
+                {type: 'Text', val: 'ok', filename: attrs.filename},
+              ],
+            },
+          },
+          {compilationLimits: {astNodes}},
+        ),
+      {
+        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+        filename: key + ' [fragment 2]',
+        source,
+        line: 2,
+        column: 3,
+      },
+    );
+  }
+});
+
 test('preflight and accepted syntax agree on missing coordinates in a foreign source', () => {
   // The same Tag is charged during validation, inspection and traversal.
   for (const astNodes of [20, 30, 40, 52]) {

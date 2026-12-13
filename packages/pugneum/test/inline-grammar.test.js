@@ -695,6 +695,65 @@ test('a proposed immediate image has to accept its whole attribute list', () => 
   }
 });
 
+test('unfinished attributes keep their own field after a disputed bracket', () => {
+  const defs = 'references\n  r /r\n';
+  const image = '![r \\@[x]';
+  for (const value of [
+    'hi]',
+    'x(hi])',
+    '*(hi])',
+    '#(i hi])',
+    '!(pic ])',
+    '@[s](d[y])',
+  ]) {
+    const field = '(t="' + value + '"';
+    const incomplete = image + field;
+    const complete = incomplete + ')';
+    const close = incomplete.lastIndexOf(']');
+    const alt = incomplete.slice(4, close);
+    const expected =
+      '<img src="/r" alt="' +
+      alt.replace('"', '&quot;') +
+      '">' +
+      incomplete.slice(close + 1);
+    assert.equal(parse.scanInlineGroup(incomplete, 0), close + 1, incomplete);
+    const raw = lex('p ' + incomplete);
+    const tokens = parse.expandInline(raw);
+    assert.equal(
+      tokens.find((t) => t.type === 'end-ref-image').loc.start.column,
+      close + 3,
+    );
+    assert.equal(parse(raw).nodes[0].block.nodes[0].block.nodes[0].val, alt);
+    assert.equal(parse.scanInlineGroup(complete, 0), complete.length, complete);
+    assert.equal(paragraph(complete).nodes[0].attrs[0].val, value);
+    for (const [text, html] of [
+      [incomplete, expected],
+      [complete, '<img src="/r" alt="\\@[x" t="' + value + '">'],
+    ]) {
+      for (const prefix of ['p ', 'p.\r\n  ']) {
+        assert.equal(
+          pg.render(defs + prefix + text),
+          '<p>' + html + '</p>',
+          text,
+        );
+      }
+      assert.equal(
+        pg.render(defs + ':table\n  | ' + text + ' | next |'),
+        '<table><tbody><tr><td>' +
+          html +
+          '</td><td>next</td></tr></tbody></table>',
+        text,
+      );
+    }
+  }
+  assert.throws(() => paragraph(image + '(alt=x t="hi]")'), {
+    code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+  });
+  assert.throws(() => paragraph(image + '(t="none"'), {
+    code: 'PUGNEUM:NO_END_BRACKET',
+  });
+});
+
 test('a rejected sibling keeps quoted fields private even when unfinished', () => {
   const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
   for (const [head, end] of [

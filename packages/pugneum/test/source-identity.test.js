@@ -133,6 +133,23 @@ test('a restored scalar follows its own source through allocation and copies', (
   }
 });
 
+test('rewriting a remapped scalar replaces its local name even for equal input', () => {
+  const source = ':text\n  caption Original';
+  const first = make(source);
+  const key = first.nodes[0].filename;
+  const second = walk(first, null, {clone: true});
+  filter.sources(first)[key] = 'p Edited';
+  const doc = link.assemble(block(first, second));
+  const holder = doc.nodes[1];
+  const item = holder.nodes[0].nodes[0];
+  assert.equal(item.filename, key + ' [fragment 2]');
+  Object.assign(item, parseAt(source, key).nodes[0]);
+  filter(doc, {});
+  assert.deepEqual(probeScalar(doc, holder, key), [
+    {filename: key, line: 2, column: 3, source: 'override'},
+  ]);
+});
+
 test('each expansion of a shared scalar has its own local input name', () => {
   const first = make('mixin show\n  :text\n    caption Original\n+show');
   const body = first.nodes[0].nodes[0].block;

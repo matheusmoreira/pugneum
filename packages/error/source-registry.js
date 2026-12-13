@@ -32,6 +32,7 @@ if (!Object.hasOwn(globalThis, revisionsKey))
 const revisions = globalThis[revisionsKey];
 const publications = (revisions.physical ??= new WeakMap());
 const scalarInputs = (revisions.scalarInputs ??= new WeakMap());
+const scalarLocations = (revisions.scalarLocations ??= new WeakMap());
 const generatedEntries = (revisions.generatedEntries ??= new WeakMap());
 const terminalOrigins = (revisions.terminalOrigins ??= new WeakMap());
 const syntaxCopies = (revisions.syntaxCopies ??= new WeakMap());
@@ -100,6 +101,8 @@ function generatedToken(registry, filename) {
 
 function copySourceIdentities(copy, original, isRegistry) {
   copyScalarInputs(copy, original);
+  const location = scalarLocations.get(original);
+  if (location) scalarLocations.set(copy, {...location});
   const generated = generatedEntries.get(original);
   if (generated) generatedEntries.set(copy, new Map(generated));
   // The validator identifies actual registry copies even before any reader
@@ -380,10 +383,20 @@ function scalarBodyCarrier(saved, carrier) {
     : independentInput;
 }
 
+// Copies of a Text node can share the same immutable body and acquire
+// different local names. Rewriting the node replaces its body identity.
+function localScalarBody(node) {
+  const saved = Object.getOwnPropertyDescriptor(node, scalarBody)?.value;
+  const location = saved && scalarLocations.get(node);
+  return location?.identity && location.identity === saved.identity
+    ? {...saved, filename: location.filename}
+    : saved;
+}
+
 // A later pass can edit the visible result without changing the private
 // snapshot. Check the value accepted by this consumer or its validator.
 function savedScalarBody(node, html) {
-  const saved = Object.getOwnPropertyDescriptor(node, scalarBody)?.value;
+  const saved = localScalarBody(node);
   if (saved && saved.html === html) return saved;
 }
 
@@ -401,13 +414,19 @@ function filterInputLocation(node, role, carrier, read, fields) {
   }
 }
 
-// Move the saved local key, leaving the immutable callback snapshot alone.
-function remappedScalarBody(node, names, read = (record, key) => record[key]) {
-  if (!Object.hasOwn(node, scalarBody)) return;
-  const saved = savedScalarBody(node, read(node, 'val'));
+// Keep the verified key current even while an edit suppresses the body.
+// In-place filtering can roll back this location without writing through
+// a locked annotation. A later restoration then uses the committed name.
+function remapScalarBody(node, names, remember) {
+  const saved = localScalarBody(node);
   if (!saved?.inputToken || scalarBodyCarrier(saved, names) !== names) return;
   const filename = names.get(saved.filename);
-  if (filename !== undefined) return {...saved, filename};
+  if (filename === undefined) return;
+  let location = scalarLocations.get(node);
+  if (!location) scalarLocations.set(node, (location = {}));
+  remember?.(location);
+  location.identity = saved.identity;
+  location.filename = filename;
 }
 
 // The entry follows the root's own allocation, including an earlier assembly
@@ -1597,7 +1616,7 @@ module.exports = {
   merge,
   originsOf,
   preparePhysicalSources,
-  remappedScalarBody,
+  remapScalarBody,
   rememberFilterInput,
   reserveFilename,
   savedScalarBody,

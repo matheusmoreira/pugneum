@@ -1,5 +1,5 @@
 const walk = require('pugneum-walker');
-const {remappedScalarBody} = require('pugneum-error/source-registry');
+const {remapScalarBody} = require('pugneum-error/source-registry');
 const cloneGraph = require('pugneum-walker/clone-graph');
 const filterFields = require('pugneum-walker/filter-fields');
 const diagnostics = require('./diagnostics');
@@ -7,7 +7,6 @@ const nodes = require('./nodes');
 
 const DEFAULT_MAX_DEPTH = 256;
 const retainedSources = Symbol.for('pugneum.sourceRegistry');
-const scalarBody = Symbol.for('pugneum.scalarBody');
 const readLazySource = Symbol.for('pugneum.readLazySource');
 const bodyAndAttributes = ['block', 'attrs'];
 const mutableFields = new Map(
@@ -507,8 +506,6 @@ function cloneAst(
         descriptor.configurable = true;
       if (filterFields[role]?.destinations?.has(key))
         descriptor.configurable = true;
-      if (carriers && role === 'Text' && key === scalarBody)
-        descriptor.configurable = true;
       // Reading a loader text view memoizes it on this owned FileReference.
       if (key === 'str' && role === 'FileReference' && descriptor.get) {
         if (!descriptor.get[readLazySource])
@@ -607,10 +604,7 @@ function cloneAst(
           if (!names) return;
           const dependency = ownership.dependencies.get(record);
           if (dependency) dependency.names = names;
-          if (role === 'Text') {
-            const body = remappedScalarBody(record, names);
-            if (body) Object.defineProperty(record, scalarBody, {value: body});
-          }
+          if (role === 'Text') remapScalarBody(record, names);
         },
         add() {},
       },

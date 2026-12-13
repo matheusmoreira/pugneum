@@ -3,7 +3,7 @@
 const makeError = require('pugneum-error');
 const {
   sourceOrigin,
-  remappedScalarBody,
+  remapScalarBody,
 } = require('pugneum-error/source-registry');
 const walk = require('pugneum-walker');
 const {isFootnoteSeparator} = require('pugneum-renderer/markup');
@@ -45,7 +45,6 @@ const mixinArgumentInterpolation = Symbol.for(
   'pugneum.mixinArgumentInterpolation',
 );
 const attributeVariableNameCharacter = /[-a-zA-Z_?]/;
-const scalarBody = Symbol.for('pugneum.scalarBody');
 const MAX_MIXIN_DEPTH = 256;
 const discardedImageLabelTypes = new Set([
   'Comment',
@@ -134,10 +133,8 @@ class MixinExpander {
   project(node, site, role) {
     const location = this.at(node, site);
     if (location !== node) node.filename = location.filename;
-    if (role === 'Text' && site && this.ownership.sharedFilenames?.has(node)) {
-      const body = remappedScalarBody(node, site);
-      if (body) Object.defineProperty(node, scalarBody, {value: body});
-    }
+    if (role === 'Text' && site && this.ownership.sharedFilenames?.has(node))
+      remapScalarBody(node, site);
   }
 
   // A retained, opaque body needs the same source mapping as an executed

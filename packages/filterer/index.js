@@ -713,13 +713,8 @@ function rootSourceProjection(root, retained, options) {
         inherited.add(entry);
         remap(node, 'filename', names.get(coordinates?.filename), context);
         if (type === 'Text')
-          remap(
-            node,
-            scalarBody,
-            sourceRegistries.remappedScalarBody(node, names, (record, key) =>
-              cloneGraph.readField(record, key, fields),
-            ),
-            context,
+          sourceRegistries.remapScalarBody(node, names, (location) =>
+            rememberNode(location, context),
           );
       }
       return view.sources;
@@ -1826,7 +1821,9 @@ function finalizeTypedFilterOutput(node, context) {
   const input = context.inputOrigins.get(node);
   Object.defineProperty(node, scalarBody, {
     configurable: true,
-    value: input?.origin ? {...input, html: node.val} : null,
+    value: input?.origin
+      ? {...input, html: node.val, identity: Symbol()}
+      : null,
   });
   Reflect.deleteProperty(node, filterOutputType);
   context.typedOutputs.delete(node);

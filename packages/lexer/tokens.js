@@ -725,7 +725,12 @@ class Lexer {
     // so a BOM there is ordinary source content, not another document prefix.
     this.bomOffset =
       childContext.originalInput === undefined && str[0] === '\uFEFF' ? 1 : 0;
-    this.input = str.slice(this.bomOffset).replace(/\r\n|\r/g, '\n');
+    // Normalize the physical document once. A child reads an already
+    // normalized span, which can be a view of a much longer line.
+    this.input =
+      childContext.originalInput === undefined
+        ? str.slice(this.bomOffset).replace(/\r\n|\r/g, '\n')
+        : str;
     this.generatedInput = this.input;
     // Mapped child lexers scan normalized or generated input while publishing
     // locations and diagnostics in the root source coordinate space. Each

@@ -4,16 +4,39 @@ const {
   Lexer,
   isInlineStart,
   bracketShorthandBySigil,
-  mixinArgumentsFrame,
   parenShorthandBySigil,
   readLeadingField,
   scanChar,
   scanExpressionGroup,
-  scanMixinArguments,
   throwUnclosed,
   whitespaceRe,
 } = require('pugneum-lexer/tokens');
 const {Parser} = require('./parser');
+
+// Read structural tokens with the same dispatch as a real inline child.
+// Only the text grammar is needed here. The boundary scan owns the text
+// and the final parenthesis, including any nested inline constructs.
+function inlineHead(str, start) {
+  const reader = new Lexer(
+    str.slice(start),
+    {},
+    {
+      originalInput: str,
+      interpolated: true,
+    },
+  );
+  try {
+    while (reader.input && !/^(?:[ \t|)]|#\{)/.test(reader.input))
+      reader.advance();
+    return {
+      body: str.length - reader.input.length,
+      rich: reader.interpolationAllowed,
+    };
+  } catch (error) {
+    if (!error.code?.startsWith('PUGNEUM:')) throw error;
+    // The committed child reports lexical errors at authored coordinates.
+  }
+}
 
 // A candidate already has a delimited body. Tokenize its head once, keeping
 // the prose opaque. The ordinary expression parser consumes those tokens, so
@@ -88,7 +111,6 @@ function parenFrame(sigil, escaped, referenceText = false) {
     return {
       kind: 'interpolation',
       depth: 0,
-      head: 'start',
       rich: true,
       referenceText,
       stop: false,
@@ -1173,6 +1195,15 @@ function scanInlineContexts(str, state, start) {
       continue;
     }
 
+    if (frame.kind === 'interpolation' && frame.headStart === undefined) {
+      const head = inlineHead(str, i);
+      if (!head) return -1;
+      frame.headStart = i;
+      frame.rich = head.rich;
+      i = head.body;
+      continue;
+    }
+
     // Escaped shorthand openers retain their paired closer. Rich text inside
     // those pairs can still contain active markup.
     if (
@@ -1181,7 +1212,7 @@ function scanInlineContexts(str, state, start) {
         (frame.kind === 'text-paren' &&
           frame.rich &&
           frame.resource === null) ||
-        (frame.kind === 'interpolation' && frame.head === 'text'))
+        (frame.kind === 'interpolation' && frame.rich))
     ) {
       if (
         frame.rich &&
@@ -1282,14 +1313,6 @@ function scanInlineContexts(str, state, start) {
       continue;
     }
 
-    if (frame.kind === 'mixin-arguments') {
-      const end = scanMixinArguments(str, i, frame);
-      if (end === -1) return -1;
-      state.stack.pop();
-      i = end + 1;
-      continue;
-    }
-
     if (frame.kind === 'expression') {
       if (frame.quote !== null) {
         if (ch === '\\' && next !== undefined) {
@@ -1325,58 +1348,12 @@ function scanInlineContexts(str, state, start) {
 
     if (frame.kind === 'interpolation') {
       const provisional = frame.afterEscape !== undefined || frame.keyCandidate;
-      if (provisional) frame.headStart ??= i;
       if (ch === '\\') {
         i += next === undefined ? 1 : 2;
         continue;
       }
 
-      if (
-        frame.depth === 0 &&
-        (ch === '|' ||
-          (ch === '#' && next === '{') ||
-          (frame.head === 'start' && whitespaceRe.test(ch)))
-      )
-        frame.head = 'text';
-
-      if (frame.depth === 0 && frame.head !== 'text') {
-        // A colon begins a new child expression. Mixin call heads also permit
-        // folded spacing around their name, before the argument list.
-        // Other head whitespace begins prose, whose quotes are ordinary text.
-        if (ch === ':' && whitespaceRe.test(next)) {
-          frame.head = 'start';
-          i += 2;
-          while (whitespaceRe.test(str[i])) i++;
-          continue;
-        }
-        if (ch === '(') {
-          const call = frame.head === 'call-name' || frame.head === 'call-args';
-          frame.head = 'tag';
-          pushInlineFrame(
-            state,
-            call ? mixinArgumentsFrame() : expressionFrame(),
-            i,
-          );
-          i++;
-          continue;
-        }
-        if (whitespaceRe.test(ch)) {
-          if (frame.head === 'call-name') frame.head = 'call-args';
-          else if (frame.head === 'tag') frame.head = 'text';
-          // Public grammar scans retain raw offsets, even for CRLF input.
-          i += ch === '\r' && next === '\n' ? 2 : 1;
-          continue;
-        }
-        if (frame.head === 'start') {
-          frame.head = ch === '+' ? 'call-start' : 'tag';
-        } else if (frame.head === 'call-start') {
-          frame.head = 'call-name';
-        } else if (frame.head === 'call-args') {
-          frame.head = 'text';
-        }
-      }
-
-      if (frame.head === 'text') {
+      if (frame.rich) {
         if (next === '(' && parenShorthandBySigil[ch] !== undefined) {
           pushInlineFrame(state, parenFrame(ch, false, frame.referenceText), i);
           i += 2;

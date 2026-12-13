@@ -27,49 +27,15 @@ const {
   parseBracketContent,
   parseTextUntil,
   scanInlineGroupAt,
-} = require('./inline-boundaries')(readGroup);
+} = require('./inline-boundaries')(viableGroup);
 
 const {MAX_PARSE_DEPTH, Parser} = require('./parser');
 const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
 
-// The trial reader has already distinguished actual image nodes from
-// quoted fields and escaped examples. A tag head can fail before the
-// parser reaches those children. Inspect only that tag's remaining
-// tokens, stopping at its own end even inside a larger proposal.
-class TrialParser extends Parser {
-  tagHead(tag) {
-    try {
-      super.tagHead(tag);
-    } catch (error) {
-      if (error.code?.startsWith('PUGNEUM:'))
-        this.requiresDiagnostic = this.hasImageChild();
-      throw error;
-    }
-  }
-
-  hasImageChild() {
-    let depth = 0;
-    while (this.peek().type !== 'eos') {
-      const token = this.advance();
-      if (token.type === 'start-interpolation') depth++;
-      if (token.type === 'end-interpolation') {
-        if (!depth) break;
-        depth--;
-      }
-      if (
-        token.type === 'start-ref-image' ||
-        (token.type === 'tag' && token.val.toLowerCase() === 'img')
-      )
-        return true;
-    }
-    return false;
-  }
-}
-
 // Every disputed sibling must parse on its own. Use the ordinary inline
 // reader and parser with private diagnostics. Reuse the proposed span and
 // all its completed children so nested decisions stay local to this reading.
-function readGroup(str, start, close, end, referenceText, children) {
+function viableGroup(str, start, close, end, referenceText, children) {
   const source = str.slice(start, end);
   const trial = new InlineReader(
     '',
@@ -81,17 +47,16 @@ function readGroup(str, start, close, end, referenceText, children) {
         column === 1 ? close - start : children?.get(start + column - 1),
     },
   );
-  let parser;
   try {
     trial.addText('text', source);
     trial.tokens.push(trial.tokEnd(trial.tok('eos')));
-    parser = new TrialParser(trial.tokens, {mixinContext: ['def']});
+    const parser = new Parser(trial.tokens, {mixinContext: ['def']});
     parser.parseInlineNode();
     parser.expect('eos');
-    return {accepted: true};
+    return true;
   } catch (error) {
     if (!error.code?.startsWith('PUGNEUM:')) throw error;
-    return {accepted: false, requiresDiagnostic: parser?.requiresDiagnostic};
+    return false;
   }
 }
 

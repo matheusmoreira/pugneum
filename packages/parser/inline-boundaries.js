@@ -24,8 +24,8 @@ function endsHead(str, i) {
 }
 
 // Read structural tokens with the same dispatch as a real inline child.
-// Only the text grammar is needed here. The boundary scan owns the text
-// and the final parenthesis, including any nested inline constructs.
+// Preserve the head even if a delimited field fails. The boundary scan
+// supplies the text mode and the children actually read in that mode.
 function inlineHead(str, start) {
   const reader = new Lexer(
     str.slice(start),
@@ -35,12 +35,14 @@ function inlineHead(str, start) {
       interpolated: true,
     },
   );
+  let malformed = false;
   while (!endsHead(reader.input, 0)) {
     const before = reader.input;
     try {
       reader.advance();
     } catch (error) {
       if (!error.code?.startsWith('PUGNEUM:')) throw error;
+      malformed = true;
       // A delimited field can fail after consuming its entire spelling.
       // Continue with the actual lexer so a following colon child still
       // chooses its own text mode. The committed reader reports the error.
@@ -57,7 +59,27 @@ function inlineHead(str, start) {
   return {
     body: str.length - reader.input.length,
     rich: reader.interpolationAllowed,
+    malformed,
+    tokens: reader.tokens,
+    eos: reader.tokEnd(reader.tok('eos')),
   };
+}
+
+// Check the exact head tokens already consumed for this tag. Quoted
+// examples and images outside its body never reach this check.
+function validImageOwner(head) {
+  if (head.malformed) return false;
+  try {
+    const parser = new Parser([...head.tokens, head.eos], {
+      mixinContext: ['def'],
+    });
+    parser.parseExpr();
+    parser.expect('eos');
+    return true;
+  } catch (error) {
+    if (!error.code?.startsWith('PUGNEUM:')) throw error;
+    return false;
+  }
 }
 
 // Each competing interpretation owns its evidence until the enclosing
@@ -84,6 +106,12 @@ class InlineReading {
       this.children.set(start, width);
     for (const [start, width] of child.images) this.images.set(start, width);
     for (const field of child.fields) this.fields.push(field);
+    if (child.imageHeads)
+      for (const head of child.imageHeads) this.imageHead(head);
+  }
+
+  imageHead(head) {
+    (this.imageHeads ??= new Set()).add(head);
   }
 
   // Cached suffixes can be requested from another slice of the source.
@@ -95,7 +123,7 @@ class InlineReading {
       if (to > from)
         fields.push([from - this.start, Math.min(to, after) - this.start]);
     }
-    return {accepted: false, after, fields};
+    return {kind: 'literal', after, fields};
   }
 }
 
@@ -121,7 +149,7 @@ function insideRejectedField(rejected, index) {
   return false;
 }
 
-module.exports = function createBoundaries(readGroup) {
+module.exports = function createBoundaries(viableGroup) {
   function openingFrame(str, start) {
     const sigil = str[start];
     const frame =
@@ -161,11 +189,16 @@ module.exports = function createBoundaries(readGroup) {
   function proposal(str, reading, close) {
     const {start, referenceText, children} = reading;
     const {end, after} = groupExtent(str, start, close);
-    if (end !== -1) {
-      const result = readGroup(str, start, close, end, referenceText, children);
-      if (result.accepted || result.requiresDiagnostic)
-        return {...result, after};
-    }
+    if (
+      end !== -1 &&
+      viableGroup(str, start, close, end, referenceText, children)
+    )
+      return {kind: 'group', after};
+    // A trial can fail in either reader before reaching the child.
+    // Only the heads that actually own images can commit a diagnostic.
+    if (reading.imageHeads)
+      for (const head of reading.imageHeads)
+        if (!validImageOwner(head)) return {kind: 'diagnostic', after};
     if (after > close + 1) reading.field(close + 1, after);
     return reading.reject(after);
   }
@@ -239,6 +272,7 @@ module.exports = function createBoundaries(readGroup) {
     return {
       kind: 'text-paren',
       hasMarkup: resource,
+      imageElement: !escaped && sigil === '!',
       depth: 1,
       escaped,
       referenceText,
@@ -509,7 +543,10 @@ module.exports = function createBoundaries(readGroup) {
         continue;
       }
       const sibling = scanSibling(str, i, cache, cache && end);
-      if (cache?.pending || (sibling?.accepted && sibling.after >= end))
+      if (
+        cache?.pending ||
+        (sibling && sibling.kind !== 'literal' && sibling.after >= end)
+      )
         return true;
       i = sibling ? sibling.after : i + 1;
     }
@@ -750,6 +787,13 @@ module.exports = function createBoundaries(readGroup) {
     state.stack.pop();
     const parent = state.stack.at(-1);
     if (
+      parent?.reading &&
+      (frame.image || frame.imageElement || frame.hasImageChild)
+    ) {
+      parent.hasImageChild = true;
+      if (parent.head) parent.reading.imageHead(parent.head);
+    }
+    if (
       state.keyProbe &&
       parent?.kind === 'bracket' &&
       !(index < parent.rejected?.after)
@@ -823,13 +867,13 @@ module.exports = function createBoundaries(readGroup) {
     if (frame.afterEscape !== undefined) {
       const start = state.end - frame.position;
       const candidate = proposal(str, frame.reading, index);
-      if (candidate.requiresDiagnostic) {
+      if (candidate.kind === 'diagnostic') {
         // Finish this trial and recover the earlier reference closer.
         // The committed parser reports the tag error at its real location.
         state.stack.pop();
         return {end: -1};
       }
-      if (!candidate.accepted) {
+      if (candidate.kind === 'literal') {
         // Re-read exactly this proposal in the enclosing literal grammar.
         // A different completed sibling says nothing about this one.
         return {next: rejectSibling(state, frame, candidate)};
@@ -1564,7 +1608,7 @@ module.exports = function createBoundaries(readGroup) {
         if (groups && (next === '(' || next === '[')) {
           const sibling = scanSibling(str, i, groups);
           if (groups.pending !== undefined) return -1;
-          if (sibling?.accepted) {
+          if (sibling && sibling.kind !== 'literal') {
             const group = sibling.after;
             // A complete intervening element keeps its closing parenthesis.
             // Continue in the same suffix cache until a free closer appears.
@@ -1626,6 +1670,12 @@ module.exports = function createBoundaries(readGroup) {
         frame.headEnd = head?.body ?? str.length;
         frame.reading?.field(i, frame.headEnd);
         if (!head) break;
+        if (frame.reading) {
+          frame.head = head;
+          frame.imageElement = head.tokens.some(
+            (t) => t.type === 'tag' && t.val.toLowerCase() === 'img',
+          );
+        }
         frame.rich = head.rich;
         i = head.body;
         continue;
@@ -1875,14 +1925,14 @@ module.exports = function createBoundaries(readGroup) {
         ) {
           const sibling = scanSibling(str, i, cache, undefined, next === '(');
           if (cache.pending) return -1;
-          if (sibling?.accepted) {
+          if (sibling?.kind === 'group') {
             const child = openingFrame(str, i);
             pushInlineFrame(state, child, i);
             popInlineFrame(str, state, child, sibling.after - 1);
             i = sibling.after;
             continue;
           }
-          if (sibling?.requiresDiagnostic) return -1;
+          if (sibling?.kind === 'diagnostic') return -1;
           if (sibling) markRejected(frame, i, sibling);
         }
         // An incomplete marker within the same opaque word remains key text.
@@ -1951,7 +2001,8 @@ module.exports = function createBoundaries(readGroup) {
             if (cache.pending) return -1;
             // A rejected reference belongs to the literal label. Keep its
             // interior fields in that grammar through the entire proposal.
-            if (!sibling?.accepted) {
+            if (sibling?.kind === 'diagnostic') return -1;
+            if (!sibling || sibling.kind === 'literal') {
               owner = frame;
               if (sibling) markRejected(frame, i, sibling);
             }

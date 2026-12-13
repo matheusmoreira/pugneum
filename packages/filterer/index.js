@@ -164,6 +164,7 @@ function consumeFilterInputs(node, options, context) {
     if (children) for (const child of children) pending.push(child);
     ownedNodes.delete(record);
     inputOrigins.delete(record);
+    context.inputs.release(record);
   }
 }
 
@@ -181,13 +182,14 @@ function validateGeneratedAst(
   syntax,
 ) {
   const syntaxParents = syntax?.parents;
+  const input = context.inputs.view(invocation);
   const root = Array.isArray(ast)
     ? {
         type: 'Block',
         nodes: ast,
-        filename: invocation.filename,
-        line: invocation.line,
-        column: invocation.column,
+        filename: input.filename,
+        line: input.line,
+        column: input.column,
       }
     : ast;
   const records = new Map();
@@ -196,7 +198,7 @@ function validateGeneratedAst(
   // Successful validation leaves the candidate unpublished until acceptance.
   const project = (coordinates, owner) =>
     !syntax || syntax.local(owner)
-      ? nodeCoordinates(coordinates, invocation, syntax?.filename)
+      ? nodeCoordinates(coordinates, input, syntax?.filename)
       : nodeCoordinates(coordinates);
   const prepare =
     syntaxParents &&
@@ -288,6 +290,100 @@ function syntaxAttachments() {
       keys.get(record).push(key);
     },
     get: (record) => keys.get(record) || [],
+  };
+}
+
+// Direct bodies are borrowed, including the destinations of nested rewrites.
+// Follow only the schema edges accepted at preflight. A shallow view keeps
+// child identities for the transaction, while validation and serialization
+// can use a complete view of the same accepted subtree.
+function filterInputs(fields) {
+  const live = new WeakSet();
+  const output = new WeakMap();
+  const attachments = syntaxAttachments();
+  let retainedCoordinates = false;
+
+  function listView(list, key, descend) {
+    const length = cloneGraph.readField(list, 'length', fields);
+    // Preflight accepts the length alone on an optional attribute block list.
+    if (key === 'attributeBlocks')
+      return length === list.length ? list : new Array(length);
+    let changed = !!cloneGraph.materializedFields(list, fields);
+    if (!changed && !descend) return list;
+    const values = new Array(length);
+    for (let i = 0; i < length; i++) {
+      const item = cloneGraph.readField(list, String(i), fields);
+      values[i] = descend ? descend(item) : item;
+      if (item !== values[i]) changed = true;
+    }
+    if (!changed) return list;
+    // Supply the accepted indices without reading unrelated list metadata.
+    return Object.setPrototypeOf(values, list);
+  }
+
+  function view(record, descend) {
+    const active = live.has(record);
+    const changes = active
+      ? cloneGraph.materializedFields(record, fields)
+      : output.get(record);
+    if (!active && !changes) return record;
+    let descriptors;
+    function replace(key, value) {
+      descriptors ??= Object.getOwnPropertyDescriptors(record);
+      descriptors[key] = {value};
+    }
+    for (const [key, value] of changes || []) replace(key, value);
+    for (const key of active ? attachments.get(record) : []) {
+      const edge = cloneGraph.readField(record, key, fields);
+      const projected = Array.isArray(edge)
+        ? listView(edge, key, descend)
+        : descend
+        ? descend(edge)
+        : edge;
+      if (edge !== projected) replace(key, projected);
+    }
+    return descriptors
+      ? Object.create(Object.getPrototypeOf(record), descriptors)
+      : record;
+  }
+
+  function tree(record) {
+    return view(record, tree);
+  }
+
+  return {
+    add(record, role, parent) {
+      if (filterFields[role]?.outputs || live.has(parent)) live.add(record);
+    },
+    attachment(record, key) {
+      if (live.has(record)) attachments.add(record, key);
+    },
+    release(record) {
+      live.delete(record);
+      output.delete(record);
+    },
+    // Rewrites have fresh values and children. Keep only the coordinates
+    // that the new role inherited from the invocation.
+    rewritten(record, location) {
+      if (!live.delete(record) || location) return;
+      const captured = fields.get(record);
+      if (!captured) return;
+      const retained = new Map();
+      for (const key of locationFields)
+        if (captured.has(key)) retained.set(key, captured.get(key));
+      if (retained.size) {
+        output.set(record, retained);
+        retainedCoordinates = true;
+      }
+    },
+    fields: (record) =>
+      live.has(record) ? fields : output.has(record) ? output : undefined,
+    output,
+    get retainedCoordinates() {
+      return retainedCoordinates;
+    },
+    tree,
+    view,
   };
 }
 
@@ -484,8 +580,9 @@ function acceptGeneratedOutput(
   } else if (registries) {
     for (const registry of registries) ownedRegistries.set(registry, registry);
   }
+  const input = context.inputs.view(invocation);
   function inheritLocation(record, projected) {
-    const location = nodeCoordinates(record, invocation, projected);
+    const location = nodeCoordinates(record, input, projected);
     for (const field of locationFields) {
       const value = record[field];
       if (
@@ -540,10 +637,9 @@ function createSourceState(options, root, ownedRegistries) {
 // from the old root must move with it. A nested publisher keeps its local
 // names only while it keeps its map. Final schema validation supplies the
 // coordinates it accepted, including those on attributes and definitions.
-function rootSourceProjection(root, retained, options) {
+function rootSourceProjection(root, retained, options, fields) {
   const locations = options[filterLocations];
   const occurrences = [];
-  const fields = new WeakMap();
   const attachments = syntaxAttachments();
   const references = new Set([retained]);
   const prototype = Symbol('prototype');
@@ -1103,7 +1199,8 @@ function registerGeneratedSource(result, name, invocation, options, state) {
 
   const locations = options[filterLocations];
   const carrier = locations.owners.get(invocation);
-  const inputFilename = invocation.filename;
+  const input = locations.input(invocation);
+  const inputFilename = input.filename;
   const retained = locations.sources(inputFilename, carrier).sources;
   const retainedOrigins = sourceRegistries.originsOf(retained);
   const inputOrigins = retainedOrigins || origins;
@@ -1111,8 +1208,8 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   locations.reserveOrigins(inputRegistry, inputOrigins);
   const filename = nodeLocation(invocation, options).filename;
   const origin = filename || '<anonymous>';
-  const line = invocation.line == null ? '?' : invocation.line;
-  const column = invocation.column == null ? '?' : invocation.column;
+  const line = input.line ?? '?';
+  const column = input.column ?? '?';
   let identity;
   do {
     identity = `<filter ${name} output #${state.next++} from ${origin}:${line}:${column}>`;
@@ -1171,8 +1268,11 @@ function nodeCoordinates(node, fallback, projected) {
 }
 
 function nodeLocation(node, options, fallback) {
-  const coordinates = nodeCoordinates(node, fallback);
   const locations = options?.[filterLocations];
+  const coordinates = nodeCoordinates(
+    locations ? locations.input(node) : node,
+    fallback,
+  );
   return locations
     ? locations.location(
         coordinates,
@@ -1181,10 +1281,9 @@ function nodeLocation(node, options, fallback) {
     : coordinates;
 }
 
-function firstBodyLocation(node) {
-  const block = node && node.block;
-  if (!block || !Array.isArray(block.nodes)) return undefined;
-  for (const child of block.nodes) {
+function firstBodyLocation(children, view) {
+  for (const record of children) {
+    const child = view(record);
     if (
       child &&
       typeof child === 'object' &&
@@ -1194,7 +1293,7 @@ function firstBodyLocation(node) {
       child.column >= 1 &&
       (child.type !== 'Text' || /[^\r\n]/.test(child.val || ''))
     ) {
-      return child;
+      return record;
     }
   }
   return undefined;
@@ -1208,9 +1307,11 @@ function firstBodyLocation(node) {
 function createFilterContext(node, options, context, input, serialized) {
   const invocation = Object.freeze({...nodeLocation(node, options)});
   let body, filename, inputToken;
-  if (node && node.block) {
-    const children = node.block.nodes;
-    const locations = options[filterLocations];
+  const locations = options[filterLocations];
+  const view = locations.input;
+  const filter = view(node);
+  if (filter.block) {
+    const children = view(filter.block).nodes;
     let owner;
     const inherited =
       children.length === 1 && context && context.inputOrigins.get(children[0]);
@@ -1236,14 +1337,14 @@ function createFilterContext(node, options, context, input, serialized) {
       !serialized &&
       children.every(
         (child) =>
-          child.type === 'Text' &&
+          view(child).type === 'Text' &&
           (!context || !context.inputOrigins.has(child)),
       )
     ) {
-      const start = firstBodyLocation(node);
+      const start = firstBodyLocation(children, view);
       if (start !== undefined) {
         owner = locations.inputOwner(start);
-        const coordinates = nodeCoordinates(start);
+        const coordinates = nodeCoordinates(view(start));
         filename = coordinates.filename;
         if (filename) inputToken = locations.inputToken(filename, owner);
         body = Object.freeze({...locations.location(coordinates, owner)});
@@ -1251,7 +1352,7 @@ function createFilterContext(node, options, context, input, serialized) {
     }
     if (!body && children.length && typeof input === 'string') {
       body = Object.freeze({
-        filename: `<filter ${node.name} input from ${
+        filename: `<filter ${filter.name} input from ${
           invocation.filename || '<anonymous>'
         }:${invocation.line}:${invocation.column}>`,
         line: 1,
@@ -1448,12 +1549,13 @@ function retiresPublisher(node, context) {
 }
 
 function assertCanRewrite(node, type, options, context) {
-  const {write, remove, lineFlag} = filterFields[node.type].outputs[type];
+  const role = context.inputs.view(node).type;
+  const {write, remove, lineFlag} = filterFields[role].outputs[type];
   const extensible = Object.isExtensible(node);
   function invalid(key) {
     throw error(
       'INVALID_AST',
-      `Cannot rewrite ${node.type} field '${key}' in place`,
+      `Cannot rewrite ${role} field '${key}' in place`,
       nodeLocation(node, options),
     );
   }
@@ -1496,7 +1598,8 @@ function writeFilterField(node, key, value) {
 }
 
 function rewriteFilter(node, type, value, context, location) {
-  const {remove, lineFlag} = filterFields[node.type].outputs[type];
+  const role = context.inputs.view(node).type;
+  const {remove, lineFlag} = filterFields[role].outputs[type];
   const scalar = type === 'text' || type === 'html';
   // Roll back to the first snapshot, but commit the latest rewrite. Later
   // source remaps can use the same snapshot without changing this plan.
@@ -1516,6 +1619,7 @@ function rewriteFilter(node, type, value, context, location) {
     for (const field of locationFields)
       writeFilterField(node, field, location[field]);
   if (scalar) setFilterOutputType(node, type, context);
+  context.inputs.rewritten(node, location);
 }
 
 function applyFilterResult(
@@ -1699,7 +1803,11 @@ function applyFilterResult(
         sources &&
         (node === context.sourceState.root || !canCarrySources(node));
       const block = wrap
-        ? {type: 'Block', nodes: ast, ...nodeCoordinates(node)}
+        ? {
+            type: 'Block',
+            nodes: ast,
+            ...nodeCoordinates(context.inputs.view(node)),
+          }
         : node;
       if (wrap) ownRecord(context.ownedNodes, block, node);
       rewriteFilter(node, type, wrap ? [block] : ast, context);
@@ -1912,11 +2020,13 @@ function transformFilterTree(
     locate: options[filterLocations].preflight,
     maxDepth: walk.MAX_AST_DEPTH,
   };
-  if (!rootCall) walk.validate(ast, validation);
+  const {view} = context.inputs;
+  if (!rootCall) walk.validate(context.inputs.tree(ast), validation);
 
-  function visit(node) {
-    before(node);
-    parents.push(node);
+  function visit(record) {
+    before(record, view(record));
+    const node = view(record);
+    parents.push(record);
     mixins.enter(node);
     try {
       switch (node.type) {
@@ -1939,7 +2049,8 @@ function transformFilterTree(
           if (node.ast != null) visit(node.ast);
           break;
         case 'Footnotes':
-          for (const definition of node.definitions) visit(definition.block);
+          for (const definition of node.definitions)
+            visit(view(definition).block);
           break;
         case 'Filter':
         case 'Mixin':
@@ -1957,7 +2068,7 @@ function transformFilterTree(
       parents.pop();
       mixins.leave(node);
     }
-    after(node);
+    after(record);
   }
 
   visit(ast);
@@ -1975,19 +2086,25 @@ function transformFilterTree(
       ? collectCloneFields
       : collectValidatedFields;
     validation[fields] = projection.fields;
-  }
-  walk.validate(ast, validation);
+  } else if (rootCall && context.inputs.retainedCoordinates)
+    validation[collectValidatedFields] = context.inputs.output;
+  walk.validate(rootCall ? ast : context.inputs.tree(ast), validation);
 }
 
 function applyFilters(ast, filters, options, context) {
   const rootCall = !context;
   if (!context) {
     options = Object.assign({}, options || {});
-    if (options.filename === undefined && ast) options.filename = ast.filename;
+    const fields = new WeakMap();
+    const readRoot = (key) =>
+      ast && typeof ast === 'object'
+        ? cloneGraph.readField(ast, key, fields)
+        : undefined;
+    if (options.filename === undefined) options.filename = readRoot('filename');
     const overlay = options.sources;
     // A mixin's registry is a reference to a Block elsewhere in this tree.
     // Resolve it through the validated edges, even for a standalone mixin.
-    const sourceRoot = ast?.type === 'Mixin' ? undefined : ast;
+    const sourceRoot = readRoot('type') === 'Mixin' ? undefined : ast;
     const retained = sourceRoot && sourceRoot[sourceRegistry];
     const origins =
       retained &&
@@ -2010,28 +2127,28 @@ function applyFilters(ast, filters, options, context) {
     const ownedNodes = new WeakMap();
     const files = [];
     const ownedRegistries = new WeakMap();
+    const inputs = filterInputs(fields);
     const locations = sourceRegistries.trackLocations(
       ast,
       options,
       (record, key, fields) =>
         record === sourceRoot && key === sourceRegistry
           ? retained
-          : cloneGraph.readField(record, key, fields),
+          : cloneGraph.readField(record, key, fields || inputs.fields(record)),
       // Reusing a retained map for output does not make it an explicit
       // downstream override of independently retained fragments.
       overlay ?? null,
     );
+    locations.input = inputs.view;
     Object.defineProperty(options, filterLocations, {value: locations});
     const rootProjection =
       remapRoot ||
       origins?.get ||
       (origins?.value && !Object.isExtensible(origins.value))
-        ? rootSourceProjection(ast, retained, options)
+        ? rootSourceProjection(ast, retained, options, inputs.output)
         : undefined;
     // A saved input belongs to the Text value accepted at preflight.
     // Keep this snapshot separate from the final, rewritten graph.
-    const fields = new WeakMap();
-    const bodyFields = new WeakMap();
     walk.validate(ast, {
       allowAliases: false,
       compilationContext: compilation,
@@ -2039,7 +2156,9 @@ function applyFilters(ast, filters, options, context) {
       maxDepth: walk.MAX_AST_DEPTH,
       [collectValidatedFields]: fields,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
+        attachment: inputs.attachment,
         add(record, role, parent) {
+          inputs.add(record, role, parent);
           locations.add(
             record,
             remapRoot && record === ast ? 'Block' : role,
@@ -2060,7 +2179,6 @@ function applyFilters(ast, filters, options, context) {
               ownedRegistries.set(table, table);
           }
           ownRecord(ownedNodes, record, parent);
-          if (role === 'Filter') bodyFields.set(record, fields);
           if (filterFields[role]?.outputs) rootProjection?.fixed.add(record);
           if (role === 'FileReference') files.push(record);
         },
@@ -2068,7 +2186,7 @@ function applyFilters(ast, filters, options, context) {
     });
     context = {
       baseDepth: 0,
-      bodyFields,
+      inputs,
       compilation,
       enteredFilters: new WeakMap(),
       filterStack: [],
@@ -2098,7 +2216,7 @@ function applyFilters(ast, filters, options, context) {
   try {
     transformFilterTree(
       ast,
-      function (node) {
+      function (node, input) {
         context.compilation.charge(
           'astNodes',
           1,
@@ -2106,9 +2224,10 @@ function applyFilters(ast, filters, options, context) {
           'applying filters to AST nodes',
         );
         const nodeDepth = context.baseDepth + parents.length;
-        if (node.type === 'Filter') {
+        if (input.type === 'Filter') {
+          const {name} = input;
           handleNestedFilters(
-            node,
+            input,
             filters,
             options,
             context,
@@ -2117,13 +2236,13 @@ function applyFilters(ast, filters, options, context) {
           );
           const attrs = getAttributes(node, options);
           attrs.filename = nodeLocation(node, options).filename;
-          const resolved = resolveFilter(node.name, filters, node, options);
-          validateFilterType(resolved, node.name, node, options);
+          const resolved = resolveFilter(name, filters, node, options);
+          validateFilterType(resolved, name, node, options);
           assertCanRewrite(node, resolved.type, options, context);
           if (resolved.type === 'pugneum' && context.sourceState.root)
             assertCanRetainSources(context.sourceState.root, node, options);
           const body = getBodyAsTypedValue(
-            node,
+            input,
             options,
             context,
             resolved.type,
@@ -2137,10 +2256,10 @@ function applyFilters(ast, filters, options, context) {
             text,
             body.serialized,
           );
-          enterFilter(node, node.name, options, context);
+          enterFilter(node, name, options, context);
           const result = runFilter(
             resolved,
-            node.name,
+            name,
             text,
             attrs,
             node,
@@ -2152,7 +2271,7 @@ function applyFilters(ast, filters, options, context) {
             node,
             resolved.type,
             result,
-            node.name,
+            name,
             options,
             context,
             nodeDepth,
@@ -2170,21 +2289,24 @@ function applyFilters(ast, filters, options, context) {
             context.inputOrigins.set(node, scalar);
             options[filterLocations].retainScalar(node, scalar);
           }
-        } else if (node.type === 'RawInclude' && node.filters.length) {
+        } else if (input.type === 'RawInclude' && input.filters.length) {
           assertCanRewrite(node, 'text', options, context);
           // Source order [a, b, c] applies right-to-left: c (innermost) wraps the
           // file content, then b, then a (outermost), matching nested `:` order.
-          const invocations = node.filters.map((invocation) => ({
-            name: invocation.name,
-            attrs: invocation.attrs,
-            filename: invocation.filename ?? node.filename,
-            line: invocation.line ?? node.line,
-            column: invocation.column ?? node.column,
-          }));
+          const invocations = input.filters.map((record) => {
+            const invocation = context.inputs.view(record);
+            return {
+              name: invocation.name,
+              attrs: invocation.attrs,
+              filename: invocation.filename ?? input.filename,
+              line: invocation.line ?? input.line,
+              column: invocation.column ?? input.column,
+            };
+          });
           for (const invocation of invocations)
             options[filterLocations].add(invocation, 'IncludeFilter', node);
           const innermostIndex = invocations.length - 1;
-          const descriptors = new Array(node.filters.length);
+          const descriptors = new Array(invocations.length);
           for (let index = innermostIndex; index >= 0; index--) {
             const invocation = invocations[index];
             descriptors[index] = resolveFilter(
@@ -2196,7 +2318,7 @@ function applyFilters(ast, filters, options, context) {
           }
           // The innermost filter reads the file; its `binary` flag chooses raw
           // bytes vs decoded text. Each later filter consumes the previous result.
-          const file = node.file;
+          const file = input.file;
           const innermost = descriptors[innermostIndex];
           let typed = {
             type: null,
@@ -2206,7 +2328,7 @@ function applyFilters(ast, filters, options, context) {
           };
           context.compilation.assertWithin(
             'filterDepth',
-            node.filters.length,
+            invocations.length,
             nodeLocation(node, options),
             'applying include filter chain',
           );
@@ -2287,7 +2409,11 @@ function handleNestedFilters(
   nodeDepth,
   mixinContext,
 ) {
-  if (node.block && node.block.nodes.some((child) => child.type !== 'Text')) {
+  const {view} = context.inputs;
+  if (
+    node.block &&
+    view(node.block).nodes.some((child) => view(child).type !== 'Text')
+  ) {
     applyFilters(node.block, filters, options, {
       ...context,
       baseDepth: nodeDepth + 1,
@@ -2362,14 +2488,12 @@ function appendTypedValue(segments, value) {
 }
 
 function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
-  // Direct inputs retain the flags accepted at preflight. Generated syntax
-  // already owns its validated fields, including a reused invocation.
-  const fields = context.bodyFields.get(node);
-  context.bodyFields.delete(node);
   if (!node.block) return {type: null, value: ''};
+  const {view} = context.inputs;
+  const block = view(node.block);
   function takeText(child) {
     const type = child[filterOutputType] || null;
-    const html = child.val;
+    const html = view(child).val;
     if (!context.inputOrigins.has(child) && Object.hasOwn(child, scalarBody)) {
       context.inputOrigins.set(
         child,
@@ -2387,37 +2511,38 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
       value: literal && literal.html === html ? literal.text : html,
     };
   }
-  const isFootnoteBody = cloneGraph.readField(
-    node.block,
-    'isFootnoteBody',
-    fields,
-  );
+  const {isFootnoteBody} = block;
   if (
     isFootnoteBody ||
-    node.block.nodes.some((child) => child.type !== 'Text')
+    block.nodes.some((child) => view(child).type !== 'Text')
   ) {
     // Siblings share one lexical scope. Consume top-level text at its typed
     // edge first. Even an all-Text footnote needs the renderer's line handling.
-    const nodes = node.block.nodes.map((child) => {
-      if (child.type !== 'Text') return child;
+    function structured(record) {
+      // Commit the text promise on its actual destination before projecting
+      // retained coordinates for the renderer.
+      finalizeTypedFilterOutput(record, context);
+      return view(record, structured);
+    }
+    const nodes = block.nodes.map((child) => {
+      const input = view(child);
+      if (input.type !== 'Text') return structured(child);
       return {
         type: 'Text',
         val: transitionFilterInput(takeText(child), targetType),
-        isFootnoteSeparator:
-          isFootnoteBody &&
-          cloneGraph.readField(child, 'isFootnoteSeparator', fields),
-        filename: child.filename,
-        line: child.line,
-        column: child.column,
+        isFootnoteSeparator: isFootnoteBody && input.isFootnoteSeparator,
+        filename: input.filename,
+        line: input.line,
+        column: input.column,
       };
     });
     const body = {
       type: 'Block',
       nodes,
       isFootnoteBody,
-      filename: node.block.filename ?? node.filename,
-      line: node.block.line ?? node.line,
-      column: node.block.column ?? node.column,
+      filename: block.filename ?? node.filename,
+      line: block.line ?? node.line,
+      column: block.column ?? node.column,
     };
     const carrier = options[filterLocations].owners.get(node.block);
     if (carrier) body[sourceRegistry] = carrier;
@@ -2432,7 +2557,7 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
     return serialized;
   }
   const segments = [];
-  for (const child of node.block.nodes) {
+  for (const child of block.nodes) {
     appendTypedValue(segments, takeText(child));
   }
   return segments.length === 0
@@ -2561,10 +2686,13 @@ function hasInterpolation(source) {
 }
 
 function getAttributes(node, options) {
+  const view = options[filterLocations].input;
+  node = view(node);
   const attrs = Object.create(null);
   const sources = Object.create(null);
   Object.defineProperty(attrs, filterAttributeSources, {value: sources});
-  (node.attrs || []).forEach(function (attr) {
+  (node.attrs || []).forEach(function (record) {
+    const attr = view(record);
     attrs[attr.name] = attr.val;
     delete sources[attr.name];
     if (

@@ -577,6 +577,15 @@ function trackCarriers(
   };
 }
 
+// A pending include can already resolve a physical path through a prototype.
+// Stop at the first descriptor, leaving an accessor for the include consumer.
+function pendingIncludePath(file) {
+  for (; file; file = Object.getPrototypeOf(file)) {
+    const descriptor = Object.getOwnPropertyDescriptor(file, 'fullPath');
+    if (descriptor) return descriptor.value;
+  }
+}
+
 // Keep the physical carrier alongside each diagnostic. A filter can introduce
 // or consume a subtree, so retain filenames only while their owners survive.
 function trackLocations(
@@ -742,10 +751,7 @@ function trackLocations(
         // A pending include can have a resolved path even before the loader
         // publishes its text. Reserve that path for the life of this edge.
         if (role === 'FileReference') {
-          const path = Object.getOwnPropertyDescriptor(
-            record,
-            'fullPath',
-          )?.value;
+          const path = pendingIncludePath(record);
           if (typeof path === 'string')
             entry.extra = [{filename: path, carrier: independentInput}];
         }

@@ -226,9 +226,10 @@ a separate, case-sensitive namespace.
 A `Mixin` definition has `name: string`, `args: MixinParameter[]`,
 `block: Block`, `call: false`, `usesNamedBlocks: boolean`, and
 `usesUnnamedBlock: boolean`. A `Mixin` call has `name: string`,
-`args: string[]`, `block: Block | null`, `call: true`, `attrs: Attribute[]`,
+`args: string[]`, `block: Block | null`, `call: true`, `attrs: []`,
 `attributeBlocks: []`, and optional `textOnly: true`. The call's `block` is
-`null` when it has no body or inline content.
+`null` when it has no body or inline content. Calls accept arguments and a
+body. Only an element can receive HTML attributes.
 
 `attributeBlocks` is a reserved downstream compatibility slot and is always an
 empty array at the parser boundary. `isInline` is the parser's context-free,
@@ -275,11 +276,12 @@ Their `code` values and conditions are:
 | `PUGNEUM:INVALID_REF_LINK` | A reference link has no identifier. |
 | `PUGNEUM:INVALID_TOKEN` | A well-formed token is not valid in the current grammar position. |
 | `PUGNEUM:MIXIN_WITHOUT_BODY` | A mixin definition has no indented body. |
-| `PUGNEUM:MULTIPLE_ATTRIBUTES` | A tag or mixin call has more than one parenthesized attribute block. |
+| `PUGNEUM:MULTIPLE_ATTRIBUTES` | A tag has more than one parenthesized attribute block. |
 | `PUGNEUM:NESTING_TOO_DEEP` | Expression parsing would exceed 256 nested dispatches. |
 | `PUGNEUM:NO_END_BRACKET` | An inline construct or attribute list is missing its closing delimiter. |
 | `PUGNEUM:RAW_INCLUDE_BLOCK` | A raw include has an indented block. |
 | `PUGNEUM:RESERVED_FILTER_OPTION` | A filter uses the infrastructure-owned `filename` option. |
+| `PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES` | A class, ID or attribute list follows a mixin call. |
 | `PUGNEUM:VARIABLE_OUTSIDE_MIXIN` | A mixin variable appears outside a mixin definition. |
 
 Coded diagnostics use the current token's start location, the resolved filename

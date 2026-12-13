@@ -865,9 +865,24 @@ class Parser {
       attributeBlocks: [],
     });
 
+    // A call expands into a fragment, which has no attribute target.
+    // Its arguments are already part of the call token.
+    const suffix = this.peek();
+    if (
+      suffix.type === 'class' ||
+      suffix.type === 'id' ||
+      suffix.type === 'start-attributes'
+    ) {
+      this.error(
+        'UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
+        `Mixin call '+${name}' cannot receive attributes. Apply them to an element inside the mixin.`,
+        suffix,
+      );
+    }
+
     this.mixinCtx.push('call');
     try {
-      this.tag(mixin);
+      this.tagBody(mixin);
     } finally {
       this.mixinCtx.pop();
     }
@@ -1014,7 +1029,7 @@ class Parser {
   }
 
   /**
-   * Consume the suffix shared by Tag, InterpolatedTag, and Mixin-call nodes.
+   * Consume the attributes shared by Tag and InterpolatedTag nodes.
    * The switches below are the authoritative accepted-token lists.
    */
 
@@ -1056,6 +1071,11 @@ class Parser {
       }
     }
 
+    return this.tagBody(tag);
+  }
+
+  // Tags and mixin calls share the same kinds of body.
+  tagBody(tag) {
     // An immediate dot selects pipeless-text body handling.
     if ('dot' === this.peek().type) {
       tag.textOnly = true;

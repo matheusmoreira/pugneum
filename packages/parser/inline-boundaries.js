@@ -38,20 +38,12 @@ function viableInlineHead(str, start, end) {
       trial.tokEnd(trial.tok('eos')),
     );
     const parser = new Parser(tokens, {mixinContext: ['def']});
-    const expression = parser.parseInlineInterpolation();
-    // Calls accept arguments. An attribute-bearing call cannot be linked
-    // even when its token sequence is structurally well formed.
-    return !hasCallAttributes(expression);
+    parser.parseInlineInterpolation();
+    return true;
   } catch (error) {
     if (!error.code?.startsWith('PUGNEUM:')) throw error;
     return false;
   }
-}
-
-function hasCallAttributes(node) {
-  if (node.type === 'Mixin' && node.call && node.attrs.length) return true;
-  if (node.type === 'Block') return node.nodes.some(hasCallAttributes);
-  return !!node.block && hasCallAttributes(node.block);
 }
 
 function scanInlineGroupAt(str, start, cache, disputedEnd) {

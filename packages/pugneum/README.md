@@ -1016,6 +1016,12 @@ mixin button(url text)
 <a class="btn" href="/about">About</a>
 ```
 
+A call expands into a fragment that can contain several elements or plain
+text. Apply HTML attributes to an element inside the mixin. A class, ID or
+attribute list on the call itself, as in `+button.primary`, `+button#home`
+or `+button(/home Home)(class="primary")`, is a syntax error even in an
+unused mixin. The first parenthesized list supplies arguments.
+
 Inside a mixin, variables can be used in both text content and
 attribute values with the `#{name}` syntax; the names refer to the
 mixin's arguments. Outside a mixin there is no variable scope, so

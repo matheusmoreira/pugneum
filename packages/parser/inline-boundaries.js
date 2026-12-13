@@ -12,6 +12,17 @@ const {
 } = require('pugneum-lexer/tokens');
 const {Parser} = require('./parser');
 
+function endsHead(str, i) {
+  return (
+    i >= str.length ||
+    str[i] === ' ' ||
+    str[i] === '\t' ||
+    str[i] === '|' ||
+    str[i] === ')' ||
+    (str[i] === '#' && str[i + 1] === '{')
+  );
+}
+
 // Read structural tokens with the same dispatch as a real inline child.
 // Only the text grammar is needed here. The boundary scan owns the text
 // and the final parenthesis, including any nested inline constructs.
@@ -25,15 +36,24 @@ function inlineHead(str, start) {
     },
   );
   try {
-    while (reader.input && !/^(?:[ \t|)]|#\{)/.test(reader.input))
-      reader.advance();
+    while (!endsHead(reader.input, 0)) reader.advance();
     return {
       body: str.length - reader.input.length,
       rich: reader.interpolationAllowed,
     };
   } catch (error) {
     if (!error.code?.startsWith('PUGNEUM:')) throw error;
-    // The committed child reports lexical errors at authored coordinates.
+    // Completed lexical groups already own their punctuation, even if a
+    // field inside was invalid. Pair any remaining attached groups only up
+    // to the start of prose. The committed reader reports the actual error.
+    let body = str.length - reader.input.length;
+    while (!endsHead(str, body)) {
+      if (str[body] === '(') {
+        body = scanExpressionGroup(str, body);
+        if (body === -1) return;
+      } else body++;
+    }
+    return {body, rich: reader.interpolationAllowed};
   }
 }
 
@@ -1227,14 +1247,17 @@ module.exports = function createBoundaries(viableGroup) {
         continue;
       }
 
-      if (frame.kind === 'interpolation' && frame.structural === undefined) {
-        const head = !state.stack[0].opaque && inlineHead(str, i);
-        // A bad head still has a structural extent. Leave its diagnostic to
-        // the committed reader, or let the full sibling trial reject it.
-        // Opaque names need the same pairing without trying to read a head.
-        frame.structural = !head;
-        frame.rich = head && head.rich;
-        if (head) i = head.body;
+      if (frame.kind === 'interpolation' && !frame.headRead) {
+        frame.headRead = true;
+        if (state.stack[0].opaque) {
+          // This word has no expression head or quoted attribute lists.
+          frame.rich = false;
+        } else {
+          const head = inlineHead(str, i);
+          if (!head) return -1;
+          frame.rich = head.rich;
+          i = head.body;
+        }
         continue;
       }
 
@@ -1413,12 +1436,6 @@ module.exports = function createBoundaries(viableGroup) {
         }
 
         if (ch === '(') {
-          if (frame.structural) {
-            // Paired argument and attribute groups own quoted parentheses.
-            i = scanExpressionGroup(str, i);
-            if (i === -1) return -1;
-            continue;
-          }
           frame.depth++;
           frame.requiredParens++;
           i++;

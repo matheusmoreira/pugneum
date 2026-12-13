@@ -1512,24 +1512,27 @@ class Lexer {
       const argumentList = /^[ \t]*\(/.exec(this.input);
       if (argumentList) {
         const frame = mixinArgumentsFrame();
+        const input = this.input;
         const end = scanMixinArguments(
-          this.input,
+          input,
           argumentList[0].length,
           frame,
           tok.args,
         );
+        // Consume the full scanned span, including any leading padding.
+        // Diagnostics still point inside it at the first invalid boundary.
+        const spelling = end === -1 ? input : input.slice(0, end + 1);
+        this.consume(spelling.length);
         if (frame.invalidBoundary !== undefined) {
-          this.advanceLocation(this.input.slice(0, frame.invalidBoundary));
-          this.rejectNonAsciiStructuralWhitespace(
-            this.input[frame.invalidBoundary],
-          );
+          this.advanceLocation(input.slice(0, frame.invalidBoundary));
+          this.rejectNonAsciiStructuralWhitespace(input[frame.invalidBoundary]);
           this.error(
             'INVALID_MIXIN_ARGUMENT',
             'Expected whitespace after a quoted mixin argument.',
           );
         }
         if (end === -1) {
-          this.advanceLocation(this.input);
+          this.advanceLocation(input);
           this.error(
             'NO_END_BRACKET',
             'End of source reached with no closing ) for mixin call arguments.',
@@ -1537,10 +1540,9 @@ class Lexer {
         }
         // Report raw binding offsets before argument decoding changes them.
         if (this.onBinding)
-          for (const offset of variableMarkers(this.input.slice(0, end + 1)))
+          for (const offset of variableMarkers(spelling))
             this.onBinding(offset);
-        this.advanceLocation(this.input.slice(0, end + 1));
-        this.consume(end + 1);
+        this.advanceLocation(spelling);
       }
       this.tokens.push(this.tokEnd(tok));
       return true;
@@ -2164,8 +2166,8 @@ class Lexer {
 
       this.incrementColumn(1);
       this.tokens.push(this.tokEnd(tok));
-      this.assertNestingCorrect(str);
       this.consume(index + 1);
+      this.assertNestingCorrect(str);
 
       while (str) {
         str = this.attribute(str);

@@ -4528,6 +4528,84 @@ test('filter preflight leaves opaque entries for the next ownership copy', () =>
   }
 });
 
+test('direct rendering leaves opaque entries for a later walker clone', () => {
+  const render = require('pugneum-renderer');
+  const walk = require('pugneum-walker');
+  const doc = parseAt('mixin local\n  p body\n+local\nspan extra', 'host.pg');
+  const [declaration, , tag] = doc.nodes;
+  const [inner] = declaration.block.nodes;
+  Object.assign(inner, {type: 'InterpolatedTag', expr: 'p'});
+  const reads = [declaration, inner, tag].map(observeOptionalEntry);
+  const html = '<p>body</p><span>extra</span>';
+  assert.equal(render(doc), html);
+  for (const count of reads) assert.equal(count(), 0);
+  const copy = walk(doc, null, {clone: true});
+  assert.equal(render(copy), html);
+  for (const count of reads) assert.equal(count(), 1);
+});
+
+test('serializing a filter body leaves opaque entries for syntax reuse', () => {
+  const render = require('pugneum-renderer');
+  for (const serialize of [false, true]) {
+    const body = parseAt('p body', 'host.pg');
+    const reads = observeOptionalEntry(body.nodes[0]);
+    const doc = parseAt(serialize ? ':verbatim\n:reuse' : ':reuse', 'host.pg');
+    if (serialize) doc.nodes[0].block = body;
+    let beforeTransfer;
+    filter(doc, {
+      reuse: {
+        type: 'syntax',
+        filter() {
+          beforeTransfer = reads();
+          return [body];
+        },
+      },
+    });
+    assert.equal(beforeTransfer, 0);
+    const [copy] = doc.nodes.at(-1).nodes;
+    assert.notEqual(copy, body);
+    assert.deepEqual(copy.nodes[0].attributeBlocks[0], {data: 'accepted'});
+    assert.equal(render(doc), '<p>body</p>'.repeat(serialize ? 2 : 1));
+    assert.equal(reads(), 1);
+  }
+});
+
+test('rendering checks the validated mixin call list without reading its entries', () => {
+  const render = require('pugneum-renderer');
+  const source = 'mixin local\n  p body\n+local';
+  const filename = 'host.pg';
+  const present = Object.defineProperty([], 0, {
+    get() {
+      assert.fail('read an opaque entry');
+    },
+  });
+  for (const [entries, code] of [
+    [[], null],
+    [present, 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES'],
+    [{}, 'PUGNEUM:INVALID_AST'],
+  ]) {
+    const doc = parseAt(source, filename);
+    const call = doc.nodes[1];
+    call.attributeBlocks = entries;
+    const seen = new Set();
+    for (const key of ['call', 'line', 'attrs', 'attributeBlocks']) {
+      const value = call[key];
+      Object.defineProperty(call, key, {
+        get() {
+          assert.equal(this, call);
+          assert.ok(!seen.has(key), 'second read of ' + key);
+          seen.add(key);
+          return value;
+        },
+      });
+    }
+    const run = () => render(doc, {filename, source});
+    if (code) assert.throws(run, {code, filename, line: 3, column: 1, source});
+    else assert.equal(run(), '<p>body</p>');
+    assert.equal(seen.size, 4);
+  }
+});
+
 test('publication observes optional entries once after successful filtering', () => {
   for (const frozen of [false, true]) {
     const root = make('p base');

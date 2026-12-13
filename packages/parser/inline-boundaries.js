@@ -567,7 +567,17 @@ module.exports = function createBoundaries(assessGroup) {
     // A limit found for this very trial already counted its own closers.
     // An inherited limit may leave only some of those closers available.
     if (!parent.followsBracketEscape && end <= parent.siblingLimit) return true;
-    return outsideClosingParen(str, state, end, parent.requiredParens) !== -1;
+    const required = parent.requiredParens;
+    if (outsideClosingParen(str, state, end, required) !== -1) return true;
+    // A complete sibling can extend past a limit computed inside it.
+    // Check a shared parent only for that sibling's own limit. A limit
+    // inherited from an earlier image still bounds the whole proposal.
+    return (
+      !parent.followsBracketEscape &&
+      state.canReserve &&
+      required > 1 &&
+      enclosingEnd(str, state, end, required) !== -1
+    );
   }
 
   // The enclosing prose can already have closed after the disputed ']'.
@@ -1168,6 +1178,9 @@ module.exports = function createBoundaries(assessGroup) {
     } else if (!openers.length) {
       if (possibleSibling === undefined) {
         if (!state.closedSiblings?.size) return false;
+        // Before reclaiming a completed sibling's delimiters, check for
+        // a shared parent. Unfinished trials still need local recovery.
+        if (state.canReserve && state.enclosedImage) return false;
         // Giving the escaped opener's ']' to the image still left a required
         // frame open. Keep the pair and let the literal image claim its own ']'.
         const owners = new Set(state.stack.map((frame) => frame.position));
@@ -1177,10 +1190,7 @@ module.exports = function createBoundaries(assessGroup) {
         state.closedSiblings.delete(possibleSibling);
         state.literalOpeners?.delete(possibleSibling);
       }
-      // Before returning a sibling's delimiters to a literal label, check
-      // whether the complete siblings can close under their shared parent.
-      if (state.canReserve && state.enclosedImage) return false;
-      // Otherwise replay the original reference with the escaped pair intact.
+      // Replay the original reference with the escaped pair intact.
       state.pairedOpeners ??= new Set();
       state.pairedOpeners.add(possibleSibling);
       if (state.cache && !state.literalOpeners) {

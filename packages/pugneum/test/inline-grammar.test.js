@@ -353,6 +353,18 @@ test('every disputed sibling uses the standalone grammar across surrounding pros
     }
 });
 
+test('a rejected call after prose cannot reserve a literal alternative’s bracket', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /full\n';
+  for (const gap of [' see ', ' see\r\n    ', '\n    see ']) {
+    const item = '![k@[x]' + gap + '#(+call.css hi])';
+    assert.equal(parse.scanInlineGroup(item, 0), item.length - 1);
+    assert.equal(
+      pg.render(defs + 'p.\n  ' + item, {warnings: []}),
+      '<p><img src="/full" alt="see #(+call.css hi">)</p>',
+    );
+  }
+});
+
 test('invalid siblings leave a literal alternative in paragraphs and table cells', () => {
   const defs =
     'references\n  k@[x /short\n  k@[x] /long\n  k@[x]*( /formatted\n';

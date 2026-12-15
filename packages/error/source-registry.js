@@ -280,14 +280,14 @@ function generatedAllocation(block, registry, token, filename) {
     )
       continue;
     // An original occurrence can still use its own unprojected map.
-    if (!allocation && !record && name === filename) return name;
+    if (!allocation && !record && name === filename) return {name, identity};
     const contributor = record?.registrations.get(token);
     const current = contributor
       ? contributor.identities.has(identity)
       : identity === token;
     const provider = record?.provider ?? generatedProviders.get(token);
     if (current && sameProvider(provider, registry, origins, name, identify))
-      return name;
+      return {name, identity};
     const prior = contributor?.predecessors?.get(identity);
     if (!prior) continue;
     // Prefer a restoration of the accepted pair to any number of forks.
@@ -304,7 +304,15 @@ function generatedAllocation(block, registry, token, filename) {
     )
       continue;
     if (selected !== undefined) ambiguous = true;
-    selected = name;
+    // An exact restoration and a restored guard both prove the returning
+    // occurrence. Only a live successor establishes a new identity.
+    selected = {
+      name,
+      identity:
+        restored || prior.guard
+          ? identity
+          : contributor.identities.values().next().value,
+    };
   }
   if (!ambiguous) return selected;
 }
@@ -364,6 +372,7 @@ function acceptGeneratedAllocation(
   filename,
   remember,
   original,
+  verifiedIdentity,
 ) {
   const token = Object.getOwnPropertyDescriptor(block, generatedOutput)?.value;
   const contributor = allocationRecords(registry)
@@ -378,6 +387,12 @@ function acceptGeneratedAllocation(
   // Returning to the unprojected publisher also restores its local name.
   location.filename = filename;
   if (!contributor) return;
+  // Syntax selection already compared all competing descriptors. A
+  // projection of a resident Block instead starts at its assigned name.
+  if (verifiedIdentity) {
+    location.allocation = verifiedIdentity;
+    return;
+  }
   const identity = location.allocation || token;
   const {identities, predecessors} = contributor;
   // A restored descriptor can revive a detached identity directly.
@@ -1709,10 +1724,10 @@ function trackLocations(
           scope.names = generatedSubstitutions(
             scope.names,
             key,
-            verified,
+            verified.name,
             registry,
           );
-          enclose(scope, verified, token);
+          enclose(scope, verified.name, token);
         } else if (token) scope.names = undefined;
         if (reference) enclose(scope, scope.names?.get(key) ?? key);
       }
@@ -1996,9 +2011,10 @@ function trackLocations(
           acceptGeneratedAllocation(
             scope.record,
             scope.local,
-            scope.verified,
+            scope.verified.name,
             remember,
             scope.original,
+            scope.verified.identity,
           );
       }
       for (const [record, scope] of owners) {

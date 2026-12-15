@@ -2445,6 +2445,24 @@ test('an escaped reference opener can stand alone in a rich inline element', () 
 });
 
 test('escaped closing parentheses stay literal across physical lines', () => {
+  const source = 'references\n  x /x\np.\n  ';
+  // Without the escape, the first line is complete. The next line keeps
+  // both its line break and its extra indentation.
+  const first = '#(kbd \\![example )';
+  const lines = first + '\n    inside] end)';
+  const separate = source + lines + '\n  Next';
+  assert.equal(parse.scanInlineGroup(lines, 0), first.length);
+  assert.equal(parse.prepareInlineText(lines).scanInlineGroup(0), first.length);
+  assert.deepEqual(
+    expandedTokens(separate).find((t) => t.type === 'end-interpolation').loc
+      .start,
+    {line: 4, column: 2 + first.length},
+  );
+  assert.equal(
+    pg.render(separate, {warnings: []}),
+    '<p><kbd>![example </kbd>\n  inside] end)\nNext</p>',
+  );
+
   for (const [item, expected] of [
     [
       '#(kbd \\![example \\) inside] end)',
@@ -2456,7 +2474,6 @@ test('escaped closing parentheses stay literal across physical lines', () => {
       '<b>![outer ) paired] <i>@[ unpaired</i> done</b>',
     ],
   ]) {
-    const source = 'references\n  x /x\np.\n  ';
     const folded = item
       .replace(' \\) ', ' \\)\n    ')
       .replace(' here', '\n    here');

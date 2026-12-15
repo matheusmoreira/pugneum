@@ -144,24 +144,41 @@ function variableLength(str, start, frame) {
   if (scanCompleteInline(name, 0, prose) === -1) return length;
 }
 
-// The abbreviation's visible word admits children. The title is data.
+// Unquoted terms on the same run of non-whitespace share a separator.
+// Readers pass successive suffixes of one logical line, so distances from
+// its end stay valid when a reader consumes a preceding sibling.
+function termEnd(str, start, scan) {
+  const remaining = str.length - start;
+  const word = scan.word;
+  if (word && word.from >= remaining && remaining >= word.to)
+    return str.length - word.to;
+  const end = start + readLeadingField(str.slice(start)).end;
+  scan.word = {from: remaining, to: str.length - end};
+  return end;
+}
+
+// The visible abbreviation word admits children. The title is data.
 // A child must end inside the word. Ordinary punctuation can balance
-// across its separator. All positions remain in the original line.
-function startField(str, i, frame, children) {
-  const field = readLeadingField(str.slice(i));
+// across its separator. URLs need only the forward scan below.
+function startField(str, i, frame, children, scan) {
   frame.resource = null;
-  if (field.quoted) return field.unclosed ? str.length : i + field.afterStart;
+  if (str[i] === '"' || str[i] === "'") {
+    const field = readLeadingField(str.slice(i));
+    return field.unclosed ? str.length : i + field.afterStart;
+  }
   if (!frame.abbreviation) {
     frame.resource = 'unquoted';
     return i;
   }
-  if (i + field.end === str.length) {
+  const separator = termEnd(str, i, scan);
+  if (separator === str.length) {
     frame.rich = true;
     return i;
   }
-  const separator = i + field.end;
   const word = parenFrame('*', frame.referenceText);
-  const close = scanFrames(str.slice(0, separator), i, word, children);
+  const close = scanFrames(str.slice(0, separator), i, word, children, {
+    word: {from: separator - i, to: 0},
+  });
   if (close !== -1) return close;
   frame.depth = word.depth;
   return separator;
@@ -170,7 +187,7 @@ function startField(str, i, frame, children) {
 // Each opener pushes exactly one frame. Each completed child records
 // its own span for the reader that will emit its tokens. An escape emits
 // text and cannot reserve a delimiter in later prose.
-function scanFrames(str, start, outer, children) {
+function scanFrames(str, start, outer, children, scan = {}) {
   const stack = [outer];
   let i = start;
   while (i < str.length) {
@@ -190,7 +207,7 @@ function scanFrames(str, start, outer, children) {
       continue;
     }
     if (frame.resource === 'start') {
-      i = startField(str, i, frame, children);
+      i = startField(str, i, frame, children, scan);
       continue;
     }
 
@@ -269,7 +286,7 @@ function scanCompleteInline(str, start, frame, cache) {
   const width = cache?.childSpan?.(str.length - start + 2);
   if (width !== undefined) return start + width - 2;
   const children = cache?.commitReading ? new Map() : undefined;
-  const close = scanFrames(str, start, frame, children);
+  const close = scanFrames(str, start, frame, children, cache);
   if (close !== -1 && children)
     cache.commitReading(str.length, {start: start - 2, children}, close);
   return close;

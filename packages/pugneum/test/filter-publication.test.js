@@ -310,6 +310,39 @@ test('publishing a retained invocation leaves external native stack storage unto
   }
 });
 
+test('repeated publication preserves aliases to native stack storage', () => {
+  const key = Symbol('trace');
+  for (const local of [false, true]) {
+    const root = ownBlock(generate('p Local'));
+    const base = new Error();
+    const stack = Object.getOwnPropertyDescriptor(base, 'stack');
+    delete base.stack;
+    Object.setPrototypeOf(root, base);
+    if (local) {
+      capture(root, filter.sources(root));
+      delete root.stack;
+    }
+    // Only the retained root exposes the native accessor.
+    Object.defineProperty(root, key, stack);
+    for (let pass = 0; pass < 3; pass++) {
+      const before = Object.freeze(filter.sources(root));
+      stack.set.call(base, before);
+      const [invocation] = parseAt(':more').nodes;
+      root.nodes.push(invocation);
+      filter(root, {more});
+      assert.equal(root[key], filter.sources(root));
+      assert.equal(root[key][invocation.filename], 'p More');
+      assert.equal(stack.get.call(base), before);
+      if (pass === 0) {
+        root.alias = Object.getPrototypeOf(root);
+        // Later passes can use the proof of local storage from this pass.
+        if (local) Object.preventExtensions(root);
+      }
+      assert.equal(Object.getPrototypeOf(root), root.alias);
+    }
+  }
+});
+
 test('an immutable root remaps only provably local native stack storage', () => {
   for (const state of ['copied', 'captured', 'inherited']) {
     const donor = generate('p Local');

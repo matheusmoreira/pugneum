@@ -159,7 +159,9 @@ The title after the term remains data.
   It preserves reference identifiers, attribute names and other inline
   markup. It quotes call arguments when needed to keep their literal value.
   A malformed marker such as `#{x1}` keeps its spelling in a URL or image
-  alternative.
+  alternative. At a tag head the generator introduces literal text with
+  `|` and no extra space. For example, `?(#(b#{v}) title)` becomes
+  `?(#(b|\#{v}) title)` so the tag stays inside the abbreviation word.
 - `parse.prepareInlineText(source)` prepares literal interpolation text for a
   generator such as the table filter. Its `text` equals the result of
   `parse.escapeInlineInterpolations(source)`. The returned object's
@@ -168,9 +170,13 @@ The title after the term remains data.
   `*(#{(}x)|y)` becomes `*(\#{(}x)|y)` and the group ends after the final
   parenthesis. The pipe stays inside the strong element.
   When a malformed marker would hide a syntax error, the parser protects
-  its punctuation as well. `scanProtectedMarker(start)` returns the original
-  offset after such a marker at `start`, or `-1` elsewhere. This lets a
-  generator skip that literal text without reading it as a new group.
+  the punctuation responsible. In `#{!(} *(ok) !() )` the middle group
+  is complete, but the earlier `!(` could still absorb the invalid image.
+  Preparation produces `\#{!\(} *(ok) !() )` so the image error survives.
+  Complete children within a marker keep their own delimiters, including
+  quotes in attached attributes. `scanProtectedMarker(start)` returns the
+  original offset after a protected marker at `start`, or `-1` elsewhere.
+  This lets a generator skip the marker without opening another group.
 
 ### AST contract (v1)
 

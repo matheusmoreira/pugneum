@@ -4922,7 +4922,8 @@ function registerWithOriginEdit(edit, frozen, rollback) {
   const link = require('pugneum-linker');
   const origins = Symbol.for('pugneum.generatedSourceOrigins');
   const source = 'mixin card\n  p unused';
-  const root = parseAt(rollback ? ':more\n:fail' : ':more', 'host.pg');
+  const input = edit === 'entry' ? 'input.pg' : 'host.pg';
+  const root = parseAt(rollback ? ':more\n:fail' : ':more', input);
   const [next] = root.nodes;
   const sources = {};
   const table = {prior: 'prior.pg'};
@@ -4936,9 +4937,10 @@ function registerWithOriginEdit(edit, frozen, rollback) {
   };
   let reads = 0;
   if (edit === 'entry')
-    Object.defineProperty(table, 'host.pg', {
+    Object.defineProperty(table, input, {
       get() {
-        delete sources[origins];
+        // The edit belongs to registration, before any linker reads.
+        if (next.type === 'Filter') delete sources[origins];
         return 'host.pg';
       },
     });

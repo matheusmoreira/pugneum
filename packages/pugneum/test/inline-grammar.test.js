@@ -2889,3 +2889,59 @@ test('a complete abbreviation term can end at the separator after a child', () =
     }
   }
 });
+
+test('punctuation in closed invalid variables stays inside the token', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const code = 'PUGNEUM:MALFORMED_ATTRIBUTE';
+  for (const first of ['![r \\@[x]', '![k@[x]'])
+    for (const marker of ['#{(}', '#{x!(}', '#{x@[}', '#{!(x)}'])
+      for (const prefix of ['', ' ', ' words ']) {
+        const stem = first + ' #(i(a="x"b)' + prefix + marker;
+        const input = stem + ' !(p) ])';
+        assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
+        const error = {code, line: 1, column: 3 + input.indexOf('b)')};
+        const tokens = lex('p ' + input);
+        assert.throws(() => parse(tokens), error, input);
+        assert.throws(() => parse(parse.expandInline(tokens)), error, input);
+        for (const text of ['\\!(p)', '?(term !(p))', '*(ok)']) {
+          const literal = stem + ' ' + text + ' ])';
+          assert.ok(parse.scanInlineGroup(literal, 0) > first.length, literal);
+          assert.equal(
+            paragraph(literal).nodes[0].type,
+            'ReferenceImage',
+            literal,
+          );
+        }
+        for (const source of [
+          'p.\r\n  ' + stem + '\r\n    !(p) ])',
+          ':table\n  | ' + input + ' | next |',
+        ])
+          assert.throws(
+            () => pg.render(defs + source, {warnings: []}),
+            {code},
+            source,
+          );
+      }
+});
+
+test('only active variables shield punctuation from their enclosing groups', () => {
+  for (const prefix of ['#(i', '#(i ', '*(', '@(url ', '@[r ', '?(']) {
+    const input = prefix + '#{bad(} text' + (prefix === '@[r ' ? ']' : ')');
+    assert.equal(parse.scanInlineGroup(input, 0), input.length, input);
+    assert.throws(
+      () => paragraph(input),
+      {code: 'PUGNEUM:INVALID_VARIABLE_NAME'},
+      input,
+    );
+  }
+  for (const s of [
+    '*(\\#{bad(} text)',
+    '!(src #{bad(} text)',
+    '?(term #{bad(} text)',
+    '`(#{bad(} text)',
+    '#(:text #{bad(} text)',
+  ]) {
+    assert.equal(parse.scanInlineGroup(s, 0), -1, s);
+    assert.equal(parse.scanInlineGroup(s + ')', 0), s.length + 1, s);
+  }
+});

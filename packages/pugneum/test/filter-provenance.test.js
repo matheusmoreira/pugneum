@@ -1122,6 +1122,104 @@ test('an ordinary body shares its invocation source snapshot only within the sam
   }
 });
 
+test('identity chains share one live frame per callback and publisher', () => {
+  for (const mode of [
+    'generated',
+    'other publisher',
+    'other filename',
+    'authored',
+    'retained',
+  ]) {
+    for (const split of [false, true]) {
+      const doc = mode === 'authored' ? parseAt('', 'host.pg') : make('p Seed');
+      const key = ['authored', 'retained', 'other publisher'].includes(mode)
+        ? 'host.pg'
+        : doc.nodes[0].filename;
+      const [outer, next] = parseAt(
+        ':outer:middle:inner\n  input\n:next\n  later',
+        key,
+      ).nodes;
+      if (mode === 'other publisher') {
+        const other = make('p Other');
+        other.nodes = outer.block.nodes;
+        outer.block = other;
+      }
+      if (mode === 'other filename') outer.filename = 'other.pg';
+      let reads = 0;
+      const sources = {
+        'other.pg': 'other',
+        get [key]() {
+          assert.equal(this, sources);
+          return 'frame ' + ++reads;
+        },
+      };
+      const seen = [];
+      const pass = {
+        type: 'text',
+        filter(input, attrs, {invocation, body}) {
+          assert.ok(Object.isFrozen(body));
+          assert.equal(body.filename, key);
+          seen.push([invocation.source, body.source, body.line, body.column]);
+          return input;
+        },
+      };
+      const run = (...nodes) => {
+        doc.nodes = nodes;
+        filter(
+          doc,
+          {outer: pass, middle: pass, inner: pass, next: pass},
+          {sources},
+        );
+      };
+      if (split) run(outer.block);
+      run(outer, next);
+      const other = mode === 'other publisher';
+      const last = other ? 'frame 5' : 'frame 4';
+      assert.deepEqual(
+        seen,
+        [
+          ['frame 1', 'frame 1', 2, 3],
+          ['frame 2', 'frame 2', 2, 3],
+          [
+            mode === 'other filename' ? 'other' : 'frame 3',
+            other ? 'frame 4' : 'frame 3',
+            2,
+            3,
+          ],
+          [last, last, 4, 3],
+        ],
+        mode + (split ? ' split' : ''),
+      );
+    }
+  }
+});
+
+test('a missing identity source falls back without repeating the live read', () => {
+  for (const current of [undefined, '', 'updated']) {
+    const doc = parseAt(':outer:inner\n  input', 'host.pg');
+    let reads = 0;
+    const sources = {
+      get 'host.pg'() {
+        return ++reads === 1 ? 'original' : current;
+      },
+    };
+    const seen = [];
+    const pass = {
+      type: 'text',
+      filter(input, attrs, {invocation, body}) {
+        seen.push([invocation.source, body.source]);
+        return input;
+      },
+    };
+    filter(doc, {inner: pass, outer: pass}, {sources});
+    assert.deepEqual(seen, [
+      ['original', 'original'],
+      [current ?? '', current ?? 'original'],
+    ]);
+    assert.equal(reads, 2);
+  }
+});
+
 test('one callback sees the same publishers after descriptor resolution', () => {
   const link = require('pugneum-linker');
   const original = 'img(src=x)';

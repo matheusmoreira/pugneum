@@ -2993,3 +2993,41 @@ test('balanced intervening prose retains all its own closing parentheses', () =>
         );
       }
 });
+
+test('bounded abbreviation terms retain quoted fields on rejection', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const first of ['![r \\@[x]', '![k@[x]'])
+    for (const title of [' t', ''])
+      for (const quote of ['', "'"]) {
+        const term = quote + '#(i#a#b(t="\\@[x]"))' + quote;
+        const reference = '@[r ?(' + term + title + ')]';
+        const s = first + ' ' + reference;
+
+        assert.throws(
+          () => paragraph(reference),
+          {code: 'PUGNEUM:DUPLICATE_ID'},
+          reference,
+        );
+        const alt = reference.slice(0, -1).replaceAll('"', '&quot;');
+        const expected = first.startsWith('![r ')
+          ? '<img src="/r" alt="\\@[x] ' + alt + '">'
+          : '<img src="/full" alt="' + alt + '">';
+        assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
+        assert.equal(parse.scanInlineGroup(s + ' next', 0), s.length, s);
+        const raw = lex('p ' + s);
+        assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
+        assert.equal(render(s), expected, s);
+        checkNeighbors(defs, s, '*(next)', expected, '<strong>next</strong>');
+        if (title)
+          assert.equal(
+            pg.render(defs + 'p.\r\n  ' + s.replace(' t)', '\r\n    t)'), {
+              warnings: [],
+            }),
+            '<p>' + expected + '</p>',
+          );
+        const valid = s.replace('i#a#b', 'i#a');
+        assert.equal(parse.scanInlineGroup(valid, 0), first.length, valid);
+        assert.match(render(valid), /<a href="\/r"><abbr/);
+      }
+});

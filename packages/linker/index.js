@@ -20,6 +20,7 @@ const resolveRetainedInterpolation =
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
 const retainedSources = Symbol.for('pugneum.sourceRegistry');
+const generatedOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const literalText = Symbol.for('pugneum.literalText');
 
 const diagnosticSources = diagnostics.sources;
@@ -394,8 +395,13 @@ function prepareLink(ast, options, resolveOnly = false) {
   // Direct resolution keeps declarations as templates until their calls run.
   // Their sources are independent of any private metadata substitutions.
   const templates = resolveOnly ? new WeakMap() : undefined;
-  const carriers = sourceRegistry.trackCarriers((record, key) =>
-    readField(record, key, fields),
+  // Matching, reservation and composition share preflight's own table
+  // edge, including when a diagnostic stops validation partway through.
+  const readOrigins = (registry) =>
+    registry && readField(registry, generatedOrigins, fields, {own: true});
+  const carriers = sourceRegistry.trackCarriers(
+    (record, key) => readField(record, key, fields),
+    {readOrigins},
   );
   carriers.add(ast, 'Block');
   let failedCarrier, lastOccurrence;
@@ -405,7 +411,7 @@ function prepareLink(ast, options, resolveOnly = false) {
       authored,
       active,
       reserve: reserveName,
-    } = sourceRegistry.trackFilenames(options.sources);
+    } = sourceRegistry.trackFilenames(options.sources, readOrigins);
     const reserve = (name, registry) =>
       reserveName(name, registry || options.sources);
     function reserveOccurrence(entry, registry) {
@@ -442,6 +448,7 @@ function prepareLink(ast, options, resolveOnly = false) {
               options.sources,
               authored,
               active,
+              readOrigins,
             );
             const original = coordinates.filename;
             location = diagnostics.context(
@@ -478,6 +485,7 @@ function prepareLink(ast, options, resolveOnly = false) {
       options.sources,
       authored,
       active,
+      readOrigins,
     );
     normalized.sources = composed.sources;
     return composed;

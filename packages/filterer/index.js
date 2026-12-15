@@ -547,6 +547,8 @@ function acceptGeneratedOutput(
   // when an earlier copy could currently satisfy a declaration's reference.
   const incoming = new Set();
   const roots = new Map();
+  const tableOf = (registry) =>
+    sourceRegistries.originsOf(registry, schemaFields, locations.readOrigins);
   if (registries?.size) {
     for (const [record, role] of records) {
       if (role !== 'Block' && role !== 'Mixin') continue;
@@ -561,7 +563,7 @@ function acceptGeneratedOutput(
       roots.set(record, registry);
       if (role !== 'Block') continue;
       incoming.add(registry);
-      const origins = sourceRegistries.originsOf(registry, schemaFields);
+      const origins = tableOf(registry);
       if (origins) incoming.add(origins);
     }
   }
@@ -576,9 +578,8 @@ function acceptGeneratedOutput(
   let incomingAliases;
   function alias(map, registry, published) {
     map.set(registry, published);
-    const origins = sourceRegistries.originsOf(registry, schemaFields);
-    if (origins && !incoming.has(origins))
-      map.set(origins, sourceRegistries.originsOf(published, schemaFields));
+    const origins = tableOf(registry);
+    if (origins && !incoming.has(origins)) map.set(origins, tableOf(published));
     if (incoming.has(published)) (incomingAliases ??= new Set()).add(map);
   }
   let projected, scoped;
@@ -612,7 +613,7 @@ function acceptGeneratedOutput(
       alias((aliases ??= new Map()), registry, published);
     if (aliases?.has(registry)) fields ||= schemaFields;
     if (ownedRegistries.has(registry)) {
-      const origins = sourceRegistries.originsOf(registry, schemaFields);
+      const origins = tableOf(registry);
       if (registries.has(origins)) ownedRegistries.set(origins, origins);
     }
   }

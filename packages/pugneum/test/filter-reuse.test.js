@@ -2693,6 +2693,92 @@ test('a second syntax insertion preserves a waiting declaration', () => {
   }
 });
 
+for (const stage of ['walk', 'syntax', 'assembly']) {
+  test(
+    stage + ' preserves the accepted binding of a waiting declaration',
+    () => {
+      const binding = Symbol.for('pugneum.sourceRegistry');
+      const source = 'mixin card\n  img(src=x)';
+      for (const reverse of [false, true]) {
+        for (const edit of [
+          'none',
+          'before',
+          'incoming',
+          'delete',
+          'replace',
+          'getter',
+        ]) {
+          const donor = link.assemble(generate(source));
+          const peer = link.assemble(generate(source));
+          const item = peer.nodes.pop();
+          const key = item.filename;
+          item.nodes = donor.nodes.pop().nodes;
+          const nodes = reverse ? [peer, donor] : [donor, peer];
+          let doc = link.assemble({type: 'Block', nodes});
+          filter.sources(donor)[key] = 'edited';
+          const [reuse] = parseAt(':reuse').nodes;
+          doc.nodes.push(reuse);
+          filter(doc, {reuse: {type: 'syntax', filter: () => [item]}});
+          const card = reuse.nodes[0].nodes.pop();
+          doc.nodes.pop();
+          const registry = filter.sources(card);
+          registry[key] = source;
+          filter.sources(donor)[key] = source;
+
+          const replace = () =>
+            Object.defineProperty(card, binding, {value: filter.sources(doc)});
+          let reads = 0;
+          if (edit === 'before') replace();
+          if (edit === 'getter')
+            Object.defineProperty(card, binding, {
+              get() {
+                assert.equal(++reads, 1);
+                return registry;
+              },
+            });
+          Object.defineProperty(card.block.nodes[0], 'filename', {
+            get() {
+              if (edit === 'delete' || edit === 'incoming')
+                delete card[binding];
+              if (edit === 'replace') replace();
+              return key;
+            },
+          });
+          card.block.nodes.push(...parseAt(':probe', key).nodes);
+          const [again, call] = parseAt(':again\n+card').nodes;
+          const incoming = edit === 'incoming';
+          if (incoming && stage !== 'syntax') doc.nodes.push(donor);
+          if (stage === 'syntax') doc.nodes.push(again, call);
+          else if (stage === 'walk')
+            doc.nodes.push(walk(card, null, {clone: true}), call);
+          else {
+            doc.nodes.push(card, call);
+            doc = link.assemble(doc);
+          }
+          const seen = [];
+          filter(doc, {
+            again: {
+              type: 'syntax',
+              filter: () => (incoming ? [card, donor] : [card]),
+            },
+            probe: probeSource(seen),
+          });
+          const expected = [[key, incoming || edit === 'before' ? source : '']];
+          assert.equal(reads, Number(edit === 'getter'));
+          assert.deepEqual(seen, expected, edit);
+          assert.deepEqual(imageWarnings(doc), expected, edit);
+          if (!incoming && edit !== 'before') {
+            doc.nodes.push(donor);
+            // Assembly already reserved the waiting declaration's spelling.
+            const name = stage === 'assembly' ? key + ' [fragment 2]' : key;
+            assert.deepEqual(imageWarnings(doc), [[name, source]], edit);
+          }
+        }
+      }
+    },
+  );
+}
+
 test('a declaration keeps its own spelling across a different enclosing rename', () => {
   for (const mode of ['unrelated', 'edited', 'override']) {
     for (const late of [false, true]) {

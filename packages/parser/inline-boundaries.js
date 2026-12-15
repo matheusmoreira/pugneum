@@ -89,8 +89,8 @@ class InlineReading {
   }
 
   // Unfinished quotes and attribute lists keep the extent actually read.
-  field(from, to) {
-    const field = {from, to};
+  field(from, limit, end) {
+    const field = {from, limit, end};
     this.fields.push(field);
     return field;
   }
@@ -106,10 +106,15 @@ class InlineReading {
   // Only the lexical ranges survive rejection, relative to this opener.
   reject(after) {
     const fields = [];
-    for (const {from, to} of this.fields) {
+    for (const {from, limit, end} of this.fields) {
       if (from >= after) break;
+      const to = Math.min(end ?? limit, after);
       if (to > from)
-        fields.push([from - this.start, Math.min(to, after) - this.start]);
+        fields.push({
+          from: from - this.start,
+          to: to - this.start,
+          complete: end !== undefined && end <= after,
+        });
     }
     return {kind: 'literal', after, fields};
   }
@@ -132,25 +137,25 @@ function insideRejectedField(ranges, index) {
   return rejectedFieldEnd(ranges, index) !== undefined;
 }
 
-function rejectedFieldEnd(ranges, index, requireContinuation = false) {
+function rejectedFieldEnd(ranges, index, requireComplete = false) {
   for (; ranges; ranges = ranges.outer) {
     if (index >= ranges.after) continue;
-    const end = fieldEndAt(ranges, index);
-    if (end !== undefined && (!requireContinuation || end < ranges.after))
-      return end;
+    const field = fieldAt(ranges, index);
+    if (field && (!requireComplete || field.complete))
+      return ranges.start + field.to;
   }
 }
 
-function fieldEndAt({fields, start}, index) {
+function fieldAt({fields, start}, index) {
   const position = index - start;
   let lo = 0,
     hi = fields.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    const [from, to] = fields[mid];
+    const {from, to} = fields[mid];
     if (position < from) hi = mid;
     else if (position >= to) lo = mid + 1;
-    else return start + to;
+    else return fields[mid];
   }
 }
 
@@ -205,7 +210,8 @@ module.exports = function createBoundaries(assessGroup) {
     if (kind === 'diagnostic') return {kind, after};
     if (kind === 'group' && end !== -1)
       return {kind, after, attributeLength: after - close - 1};
-    if (after > close + 1) reading.field(close + 1, after);
+    if (after > close + 1)
+      reading.field(close + 1, after, end === -1 ? undefined : end);
     return reading.reject(after);
   }
 
@@ -1071,10 +1077,9 @@ module.exports = function createBoundaries(assessGroup) {
         }
         if (claim !== undefined) {
           parent.escapeEnd = index + 1;
-          // A possible image exit can expose independent syntax after the
-          // field. Keep the field itself protected while its original
-          // proposal still has a continuation beyond it. An unfinished
-          // proposal has no such boundary to impose on the outside prose.
+          // A completed field protects its data up to its own end, even
+          // when it is the last field of a rejected proposal. An unfinished
+          // field cannot impose a boundary on the following prose.
           if (parent.image && (frame.inField || claim.inField))
             parent.rejectedUntil = rejectedFieldEnd(
               parent.rejectedFields,
@@ -1756,7 +1761,7 @@ module.exports = function createBoundaries(assessGroup) {
         frame.headRead = true;
         const head = inlineHead(str, i);
         frame.headEnd = head?.body ?? str.length;
-        frame.reading?.field(i, frame.headEnd);
+        frame.reading?.field(i, str.length, head?.body);
         if (!head) break;
         frame.rich = head.rich;
         i = head.body;
@@ -1909,7 +1914,7 @@ module.exports = function createBoundaries(assessGroup) {
           if (ch === frame.resource) {
             frame.resource = null;
             frame.headEnd = i + 1;
-            if (frame.field) frame.field.to = i + 1;
+            if (frame.field) frame.field.end = i + 1;
           }
           i++;
           continue;
@@ -1966,7 +1971,7 @@ module.exports = function createBoundaries(assessGroup) {
         } else if (ch === ')') {
           frame.depth--;
           if (frame.depth === 0) {
-            if (frame.field) frame.field.to = i + 1;
+            if (frame.field) frame.field.end = i + 1;
             popInlineFrame(str, state, frame, i);
             // Outside prose begins after the attached attributes. Replaying
             // them as prose would change how quotes and backslashes bind.

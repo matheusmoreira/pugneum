@@ -277,15 +277,13 @@ function validateGeneratedAst(
         locate,
       );
   } catch (validationError) {
-    if (
-      validationError &&
-      validationError.code === 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED'
-    ) {
+    if (thrownCode(validationError) === 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED') {
       throw validationError;
     }
+    const detail = thrownDetail(validationError);
     throw error(
       'INVALID_FILTER_OUTPUT',
-      `Filter '${name}' (type ${type}) returned invalid AST: ${validationError.message}`,
+      `Filter '${name}' (type ${type}) returned invalid AST: ${detail}`,
       setupLocation(invocation, options),
     );
   }

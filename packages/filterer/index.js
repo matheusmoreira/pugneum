@@ -513,44 +513,6 @@ function syntaxProjection(ast, records, fields, attachments) {
   return requiresCopy || fields.size ? fields : undefined;
 }
 
-// A mixed source map can be replaced only within a declaration's own
-// graph. Metadata shared by conflicting declarations keeps its common copy.
-// Propagate a conflict at most once per object, including through cycles.
-function declarationAliases(scoped, records, parents, registries) {
-  const pending = [];
-  for (const [record, role] of records) {
-    if (!(role === 'Mixin' && Object.hasOwn(record, sourceRegistry)))
-      scoped.set(record, scoped.get(parents.get(record)));
-    pending.push(record);
-  }
-  const prototypes = new WeakMap();
-  function follow(child, plan) {
-    if (
-      !child ||
-      typeof child !== 'object' ||
-      records.has(child) ||
-      registries.has(child)
-    )
-      return;
-    if (scoped.has(child)) {
-      if (!scoped.get(child) || scoped.get(child) === plan) return;
-      plan = undefined;
-    }
-    scoped.set(child, plan);
-    pending.push(child);
-  }
-  while (pending.length) {
-    const value = pending.pop();
-    const plan = scoped.get(value);
-    for (const child of cloneGraph.objectReferences(value, prototypes))
-      follow(child, plan);
-    // Inherited aliases are installed on a decorator per prototype.
-    const prototype = Object.getPrototypeOf(value);
-    if (prototypes.get(prototype)?.size) follow(prototype, plan);
-  }
-  return scoped;
-}
-
 function acceptGeneratedOutput(
   ast,
   {records, accepted},
@@ -654,7 +616,15 @@ function acceptGeneratedOutput(
     ast = cloneGraph(ast, {
       copies,
       edgeCopies:
-        scoped && declarationAliases(scoped, records, parents, registries),
+        scoped &&
+        cloneGraph.scopedAliases(
+          scoped,
+          records,
+          parents,
+          registries,
+          (record, role) =>
+            role === 'Mixin' && Object.hasOwn(record, sourceRegistry),
+        ),
       sharedCopies: aliases
         ? {
             has: (value) => aliases.has(value) || ownedRegistries.has(value),

@@ -407,6 +407,45 @@ function* objectReferences(value, inherited) {
 }
 module.exports.objectReferences = objectReferences;
 
+// Scope replacements to one structural subtree. Metadata reached from
+// conflicting scopes retains its common copy.
+// Propagate a conflict at most once per object, including through cycles.
+function scopedAliases(scoped, records, parents, registries, boundary) {
+  const pending = [];
+  for (const [record, role] of records) {
+    if (!boundary(record, role))
+      scoped.set(record, scoped.get(parents.get(record)));
+    pending.push(record);
+  }
+  const prototypes = new WeakMap();
+  function follow(child, plan) {
+    if (
+      !child ||
+      typeof child !== 'object' ||
+      records.has(child) ||
+      registries.has(child)
+    )
+      return;
+    if (scoped.has(child)) {
+      if (!scoped.get(child) || scoped.get(child) === plan) return;
+      plan = undefined;
+    }
+    scoped.set(child, plan);
+    pending.push(child);
+  }
+  while (pending.length) {
+    const value = pending.pop();
+    const plan = scoped.get(value);
+    for (const child of objectReferences(value, prototypes))
+      follow(child, plan);
+    // Inherited aliases are installed on a decorator per prototype.
+    const prototype = Object.getPrototypeOf(value);
+    if (prototypes.get(prototype)?.size) follow(prototype, plan);
+  }
+  return scoped;
+}
+module.exports.scopedAliases = scopedAliases;
+
 function inheritedAliases(pending, copies, shared, inherited) {
   const candidates = new Map();
   const work = new Set();

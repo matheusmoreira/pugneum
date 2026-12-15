@@ -3367,3 +3367,24 @@ test('an unfinished child head preserves earlier completed fields', () => {
     code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
   });
 });
+
+test('a failed suffix leaves earlier marker classifications and argument quoting intact', () => {
+  for (const [source, expected] of [
+    ['@[r#{x}]', '@[r#{x}]'],
+    ['![r#{x}]', '![r#{x}]'],
+    ['@[r#{x} hi #{v}]', '@[r#{x} hi \\#{v}]'],
+    ['#(i(aria-#{x}="#{v}"))', '#(i(aria-#{x}="\\#{v}"))'],
+    ['#(+label(#{v}))', '#(+label("\\#{v}"))'],
+    ['*(🚲 @[r#{x}] #{v})', '*(🚲 @[r#{x}] \\#{v})'],
+    ['*(x\r\n    @[r#{x}] #{v})', '*(x\r\n    @[r#{x}] \\#{v})'],
+  ]) {
+    assert.equal(parse.escapeInlineInterpolations(source), expected, source);
+    for (const wrapper of ['', '#(b ']) {
+      const input =
+        wrapper + source + ' #{v} !() #{later}' + (wrapper ? ')' : '');
+      const want =
+        wrapper + expected + ' \\#{v} !() \\#{later}' + (wrapper ? ')' : '');
+      assert.equal(parse.escapeInlineInterpolations(input), want, input);
+    }
+  }
+});

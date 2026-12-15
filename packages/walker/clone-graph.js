@@ -268,7 +268,15 @@ module.exports = function cloneGraph(root, options = {}) {
     }
     if (lengthDescriptor)
       Object.defineProperty(copy, 'length', lengthDescriptor);
-    const stack = nativeErrorStack.find(value, ownDescriptors);
+    const stack = nativeErrorStack.find(
+      ownDescriptors,
+      inheritedProperties(
+        value,
+        inherited,
+        ownDescriptors,
+        options.materialize,
+      ),
+    );
     if (stack) {
       if (kind !== 'error') {
         Error.captureStackTrace(copy);
@@ -323,6 +331,12 @@ module.exports = function cloneGraph(root, options = {}) {
 };
 module.exports.installPrototype = installPrototype;
 
+function isNumericIndex(key) {
+  return (
+    typeof key === 'string' && (key === '-0' || String(Number(key)) === key)
+  );
+}
+
 function selectedProperties(value, materialized) {
   // A phase can supply already-read values for the fields it owns, including
   // inherited fields. Other properties keep their original descriptors.
@@ -347,8 +361,7 @@ function selectedProperties(value, materialized) {
     }
     // Indexed elements were copied in bulk through the backing store. Own
     // named and symbol metadata still uses the same graph and descriptors.
-    if (indexed && typeof key === 'string' && /^(0|[1-9]\d*)$/.test(key))
-      continue;
+    if (indexed && isNumericIndex(key)) continue;
     let descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (Array.isArray(value) && key === 'length') {
       if (length !== undefined) descriptor.value = length;
@@ -374,45 +387,55 @@ function selectedProperties(value, materialized) {
   return ownDescriptors;
 }
 
-// Only visible data descriptors participate. Arbitrary application accessors
-// stay lazy, and an ordinary external prototype with no aliases stays intact.
-function* inheritedObjects(value, cache, own) {
+// A prototype can itself be an accepted record or list. Use the same fields
+// and bounds as its copy. Every selected key shadows more distant properties,
+// even if only data aliases and native stack getters need to be followed.
+function* inheritedProperties(value, cache, own, materialize) {
   const prototype = Object.getPrototypeOf(value);
   if (!prototype) return;
   let entries = cache.get(prototype);
   if (!entries) {
     entries = new Map();
     const keys = new Set();
+    let indexed = false;
     for (let owner = prototype; owner; owner = Object.getPrototypeOf(owner)) {
-      for (const key of Reflect.ownKeys(owner)) {
-        if (keys.has(key)) continue;
+      const properties = selectedProperties(owner, materialize?.(owner));
+      for (const [key, descriptor] of properties) {
+        if (keys.has(key) || (indexed && isNumericIndex(key))) continue;
         keys.add(key);
-        const descriptor = Object.getOwnPropertyDescriptor(owner, key);
-        if (descriptor.value !== null && typeof descriptor.value === 'object')
+        if (
+          descriptor.get ||
+          (descriptor.value !== null && typeof descriptor.value === 'object')
+        )
           entries.set(key, descriptor);
       }
+      // Numeric lookup stops at the first typed array, even past its end.
+      indexed ||= types.isTypedArray(owner);
     }
     cache.set(prototype, entries);
   }
+  // Receivers sharing a prototype can differ in both brand and own fields.
+  const indexed = types.isTypedArray(value);
   for (const entry of entries) {
     const [key] = entry;
     if (own ? own.has(key) : Object.hasOwn(value, key)) continue;
-    // Typed array numeric indices never consult the prototype, even past
-    // the end of the view. Other named and symbol properties do.
-    if (
-      types.isTypedArray(value) &&
-      typeof key === 'string' &&
-      (key === '-0' || String(Number(key)) === key)
-    )
-      continue;
+    if (indexed && isNumericIndex(key)) continue;
     yield entry;
   }
 }
 
-function* objectReferences(value, inherited, materialized) {
-  const own = selectedProperties(value, materialized);
-  for (const [, descriptor] of inheritedObjects(value, inherited, own))
-    yield descriptor.value;
+function* objectReferences(value, inherited, materialize) {
+  const own = selectedProperties(value, materialize?.(value));
+  let stack = nativeErrorStack.find(own);
+  for (const [, descriptor] of inheritedProperties(
+    value,
+    inherited,
+    own,
+    materialize,
+  )) {
+    if (descriptor.get) stack ??= nativeErrorStack(descriptor.get);
+    else yield descriptor.value;
+  }
   if (types.isMap(value))
     for (const [key, item] of Map.prototype.entries.call(value)) {
       yield key;
@@ -425,7 +448,6 @@ function* objectReferences(value, inherited, materialized) {
     );
   for (const descriptor of own.values())
     if (Object.hasOwn(descriptor, 'value')) yield descriptor.value;
-  const stack = nativeErrorStack.find(value, own);
   if (stack) yield stack.get.call(value);
 }
 module.exports.objectReferences = objectReferences;
@@ -441,6 +463,7 @@ function scopedAliases(scoped, records, parents, registries, fields, boundary) {
     pending.push(record);
   }
   const inherited = new WeakMap();
+  const materialize = (value) => materializedFields(value, fields);
   const owned = new Set(records.keys());
   const trackPrototypes = prototypeTracker(
     (value) => owned.has(value) || registries.has(value),
@@ -474,8 +497,7 @@ function scopedAliases(scoped, records, parents, registries, fields, boundary) {
     // own data. Keep its scope until a data edge or an owned ancestor
     // establishes that identity, in either discovery order.
     if (owned.has(value)) {
-      const accepted = materializedFields(value, fields);
-      for (const child of objectReferences(value, inherited, accepted))
+      for (const child of objectReferences(value, inherited, materialize))
         follow(child, plan, true);
       trackPrototypes(value);
     }
@@ -497,7 +519,13 @@ function inheritedAliases(pending, copies, options, inherited) {
     if (plan) for (const original of plan.keys()) owned.add(original);
     if (copies.has(prototype) || shared?.has(prototype) || plan?.has(prototype))
       continue;
-    for (const [key, descriptor] of inheritedObjects(copy, inherited)) {
+    for (const [key, descriptor] of inheritedProperties(
+      copy,
+      inherited,
+      undefined,
+      options.materialize,
+    )) {
+      if (descriptor.get) continue;
       if (!candidates.has(prototype)) candidates.set(prototype, new Map());
       const entries = candidates.get(prototype);
       // One decorator serves all receivers of this prototype, but each
@@ -524,7 +552,11 @@ function inheritedAliases(pending, copies, options, inherited) {
         owned.add(value);
         break;
       }
-    for (const child of objectReferences(value, inherited)) {
+    for (const child of objectReferences(
+      value,
+      inherited,
+      options.materialize,
+    )) {
       if (!child || typeof child !== 'object') continue;
       if (!parents.has(child)) parents.set(child, new Set());
       parents.get(child).add(value);

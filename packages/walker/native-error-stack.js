@@ -42,38 +42,13 @@ function nativeErrorStack(getter) {
 }
 
 // Native stack accessors read private state from their receiver even when the
-// descriptor lives on a prototype or under another key. Follow normal property
-// shadowing without invoking application accessors. A copier can supply its
-// selected own descriptors, including fields materialized by the current phase.
-nativeErrorStack.find = function (value, ownDescriptors) {
+// descriptor lives on a prototype or under another key. The copier supplies
+// the same visible descriptors it uses to discover ordinary object aliases.
+nativeErrorStack.find = function (...properties) {
   if (!stack?.get) return;
-  const seenKeys = new Set();
-  const seenPrototypes = new Set();
-  const indexed = types.isTypedArray(value);
-  for (
-    let current = value;
-    current !== null;
-    current = Object.getPrototypeOf(current)
-  ) {
-    if (seenPrototypes.has(current)) return;
-    seenPrototypes.add(current);
-    const selected = current === value && ownDescriptors;
-    for (const key of selected ? selected.keys() : Reflect.ownKeys(current)) {
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
-      // Integer-indexed views never consult prototypes for numeric indices,
-      // including an index outside their current byte range.
-      if (
-        indexed &&
-        typeof key === 'string' &&
-        (key === '-0' || String(Number(key)) === key)
-      )
-        continue;
-      const descriptor = selected
-        ? selected.get(key)
-        : Object.getOwnPropertyDescriptor(current, key);
+  for (const descriptors of properties)
+    for (const [, descriptor] of descriptors) {
       const native = descriptor?.get && nativeErrorStack(descriptor.get);
       if (native) return native;
     }
-  }
 };

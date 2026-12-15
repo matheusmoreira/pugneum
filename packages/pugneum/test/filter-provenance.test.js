@@ -1066,6 +1066,62 @@ test('each identity callback resolves its body in the current source view', () =
   }
 });
 
+test('an ordinary body shares its invocation source snapshot only within the same publisher', () => {
+  for (const mode of ['other publisher', 'other filename', 'same']) {
+    const doc = make('p Left');
+    const key = doc.nodes[0].filename;
+    const [first, second] = parseAt(
+      ':probe\n  input\n:probe\n  later',
+      key,
+    ).nodes;
+    if (mode === 'other publisher') {
+      // The override gives two independent publishers the same display
+      // name. They still resolve the reader independently.
+      const right = make('p Right');
+      right.nodes = first.block.nodes;
+      first.block = right;
+    }
+    if (mode === 'other filename') first.block.nodes[0].filename = 'body.pg';
+    doc.nodes.push(first, second);
+    let reads = 0;
+    const sources = {
+      'body.pg': 'other',
+      get [key]() {
+        assert.equal(this, sources);
+        return 'frame ' + ++reads;
+      },
+    };
+    const seen = [];
+    const probe = {
+      type: 'text',
+      filter(input, attrs, {invocation, body}) {
+        seen.push([
+          invocation.source,
+          body.filename,
+          body.source,
+          body.line,
+          body.column,
+        ]);
+        return '';
+      },
+    };
+    filter(doc, {probe}, {sources});
+    const body =
+      mode === 'other filename'
+        ? ['body.pg', 'other']
+        : [key, mode === 'other publisher' ? 'frame 2' : 'frame 1'];
+    const next = mode === 'other publisher' ? 'frame 3' : 'frame 2';
+    assert.deepEqual(
+      seen,
+      [
+        ['frame 1', ...body, 2, 3],
+        [next, key, next, 4, 3],
+      ],
+      mode,
+    );
+  }
+});
+
 test('one callback sees the same publishers after descriptor resolution', () => {
   const link = require('pugneum-linker');
   const original = 'img(src=x)';

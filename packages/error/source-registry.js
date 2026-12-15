@@ -1467,7 +1467,12 @@ function trackLocations(
       const descriptor = captured?.has(originsKey)
         ? {value: captured.get(originsKey)}
         : Object.getOwnPropertyDescriptor(registry, originsKey);
-      entry = {revision, table: descriptor?.value, getter: descriptor?.get};
+      entry = {
+        revision,
+        present: descriptor !== undefined,
+        table: descriptor?.value,
+        getter: descriptor?.get,
+      };
       (tables ??= new WeakMap()).set(registry, entry);
     }
     return entry;
@@ -1908,9 +1913,11 @@ function trackLocations(
     function invocationScope() {
       const current = inherited || options.sources;
       const captured = fields?.get(current);
+      // Planning a scope needs only the accepted presence of a table.
+      // A getter can remove itself while providing that same table.
       const hasOrigins = captured?.has(originsKey)
         ? captured.get(originsKey)
-        : current && Object.hasOwn(current, originsKey);
+        : captureOrigins(current)?.present;
       if (!hasOrigins) return {registry: current, enclosing: new Map()};
       const path = [];
       for (

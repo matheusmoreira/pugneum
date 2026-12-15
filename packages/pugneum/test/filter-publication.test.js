@@ -228,6 +228,128 @@ test('a stack exposed by syntax reuse keeps source aliases scoped to its declara
   assert.equal(render(root), 'hello<p>A</p>hello<p>B</p>');
 });
 
+test('publishing a retained invocation leaves external native stack storage untouched', () => {
+  for (const key of ['stack', 'name', Symbol('trace')]) {
+    for (const captured of [true, false]) {
+      const root = generate('mixin locked\n  p Local');
+      const registry = Object.freeze(filter.sources(root));
+      const base = new Error();
+      const stack = Object.getOwnPropertyDescriptor(base, 'stack');
+      base.stack = registry;
+      let parent = base;
+      if (key !== 'stack') {
+        delete base.stack;
+        parent = Object.create(base, {[key]: stack});
+      }
+      const sibling = Object.create(parent);
+      const item = {type: 'Text', val: ''};
+      if (key === 'name') {
+        // A shadow at syntax admission delays visibility until cleanup.
+        item.name = 'hidden';
+        Object.setPrototypeOf(item, parent);
+      }
+      const [bring, invocation] = parseAt(':bring\n:more').nodes;
+      root.nodes.push(bring);
+      filter(root, {
+        bring: {
+          type: 'syntax',
+          filter: () => [item, Object.freeze({type: 'Text', val: ''})],
+        },
+      });
+      const [input] = bring.nodes;
+      if (captured) {
+        capture(input, registry);
+        delete input.stack;
+      }
+      if (key !== 'name') Object.setPrototypeOf(input, parent);
+      if (typeof key === 'symbol') {
+        // An own native accessor need not imply receiver-local storage.
+        Object.defineProperty(input, key, stack);
+        Object.defineProperty(input, 'stack', {
+          get: () => assert.fail('application getter was read'),
+        });
+      }
+      Object.defineProperties(
+        input,
+        Object.getOwnPropertyDescriptors(parseAt(':text\n  X').nodes[0]),
+      );
+      const before = Object.getOwnPropertyDescriptors(input);
+      const locked = Object.freeze(root.nodes[0].nodes.pop());
+      root.nodes.push(invocation, locked);
+      assert.throws(() => filter(root, {more}), {
+        code: 'PUGNEUM:INVALID_AST',
+        filename: locked.filename,
+      });
+      assert.equal(filter.sources(root), registry);
+      assert.equal(invocation.type, 'Filter');
+      assert.deepEqual(Object.getOwnPropertyDescriptors(input), before);
+      assert.equal(Object.getPrototypeOf(input), parent);
+      assert.equal(sibling[key], registry);
+      // Rolling back an uncaptured receiver must restore live inheritance.
+      const other = {};
+      stack.set.call(base, other);
+      assert.equal(stack.get.call(input), captured ? registry : other);
+      stack.set.call(base, registry);
+
+      root.nodes.pop();
+      filter(root, {more});
+      assert.equal(bring.nodes[0], input);
+      assert.equal(input.val, 'X');
+      assert.equal(input[key], filter.sources(root));
+      assert.equal(input[key][invocation.filename], 'p More');
+      assert.equal(stack.get.call(base), registry);
+      assert.equal(sibling[key], registry);
+      assert.equal(registry[invocation.filename], undefined);
+      assert.equal(Object.hasOwn(input, key), typeof key === 'symbol');
+      assert.deepEqual(Object.getOwnPropertyDescriptor(parent, key), stack);
+      if (captured) assert.equal(Object.getPrototypeOf(input), parent);
+      stack.set.call(input, other);
+      assert.equal(input[key], other);
+      assert.equal(sibling[key], registry);
+    }
+  }
+});
+
+test('an immutable root remaps only provably local native stack storage', () => {
+  for (const state of ['copied', 'captured', 'inherited']) {
+    const donor = generate('p Local');
+    const original = Object.freeze(filter.sources(donor));
+    if (state === 'copied') capture(donor, original);
+    const root = ownBlock(donor);
+    const registry = filter.sources(root);
+    if (state === 'captured') capture(root, registry);
+    // With an inherited descriptor both storage locations look alike.
+    if (state !== 'inherited') delete root.stack;
+    const base = new Error();
+    base.stack = registry;
+    Object.setPrototypeOf(root, base);
+    Object.preventExtensions(root);
+    const [invocation] = parseAt(':more').nodes;
+    root.nodes.push(invocation);
+    const before = Object.getOwnPropertyDescriptors(invocation);
+    const other = {};
+    if (state !== 'copied') {
+      assert.throws(() => filter(root, {more}), {
+        code: 'PUGNEUM:INVALID_AST',
+        message: /Cannot remap a retained source reference in place/,
+      });
+      assert.deepEqual(Object.getOwnPropertyDescriptors(invocation), before);
+      assert.equal(filter.sources(root), registry);
+      assert.equal(base.stack, registry);
+      // Distinct values identify a later caller capture on retry.
+      base.stack = other;
+    }
+    filter(root, {more});
+    assert.equal(
+      root.stack,
+      state === 'inherited' ? other : filter.sources(root),
+    );
+    assert.equal(base.stack, state === 'copied' ? registry : other);
+    assert.equal(filter.sources(root)[invocation.filename], 'p More');
+    assert.equal(registry[invocation.filename], undefined);
+  }
+});
+
 test('failed publication restores native stack state before a retry', () => {
   const donor = generate('mixin locked\n  p Local');
   const registry = Object.freeze(filter.sources(donor));

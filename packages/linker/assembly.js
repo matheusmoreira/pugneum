@@ -1,6 +1,7 @@
 const walk = require('pugneum-walker');
 const {
   acceptGeneratedAllocation,
+  isGeneratedBinding,
   remapScalarBody,
 } = require('pugneum-error/source-registry');
 const cloneGraph = require('pugneum-walker/clone-graph');
@@ -548,7 +549,14 @@ function cloneAst(
         retainedSources in source
       ) {
         const carrier = cloneGraph.readField(source, retainedSources, fields);
-        if (carrier && ownership.registryCopies.has(carrier)) {
+        // A declaration waiting for its own publisher also stops an
+        // enclosing rename, even when it has no projection of its own.
+        if (
+          carrier &&
+          (ownership.registryCopies.has(carrier) ||
+            (nodeTypes.get(source) === 'Mixin' &&
+              isGeneratedBinding(source, carrier)))
+        ) {
           const names = carrierNames.get(carrier);
           carriers.set(copy, names);
           if (names) remap = true;

@@ -2224,3 +2224,115 @@ test('generated rows isolate head attributes from inline punctuation', () => {
   );
   assert.equal(tableFilter.filter(row.replace('#{', '\\#{')), src);
 });
+
+describe('verbatim fields in table rows', () => {
+  function checkRow(row, cells, html) {
+    const source = tableFilter.filter(row);
+    assert.equal(
+      source,
+      'table\n  tbody\n    tr\n      ' + cells.join('\n      '),
+      row,
+    );
+    assert.equal(
+      render(parse(lex(source))),
+      '<table><tbody><tr>' + html + '</tr></tbody></table>',
+      row,
+    );
+  }
+
+  test('dash lookalikes keep their punctuation in data rows', () => {
+    for (const pipe of ['|', '||', '│', '║']) {
+      const dash = pipe.startsWith('|') ? '-' : '─';
+      for (const phrase of [
+        '-("](") y)',
+        '--("](") y)',
+        '---(t="]")',
+        '-(t="](")-- y)',
+      ]) {
+        const group = '*(\\@[x) ' + pipe + ' ' + phrase.replaceAll('-', dash);
+        const row = [pipe, group, pipe].join(' ');
+        assert.equal(parse.scanInlineGroup(group, 0), group.length, row);
+        const html = render(parse(lex('p ' + group))).slice(3, -4);
+        checkRow(row, ['td ' + group], '<td>' + html + '</td>');
+        const headed = roundTrip(row + '\n| --- |\n| ok |');
+        assert.ok(
+          headed.html.includes('<tr><th scope="col">' + html + '</th></tr>'),
+          row,
+        );
+      }
+    }
+  });
+
+  test('a complete separator owns its attributes anywhere among the dashes', () => {
+    const attrs = '(title="*(x|║─")';
+    for (const [left, dash, right] of [
+      ['|', '-', '|'],
+      ['│', '─', '│'],
+      ['├', '─', '┤'],
+    ]) {
+      for (let before = 0; before <= 3; before++) {
+        const field = dash.repeat(before) + attrs + dash.repeat(3 - before);
+        const row = left + field + right + '\n| ok |';
+        const result = roundTrip(row);
+        assert.equal(result.src.split('\n')[2], '    col' + attrs, row);
+        assert.equal(
+          result.html,
+          '<table><colgroup><col title="*(x|║─"></colgroup><tbody><tr><td>ok</td></tr></tbody></table>',
+          row,
+        );
+      }
+    }
+  });
+
+  test('only a top-level pipe can introduce a tagged cell', () => {
+    for (const pipe of ['|', '||', '│', '║'])
+      for (const tag of ['td', 'th'])
+        for (const [left, right] of ['()', '[]', '{}', '""', "''"]) {
+          const head = tag + '(t="](") y)';
+          const first = left + '*(\\@[x)';
+          const inside = [first, head, 'z' + right].join(' ' + pipe + ' ');
+          const real = '<' + tag + ' t="](">y)</' + tag + '>';
+          for (const cell of [first + right, inside]) {
+            const row = [pipe, cell, pipe, head, pipe].join(' ');
+            const html = render(parse(lex('p ' + cell))).slice(3, -4);
+            checkRow(row, ['td ' + cell, head], '<td>' + html + '</td>' + real);
+          }
+        }
+  });
+
+  test('a head inside code leaves later marker punctuation active', () => {
+    for (const pipe of ['|', '||', '│', '║'])
+      for (const tag of ['td', 'th']) {
+        const code = '`(x ' + pipe + ' ' + tag + '(t=")")';
+        const first = [
+          code,
+          'td ' + code,
+          '<td><code>' + code.slice(2, -1) + '</code></td>',
+        ];
+        const marker = [
+          '*(#{(}x)|y)',
+          'td *(\\#{(}x)|y)',
+          '<td><strong>#{(}x)|y</strong></td>',
+        ];
+        const disputed = [
+          '*(\\@[x)',
+          'td *(\\@[x)',
+          '<td><strong>@[x</strong></td>',
+        ];
+        const tagged = tag + '(t="](") ok';
+        const head = [tagged, tagged, '<' + tag + ' t="](">ok</' + tag + '>'];
+        for (const order of [
+          [first, marker],
+          [marker, first],
+          [first, disputed, head, marker],
+        ]) {
+          const data = order.map(([text]) => text).join(' ' + pipe + ' ');
+          checkRow(
+            [pipe, data, pipe].join(' '),
+            order.map(([, source]) => source),
+            order.map(([, , html]) => html).join(''),
+          );
+        }
+      }
+  });
+});

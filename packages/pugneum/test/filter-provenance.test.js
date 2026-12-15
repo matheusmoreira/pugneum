@@ -1357,6 +1357,191 @@ test('option and descriptor getters can change a moved declaration’s publisher
   }
 });
 
+function movedProbe(include) {
+  const walk = require('pugneum-walker');
+  const source = 'mixin local\n  p Original';
+  const provider = make(source);
+  const declaration = provider.nodes[0].nodes.pop();
+  const key = declaration.filename;
+  const copy = walk(provider, null, {clone: true});
+  declaration.block = parseAt(
+    include ? 'include:probe file.txt' : ':probe\n  input',
+    key,
+  );
+  const [node] = declaration.block.nodes;
+  if (include) Object.assign(node.file, {str: 'input', fullPath: '/file.txt'});
+  const doc = {type: 'Block', nodes: [copy, declaration]};
+  return {
+    doc,
+    node,
+    key,
+    source,
+    edit() {
+      filter.sources(copy)[key] = 'p Edited';
+    },
+  };
+}
+
+test('a thrown filter uses its invocation frame even after a publisher changes', () => {
+  for (const include of [false, true]) {
+    for (const mode of ['unchanged', 'invalid output', 'coded', 'throw']) {
+      const {doc, key, source, edit} = movedProbe(include);
+      const cause = Error('stop');
+      if (mode === 'coded') cause.code = 'PUGNEUM:CUSTOM';
+      let frame;
+      const probe = {
+        type: 'text',
+        filter(input, attrs, {invocation}) {
+          frame = invocation;
+          if (mode !== 'unchanged') edit();
+          if (mode === 'invalid output') return null;
+          throw cause;
+        },
+      };
+      assert.throws(
+        () => filter(doc, {probe}),
+        (error) => {
+          assert.equal(frame.source, source);
+          if (mode === 'coded') return error === cause;
+          if (mode === 'invalid output') {
+            // This is a new diagnostic after the callback returned normally.
+            assert.equal(error.code, 'PUGNEUM:INVALID_FILTER_OUTPUT');
+            assert.equal(error.source, '');
+          } else {
+            assert.equal(error.code, 'PUGNEUM:FILTER_ERROR');
+            assert.equal(error.cause, cause);
+            assert.equal(error.source, frame.source);
+          }
+          assert.equal(error.filename, key);
+          assert.equal(error.line, frame.line);
+          assert.equal(error.column, frame.column);
+          return true;
+        },
+      );
+    }
+  }
+});
+
+test('include limits observe the publisher after descriptor and file reads', () => {
+  for (const phase of ['none', 'before', 'descriptor', 'file']) {
+    const {doc, node, key, source, edit} = movedProbe(true);
+    let calls = 0;
+    const probe = {
+      get type() {
+        if (phase === 'descriptor') edit();
+        return 'text';
+      },
+      filter() {
+        calls++;
+        return '';
+      },
+    };
+    if (phase === 'before') edit();
+    if (phase === 'file')
+      Object.defineProperty(node.file, 'str', {
+        get() {
+          edit();
+          return 'input';
+        },
+      });
+    assert.throws(
+      () => filter(doc, {probe}, {compilationLimits: {filterDepth: 0}}),
+      {
+        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+        resource: 'filterDepth',
+        filename: key,
+        source: phase === 'none' ? source : '',
+      },
+      phase,
+    );
+    assert.equal(calls, 0);
+  }
+});
+
+test('reporting an invalid filter type observes its final descriptor read', () => {
+  for (const include of [false, true]) {
+    const {doc, key, edit} = movedProbe(include);
+    const probe = {
+      type: {
+        toString() {
+          edit();
+          return 'invalid';
+        },
+      },
+      filter: () => assert.fail('unexpected callback'),
+    };
+    assert.throws(() => filter(doc, {probe}), {
+      code: 'PUGNEUM:INVALID_FILTER_TYPE',
+      filename: key,
+      source: '',
+    });
+  }
+});
+
+test('a failing filter map getter is a located descriptor error', () => {
+  for (const include of [false, true]) {
+    for (const coded of [false, true]) {
+      const {doc, key, edit} = movedProbe(include);
+      const cause = Error('no descriptor');
+      if (coded) cause.code = 'PUGNEUM:CUSTOM';
+      let reads = 0;
+      const filters = {
+        get probe() {
+          reads++;
+          edit();
+          throw cause;
+        },
+      };
+      assert.throws(
+        () => filter(doc, filters),
+        coded
+          ? (error) => error === cause
+          : {
+              code: 'PUGNEUM:INVALID_FILTER_DESCRIPTOR',
+              cause,
+              filename: key,
+              source: '',
+            },
+      );
+      assert.equal(reads, 1);
+    }
+  }
+});
+
+test('binary input indexing refreshes the publisher before a limit or callback', () => {
+  for (const limited of [false, true]) {
+    const {doc, node, key, edit} = movedProbe(true);
+    node.file.raw = Buffer.alloc(1);
+    const [other] = parseAt('include:probe other.txt', 'host.pg').nodes;
+    Object.defineProperty(other.file, 'raw', {
+      get() {
+        edit();
+        return Buffer.alloc(1);
+      },
+    });
+    doc.nodes.push(other);
+    let invocation;
+    const probe = {
+      type: 'text',
+      binary: true,
+      filter(input, attrs, context) {
+        invocation = context.invocation;
+        throw Error('stop');
+      },
+    };
+    const options = limited ? {compilationLimits: {sourceBytes: 0}} : {};
+    assert.throws(() => filter(doc, {probe}, options), {
+      code: limited
+        ? 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED'
+        : 'PUGNEUM:FILTER_ERROR',
+      filename: key,
+      source: '',
+    });
+    if (limited) assert.equal(invocation, undefined);
+    else assert.equal(invocation.source, '');
+  }
+});
+
 test('forwarded bodies follow the live output map before root publication', () => {
   const source = ':outer:middle:inner\n  input';
   const sources = {};

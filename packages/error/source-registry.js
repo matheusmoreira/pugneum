@@ -1016,6 +1016,9 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
   const boundaries = new WeakMap();
   const references = new WeakMap();
   const isolated = new Map();
+  const projected = new WeakSet();
+  const conditionalCopies = new WeakMap();
+  const document = {};
   let identify;
   // Only a declaration needs the enclosing Block's accepted coordinates.
   // Leave them unread when registering the root ahead of validation.
@@ -1132,6 +1135,8 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
   return {
     registries,
     isolated,
+    document,
+    conditionalCopies,
     // When another declaration projects this same registry, keep a
     // separate copy on the waiting edge and its private metadata.
     isolatedCopies(registryCopies) {
@@ -1146,7 +1151,14 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
           if (origins) plan.set(origins, originsOf(copy));
           plans.set(registry, plan);
         }
-        (scoped ??= new Map()).set(record, plans.get(registry));
+        let plan = plans.get(registry);
+        // A shared declaration can be waiting in just one physical copy.
+        // Route its private aliases together, including frozen metadata.
+        if (projected.has(record)) {
+          plan = new Map(plan);
+          conditionalCopies.set(plan, record);
+        }
+        (scoped ??= new Map()).set(record, plan);
       }
       return scoped;
     },
@@ -1187,31 +1199,50 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
       parent.children.push(entry);
     },
     *occurrences() {
-      const seen = new WeakMap();
+      const files = new WeakMap();
       const published = new Map();
       publishedAliases.set(registries, published);
-      const pending = entries.map((entry) => ({entry}));
+      const pending = entries.map((entry) => ({entry, file: document}));
       while (pending.length) {
-        const {entry, parent} = pending.pop();
+        let {entry, parent, file} = pending.pop();
         const own = occurrenceSource(entry.node, entry.type, parent);
         const path = childPath(entry.node, entry.type, parent, undefined, own);
         const carrier = path?.registry || fallback;
+        // Materialization follows each dependency separately. Remember the
+        // decision under that file edge, including a reused dependency AST.
+        if (entry.dependencyFile) {
+          if (!files.has(entry.node)) files.set(entry.node, new Map());
+          const contexts = files.get(entry.node);
+          if (!contexts.has(path)) contexts.set(path, {});
+          const child = contexts.get(path);
+          (file.dependencies ??= new WeakMap()).set(
+            entry.dependencyFile,
+            child,
+          );
+          file = child;
+        }
         if (entry.type === 'Mixin' && own) {
           const registry = roots.get(entry.node);
-          if (own === independentInput) isolated.set(entry.node, registry);
-          else published.set(registry, own);
+          if (own === independentInput) {
+            isolated.set(entry.node, registry);
+            (file.isolated ??= new WeakSet()).add(entry.node);
+          } else {
+            projected.add(entry.node);
+            published.set(registry, own);
+          }
         }
         yield [entry, carrier];
         const children = entry.reused ? entry.previousChildren : entry.children;
         if (!children) continue;
         // A shared subtree can have many incoming edges. Expand its accepted
         // children once per enclosing registration path, even across diamonds.
+        const seen = (file.seen ??= new WeakMap());
         if (!seen.has(children)) seen.set(children, new Set());
         const carriers = seen.get(children);
         if (carriers.has(path)) continue;
         carriers.add(path);
         for (const child of children)
-          pending.push({entry: child, parent: path});
+          pending.push({entry: child, parent: path, file});
       }
     },
     add(record, role, parent, fields) {

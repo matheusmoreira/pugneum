@@ -552,6 +552,8 @@ function prepareLink(ast, options) {
       );
       ownership.registryCopies = composed.registryCopies;
       ownership.isolatedDeclarations = carriers.isolated;
+      ownership.document = carriers.document;
+      ownership.conditionalCopies = carriers.conditionalCopies;
       const scoped = carriers.isolatedCopies(composed.registryCopies);
       if (scoped)
         ownership.edgeCopies = scopedAliases(

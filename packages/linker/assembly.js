@@ -122,7 +122,9 @@ function syntaxOwnership(roles, fields, shared, sourceRegistries) {
 
 function assemble(ast, options) {
   const state = createState(options);
-  const result = linkInner(ast, options, state, 0);
+  const result = linkInner(ast, options, state, 0, {
+    file: state.ownership.document,
+  });
   // An extends chain returns the layout root, which can have a different
   // source carrier from the entry that supplied this stage's registry.
   if (state.ownership.registryCopies) {
@@ -181,10 +183,10 @@ function createState(options) {
 
 function linkDependency(file, options, state, depth) {
   const dependency = state.ownership.dependencies.get(file);
-  return linkInner(dependency.ast, options, state, depth + 1, dependency.names);
+  return linkInner(dependency.ast, options, state, depth + 1, dependency);
 }
 
-function linkInner(ast, options, state, depth, inheritedNames) {
+function linkInner(ast, options, state, depth, dependency) {
   const sources = diagnostics.sources(options);
   validateRoot(ast, sources, state.ownership.fields);
   // Each physical AST is copied at its ownership boundary. FileReference.ast
@@ -195,7 +197,7 @@ function linkInner(ast, options, state, depth, inheritedNames) {
     ast,
     state,
     diagnostics.context(ast, sources, state.ownership.fields),
-    inheritedNames,
+    dependency,
   );
   let extendsNode = null;
   if (ast.nodes.length) {
@@ -470,7 +472,7 @@ function cloneAst(
   location,
   detail,
   ownership,
-  inheritedNames,
+  {names: inheritedNames, file} = {},
 ) {
   const {types: nodeTypes, fields, carrierNames} = ownership;
   const carriers = carrierNames && ownership.sourceRoots;
@@ -479,9 +481,19 @@ function cloneAst(
   const fixedCoordinates = new Set();
   const generated = [];
   const isolated = [];
+  let edgeCopies = ownership.edgeCopies;
+  if (file && edgeCopies) {
+    edgeCopies = {
+      get(value) {
+        const aliases = ownership.edgeCopies.get(value);
+        const declaration = ownership.conditionalCopies.get(aliases);
+        if (!declaration || file.isolated?.has(declaration)) return aliases;
+      },
+    };
+  }
   const result = cloneGraph(value, {
     copies,
-    edgeCopies: ownership.edgeCopies,
+    edgeCopies,
     sharedCopies: ownership.registryCopies,
     sourceRegistries: ownership.sourceRegistries,
     compilationContext: compilation,
@@ -548,7 +560,9 @@ function cloneAst(
           cloneGraph.readField(source, 'filename', fields),
         ]);
       if (ownership.shared.has(source)) ownership.shared.add(copy);
-      if (ownership.isolatedDeclarations?.has(source)) {
+      if (
+        (file ? file.isolated : ownership.isolatedDeclarations)?.has(source)
+      ) {
         isolated.push(copy);
         carriers?.set(copy, undefined);
       } else if (
@@ -574,6 +588,7 @@ function cloneAst(
       if (deferDependencies && ownership.structuredFiles.has(source))
         ownership.dependencies.set(copy, {
           ast: cloneGraph.readField(source, 'ast', fields),
+          file: file?.dependencies?.get(source),
         });
       if (
         nodeTypes.get(source) === 'FileReference' &&
@@ -667,7 +682,7 @@ function cloneAst(
 // inputs. Each dependency is copied independently when its include/extends edge
 // is followed, which gives every rendered occurrence single ownership even if
 // a direct API caller reuses the same FileReference.ast object.
-function cloneOwnedAst(value, state, location, inheritedNames) {
+function cloneOwnedAst(value, state, location, dependency) {
   return cloneAst(
     value,
     true,
@@ -675,7 +690,7 @@ function cloneOwnedAst(value, state, location, inheritedNames) {
     location,
     'taking ownership of an assembled AST',
     state.ownership,
-    inheritedNames,
+    dependency,
   );
 }
 

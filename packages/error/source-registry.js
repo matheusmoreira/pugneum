@@ -1451,6 +1451,7 @@ function trackLocations(
   options,
   read = (record, key) => record[key],
   overlay = options.sources,
+  onOrigins,
 ) {
   // The table edge is part of this observation. Its filename entries stay
   // live and are compared by descriptor. A callback or compiler write can
@@ -1474,13 +1475,18 @@ function trackLocations(
       };
       if (!entry.getter) entry.table = descriptor?.value;
       (tables ??= new WeakMap()).set(registry, entry);
+      // Ownership can share the accepted table with syntax metadata as
+      // soon as it is known. A lazy provider stays unread until needed.
+      if (entry.table) onOrigins?.(registry, entry.table);
     }
     return entry;
   }
   function readOrigins(registry) {
     const entry = captureOrigins(registry);
-    if (entry?.getter && !Object.hasOwn(entry, 'table'))
+    if (entry?.getter && !Object.hasOwn(entry, 'table')) {
       entry.table = Reflect.apply(entry.getter, registry, []);
+      if (entry.table) onOrigins?.(registry, entry.table);
+    }
     return entry?.table;
   }
   // Input attribution uses the accepted table. Registration must write

@@ -1895,6 +1895,103 @@ test('syntax diagnostics refresh a publisher after reading the returned fields',
   }
 });
 
+test('syntax field failures report arbitrary thrown values and allow retry', () => {
+  const source = ':text\n  earlier\n:emit';
+  const sources = {'host.pg': source};
+  for (const [cause, detail] of [
+    [Error('halt'), 'halt'],
+    [null, 'null'],
+    [undefined, 'undefined'],
+    [42, '42'],
+    [Symbol('halt'), 'Symbol(halt)'],
+    [Object.create(null), '[unprintable thrown value]'],
+  ]) {
+    const doc = parseAt(source, 'host.pg');
+    const [first, emit] = doc.nodes;
+    let reads = 0;
+    const result = {
+      get type() {
+        if (++reads === 1) throw cause;
+        return 'Text';
+      },
+      val: 'ok',
+    };
+    const run = () =>
+      filter(doc, {emit: {type: 'syntax', filter: () => [result]}}, {sources});
+    assert.throws(
+      run,
+      {
+        code: 'PUGNEUM:INVALID_FILTER_OUTPUT',
+        msg: `Filter 'emit' (type syntax) returned invalid AST: ${detail}`,
+        filename: 'host.pg',
+        source,
+        line: 3,
+        column: 1,
+      },
+      detail,
+    );
+    assert.equal(reads, 1);
+    assert.equal(first.type, 'Filter');
+    assert.equal(emit.type, 'Filter');
+    assert.equal(run(), doc);
+    assert.equal(reads, 2);
+    assert.equal(first.val, 'earlier');
+    assert.equal(emit.nodes[0].val, 'ok');
+  }
+});
+
+test('syntax diagnostics refresh after formatting a failed field', () => {
+  for (const when of ['field', 'code', 'message', 'conversion']) {
+    const {doc, node, key, edit} = movedProbe(false);
+    const cause = {
+      get code() {
+        if (when === 'code') edit();
+        throw Error('no code');
+      },
+      get message() {
+        if (when === 'message') edit();
+        throw Error('no message');
+      },
+      toString() {
+        if (when === 'conversion') edit();
+        return 'fallback';
+      },
+    };
+    let reads = 0;
+    const result = {
+      get type() {
+        if (++reads > 1) return 'Text';
+        if (when === 'field') {
+          edit();
+          throw null;
+        }
+        throw cause;
+      },
+      val: 'ok',
+    };
+    const probe = {type: 'syntax', filter: () => [result]};
+    const run = () => filter(doc, {probe});
+    const detail = when === 'field' ? 'null' : 'fallback';
+    assert.throws(
+      run,
+      {
+        code: 'PUGNEUM:INVALID_FILTER_OUTPUT',
+        msg: `Filter 'probe' (type syntax) returned invalid AST: ${detail}`,
+        filename: key,
+        source: '',
+        line: 1,
+        column: 1,
+      },
+      when,
+    );
+    assert.equal(reads, 1);
+    assert.equal(node.type, 'Filter');
+    assert.equal(run(), doc);
+    assert.equal(reads, 2);
+    assert.equal(node.nodes[0].val, 'ok');
+  }
+});
+
 test('syntax validation and acceptance limits agree after a provider runs', () => {
   const {createCompilationContext} = require('pugneum-error');
   // Stop on the collection entry, its child, then accepting the whole tree.

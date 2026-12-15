@@ -33,25 +33,59 @@ const {
 const {MAX_PARSE_DEPTH, Parser} = require('./parser');
 const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
 
-// Generated text can turn an invalid variable into ordinary punctuation.
-// Preserve an actual malformed expression before that happens. Validate the
-// head with the same parser that will read it, independently of its body.
-function invalidHead(reader) {
-  const head = readHead(reader);
-  if (!head || head.malformed) return true;
-  const tokens = reader.tokens.slice();
-  // A colon can introduce the text that follows this head.
-  if (tokens.at(-1)?.type === ':') tokens.pop();
-  if (!tokens.length) return false;
+// Read authored expressions with invalid variable spellings kept whole.
+// A diagnostic can belong to any element, including a shorthand with
+// attached attributes. Validate one complete outer expression at a time.
+function invalidExpression(reader, from) {
+  const tokens = reader.tokens.slice(from);
   tokens.push(reader.tokEnd(reader.tok('eos')));
   try {
-    const parser = new Parser(tokens, {mixinContext: ['def']});
-    parser.parseExpr();
-    parser.expect('eos');
+    new Parser(tokens, {mixinContext: ['def']}).parse();
     return false;
-  } catch (error) {
-    if (!error.code?.startsWith('PUGNEUM:')) throw error;
+  } catch (failure) {
+    if (!failure.code?.startsWith('PUGNEUM:')) throw failure;
     return true;
+  }
+}
+
+function preserveDiagnostics({line, opaque}, ends) {
+  const evidence = {variables: new Map(), invalid: false};
+  const reader = new InlineReader('', {}, {originalInput: line, evidence});
+  // A marker in prose can introduce a new group that hides the next
+  // expression. Only keep pending markers since the last completed group
+  // in the generated reading. An opener alone is insufficient because a
+  // marker can still leave an unmatched group in the surrounding row.
+  const prose = new Map();
+  let next = 0;
+  reader.onElement = (start, from) => {
+    while (next < ends.length && ends[next] <= start) next++;
+    const through = ends[next - 1] ?? 0;
+    for (const [index, marker] of evidence.variables) {
+      if (index >= start) break;
+      prose.set(index, marker);
+      evidence.variables.delete(index);
+    }
+    for (const index of prose.keys()) {
+      if (index >= through) break;
+      prose.delete(index);
+    }
+    if (
+      (prose.size || evidence.variables.size) &&
+      (evidence.invalid || invalidExpression(reader, from))
+    ) {
+      for (const [index, marker] of prose) opaque.set(index, marker);
+      for (const [index, marker] of evidence.variables)
+        opaque.set(index, marker);
+      prose.clear();
+    }
+    evidence.invalid = false;
+    evidence.variables.clear();
+  };
+  try {
+    reader.addText('text', line);
+  } catch (failure) {
+    // No complete element remains. Keep earlier decisions.
+    if (!failure.code?.startsWith('PUGNEUM:')) throw failure;
   }
 }
 
@@ -94,6 +128,7 @@ function scanInlineGroup(source, start) {
 // boundaries of the exact spelling that will be parsed.
 class InlineProjection {
   insertions = new Map();
+  markers = new Map();
 
   // A syntax change belongs to one authored position even when a
   // reader revisits that position through an enclosing diagnostic.
@@ -140,6 +175,7 @@ class InlineProjection {
     const {text, authored, projected} = this.view(source);
     return {
       text,
+      scanProtectedMarker: (start) => this.markers.get(start) ?? -1,
       scanInlineGroup(start) {
         const end = scanInlineGroup(text, projected(start));
         return end === -1 ? -1 : authored(end);
@@ -168,6 +204,8 @@ function inlineFields(view) {
     {},
     {originalInput: line, inlineMarkers},
   );
+  const ends = [];
+  reader.onElement = () => ends.push(reader.colno - 1);
   try {
     reader.addText('text', line);
   } catch (failure) {
@@ -182,6 +220,7 @@ function inlineFields(view) {
     }
   }
 
+  preserveDiagnostics(inlineMarkers, ends);
   return {
     ...inlineMarkers,
     line,
@@ -195,6 +234,7 @@ function inlineFields(view) {
 function protectDiagnostic(projection, fields) {
   const {line, offset, opaque} = fields;
   for (const [start, {length, prefix}] of opaque) {
+    projection.markers.set(offset(start), offset(start + length));
     projection.protect(offset(start), prefix);
     for (let i = start + 2; i < start + length - 1; i++) {
       if ('()[]\\'.includes(line[i]) || line.startsWith('#{', i))
@@ -326,7 +366,6 @@ class InlineReader extends Lexer {
     this.inlineOffset = childContext.inlineOffset ?? 0;
     this.committed = childContext.committed ?? new Map();
     this.depth = childContext.depth || 0;
-    this.childSpan = childContext.childSpan;
     this.inlineMarkers = childContext.inlineMarkers;
     if (this.inlineMarkers) this.onBinding = this.recordInlineMarker;
   }
@@ -361,7 +400,11 @@ class InlineReader extends Lexer {
       length: variable.length,
       prefix,
     });
+    // Marker text can itself satisfy a required child after a colon.
+    // Keep that token while checking the rest of the expression.
+    const text = this.tok('text', '#{' + variable.name + '}');
     this.incrementColumn(variable.length);
+    this.tokens.push(this.tokEnd(text));
     return variable.length;
   }
 
@@ -391,17 +434,15 @@ class InlineReader extends Lexer {
     this.inlineBoundaryCache = {
       childSpan: (distance) => {
         const column = endColumn - distance;
-        return this.childSpan?.(column) ?? this.committed.get(column - 1);
+        return this.committed.get(column - 1);
       },
-      commitReading: (length, reading, close) => {
+      commitReading: (length, children) => {
         // Nested readers consume bounded slices, sometimes ending before
         // the parent's closer. Keep the original choices at their offsets
         // within the shared logical span.
         const offset = endColumn - length - 1;
-        for (const [start, span] of reading.children)
+        for (const [start, span] of children)
           this.committed.set(offset + start, span);
-        if (this.inlineMarkers)
-          this.recordDiagnostic(offset + reading.start, offset + close);
       },
     };
     // Candidate handlers consume their own syntax, but the surrounding text's
@@ -459,6 +500,7 @@ class InlineReader extends Lexer {
         return;
       }
 
+      const from = this.tokens.length;
       let remainder;
       try {
         remainder = this._processInlineElement(
@@ -479,9 +521,12 @@ class InlineReader extends Lexer {
           this.referenceText,
         );
         if (end < 0) throw error;
+        this.evidence.invalid = true;
         remainder = value.slice(end);
         this.colno = endColumn - this.inlineOffset - remainder.length;
       }
+      if (this.onElement && isInlineStart(value, 0))
+        this.onElement(endColumn - value.length - 1, from);
       sawInlineConstruct = true;
       value = remainder;
       prefix = '';
@@ -662,7 +707,6 @@ class InlineReader extends Lexer {
         evidence: this.evidence,
         inlineOffset: this.inlineOffset + this.colno - 1,
         committed: this.committed,
-        childSpan: this.childSpan,
         referenceText:
           options.referenceText === undefined
             ? this.referenceText
@@ -682,7 +726,10 @@ class InlineReader extends Lexer {
       boundedText,
       nested: true,
     });
-    if (this.evidence && invalidHead(child)) this.evidence.invalid = true;
+    if (this.evidence) {
+      const head = readHead(child);
+      if (!head || head.malformed) this.evidence.invalid = true;
+    }
     child.getTokens();
     return child;
   }
@@ -769,36 +816,6 @@ class InlineReader extends Lexer {
     tok.val = value;
     retainAttributeInterpolationSource(tok, value, interpolationSource);
     this.tokens.push(this.tokEnd(tok));
-  }
-
-  // Reuse the selected boundaries so only markers in actual prose count.
-  // A code span, title or URL that looks like a tag has no head to parse.
-  recordDiagnostic(opener, close) {
-    const {line, opaque} = this.inlineMarkers;
-    const source = line.slice(opener, close + 1);
-    if (!source.includes('#{') || !source.includes('#(')) return;
-    const evidence = {variables: new Map(), invalid: false};
-    const reader = new InlineReader(
-      '',
-      {},
-      {
-        originalInput: source,
-        evidence,
-        referenceText: this.referenceText,
-        childSpan: (column) =>
-          column === 1
-            ? close - opener
-            : this.committed.get(opener + column - 1),
-      },
-    );
-    try {
-      reader.addText('text', source);
-    } catch (error) {
-      if (!error.code?.startsWith('PUGNEUM:')) throw error;
-    }
-    if (evidence.invalid)
-      for (const [start, variable] of evidence.variables)
-        opaque.set(opener + start, variable);
   }
 
   handleInterpolation(type, value, prefix, escaped, pos) {

@@ -294,8 +294,7 @@ function scanCompleteInline(str, start, frame, cache) {
   if (width !== undefined) return start + width - 2;
   const children = cache?.commitReading ? new Map() : undefined;
   const close = scanFrames(str, start, frame, children, cache);
-  if (close !== -1 && children)
-    cache.commitReading(str.length, {start: start - 2, children}, close);
+  if (close !== -1 && children) cache.commitReading(str.length, children);
   return close;
 }
 

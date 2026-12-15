@@ -132,20 +132,27 @@ function scanRow(line, delimiters, prose = line, spans) {
     }
     // A whole-cell quote preserves text, including active inline constructs.
     // A child's quotes must not close the containing cell quotation.
-    if (lex.isInlineStart(line, i)) {
+    const marker = char === '#' && line[i + 1] === '{';
+    if (marker || lex.isInlineStart(line, i)) {
       if (!inline) {
         start = i;
         inline = parse.prepareInlineText(prose.slice(i));
       }
-      const close = inline.scanInlineGroup(i - start);
-      if (close === -1)
+      // Keep a diagnostic's literal marker whole. Other markers leave
+      // ordinary punctuation active, including the table's brace groups.
+      const close = marker
+        ? inline.scanProtectedMarker(i - start)
+        : inline.scanInlineGroup(i - start);
+      if (close !== -1) {
+        const end = start + close;
+        spans?.push({start: i, end});
+        protectedCharacters.fill(1, i, end);
+        i = end - 1;
+        emptyCell = false;
+        continue;
+      }
+      if (!marker)
         return failure('Unclosed inline construct in table row', i + 1);
-      const end = start + close;
-      spans?.push({start: i, end});
-      protectedCharacters.fill(1, i, end);
-      i = end - 1;
-      emptyCell = false;
-      continue;
     }
     // Include combining marks and complete astral characters on either side.
     // Inside single quotes a contraction continues the word, while the quote

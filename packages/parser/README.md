@@ -162,6 +162,10 @@ their own field rules.
   returned end are UTF-16 offsets in the original source. For example,
   `*(#{(}x)|y)` becomes `*(\#{(}x)|y)` and the group ends after the final
   parenthesis. The pipe stays inside the strong element.
+  When a malformed marker would hide a syntax error, the parser protects
+  its punctuation as well. `scanProtectedMarker(start)` returns the original
+  offset after such a marker at `start`, or `-1` elsewhere. This lets a
+  generator skip that literal text without reading it as a new group.
 
 ### AST contract (v1)
 

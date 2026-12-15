@@ -3831,6 +3831,77 @@ test('syntax admission revisits earlier matches after reading a different publis
   }
 });
 
+test('syntax limits and successful admission inherit the same live coordinates', () => {
+  const {createCompilationContext} = require('pugneum-error');
+  const walk = require('pugneum-walker');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = 'mixin a\n  p A';
+  for (const restore of [false, true]) {
+    const root = make(source);
+    const other = make('mixin b\n  p B');
+    const [a] = walk(root.nodes.pop(), null, {clone: true}).nodes;
+    const [b] = walk(other.nodes.pop(), null, {clone: true}).nodes;
+    const copy = filter.sources(a);
+    const live = filter.sources(other);
+    const table = live[origins];
+    const key = a.filename;
+    const [bring] = parseAt(':bring', key).nodes;
+    root.nodes.push(other, bring);
+    const compilationContext = createCompilationContext();
+    let limited = true;
+    a.block.nodes = [
+      b,
+      {
+        get type() {
+          // Charge the list of this unlocated Block after both references.
+          if (limited)
+            compilationContext.charge(
+              'astNodes',
+              compilationContext.remaining('astNodes'),
+            );
+          return 'Block';
+        },
+        nodes: [{type: 'Text', val: 'body'}],
+      },
+    ];
+    let reads = 0;
+    const filters = {
+      bring: {
+        type: 'syntax',
+        filter() {
+          copy[key] = restore ? 'edited' : source;
+          Object.defineProperty(live, origins, {
+            get() {
+              reads++;
+              copy[key] = restore ? source : 'edited';
+              return table;
+            },
+          });
+          return [a];
+        },
+      },
+    };
+    const expected = restore ? [key, 1, 1] : [undefined, undefined, undefined];
+    const coordinates = (node) => [node.filename, node.line, node.column];
+    assert.throws(
+      () => filter(root, filters, {compilationContext}),
+      (err) => {
+        assert.equal(err.code, 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED');
+        assert.deepEqual(coordinates(err), expected);
+        assert.equal(err.source, restore ? source : '');
+        return true;
+      },
+    );
+    assert.equal(reads, 1);
+    assert.equal(bring.type, 'Filter');
+    Object.defineProperty(live, origins, {value: table});
+    limited = false;
+    filter(root, filters);
+    assert.equal(reads, 2);
+    assert.deepEqual(coordinates(bring.nodes[0].block.nodes[1]), expected);
+  }
+});
+
 test('replacing the root map preserves aliases on surviving syntax siblings', () => {
   const origins = Symbol.for('pugneum.generatedSourceOrigins');
   for (const replace of ['registry', 'origins']) {

@@ -1720,6 +1720,40 @@ test('two references to the same declaration map check their own enclosing Block
   }
 });
 
+test('renderer limits follow each path to a shared declaration', () => {
+  const source = 'mixin card\n  img(src=x)';
+  for (const reverse of [false, true]) {
+    for (const mode of ['clone', 'shared', 'shared parent']) {
+      const donor = link.assemble(generate(source));
+      const target = link.assemble(generate(source));
+      const first = donor.nodes.pop();
+      const second = target.nodes.pop();
+      const key = first.filename;
+      const doc = link.assemble({type: 'Block', nodes: [donor, target]});
+      if (mode === 'shared parent')
+        first.nodes = [{type: 'Block', nodes: first.nodes}];
+      second.nodes = [
+        mode === 'clone'
+          ? walk(first.nodes[0], null, {clone: true})
+          : first.nodes[0],
+      ];
+      const parts = reverse ? [second, first] : [first, second];
+      for (const item of parts) doc.nodes.push(item, ...parseAt('+card').nodes);
+      const image = '<img src="x">';
+      assert.equal(render(doc), image.repeat(2));
+      for (const [index, item] of parts.entries()) {
+        const outputBytes = index * Buffer.byteLength(image);
+        assert.throws(() => render(doc, {compilationLimits: {outputBytes}}), {
+          code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+          resource: 'outputBytes',
+          filename: item === first ? key + ' [fragment 2]' : key,
+          source: item === first ? source : '',
+        });
+      }
+    }
+  }
+});
+
 for (const stage of ['resolution', 'includes', 'nested includes']) {
   test(stage + ' checks each path to a shared declaration', () => {
     const source = 'mixin card\n  img(src=x)';

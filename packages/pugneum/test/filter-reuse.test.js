@@ -1408,6 +1408,106 @@ test('syntax validation checks a declaration before inheriting its frame', () =>
   }
 });
 
+for (const edit of ['getter', 'delete', 'replace']) {
+  test(
+    'syntax limit diagnostics reuse accepted registry edges (' + edit + ')',
+    () => {
+      const source = 'mixin card\n  img(src=x)';
+      const binding = Symbol.for('pugneum.sourceRegistry');
+      const origins = Symbol.for('pugneum.generatedSourceOrigins');
+      for (const side of ['declaration', 'publisher']) {
+        for (const field of [origins, binding]) {
+          // Stop before the declaration, at the image in each validation
+          // pass, or after enough budget for the complete output.
+          for (const astNodes of [12, 20, 45, 60, 200]) {
+            const donor = link.assemble(generate(source));
+            const item = donor.nodes.pop();
+            const [card] = item.nodes;
+            const key = item.filename;
+            const host = link.assemble({
+              type: 'Block',
+              nodes: [generate('p First'), donor],
+            });
+            host.nodes = [item];
+            const record = side === 'declaration' ? card : host;
+            const owner = field === binding ? record : filter.sources(record);
+            const value = owner[field];
+            let reads = 0;
+            if (edit === 'getter')
+              Object.defineProperty(owner, field, {
+                get() {
+                  assert.equal(this, owner);
+                  assert.equal(++reads, 1);
+                  return value;
+                },
+              });
+            const [probe] = parseAt(':probe', key).nodes;
+            Object.defineProperty(probe, 'filename', {
+              get() {
+                if (edit === 'delete') delete owner[field];
+                if (edit === 'replace')
+                  Object.defineProperty(owner, field, {value: {}});
+                return key;
+              },
+            });
+            let later = 0;
+            Object.defineProperty(card.block.nodes[0], 'name', {
+              get() {
+                later++;
+                return 'img';
+              },
+            });
+            card.block.nodes.unshift(probe);
+            const doc = parseAt(':reuse\n+card');
+            const before = structuredClone(doc);
+            const seen = [];
+            const run = () =>
+              filter(
+                doc,
+                {
+                  reuse: {type: 'syntax', filter: () => [host]},
+                  probe: probeSource(seen),
+                },
+                {compilationLimits: {astNodes}},
+              );
+            const filename = key + ' [fragment 2]';
+            const early = astNodes === 12;
+            if (astNodes < 200) {
+              assert.throws(
+                run,
+                {
+                  code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+                  resource: 'astNodes',
+                  attempted: astNodes + 1,
+                  limit: astNodes,
+                  line: early ? 1 : 2,
+                  column: early ? 1 : 3,
+                  filename,
+                  source,
+                },
+                side,
+              );
+              assert.deepEqual(seen, []);
+              assert.deepEqual(doc, before);
+              assert.equal(filter.sources(doc), undefined);
+            } else {
+              run();
+              assert.deepEqual(seen, [[filename, source]]);
+              assert.deepEqual(imageWarnings(doc), seen);
+            }
+            assert.equal(
+              reads,
+              Number(edit === 'getter' && (!early || record === host)),
+            );
+            assert.equal(later, Number(astNodes > 20));
+            assert.equal(item.filename, key);
+          }
+        }
+      }
+    },
+  );
+}
+
 test('a foreign declaration leaves its enclosing source available', () => {
   const source = 'img(src=parent)';
   for (const conflict of [true, false]) {

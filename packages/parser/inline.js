@@ -8,7 +8,6 @@ const {
   isInlineStart,
   decodeResource,
   escapeInterpolationOpeners,
-  escapeLiveInterpolations,
   footnoteIdentifierRe,
   horizontalWhitespaceRe,
   mixinArgumentsFrame,
@@ -181,17 +180,28 @@ function escapeInlineInterpolations(source) {
     {},
     {originalInput: line, inlineMarkers},
   );
+  let complete = true;
   try {
     reader.addText('text', line);
   } catch (failure) {
     if (!failure.code?.startsWith('PUGNEUM:')) throw failure;
-    // The normal generated-source parser owns the diagnostic and its location.
-    return escapeLiveInterpolations(source);
+    complete = false;
   }
 
   const authoredMarkers = new Map();
   for (const [index, marker] of inlineMarkers)
     authoredMarkers.set(offset(index), marker);
+  if (!complete) {
+    // Keep the markers classified before the failure. Elsewhere only a
+    // valid binding needs protection. Escaping an unread malformed token
+    // would turn its punctuation into prose and could hide the diagnostic.
+    return escapeInterpolationOpeners(
+      source,
+      (marker) =>
+        authoredMarkers.get(marker) ??
+        (validVariableAt(source, marker) ? '\\#{' : undefined),
+    );
+  }
   const pieces = [];
   let copied = 0;
   function escapeRange(start, end) {

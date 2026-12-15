@@ -5,6 +5,7 @@ const {
   isInlineStart,
   bracketShorthandBySigil,
   parenShorthandBySigil,
+  parseVariableAt,
   readLeadingField,
   scanChar,
   scanExpressionGroup,
@@ -1798,16 +1799,25 @@ module.exports = function createBoundaries(assessGroup) {
         }
       }
 
+      const activeText =
+        frame.rich && (frame.kind !== 'text-paren' || frame.resource === null);
+      // In active text the lexical variable owns its whole spelling, even
+      // when a trial must reject its name. A missing brace gives no extent.
+      if (activeText && ch === '#' && next === '{') {
+        const {length} = parseVariableAt(str, i);
+        if (length !== undefined) {
+          i += length;
+          continue;
+        }
+      }
+
       // Escaped shorthand openers retain their paired closer. Rich text inside
       // those pairs can still contain active markup.
-      if (
-        ch === '\\' &&
-        (frame.kind === 'bracket' ||
-          (frame.kind === 'text-paren' &&
-            frame.rich &&
-            frame.resource === null) ||
-          (frame.kind === 'interpolation' && frame.rich))
-      ) {
+      if (ch === '\\' && (frame.kind === 'bracket' || activeText)) {
+        if (activeText && next === '#' && delimiter === '{') {
+          i += 3;
+          continue;
+        }
         if (
           frame.rich &&
           delimiter === '(' &&

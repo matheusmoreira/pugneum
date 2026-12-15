@@ -4274,3 +4274,52 @@ test('a complete following group can start inside a disputed term', () => {
   assert.equal(parse.scanInlineGroup(nested, 0), nested.length);
   assert.equal(h(nested), '<abbr title="title">@[)]<strong>a</strong></abbr>');
 });
+
+test('a complete link between two wrappers cannot combine them', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  for (const left of [
+    '~(*(\\@[)])',
+    '~(?(\\@[)] t)',
+    '~(@(/ \\@[)])',
+    '#(b *(\\@[)])',
+  ]) {
+    const first = h(left);
+    assert.equal(parse.scanInlineGroup(left, 0), left.length, left);
+    for (const mid of ['@[r x]', '@[r \\@[x]']) {
+      const link = h(mid);
+      assert.equal(parse.scanInlineGroup(mid, 0), mid.length, mid);
+      const last = '*(\\@[)])';
+      const rest = mid + ' ' + last;
+      assert.equal(parse.scanInlineGroup(rest, 0), mid.length, rest);
+      assert.equal(h(rest), link + ' ' + h(last), rest);
+      const joined = left + ' ' + rest;
+      assert.equal(parse.scanInlineGroup(joined, 0), left.length, joined);
+      assert.equal(h(joined), first + ' ' + link + ' ' + h(last), joined);
+      const raw = lex('p ' + joined);
+      assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), joined);
+    }
+  }
+});
+
+test('a following title protects its word as well as its final closer', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  const left = '@[r \\![x] ?(\\![)]';
+  for (const depth of [1, 2, 4]) {
+    const nested =
+      '*(' +
+      '('.repeat(depth) +
+      '\\@[' +
+      ')'.repeat(depth + 1) +
+      ']' +
+      ')'.repeat(depth + 1);
+    const right = '?(' + nested + ' title)';
+    const s = left + right;
+    assert.equal(parse.scanInlineGroup(right, 0), right.length, right);
+    const expected = h(left) + h(right);
+    assert.equal(parse.scanInlineGroup(s, 0), left.length, s);
+    assert.equal(h(s), expected, s);
+    assert.equal(h('~(' + s + ')'), '<del>' + expected + '</del>', s);
+  }
+});

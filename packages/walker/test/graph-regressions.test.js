@@ -1110,6 +1110,32 @@ test('typed array ancestors hide only numeric native stack accessors', () => {
   }
 });
 
+test('native stacks follow accepted list bounds on a prototype', () => {
+  const attrs = [{name: 'src', val: 'x'}];
+  const first = {type: 'Tag', name: 'img', attrs, block: block()};
+  const record = Object.create(Object.create(attrs));
+  Error.captureStackTrace(record);
+  const descriptor = Object.getOwnPropertyDescriptor(record, 'stack');
+  const frames = {record};
+  record.stack = frames;
+  delete record.stack;
+  Object.setPrototypeOf(attrs, Object.create(Array.prototype, {1: descriptor}));
+  const later = Object.defineProperty(text('later'), 'filename', {
+    get() {
+      // The extra attribute masks the stack only on the source array.
+      Object.defineProperty(attrs, '1', {value: {name: 'extra', val: 'x'}});
+      return 'later.pg';
+    },
+  });
+  const copy = walk({...block(first, later), record, frames}, null, {
+    clone: true,
+  });
+  assert.equal(copy.nodes[0].attrs.length, 1);
+  assert.equal(copy.record[1], copy.frames);
+  assert.equal(copy.frames.record, copy.record);
+  assert.notEqual(copy.frames, frames);
+});
+
 test('effective native stack ownership is checked at both replacement boundaries', () => {
   for (const phase of ['before', 'after'])
     for (const mode of ['final', 'revisit'])

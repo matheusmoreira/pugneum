@@ -2999,6 +2999,72 @@ for (const stage of ['assembly', 'syntax']) {
     });
   }
 
+  test(stage + ' scopes records derived from an accepted block', () => {
+    for (const inherited of [false, true]) {
+      let reads = 0;
+      const [active] = copyScopedBodies(stage, (first, second, meta) => {
+        const owner = inherited ? {nodes: first.nodes} : first;
+        if (inherited) {
+          delete first.nodes;
+          Object.setPrototypeOf(first, owner);
+        }
+        first.record = Object.create(inherited ? Object.create(first) : first);
+        const filename = second.filename;
+        Object.defineProperty(second, 'filename', {
+          get() {
+            reads++;
+            owner.nodes = Object.assign([], {meta});
+            return filename;
+          },
+        });
+      });
+      assert.equal(reads, 1);
+      assert.equal(active.record.nodes, active.nodes);
+      assert.equal(Object.hasOwn(active.record, 'nodes'), false);
+      const parent = Object.getPrototypeOf(active.record);
+      assert.equal(inherited ? Object.getPrototypeOf(parent) : parent, active);
+    }
+  });
+
+  test(stage + ' scopes records derived from accepted attribute arrays', () => {
+    for (const edit of ['unchanged', 'append', 'replace', 'truncate']) {
+      let reads = 0;
+      const [active, waiting] = copyScopedBodies(
+        stage,
+        (first, second, meta) => {
+          const attrs = first.nodes[0].attrs;
+          const extra = {name: 'other', val: 'added', meta};
+          Object.setPrototypeOf(
+            attrs,
+            Object.create(Array.prototype, {0: {value: extra}}),
+          );
+          first.record = Object.create(Object.create(attrs));
+          const filename = second.filename;
+          Object.defineProperty(second, 'filename', {
+            get() {
+              reads++;
+              if (edit === 'append') attrs.push(extra);
+              if (edit === 'replace') attrs[0] = extra;
+              if (edit === 'truncate') attrs.length = 0;
+              return filename;
+            },
+          });
+        },
+      );
+      assert.equal(reads, 1);
+      const attrs = active.nodes[0].attrs;
+      assert.equal(
+        Object.getPrototypeOf(Object.getPrototypeOf(active.record)),
+        attrs,
+      );
+      assert.equal(active.record.length, 1);
+      assert.equal(active.record[0], attrs[0]);
+      assert.equal(active.record[0].name, 'src');
+      assert.equal(active.record[1], undefined);
+      assert.equal(active.record['01'], waiting.nodes.common);
+    }
+  });
+
   test(
     stage + ' scopes inherited aliases by the visible keys on each record',
     () => {

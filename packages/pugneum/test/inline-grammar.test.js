@@ -3876,7 +3876,7 @@ test('a following title protects its word as well as its final closer', () => {
   }
 });
 
-test('an abbreviation cannot pair an escape across the next complete term', () => {
+test('a literal opener in an abbreviation leaves the next term intact', () => {
   const h = (s) => pg.render('p ' + s, {warnings: []}).slice(3, -4);
   for (const left of [
     '?(\\@[)',
@@ -3889,10 +3889,10 @@ test('an abbreviation cannot pair an escape across the next complete term', () =
     '?(*(\\@[x)\\@[x)',
   ])
     for (const right of [
-      '?(\\@[)] t)',
-      '?(\\![)] title)',
-      '?(\\^[)] \\@[x)',
-      '?(\\@[)] *(q))',
+      '?(\\@[\\)] t)',
+      '?(\\![\\)] title)',
+      '?(\\^[\\)] \\@[x)',
+      '?(\\@[\\)] *(q))',
     ]) {
       const a = h(left),
         b = h(right);
@@ -3919,7 +3919,7 @@ test('an abbreviation cannot pair an escape across the next complete term', () =
       }
     }
   const left = '?(\\@[)',
-    right = '?(\\@[)] t)';
+    right = '?(\\@[\\)] t)';
   const src = 'p.\r\n  🚲 ' + left + right.replace(' ', '\r\n    ');
   const raw = lex(src),
     expanded = parse.expandInline(raw);
@@ -3936,14 +3936,14 @@ test('an abbreviation cannot pair an escape across the next complete term', () =
   assert.equal(pg.render(src), '<p>🚲 ' + h(left) + h(right) + '</p>');
   // Here the example has its own closing bracket and the entire
   // nested abbreviation fits before the actual title separator.
-  const nested = '?(\\@[x)?(\\@[)])] more)';
+  const nested = '?(\\@[x\\)?(\\@[\\)])] more)';
   assert.equal(parse.scanInlineGroup(nested, 0), nested.length);
   assert.equal(h(nested), '<abbr title="more">@[x)<abbr>@[)]</abbr>]</abbr>');
 });
 
-test('a bounded term keeps paired and unpaired examples inside a rich label', () => {
+test('a bounded term keeps literal closers and openers inside a rich label', () => {
   const h = (s) => pg.render('references\n  r /r\n' + s, {warnings: []});
-  for (const first of ['\\@[)]', '\\^[)]', '\\![)]', '*(\\@[)])'])
+  for (const first of ['\\@[\\)]', '\\^[\\)]', '\\![\\)]', '*(\\@[\\)])'])
     for (const second of [
       '\\@[',
       '\\![x',
@@ -3951,7 +3951,7 @@ test('a bounded term keeps paired and unpaired examples inside a rich label', ()
       '\\@[\\^[',
       ' \\@[',
       '\\![x title',
-      '\\@[)]\\![',
+      '\\@[\\)]\\![',
     ]) {
       const term = '?(' + first + second + ')';
       const expected = h('p ' + term).slice(3, -4);
@@ -3992,24 +3992,28 @@ test('a bounded term keeps paired and unpaired examples inside a rich label', ()
           );
         }
     }
-  const src = 'p.\r\n  @[r ?(\\@[)]\\@[)\r\n  y](title="T")';
+  const src = 'p.\r\n  @[r ?(\\@[\\)]\\@[)\r\n  y](title="T")';
   assert.equal(
     h(src),
     '<p><a href="/r" title="T"><abbr>@[)]@[</abbr> y</a></p>',
   );
 });
 
-test('a hidden closer can release only its own part of a shared wrapper', () => {
+test('literal and structural closers stay distinct at every wrapper depth', () => {
   const h = (s) =>
     pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
   for (const depth of [1, 2, 3, 5]) {
     const right =
-      '@[r \\@[]*(' + '('.repeat(depth - 1) + '\\@[' + ')'.repeat(depth) + ']';
+      '@[r \\@[\\]*(' +
+      '('.repeat(depth - 1) +
+      '\\@[' +
+      ')'.repeat(depth) +
+      ']';
     assert.equal(parse.scanInlineGroup(right, 0), right.length, right);
     const rightHtml = h(right);
     for (const hidden of [0, 1, 2, 3]) {
       if (hidden >= depth) continue;
-      const left = '~(\\@[' + ')'.repeat(hidden) + '])';
+      const left = '~(\\@[' + '\\)'.repeat(hidden) + '])';
       const closers = ')'.repeat(depth);
       for (const nested of [false, true]) {
         const start = nested
@@ -4039,13 +4043,17 @@ test('a hidden closer can release only its own part of a shared wrapper', () => 
       }
     }
   }
-  // With enough closers hidden, two complete groups can follow the
-  // earlier exit. Keep the independent reading at every depth.
+  // Unescaped closers finish the preceding group at each depth.
   for (const depth of [1, 2, 4]) {
     const closers = ')'.repeat(depth);
     const first = '*('.repeat(depth) + '~(\\@[' + closers + '])';
     const rest =
-      '@[r \\@[]*(' + '('.repeat(depth - 1) + '\\@[' + closers + ']' + closers;
+      '@[r \\@[]*(' +
+      '('.repeat(depth - 1) +
+      '\\@[' +
+      '\\)'.repeat(depth) +
+      ']' +
+      closers;
     const end = parse.scanInlineGroup(rest, 0);
     assert.equal(parse.scanInlineGroup(first, 0), first.length, first);
     assert.equal(parse.scanInlineGroup(rest, end), rest.length, rest);
@@ -4056,8 +4064,8 @@ test('a hidden closer can release only its own part of a shared wrapper', () => 
     );
     assert.equal(h(first + rest), h(first) + h(rest), first + rest);
   }
-  const first = '~(\\@[)])',
-    second = '@[r \\@[]*((\\@[))]';
+  const first = '~(\\@[\\)])',
+    second = '@[r \\@[\\]*((\\@[))]';
   const prefix = '*((' + first;
   const pair = prefix + second + '))';
   const html = '<strong>(' + h(first) + h(second) + ')</strong>';
@@ -4071,50 +4079,76 @@ test('a hidden closer can release only its own part of a shared wrapper', () => 
     ),
     '<p>' + html.replace('</del>', '</del> ') + '</p>',
   );
-  // Without that spare closer the earlier child does have to release one.
+  // Only a structural parenthesis can finish the outer group.
+  assert.throws(() => h(prefix + second + ')'), {
+    code: 'PUGNEUM:NO_END_BRACKET',
+  });
   assert.equal(
-    h(prefix + second + ')'),
+    h('*((~(\\@[)])' + second + ')'),
     '<strong>(<del>@[</del>])' + h(second) + '</strong>',
   );
 });
 
-test('only a spare bracket can pair an example across a proposed title', () => {
+test('a later bracket cannot turn a finished abbreviation into a titled word', () => {
   const h = (s) =>
     pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
-  for (const word of ['?(\\@[)]', '?(*(\\@[)])'])
+  for (const [word, long, visible] of [
+    ['?(\\@[)]', '?(\\@[\\)]', '@[)]'],
+    ['?(*(\\@[)])', '?(*(\\@[\\)])', '<strong>@[)]</strong>'],
+  ])
     for (const marker of ['\\@[', '\\^[', '\\![']) {
-      const start = word + ' ' + marker + 'x)';
-      const standalone = h(start);
-      assert.match(standalone, /<abbr title=/);
+      const suffix = ' ' + marker + 'x)';
+      const title = '<abbr title="' + marker + 'x">' + visible + '</abbr>';
+      assert.equal(h(long + suffix), title);
+      assert.doesNotMatch(h(word + suffix), /<abbr title=/);
       for (const tail of ['', ' y']) {
-        const pair = marker + 'x)' + tail + ']';
-        const joined = word + ' ' + pair;
-        const expected = h(word) + ' ' + h(pair);
+        const joined = word + suffix + tail + ']';
         assert.equal(
           parse.scanInlineGroup(joined, 0),
           parse.scanInlineGroup(word, 0),
           joined,
         );
-        assert.equal(h(joined), expected, joined);
         assert.equal(
-          h('*(' + joined + ')'),
-          '<strong>' + expected + '</strong>',
+          h(joined),
+          h(word) + ' ' + marker.slice(1) + 'x)' + tail + ']',
           joined,
         );
-        // Inside a link this bracket is required by the label. A second
-        // free bracket allows both the label and the example to close.
-        const label = '@[r ' + joined;
-        assert.equal(
-          h(label),
-          '<a href="/r">' + standalone + tail + '</a>',
-          label,
-        );
-        if (word.includes('*('))
+        // The separately escaped parenthesis is part of the word. The next
+        // parenthesis ends the title and each following bracket is independent.
+        const labeled = '@[r ' + long + suffix + tail + ']';
+        for (const extra of ['', ']']) {
           assert.equal(
-            h(label + ']'),
-            '<a href="/r">' + expected + '</a>',
-            label,
+            parse.scanInlineGroup(labeled + extra, 0),
+            labeled.length,
+            labeled,
           );
+          assert.equal(
+            h(labeled + extra),
+            '<a href="/r">' + title + tail + '</a>' + extra,
+            labeled,
+          );
+        }
+        const wrapped = '*(' + long + suffix + tail + '])';
+        assert.equal(
+          h(wrapped),
+          '<strong>' + title + tail + ']</strong>',
+          wrapped,
+        );
+        const short = '@[r ' + word + suffix + tail + ']';
+        const nested = word.includes('*(');
+        const end = nested ? short.length : short.indexOf(']') + 1;
+        assert.equal(parse.scanInlineGroup(short, 0), end, short);
+        const abbr = nested
+          ? '<abbr><strong>@[</strong>]</abbr>'
+          : '<abbr>@[</abbr>';
+        const after = ' ' + marker.slice(1) + 'x)' + tail;
+        assert.equal(
+          h(short),
+          '<a href="/r">' +
+            abbr +
+            (nested ? after + '</a>' : '</a>' + after + ']'),
+          short,
+        );
       }
     }
 });
@@ -4123,9 +4157,9 @@ test('a quoted attribute cannot supply a bracket to an abbreviation', () => {
   const h = (s) =>
     pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
   for (const term of [
-    '?(\\@[)]\\@[)',
-    '?(\\@[)] \\![x)',
-    '?(*(\\@[)])\\^[x t)',
+    '?(\\@[\\)]\\@[)',
+    '?(\\@[\\)] \\![x)',
+    '?(*(\\@[\\)])\\^[x t)',
   ]) {
     const text = h(term);
     for (const [attrs, suffix] of [
@@ -4144,14 +4178,14 @@ test('a quoted attribute cannot supply a bracket to an abbreviation', () => {
   }
 });
 
-test('a recovered parenthesis cannot release a required reference bracket', () => {
+test('an escaped parenthesis cannot replace a required reference bracket', () => {
   const h = (s) =>
     pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
-  const left = '~(\\@[)])';
+  const left = '~(\\@[\\)])';
   for (const term of [
-    '?(\\@[)]\\@[)',
-    '?(\\@[)] \\![x)',
-    '?(*(\\@[)])\\^[x t)',
+    '?(\\@[\\)]\\@[)',
+    '?(\\@[\\)] \\![x)',
+    '?(*(\\@[\\)])\\^[x t)',
   ]) {
     const start = '@[r *(' + left;
     assert.equal(parse.scanInlineGroup(start, 0), -1);

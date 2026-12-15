@@ -2278,6 +2278,10 @@ describe('verbatim fields in table rows', () => {
         const first = '*(\\@[x)';
         const suffix = ' ' + pipe + ' ' + right;
         assert.equal(parse.scanInlineGroup(first + suffix, 0), first.length);
+        assert.equal(
+          parse.prepareInlineText(first + suffix).scanInlineGroup(0),
+          first.length,
+        );
         checkRow(
           [pipe, first, pipe, right, pipe].join(' '),
           ['td ' + first, 'td ' + right],
@@ -2287,6 +2291,11 @@ describe('verbatim fields in table rows', () => {
         const group = '*(\\@[x\\)' + suffix + ')';
         const row = [pipe, group, pipe].join(' ');
         assert.equal(parse.scanInlineGroup(group, 0), group.length, row);
+        assert.equal(
+          parse.prepareInlineText(group).scanInlineGroup(0),
+          group.length,
+          row,
+        );
         const html = '<strong>@[x)' + suffix + '</strong>';
         assert.equal(render(parse(lex('p ' + group))), '<p>' + html + '</p>');
         checkRow(row, ['td ' + group], '<td>' + html + '</td>');
@@ -2344,7 +2353,10 @@ describe('verbatim fields in table rows', () => {
             const cell = left + content + right;
             const row = [pipe, cell, pipe, head, pipe].join(' ');
             const html = left + markup + right;
-            assert.equal(render(parse(lex('p ' + cell))), '<p>' + html + '</p>');
+            assert.equal(
+              render(parse(lex('p ' + cell))),
+              '<p>' + html + '</p>',
+            );
             checkRow(row, ['td ' + cell, head], '<td>' + html + '</td>' + real);
           }
         }

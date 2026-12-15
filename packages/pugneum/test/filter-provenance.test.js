@@ -5965,6 +5965,193 @@ test('a nested result cannot drop a pending reference before serialization', () 
   }
 });
 
+test('a rewritten Block keeps its accepted role through serialization', () => {
+  const render = require('pugneum-renderer');
+  for (const type of ['syntax', 'pugneum']) {
+    for (const mode of ['list', 'direct', 'transfer', 'wrapper']) {
+      const doc = make('p Seed');
+      const key = doc.nodes.pop().filename;
+      const wrapped = mode === 'wrapper';
+      const transferred = mode === 'transfer';
+      const [outer, reuse] = parseAt(':capture:emit\n:reuse', 'host.pg').nodes;
+      const emit = wrapped
+        ? Object.preventExtensions(
+            Object.assign(Object.create({name: 'emit', attrs: []}), {
+              type: 'Filter',
+              nodes: [],
+              filename: 'host.pg',
+              line: 1,
+              column: 10,
+            }),
+          )
+        : outer.block.nodes[0];
+      outer.block.nodes[0] = emit;
+      if (transferred) outer.block = parseAt(':give', 'host.pg');
+      doc.nodes.push(outer, reuse);
+      const filename = wrapped ? key : 'body.pg';
+      const seen = [];
+      let pending = true;
+      let edited;
+      const filters = {
+        give: {
+          type: 'syntax',
+          filter: () => [emit, ...parseAt(':edit', filename).nodes],
+        },
+        emit: {
+          type,
+          filter() {
+            const source =
+              (transferred ? '' : ':edit\n') +
+              (pending ? 'p @[missing]' : 'p ready');
+            return type === 'syntax' ? parseAt(source, filename).nodes : source;
+          },
+        },
+        edit: {
+          type: 'html',
+          filter() {
+            edited = wrapped ? emit.nodes[0] : emit;
+            if (mode === 'list')
+              edited.nodes = parseAt('| changed', filename).nodes;
+            else Object.assign(edited, {type: 'Text', val: 'changed'});
+            return '';
+          },
+        },
+        capture: {
+          type: 'html',
+          filter(input) {
+            seen.push(input);
+            return input;
+          },
+        },
+        // After consumption the same record has a fresh attachment.
+        reuse: {type: 'syntax', filter: () => [edited]},
+      };
+      const before = Object.getOwnPropertyDescriptors(emit);
+      const run = () => filter(doc, filters);
+      assert.throws(
+        run,
+        {
+          code: 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT',
+          filename: type === 'syntax' ? filename : /<filter emit output #/,
+          line: transferred ? 1 : 2,
+          column: 3,
+        },
+        mode,
+      );
+      assert.deepEqual(seen, []);
+      assert.equal(outer.type, 'Filter');
+      assert.deepEqual(Object.getOwnPropertyDescriptors(emit), before);
+      assert.deepEqual(Object.keys(filter.sources(doc)), [key]);
+      pending = false;
+      run();
+      assert.deepEqual(seen, ['<p>ready</p>'], mode);
+      assert.equal(render(doc), '<p>ready</p>changed', mode);
+    }
+  }
+});
+
+test('nested scalar rewrites keep their typed value until consumption', () => {
+  const render = require('pugneum-renderer');
+  for (const output of ['text', 'html', 'include']) {
+    for (const mode of ['value', 'role', 'wrapped']) {
+      for (const target of ['text', 'html']) {
+        const doc = parseAt(':capture\n:reuse', 'host.pg');
+        const [outer] = doc.nodes;
+        const nested =
+          output === 'include' ? 'include:text file.txt' : ':inside';
+        const body = parseAt(nested + '\n:edit', 'body.pg');
+        const [inner] = body.nodes;
+        if (inner.file) inner.file.str = '<original>';
+        const wrapped = mode === 'wrapped';
+        outer.block = wrapped ? {type: 'Block', nodes: [body]} : body;
+        const seen = [];
+        filter(doc, {
+          inside: {type: output, filter: () => '<original>'},
+          edit: {
+            type: 'html',
+            filter() {
+              if (mode === 'role')
+                Object.assign(inner, parseAt('| changed', 'body.pg'));
+              else inner.val = 'changed';
+              return '';
+            },
+          },
+          capture: {
+            type: target,
+            filter(input) {
+              seen.push(input);
+              return input;
+            },
+          },
+          reuse: {type: 'syntax', filter: () => [inner]},
+        });
+        const escaped = '&lt;original&gt;';
+        const expected =
+          output === 'html' || (!wrapped && target === 'text')
+            ? '<original>'
+            : escaped;
+        assert.deepEqual(seen, [expected], mode);
+        const html =
+          target === 'html'
+            ? expected
+            : wrapped && output !== 'html'
+            ? '&amp;lt;original&amp;gt;'
+            : escaped;
+        assert.equal(render(doc), html + 'changed', mode);
+      }
+    }
+  }
+});
+
+test('rewritten coordinates and line roles stay with the accepted value', () => {
+  for (const type of ['text', 'html', 'syntax', 'pugneum']) {
+    const doc = parseAt(':capture', 'host.pg');
+    const body = parseAt('b\n  :inside\n:edit', 'body.pg');
+    doc.nodes[0].block = body;
+    const [inner] = body.nodes[0].block.nodes;
+    const reads = [];
+    let seen;
+    filter(doc, {
+      inside: {
+        type,
+        filter: () =>
+          type === 'syntax'
+            ? parseAt('| word', 'body.pg').nodes
+            : type === 'pugneum'
+            ? '| word'
+            : 'word',
+      },
+      edit: {
+        type: 'text',
+        filter() {
+          const flag =
+            inner.type === 'Block' ? 'isFootnoteBody' : 'isFootnoteSeparator';
+          for (const key of [flag, 'filename', 'line', 'column']) {
+            const value = inner[key];
+            Object.defineProperty(inner, key, {
+              configurable: true,
+              get() {
+                reads.push(key);
+                return value;
+              },
+            });
+          }
+          return '';
+        },
+      },
+      capture: {
+        type: 'html',
+        filter(input) {
+          seen = input;
+          return input;
+        },
+      },
+    });
+    assert.equal(seen, '<b>word</b>');
+    assert.deepEqual(reads, [], type);
+  }
+});
+
 test('a nested serialization error uses the accepted filter name', () => {
   for (const mode of ['copy', 'direct', 'transfer']) {
     const [outer] = parseAt(':capture:inner', 'host.pg').nodes;

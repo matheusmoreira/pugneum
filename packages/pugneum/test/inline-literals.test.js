@@ -261,3 +261,115 @@ test('adjacent unquoted resources and terms search linear source volume', () => 
         );
       }
 });
+
+test('a generated marker cannot swallow a malformed sibling in prose', () => {
+  for (const tag of [
+    '#(i(a A) !(p))',
+    '#(b: i(a A) text)',
+    '#(i(a A) ![r])',
+    '*(#(i(a A)))',
+  ]) {
+    for (const prefix of ['', '🚲 #{x} ', '*(ok) ']) {
+      const item = prefix + '#{!(} ' + tag + ' )';
+      const view = parse.prepareInlineText(item);
+      const where = view.text.indexOf('A');
+      assert.equal(parse.escapeInlineInterpolations(view.text), view.text);
+      const raw = lex('p ' + view.text);
+      for (const stream of [raw, parse.expandInline(raw)])
+        assert.throws(
+          () => parse(stream),
+          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE', column: where + 3},
+          item,
+        );
+      for (const body of [
+        'caption ' + item + '\n  | ok |',
+        '| "' + item + '" | next |',
+      ])
+        assert.throws(
+          () => pg.render(definitions + ':table\n  ' + body, {warnings: []}),
+          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
+          body,
+        );
+    }
+  }
+});
+
+test('generated diagnostics use the parser for every active shorthand', () => {
+  for (const [child, reason] of [
+    ['!(p)(a A)', 'DUPLICATE_ATTRIBUTE'],
+    ['![r](a A)', 'DUPLICATE_ATTRIBUTE'],
+    ['@[r](a A)', 'DUPLICATE_ATTRIBUTE'],
+    ['!(p)(src=dup)', 'DUPLICATE_ATTRIBUTE'],
+    ['![r](src=dup)', 'DUPLICATE_ATTRIBUTE'],
+    ['!(p)(a="x"b)', 'MALFORMED_ATTRIBUTE'],
+    ['!()', 'INVALID_IMAGE'],
+    ['@()', 'INVALID_LINK'],
+    ['^[]', 'INVALID_FOOTNOTE_REF'],
+    ['@[]', 'INVALID_REF_LINK'],
+    ['![]', 'INVALID_REF_IMAGE'],
+    ['#(+show().extra)', 'UNSUPPORTED_MIXIN_CALL_ATTRIBUTES'],
+  ]) {
+    const error = {code: 'PUGNEUM:' + reason};
+    assert.throws(() => parse(lex('p ' + child)), error, child);
+    for (const [open, close] of [
+      ['*(', ')'],
+      ['#(b ', ')'],
+      ['@(url ', ')'],
+      ['*(~(', '))'],
+    ]) {
+      const item = open + '#{!(} ' + child + ' )' + close;
+      const view = parse.prepareInlineText(item);
+      assert.equal(view.scanInlineGroup(0), item.length, item);
+      assert.equal(
+        parse.escapeInlineInterpolations(view.text),
+        view.text,
+        item,
+      );
+      assert.throws(() => parse(lex('p ' + view.text)), error, item);
+      for (const body of [
+        '| ' + item + ' | next |',
+        'caption ' + item + '\n  | ok |',
+      ])
+        assert.throws(
+          () => pg.render(definitions + ':table\n  ' + body, {warnings: []}),
+          error,
+          body,
+        );
+    }
+  }
+});
+
+test('generated diagnostics leave independent punctuation and data alone', () => {
+  const invalid = '#(i(a A) !(p))';
+  for (const part of ['*(#{(}x)|y)', '#{!(} ok )', '?()']) {
+    const prepared = parse.escapeInlineInterpolations(part);
+    for (const rest of [invalid, '!(p)(a A)']) {
+      assert.equal(
+        parse.escapeInlineInterpolations(part + ' ' + rest),
+        prepared + ' ' + rest,
+      );
+      assert.equal(
+        parse.escapeInlineInterpolations(rest + ' ' + part),
+        rest + ' ' + prepared,
+      );
+    }
+  }
+  for (const data of [
+    '!(s ' + invalid + ')',
+    '?(a !(p)(a A))',
+    '`(!(p)(a A))',
+    '#(b ok)',
+    '!(p)',
+  ]) {
+    const item = '*(#{!(} ' + data + ' ))';
+    const text = item.replace('#{', '\\#{');
+    assert.equal(parse.escapeInlineInterpolations(item), text, item);
+    assert.equal(
+      pg.render(':table\n  | ' + item + ' | next |', {warnings: []}),
+      '<table><tbody><tr><td>' +
+        render(text) +
+        '</td><td>next</td></tr></tbody></table>',
+      item,
+    );
+  }
+});

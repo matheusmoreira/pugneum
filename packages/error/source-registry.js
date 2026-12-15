@@ -250,6 +250,7 @@ function generatedAllocation(block, registry, token, filename) {
   const origins = originsOf(registry);
   let selected;
   let ambiguous = false;
+  let restored = false;
   for (const name of registrationNames(registry, token)) {
     if (!isGeneratedFilename(registry, name)) continue;
     const record = records?.get(name);
@@ -266,14 +267,24 @@ function generatedAllocation(block, registry, token, filename) {
     const current = contributor
       ? contributor.identities.has(identity)
       : identity === token;
-    if (!current && !contributor?.predecessors?.has(identity)) continue;
-    const provider =
-      contributor?.predecessors?.get(identity) ??
-      record?.provider ??
-      generatedProviders.get(token);
-    if (!sameProvider(provider, registry, origins, name, identify)) continue;
-    // An unchanged copy can appear after any number of overrides.
-    if (current) return name;
+    const provider = record?.provider ?? generatedProviders.get(token);
+    if (current && sameProvider(provider, registry, origins, name, identify))
+      return name;
+    const prior = contributor?.predecessors?.get(identity);
+    if (!prior) continue;
+    // Prefer a restoration of the accepted pair to any number of forks.
+    // A unique override is a fallback only while its own provider is live.
+    if (sameProvider(prior.provider, registry, origins, name, identify)) {
+      if (!restored) {
+        restored = true;
+        selected = undefined;
+        ambiguous = false;
+      }
+    } else if (
+      restored ||
+      !sameProvider(prior.guard ?? provider, registry, origins, name, identify)
+    )
+      continue;
     if (selected !== undefined) ambiguous = true;
     selected = name;
   }
@@ -352,12 +363,12 @@ function acceptGeneratedAllocation(
   const identity = location.allocation || token;
   const {identities, predecessors} = contributor;
   // A restored descriptor can revive a detached identity directly.
-  const guard = predecessors?.get(identity);
+  const prior = predecessors?.get(identity);
   if (
     identities.has(identity) ||
-    (guard &&
+    (prior &&
       sameProvider(
-        guard,
+        prior.provider,
         registry,
         originsOf(registry),
         filename,
@@ -2242,9 +2253,12 @@ function rememberOrigin(record, field, origins, key) {
 // are restored. A projection that actually sees the edited entry receives
 // the new allocation instead. Keep the proof on the registry so a detached
 // Block needs only its identity, even for a getter bound to a receiver.
-function inheritAllocation(contributor, identity, guard) {
+function inheritAllocation(contributor, identity, provider, guard) {
   const predecessors = (contributor.predecessors ??= new Map());
-  if (!guard || !predecessors.has(identity)) predecessors.set(identity, guard);
+  // Keep the predecessor's accepted pair even when a unique successor
+  // can be followed. A direct edit separately suspends that fallback.
+  if (!guard || !predecessors.has(identity))
+    predecessors.set(identity, {provider, guard});
 }
 
 function compose(registries, overlay, authoredNames, active) {
@@ -2320,7 +2334,8 @@ function compose(registries, overlay, authoredNames, active) {
           if (!live) {
             // The first projection can accept a unique provider supplied
             // at generation. Later edits require the accepted descriptors.
-            inheritAllocation(contributor, identity, previous && accepted);
+            const guard = previous && accepted;
+            inheritAllocation(contributor, identity, guard, guard);
             continue;
           }
           if (!successors.has(identity))
@@ -2330,13 +2345,17 @@ function compose(registries, overlay, authoredNames, active) {
             });
           successors.get(identity).records.set(contributor, name);
         }
-        for (const [id, guard] of prior?.predecessors || []) {
-          const matches = guard
-            ? sameProvider(guard, registry, origins, key, identify)
-            : live;
+        for (const [id, predecessor] of prior?.predecessors || []) {
+          const {provider = accepted, guard} = predecessor;
+          const matches =
+            sameProvider(provider, registry, origins, key, identify) ||
+            (guard
+              ? sameProvider(guard, registry, origins, key, identify)
+              : live);
           inheritAllocation(
             contributor,
             id,
+            provider,
             matches ? undefined : guard ?? accepted,
           );
         }
@@ -2389,7 +2408,7 @@ function compose(registries, overlay, authoredNames, active) {
       ) {
         contributor.identities.add(identity);
         contributor.predecessors?.delete(identity);
-      } else inheritAllocation(contributor, identity);
+      } else inheritAllocation(contributor, identity, provider);
     }
   }
   for (const {registrations} of allocations.values())

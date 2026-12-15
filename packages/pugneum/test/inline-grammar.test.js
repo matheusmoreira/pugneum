@@ -3880,3 +3880,50 @@ test('calls newly exposed in a generated label keep their own arguments', () => 
     '<table><tbody><tr><td><a href="/r">#{@[}] ![k#{v} <b>#{v}</b>]</a></td><td><a href="/key">k#{v}</a></td></tr></tbody></table>',
   );
 });
+
+test('brackets in a complete following group cannot erase a literal title', () => {
+  for (const example of ['\\@[x', '\\![x', '\\^[x', '\\@[q *(x]) t']) {
+    const first = '?(\\@[)] ' + example + ')';
+    const left = pg.render('p ' + first).slice(3, -4);
+    assert.match(left, /<abbr title=/);
+    for (const second of [
+      '*(x])',
+      '*(\\@[)])',
+      '#(i(t="]"))',
+      '!(p)(title="]")',
+      '*(x)',
+    ]) {
+      const right = pg.render('p ' + second, {warnings: []}).slice(3, -4);
+      const input = first + ' ' + second;
+      assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
+      const raw = lex('p 🚲 ' + input);
+      const tokens = parse.expandInline(raw);
+      assert.deepEqual(parse(raw), parse(tokens), input);
+      assert.equal(
+        tokens.find((t) => t.type === 'end-interpolation').loc.start.column,
+        'p 🚲 '.length + first.length,
+        input,
+      );
+      const render = (s) => pg.render(s, {warnings: []});
+      assert.equal(
+        render('p ' + input),
+        '<p>' + left + ' ' + right + '</p>',
+        input,
+      );
+      assert.equal(
+        render('p.\r\n  ' + first + '\r\n  ' + second),
+        '<p>' + left + '\n' + right + '</p>',
+        input,
+      );
+      assert.equal(
+        render(':table\n  | ' + first + ' | ' + second + ' |'),
+        '<table><tbody><tr><td>' +
+          left +
+          '</td><td>' +
+          right +
+          '</td></tr></tbody></table>',
+        input,
+      );
+    }
+  }
+});

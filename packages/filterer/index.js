@@ -1212,7 +1212,10 @@ function restoreSourceState(state) {
     )
       continue;
     if (record.descriptor) {
-      Object.defineProperty(
+      // A callback can make the installed descriptor permanent. As for
+      // key deletion above, continue restoring the other registrations
+      // and keep the failure that caused this rollback.
+      Reflect.defineProperty(
         record.sources,
         generatedSourceOrigins,
         record.descriptor,

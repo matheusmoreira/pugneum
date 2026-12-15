@@ -1470,20 +1470,38 @@ function trackLocations(
       entry = {
         revision,
         present: descriptor !== undefined,
-        table: descriptor?.value,
         getter: descriptor?.get,
       };
+      if (!entry.getter) entry.table = descriptor?.value;
       (tables ??= new WeakMap()).set(registry, entry);
     }
     return entry;
   }
   function readOrigins(registry) {
     const entry = captureOrigins(registry);
-    if (entry?.getter) {
+    if (entry?.getter && !Object.hasOwn(entry, 'table'))
       entry.table = Reflect.apply(entry.getter, registry, []);
-      entry.getter = undefined;
-    }
     return entry?.table;
+  }
+  // Input attribution uses the accepted table. Registration must write
+  // through the edge still present after that lookup. A caller can remove
+  // it or supply a different table, even from an origin entry getter.
+  function originDestination(registry) {
+    const entry = captureOrigins(registry);
+    let table = readOrigins(registry);
+    let descriptor = Object.getOwnPropertyDescriptor(registry, originsKey);
+    if (descriptor?.get && descriptor.get !== entry.getter) {
+      // Only a new provider needs a read. It can in turn replace itself.
+      const seen = new Map([[entry.getter, table]]);
+      while (descriptor?.get && !seen.has(descriptor.get)) {
+        table = Reflect.apply(descriptor.get, registry, []);
+        seen.set(descriptor.get, table);
+        descriptor = Object.getOwnPropertyDescriptor(registry, originsKey);
+      }
+      if (descriptor?.get) table = seen.get(descriptor.get);
+    }
+    if (descriptor && !descriptor.get) table = descriptor.value;
+    return {descriptor, table};
   }
   const carriers = trackCarriers(read, {refresh, readOrigins});
   const initialSources = options.sources;
@@ -2253,6 +2271,7 @@ function trackLocations(
     afterCallback,
     refreshEntries,
     readOrigins,
+    originDestination,
     copySources(registry) {
       return copyRegistry([registry], undefined, readOrigins);
     },
@@ -2438,13 +2457,20 @@ function trackLocations(
         lazySourceRevisions.get(initialSources)?.has(filename)
       );
     },
-    reserveOrigins(registry, origins) {
+    reserveOrigins(registry, origins, replacement) {
       const current = revisions.byRegistry.get(registry);
-      if (registry === indexedRegistry && current === indexedRevision) return;
+      if (
+        !replacement &&
+        registry === indexedRegistry &&
+        current === indexedRevision
+      )
+        return;
       // A newly composed registry already contains every surviving terminal
       // origin. Claims held only by a withdrawn publisher expire with it.
       priorOrigins.clear();
       reserveAuthoredOrigins(priorOrigins, registry, origins);
+      if (replacement)
+        reserveAuthoredOrigins(priorOrigins, options.sources, replacement);
       indexedRegistry = registry;
       indexedRevision = current;
     },

@@ -3110,3 +3110,44 @@ test('literalizing a failed group cannot change the diagnostic owner', () => {
       s,
     );
 });
+
+test('a brace beyond the enclosing group cannot finish a variable', () => {
+  const defs = 'references\n  r /r\n';
+  for (const [left, content] of [
+    ['*(#{x)', '<strong>#{x</strong>'],
+    ['#(b#{x)', '<b>#{x</b>'],
+    ['#(em #{x)', '<em>#{x</em>'],
+    ['@[r #{x]', '<a href="/r">#{x</a>'],
+    ['?("word" #{x)', '<abbr title="#{x">word</abbr>'],
+  ])
+    for (const [right, tail] of [
+      ['*(#{v})', '<strong>#{v}</strong>'],
+      ['*(a})', '<strong>a}</strong>'],
+      ['b }', 'b }'],
+    ]) {
+      const line = left + ' | ' + right;
+      assert.equal(parse.scanInlineGroup(line, 0), left.length, line);
+      const generated = parse.escapeInlineInterpolations(line);
+      assert.equal(
+        parse.scanInlineGroup(generated, 0),
+        parse.escapeInlineInterpolations(left).length,
+        line,
+      );
+      const row = ':table\n  | ' + line + ' |';
+      assert.equal(
+        pg.render(defs + row, {warnings: []}),
+        '<table><tbody><tr><td>' +
+          content +
+          '</td><td>' +
+          tail +
+          '</td></tr></tbody></table>',
+        line,
+      );
+      if (!left.startsWith('?'))
+        assert.throws(
+          () => paragraph(left + ' ' + right),
+          {code: 'PUGNEUM:NO_END_BRACKET'},
+          line,
+        );
+    }
+});

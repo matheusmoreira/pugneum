@@ -3454,10 +3454,10 @@ test('diagnostic evidence preserves an introducer at each expression head', () =
     ]) {
       const source = '![r \\@[x] #(i(a A)' + gap + '#{!(} ' + later + ' ])';
       const generated = parse.prepareInlineText(source);
-      const head = '![r \\@[x] #(i(a A)' + (gap || '| ') + '\\#{!\\(} ';
+      const head = '![r \\@[x] #(i(a A)' + (gap || '|') + '\\#{!\\(} ';
       const expected =
         head +
-        later.replace(/([ib])(#\{)/, '$1| $2').replace('#{', '\\#{') +
+        later.replace(/([ib])(#\{)/, '$1|$2').replace('#{', '\\#{') +
         ' ])';
       assert.equal(generated.text, expected, source);
       assert.equal(generated.scanInlineGroup(0), 9, source);

@@ -409,15 +409,16 @@ class InlineReader extends Lexer {
   }
 
   emitVariable() {
+    // A literal at an expression head needs a text introducer. Omit its
+    // optional space, which would split an unquoted abbreviation word.
+    const prefix = '|\\';
     if (!this.inlineMarkers) {
       const variable = parseVariableAt(this.input, 0);
       if (variable.error)
-        return this.consume(this.skipInvalidVariable(variable, '| \\'));
+        return this.consume(this.skipInvalidVariable(variable, prefix));
       return super.emitVariable(variable);
     }
-    // Generated text needs a text introducer at an expression head. It
-    // supplies no visible bytes, including immediately after a tag name.
-    this.recordInlineMarker(0, '| \\');
+    this.recordInlineMarker(0, prefix);
     this.consume(2);
     this.incrementColumn(2);
   }

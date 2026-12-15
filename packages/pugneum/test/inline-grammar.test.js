@@ -3845,3 +3845,38 @@ test('diagnostic evidence preserves an introducer at each expression head', () =
       );
     }
 });
+
+test('calls newly exposed in a generated label keep their own arguments', () => {
+  const defs = 'references\n  r /r\n  k#{v} /key\nmixin ex(a)\n  b #{a}\n';
+  const key = '@[k#{v}]';
+  const label = '@[r #{@[}] ![k#{v} #(+ex(#{v}))]]';
+  const generated = '@[r \\#{@[}] ![k\\#{v} #(+ex("\\#{v}"))]]';
+  for (const prefix of ['', '🚲 #{intro} ', '📚 #{intro}\r\n   ']) {
+    const s = prefix + label + ' ' + key;
+    const view = parse.prepareInlineText(s);
+    assert.equal(
+      view.text,
+      prefix.replace('#{', '\\#{') + generated + ' ' + key,
+    );
+    assert.equal(
+      view.scanInlineGroup(prefix.length),
+      prefix.length + label.length,
+    );
+    assert.equal(
+      view.scanInlineGroup(prefix.length + label.length + 1),
+      s.length,
+    );
+    assert.equal(parse.escapeInlineInterpolations(view.text), view.text);
+  }
+  const input =
+    defs +
+    'mixin demo(v)\n  :table\n    | ' +
+    label +
+    ' | ' +
+    key +
+    ' |\n+demo(BOUND)';
+  assert.equal(
+    pg.render(input, {warnings: []}),
+    '<table><tbody><tr><td><a href="/r">#{@[}] ![k#{v} <b>#{v}</b>]</a></td><td><a href="/key">k#{v}</a></td></tr></tbody></table>',
+  );
+});

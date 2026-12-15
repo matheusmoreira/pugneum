@@ -2237,3 +2237,58 @@ test('filter() leaves the Toc node unresolved; link.resolve resolves it', () => 
   assert.ok(!types.includes('Toc'), 'link.resolve must resolve the Toc away');
   assert.ok(types.includes('Tag'), 'resolved nav/ol/li/a Tag nodes present');
 });
+
+test('source cleanup keeps the original filter failure after a callback locks a registry', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const direct of [false, true])
+    for (const lock of [Object.preventExtensions, Object.seal, Object.freeze]) {
+      const root = filter(parseSource(':first', {filename}), {
+        first: {type: 'pugneum', filter: () => 'p Old'},
+      });
+      const registry = filter.sources(root);
+      const table = registry[origins];
+      const originalKeys = Reflect.ownKeys(registry);
+      const calls = parseSource(':new\n:next\n:fail', {filename}).nodes;
+      root.nodes.push(...calls);
+      const failure = new Error('failed after both registrations');
+      const filters = {
+        new: {
+          type: 'pugneum',
+          filter() {
+            Object.freeze(table);
+            return 'p New';
+          },
+        },
+        next: {
+          type: 'pugneum',
+          filter() {
+            lock(registry);
+            return 'p Next';
+          },
+        },
+        fail: {
+          type: 'text',
+          filter() {
+            throw failure;
+          },
+        },
+      };
+      assert.throws(
+        () => filter(root, filters, direct ? {sources: registry} : {}),
+        (err) => {
+          assert.equal(err.code, 'PUGNEUM:FILTER_ERROR', lock.name);
+          assert.equal(err.cause, failure);
+          return true;
+        },
+      );
+      assert.equal(filter.sources(root), registry);
+      for (const [i, call] of calls.entries()) {
+        assert.equal(root.nodes[i + 1], call);
+        assert.equal(call.type, 'Filter');
+      }
+      if (lock === Object.preventExtensions) {
+        assert.deepEqual(Reflect.ownKeys(registry), originalKeys);
+        assert.equal(registry[origins], table);
+      }
+    }
+});

@@ -416,7 +416,7 @@ function copySourceIdentities(copy, original, isRegistry) {
   copyScalarInputs(copy, original);
   const implicit = implicitInputs.get(original);
   if (implicit && !Object.getOwnPropertyDescriptor(copy, registryKey)?.value)
-    implicitInputs.set(copy, implicit);
+    implicitInputs.set(copy, new Set(implicit));
   const location = scalarLocations.get(original);
   if (location) scalarLocations.set(copy, {...location});
   const generated = generatedEntries.get(original);
@@ -720,12 +720,27 @@ const independentInput = Object.freeze(Object.create(null));
 // any particular generated registration. Keep this proof off string keys.
 const authoredInputs = Symbol.for('pugneum.authoredInputs');
 
-// The document owns its authored identity until its first successful
+// An extending document contributes its inputs to the owned layout root.
+// Graph copies have their own sets, so the original layout stays independent.
+function inheritAuthoredInputs(layout, entry) {
+  const tokens = implicitInputs.get(entry);
+  if (!tokens) return;
+  let inherited = implicitInputs.get(layout);
+  if (!inherited) implicitInputs.set(layout, (inherited = new Set()));
+  for (const token of tokens) inherited.add(token);
+}
+
+function retainAuthoredInputs(root, registry) {
+  const tokens = implicitInputs.get(root);
+  if (!tokens) return;
+  const retained = inputTokens(registry, authoredInputs);
+  for (const token of tokens) retained.add(token);
+}
+
+// The document owns its authored identities until its first successful
 // publication. A caller can reuse the same options map after a failed pass.
 function publishAuthoredInput(root, registry) {
-  const token = implicitInputs.get(root);
-  if (!token) return;
-  inputTokens(registry, authoredInputs).add(token);
+  retainAuthoredInputs(root, registry);
   implicitInputs.delete(root);
 }
 
@@ -2066,9 +2081,11 @@ function trackLocations(
     },
     authoredInputToken(filename, registry, previous) {
       if (!registry) {
-        if (previous === undefined && !implicitInputs.has(root))
-          implicitInputs.set(root, Symbol());
-        return implicitInputs.get(root);
+        let tokens = implicitInputs.get(root);
+        if (previous !== undefined)
+          return tokens?.has(previous) ? previous : undefined;
+        if (!tokens) implicitInputs.set(root, (tokens = new Set([Symbol()])));
+        return tokens.values().next().value;
       }
       if (previous === undefined) return inputToken(registry, authoredInputs);
       if (
@@ -2412,8 +2429,7 @@ function inheritAllocation(contributor, identity, provider, guard) {
 
 function compose(registries, overlay, authoredNames, active) {
   const sources = merge();
-  const implicit = implicitInputs.get(registries);
-  if (implicit) inputTokens(sources, authoredInputs).add(implicit);
+  retainAuthoredInputs(registries, sources);
   const originsOut = sources[originsKey];
   const registryCopies = new Map([
     [sources, sources],
@@ -2643,6 +2659,7 @@ module.exports = {
   generatedToken,
   hasGeneratedToken,
   hasPhysicalSource,
+  inheritAuthoredInputs,
   lazySourceRevisions,
   lookup,
   markChanged,

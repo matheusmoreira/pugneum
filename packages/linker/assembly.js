@@ -2,7 +2,9 @@ const walk = require('pugneum-walker');
 const {
   acceptGeneratedAllocation,
   bindGeneratedSource,
+  inheritAuthoredInputs,
   isGeneratedBinding,
+  publishAuthoredInput,
   remapScalarBody,
 } = require('pugneum-error/source-registry');
 const cloneGraph = require('pugneum-walker/clone-graph');
@@ -123,15 +125,15 @@ function assemble(ast, options) {
   const result = linkInner(ast, options, state, 0);
   // An extends chain returns the layout root, which can have a different
   // source carrier from the entry that supplied this stage's registry.
-  if (
-    state.ownership.registryCopies &&
-    result[retainedSources] !== options.sources
-  )
-    Object.defineProperty(result, retainedSources, {
-      configurable: true,
-      writable: true,
-      value: options.sources,
-    });
+  if (state.ownership.registryCopies) {
+    if (result[retainedSources] !== options.sources)
+      Object.defineProperty(result, retainedSources, {
+        configurable: true,
+        writable: true,
+        value: options.sources,
+      });
+    publishAuthoredInput(result, options.sources);
+  }
   return result;
 }
 
@@ -234,6 +236,7 @@ function linkInner(ast, options, state, depth, inheritedNames) {
     invalidateSlotSummary(parent, state);
     state.declaredBlocks.set(parent, findDeclaredBlocks(parent, state));
     state.extendedTrees.add(parent);
+    inheritAuthoredInputs(parent, ast);
     return parent;
   }
   state.declaredBlocks.set(ast, findDeclaredBlocks(ast, state));

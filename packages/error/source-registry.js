@@ -203,6 +203,9 @@ function localRegistration(registry, scope, key, identify) {
   const origin = registrationOrigin(parent, key, identify);
   let match;
   for (const token of tokens) {
+    // A detached Block identifies a contributor. Only the live publisher
+    // can confirm its registration at the selected name.
+    if (token !== primary && !hasGeneratedToken(parent, key, token)) continue;
     for (const name of registrationNames(registry, token)) {
       if (match?.name !== name) {
         if (
@@ -1006,8 +1009,9 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     // equivalence, including when an unrelated key keeps both maps distinct.
     for (const record of localReferences) {
       const registry = roots.get(record);
-      if (rootFor(record, 'Mixin') !== owners.get(record))
-        changed.add(syntaxFamily(registry));
+      const carrier =
+        rootFor(record, 'Mixin') || references.get(record).parent.registry;
+      if (carrier !== owners.get(record)) changed.add(syntaxFamily(registry));
     }
     for (const family of changed) refresh?.(family);
   }
@@ -1050,15 +1054,13 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     if (!path || !binding || binding === path.registry) return;
     const {registry} = path;
     const key = read(record, 'filename', fields);
-    if (!isGeneratedFilename(registry, key)) return;
+    // Capture the accepted path even if this key currently has no origin.
+    // A later callback can publish or withdraw it without moving the Block.
     const enclosing = new Map();
     for (let outer = path; outer?.token; outer = outer.parent) {
       if (!Object.hasOwn(outer, 'key'))
         outer.key = read(outer.record, 'filename', outer.fields);
       if (outer.key !== key) continue;
-      // Incoming syntax can still be using its last assigned spelling.
-      // Only its projection can verify a different local allocation.
-      if (!hasGeneratedToken(registry, key, outer.token)) return;
       enclosing.set(key, [outer.token]);
       break;
     }
@@ -1078,6 +1080,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     if (!reference || carrier === registry || carrier === independentInput)
       return carrier;
     const {parent, key} = reference;
+    if (!isGeneratedFilename(parent.registry, key)) return carrier;
     if (
       separateDeclaration(
         registry,
@@ -1318,8 +1321,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
         if (role === 'Mixin') {
           const reference = declarationPath(record, path, fields);
           references.set(record, reference);
-          if (refresh && reference?.parent.enclosing.size)
-            localReferences.add(record);
+          if (refresh && reference) localReferences.add(record);
           else localReferences.delete(record);
         }
         own = rootFor(record, role);
@@ -1811,11 +1813,7 @@ function trackLocations(
         const token =
           edge.role === 'Block' &&
           Object.getOwnPropertyDescriptor(edge.record, generatedOutput)?.value;
-        enclose(
-          scope,
-          key,
-          token && hasGeneratedToken(registry, key, token) ? token : undefined,
-        );
+        enclose(scope, key, token);
       }
       return scope;
     }
@@ -1829,8 +1827,12 @@ function trackLocations(
       role,
       parentRecord,
       key,
-      carrier = carriers.rootFor(record, role),
       binding = carriers.roots.get(record),
+      // The syntax path can verify a rename that ordinary attachment
+      // could not. Start with the publisher, then check the projected key.
+      carrier = role === 'Mixin'
+        ? carriers.declarationPublisher(record, binding)
+        : carriers.rootFor(record, role),
     ) {
       if (role === 'MixinParameter') return;
       const parent = owners.get(parentRecord) || outer;
@@ -1896,7 +1898,12 @@ function trackLocations(
             registry,
           );
           enclose(scope, verified.name, token);
-        } else if (token) scope.names = undefined;
+        } else if (token) {
+          scope.names = undefined;
+          // This occurrence failed verification. It cannot widen the
+          // enclosing registration to every contributor at this spelling.
+          scope.enclosing.set(key, []);
+        }
         if (reference) enclose(scope, scope.names?.get(key) ?? key);
       }
       owners.set(record, scope);
@@ -1974,8 +1981,8 @@ function trackLocations(
           role,
           parents.get(record),
           key,
-          carrier,
           registry,
+          carrier,
         );
         if (!reference || !registry || carrier === registry) continue;
         const name = scope.names?.get(key) ?? key;
@@ -2040,9 +2047,8 @@ function trackLocations(
         // and leave the caller's bindings unpublished.
         let preview;
         for (const [node, owner] of owners) {
-          if (!owner.isolated) continue;
           carriers.owners.set(node, owner.local);
-          if (owner.local !== independentInput)
+          if (owner.isolated && owner.local !== independentInput)
             (preview ??= new Set(carriers.registries)).add(owner.local);
         }
         if (preview) {
@@ -2061,7 +2067,7 @@ function trackLocations(
         return {
           coordinates: current,
           preview,
-          carrier: scope.isolated ? scope.local : carrier,
+          carrier: scope.local,
         };
       });
     },

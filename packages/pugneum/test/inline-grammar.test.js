@@ -2803,3 +2803,89 @@ test('repeated bracket recovery preserves examples inside a rejected reference f
       });
     }
 });
+
+test('escaped prose keeps its grouping across an abbreviation title separator', () => {
+  for (const [term, open, visible] of [
+    ['\\*(x', 1, '*(x'],
+    ['a(\\@(x', 2, 'a(@(x'],
+    ['\\!(x(y', 2, '!(x(y'],
+    ['\\#(x\\*(y', 2, '#(x*(y'],
+    ['\\*(x!(p)', 1, '*(x<img src="p" alt="">'],
+    ['\\*(x)', 0, '*(x)'],
+    ['q(x', 1, 'q(x'],
+    ['\\(x', 0, '(x'],
+  ]) {
+    const title = 'y' + ')'.repeat(open) + '|z';
+    const item = '?(' + term + ' ' + title + ')';
+    const expected = '<abbr title="' + title + '">' + visible + '</abbr>';
+    assert.equal(parse.scanInlineGroup(item, 0), item.length, item);
+    const raw = lex('p ' + item);
+    const expanded = parse.expandInline(raw);
+    assert.equal(expanded.at(-2).loc.start.column, item.length + 2, item);
+    assert.deepEqual(parse(raw), parse(expanded));
+    assert.equal(pg.render('p ' + item), '<p>' + expected + '</p>', item);
+    assert.equal(
+      pg.render('p.\r\n  ?(' + term + '\r\n    ' + title + ')'),
+      '<p>' + expected + '</p>',
+      item,
+    );
+    assert.equal(
+      pg.render(':table\n  | ' + item + ' | next |'),
+      '<table><tbody><tr><td>' +
+        expected +
+        '</td><td>next</td></tr></tbody></table>',
+      item,
+    );
+    const incomplete = item.slice(0, -1);
+    assert.equal(parse.scanInlineGroup(incomplete, 0), -1, incomplete);
+    assert.throws(
+      () => paragraph(incomplete),
+      {code: 'PUGNEUM:NO_END_BRACKET'},
+      incomplete,
+    );
+  }
+});
+
+test('a complete abbreviation term can end at the separator after a child', () => {
+  const defs = 'references\n  k@[x /short\n';
+  const html = (s) => pg.render(defs + 'p ' + s).slice(3, -4);
+  for (const suffix of ['*(b])', '`(b])', '!(p)(title="]")', '*(*(b]))']) {
+    const word = '![k@[x]' + suffix;
+    const visible = html(word);
+    assert.match(visible, /src="\/short"/);
+    for (const quotation of ["'", '']) {
+      const term = quotation + word + quotation;
+      for (const title of ['', 'x', 'x]']) {
+        const item = '?(' + term + (title ? ' ' + title : '') + ')';
+        const expected =
+          '<abbr' +
+          (title ? ' title="' + title + '"' : '') +
+          '>' +
+          visible +
+          '</abbr>';
+        assert.equal(parse.scanInlineGroup(item, 0), item.length, item);
+        assert.equal(html(item), expected, item);
+        const raw = lex('p ' + item);
+        const expanded = parse.expandInline(raw);
+        assert.equal(
+          expanded.find((t) => t.type === 'start-ref-image').val,
+          'k@[x',
+        );
+        assert.deepEqual(parse(raw), parse(expanded));
+        checkNeighbors(
+          defs,
+          item,
+          '*(next)',
+          expected,
+          '<strong>next</strong>',
+        );
+        if (title)
+          assert.equal(
+            pg.render(defs + 'p.\r\n  ?(' + term + '\r\n    ' + title + ')'),
+            '<p>' + expected + '</p>',
+            item,
+          );
+      }
+    }
+  }
+});

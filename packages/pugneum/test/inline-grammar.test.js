@@ -3735,3 +3735,31 @@ test('a head-like phrase inside a group is ordinary inline text', () => {
     );
   }
 });
+
+test('a group can close beyond a heading phrase without using any of its punctuation', () => {
+  const defs = 'references\n  r /r\n';
+  for (const head of [
+    'td(title="hey")',
+    'th(title="!(p alt)")',
+    'td(title="a|b")',
+  ])
+    for (const content of [
+      '![r \\@[example] left | ' + head + ' right]',
+      '@[r \\@[example] left | ' + head + ' right]',
+      '*(\\@[x) | ' + head + ' ]y)',
+    ]) {
+      const html = pg
+        .render(defs + 'p ' + content, {warnings: []})
+        .slice(3, -4);
+      assert.equal(parse.scanInlineGroup(content, 0), content.length, content);
+      assert.equal(
+        pg.render(defs + ':table\n  | ' + content + ' | td(title="]") end |', {
+          warnings: [],
+        }),
+        '<table><tbody><tr><td>' +
+          html +
+          '</td><td title="]">end</td></tr></tbody></table>',
+        content,
+      );
+    }
+});

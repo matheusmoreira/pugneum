@@ -32,106 +32,25 @@ const {
 const {MAX_PARSE_DEPTH, Parser} = require('./parser');
 const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
 
-// Every disputed sibling must parse on its own. Use the ordinary inline
-// reader and parser with private diagnostics. Reuse the proposed span and
-// all its completed children so nested decisions stay local to this reading.
-function assessGroup(
-  str,
-  start,
-  close,
-  end,
-  referenceText,
-  children,
-  evidence = new TrialEvidence(),
-) {
-  const source = str.slice(start, end);
-  const trial = new InlineReader(
-    '',
-    {},
-    {
-      originalInput: source,
-      evidence,
-      referenceText,
-      childSpan: (column) =>
-        column === 1 ? close - start : children?.get(start + column - 1),
-    },
-  );
+// Generated text can turn an invalid variable into ordinary punctuation.
+// Preserve an actual malformed expression before that happens. Validate the
+// head with the same parser that will read it, independently of its body.
+function invalidHead(reader) {
+  const head = readHead(reader);
+  if (!head || head.malformed) return true;
+  const tokens = reader.tokens.slice();
+  // A colon can introduce the text that follows this head.
+  if (tokens.at(-1)?.type === ':') tokens.pop();
+  if (!tokens.length) return false;
+  tokens.push(reader.tokEnd(reader.tok('eos')));
   try {
-    trial.addText('text', source);
-    if (!evidence.malformed) {
-      trial.tokens.push(trial.tokEnd(trial.tok('eos')));
-      const parser = new Parser(trial.tokens, {mixinContext: ['def']});
-      parser.parseInlineNode();
-      parser.expect('eos');
-      return 'group';
-    }
+    const parser = new Parser(tokens, {mixinContext: ['def']});
+    parser.parseExpr();
+    parser.expect('eos');
+    return false;
   } catch (error) {
     if (!error.code?.startsWith('PUGNEUM:')) throw error;
-  }
-  return evidence.hasInvalidOwner() ? 'diagnostic' : 'literal';
-}
-
-// A structural scan cannot tell which fields of an abbreviation, resource
-// or reference will emit an image. Keep each interpolation's own token list
-// while its child reader fills it, even when a later token fails.
-class TrialEvidence {
-  readers = [];
-
-  track(child, parent) {
-    const entry = {tokens: child.tokens, parent};
-    this.readers.push(entry);
-    return entry;
-  }
-
-  read(child) {
-    const head = readHead(child);
-    if (head) {
-      if (head.malformedAt !== undefined) this.malformed = true;
-      child.trial.head = head;
-      child.trial.eos = child.tokEnd(child.tok('eos'));
-    }
-    child.getTokens();
-  }
-
-  hasInvalidOwner() {
-    // Readers hand off tokens only on success. Walk the original reader
-    // tree from leaves to root so completed children survive a later error
-    // in a mapped field or an interpolated expression.
-    for (let i = this.readers.length - 1; i >= 0; i--) {
-      const {tokens, parent, head, eos, descendant} = this.readers[i];
-      const image = tokens.findLastIndex(
-        (token) =>
-          token.type === 'start-ref-image' ||
-          (token.type === 'tag' && token.val.toLowerCase() === 'img'),
-      );
-      if (image < 0 && !descendant) continue;
-      if (parent) parent.descendant = true;
-      if (!head) continue;
-      const {end, malformedAt} = head;
-      // Colon expressions form a chain. The deepest image has all the
-      // preceding owners. An image in the body belongs to the whole chain.
-      // Exclude the image itself and the separator before the child.
-      // A plain text expression has no tag head to validate.
-      let limit = end;
-      if (!descendant && image < end) {
-        if (tokens[image - 1]?.type !== ':') continue;
-        limit = image;
-      }
-      if (tokens[limit - 1]?.type === ':') limit--;
-      if (malformedAt !== undefined && malformedAt <= limit) return true;
-      if (!limit) continue;
-      try {
-        const parser = new Parser([...tokens.slice(0, limit), eos], {
-          mixinContext: ['def'],
-        });
-        parser.parseExpr();
-        parser.expect('eos');
-      } catch (error) {
-        if (!error.code?.startsWith('PUGNEUM:')) throw error;
-        return true;
-      }
-    }
-    return false;
+    return true;
   }
 }
 
@@ -437,8 +356,7 @@ class InlineReader extends Lexer {
   skipInvalidVariable(variable, prefix = '\\') {
     if (!this.evidence || variable.length === undefined)
       this.raiseVariableError(variable);
-    this.evidence.malformed = true;
-    this.evidence.variables?.set(this.inlineOffset + this.colno - 1, {
+    this.evidence.variables.set(this.inlineOffset + this.colno - 1, {
       length: variable.length,
       prefix,
     });
@@ -553,7 +471,6 @@ class InlineReader extends Lexer {
         if (!this.evidence || !error.code?.startsWith('PUGNEUM:')) throw error;
         // Only a trial can resume after a failed sibling. The same grammar
         // must have a complete boundary before we visit any later children.
-        this.evidence.malformed = true;
         const end = scanInlineGroupAt(
           value,
           0,
@@ -755,7 +672,6 @@ class InlineReader extends Lexer {
         locationMap,
       },
     );
-    if (this.evidence) child.trial = this.evidence.track(child, this.trial);
     return child;
   }
 
@@ -765,8 +681,8 @@ class InlineReader extends Lexer {
       boundedText,
       nested: true,
     });
-    if (this.evidence) this.evidence.read(child);
-    else child.getTokens();
+    if (this.evidence && invalidHead(child)) this.evidence.invalid = true;
+    child.getTokens();
     return child;
   }
 
@@ -854,23 +770,32 @@ class InlineReader extends Lexer {
     this.tokens.push(this.tokEnd(tok));
   }
 
-  // A malformed tag and its image can be nested inside a larger group.
-  // Assess exactly the selected span, reusing the same child boundaries.
+  // Reuse the selected boundaries so only markers in actual prose count.
+  // A code span, title or URL that looks like a tag has no head to parse.
   recordDiagnostic(opener, close) {
     const {line, opaque} = this.inlineMarkers;
-    if (!line.slice(opener, close).includes('#{')) return;
-    const evidence = new TrialEvidence();
-    evidence.variables = new Map();
-    const decision = assessGroup(
-      line,
-      opener,
-      close,
-      close + 1,
-      this.referenceText,
-      this.committed,
-      evidence,
+    const source = line.slice(opener, close + 1);
+    if (!source.includes('#{') || !source.includes('#(')) return;
+    const evidence = {variables: new Map(), invalid: false};
+    const reader = new InlineReader(
+      '',
+      {},
+      {
+        originalInput: source,
+        evidence,
+        referenceText: this.referenceText,
+        childSpan: (column) =>
+          column === 1
+            ? close - opener
+            : this.committed.get(opener + column - 1),
+      },
     );
-    if (decision === 'diagnostic')
+    try {
+      reader.addText('text', source);
+    } catch (error) {
+      if (!error.code?.startsWith('PUGNEUM:')) throw error;
+    }
+    if (evidence.invalid)
       for (const [start, variable] of evidence.variables)
         opaque.set(opener + start, variable);
   }

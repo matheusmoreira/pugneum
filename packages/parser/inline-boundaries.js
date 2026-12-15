@@ -42,13 +42,13 @@ function inlineHead(str, start) {
   };
 }
 
-// The boundary scan needs the body mode. The trial reader also keeps the
-// token boundary between the head (including colon children) and its body.
+// Stop at the start of the body, including after any colon children.
+// An unclosed field has no body boundary. A closed invalid field still does.
 function readHead(reader) {
   // Trials operate on one folded logical line. A lexical failure can leave
   // the diagnostic column inside a field whose entire input was consumed.
   const endColumn = reader.colno + reader.input.length;
-  let malformedAt;
+  let malformed = false;
   while (!endsHead(reader.input, 0)) {
     const before = reader.input;
     try {
@@ -56,7 +56,7 @@ function readHead(reader) {
     } catch (error) {
       if (!error.code?.startsWith('PUGNEUM:')) throw error;
       if (reader.unclosedField) return;
-      malformedAt ??= reader.tokens.length;
+      malformed = true;
       // A delimited field can fail after consuming its entire spelling.
       // Continue with the actual lexer so a following colon child still
       // chooses its own text mode. The committed reader reports the error.
@@ -72,7 +72,7 @@ function readHead(reader) {
       reader.colno = endColumn - reader.input.length;
     }
   }
-  return {malformedAt, end: reader.tokens.length};
+  return {malformed};
 }
 
 // A reference name has no inline grammar. Only the field separator and

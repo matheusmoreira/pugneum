@@ -935,6 +935,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
   const families = familyIndex();
   const queries = familyIndex();
   const aliases = new Map();
+  const localReferences = new Set();
   let checked = revisions.current;
   function match(registry, family, restricted) {
     const selected = family
@@ -958,7 +959,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
   // Exact references never depend on descriptor comparisons.
   function synchronize(afterCallback = false) {
     if (
-      !aliases.size ||
+      (!aliases.size && !localReferences.size) ||
       (!afterCallback && checked >= (revisions.lastFamilyChange || 0))
     )
       return;
@@ -977,6 +978,13 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
       for (const [restricted, selected] of prior)
         if (match(alias, families.get(family), restricted) !== selected)
           changed.add(family);
+    }
+    // A matching local registration can change independently of whole-map
+    // equivalence, including when an unrelated key keeps both maps distinct.
+    for (const record of localReferences) {
+      const registry = roots.get(record);
+      if (referenceFor(record) !== owners.get(record))
+        changed.add(syntaxFamily(registry));
     }
     for (const family of changed) refresh?.(family);
   }
@@ -1012,6 +1020,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
   // Leave them unread when registering the root ahead of validation.
   function declarationPath(record, path, fields) {
     references.delete(record);
+    localReferences.delete(record);
     const binding = roots.get(record);
     if (!path || !binding || binding === path.registry) return;
     const {registry} = path;
@@ -1029,6 +1038,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
       break;
     }
     references.set(record, {parent: {registry, enclosing}, key});
+    if (refresh && enclosing.size) localReferences.add(record);
   }
 
   // A restricted miss is a decision. A waiting declaration cannot
@@ -1094,6 +1104,13 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     },
     publisher,
     declarationPublisher,
+    forget(record) {
+      localReferences.delete(record);
+      references.delete(record);
+      paths.delete(record);
+      roots.delete(record);
+      owners.delete(record);
+    },
     withdraw,
     rootFor,
     atFailure,
@@ -1350,8 +1367,7 @@ function trackLocations(
       deferred.delete(record);
       // The same record can return through a later syntax callback with a
       // different registry. Its next attachment must capture that provider.
-      carriers.roots.delete(record);
-      carriers.owners.delete(record);
+      carriers.forget(record);
       pending.delete(entry);
       release(entry);
     }

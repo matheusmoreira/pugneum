@@ -30,22 +30,31 @@ function headAt(line, start, delimiters) {
   return {open, end};
 }
 
-// Keep the original offsets while testing which fields really are heads.
-// If a group crosses a candidate without using any punctuation from it,
-// that candidate is part of the prose. Read it again in its actual role.
-function inlineGroups(line, start, delimiters) {
-  const fields = [];
+// The part before a prospective head has to stand on its own. In
+// particular, a pipe inside an ordinary group or a whole-cell quote cannot
+// introduce attributes. Keep the previous head in the trial so its text
+// starts in the same table context as it does in the complete row.
+function prospectiveHeads(line, delimiters, rejected) {
+  const boundaries = [];
   const pieces = [];
-  let copied = start;
-  for (let i = start; i < line.length; i++) {
+  let previous = 0;
+  let copied = 0;
+  for (let i = headAt(line, 0, delimiters)?.end ?? 0; i < line.length; i++) {
     if (line[i] === '\\') {
       i++;
       continue;
     }
-    if (!delimiters.has(line[i])) continue;
+    if (!delimiters.has(line[i]) || rejected.has(i)) continue;
     const field = headAt(line, i + 1, delimiters);
     if (!field) continue;
-    fields.push({boundary: i, ...field});
+    const prefix = scanRow(line.slice(previous, i), delimiters);
+    if (prefix.failure) {
+      // Only the unfinished cell can reach the next candidate.
+      previous += prefix.lastDelimiter;
+      continue;
+    }
+    boundaries.push(i);
+    previous = i;
     pieces.push(
       line.slice(copied, field.open),
       ' '.repeat(field.end - field.open),
@@ -54,40 +63,59 @@ function inlineGroups(line, start, delimiters) {
     i = copied - 1;
   }
   pieces.push(line.slice(copied));
-  const prose = parse.prepareInlineText(pieces.join(''));
-  let first = 0;
-  return function groupEnd(at) {
-    while (first < fields.length && fields[first].end <= at) first++;
-    const close = prose.scanInlineGroup(at - start);
-    const end = close === -1 ? -1 : start + close;
-    if (first === fields.length || (end !== -1 && end <= fields[first].open))
-      return end;
-    for (let next = first + 1; ; next++) {
-      if (next < fields.length && fields[next].open < end) continue;
-      const limit = fields[next]?.boundary ?? line.length;
-      const group = parse.prepareInlineText(line.slice(at, limit));
-      const length = group.scanInlineGroup(0);
-      if (length !== -1) return at + length;
-      // An unclosed group includes this pipe too.
-      if (limit === line.length) return -1;
+  return {boundaries, prose: pieces.join('')};
+}
+
+// A group can still cross a possible head without using any punctuation
+// from its attributes. Return that field to the parser and discard the
+// provisional marker roles along with the provisional group ends.
+function rowContext(line, delimiters = new Set('|')) {
+  const rejected = new Set();
+  for (;;) {
+    const {boundaries, prose} = prospectiveHeads(line, delimiters, rejected);
+    const spans = boundaries.length ? [] : undefined;
+    const result = scanRow(line, delimiters, prose, spans);
+    const before = rejected.size;
+    let next = 0;
+    for (let i = 0; i < boundaries.length; i++) {
+      const at = boundaries[i];
+      if (!result.protectedCharacters[at]) continue;
+      rejected.add(at);
+      if (i + 1 === boundaries.length) break;
+      // Independent groups can settle their fields together. If the real
+      // spelling changes a span, reconsider later candidates in the new
+      // context before releasing any more of their punctuation.
+      while (next < spans.length && spans[next].end <= at) next++;
+      const span = spans[next];
+      if (!span || span.start > at || boundaries[i + 1] < span.end) break;
+      const group = line.slice(span.start, span.end);
+      if (parse.prepareInlineText(group).scanInlineGroup(0) !== group.length)
+        break;
     }
-  };
+    if (rejected.size !== before) continue;
+    // Keep unread bytes intact for normalization. They provide no evidence
+    // about which candidate fields the parser actually crossed.
+    if (result.failure)
+      result.protectedCharacters.fill(1, result.failure.index);
+    return result;
+  }
 }
 
 // Mark payload characters before splitting or normalizing a row. Inline
 // constructs own their grammar; ordinary balanced groups and whole-cell quotes
 // retain the table's grouping rules. Offsets always refer to the input string.
-function rowContext(line, delimiters = new Set('|')) {
+function scanRow(line, delimiters, prose = line, spans) {
   const protectedCharacters = new Uint8Array(line.length);
   const groups = [];
   let quote = null;
   let quoteStart;
-  let groupEnd;
+  let inline;
+  let start;
   let emptyCell = true;
+  let lastDelimiter = 0;
   let head = headAt(line, 0, delimiters);
   function failure(message, index) {
-    protectedCharacters.fill(1, index);
-    return {protectedCharacters, failure: {message, index}};
+    return {protectedCharacters, lastDelimiter, failure: {message, index}};
   }
   for (let i = 0; i < line.length; i++) {
     const char = line[i];
@@ -102,10 +130,15 @@ function rowContext(line, delimiters = new Set('|')) {
     // A whole-cell quote preserves text, including active inline constructs.
     // A child's quotes must not close the containing cell quotation.
     if (lex.isInlineStart(line, i)) {
-      groupEnd ??= inlineGroups(line, i, delimiters);
-      const end = groupEnd(i);
-      if (end === -1)
+      if (!inline) {
+        start = i;
+        inline = parse.prepareInlineText(prose.slice(i));
+      }
+      const close = inline.scanInlineGroup(i - start);
+      if (close === -1)
         return failure('Unclosed inline construct in table row', i + 1);
+      const end = start + close;
+      spans?.push({start: i, end});
       protectedCharacters.fill(1, i, end);
       i = end - 1;
       emptyCell = false;
@@ -149,6 +182,7 @@ function rowContext(line, delimiters = new Set('|')) {
         );
       groups.pop();
     } else if (groups.length === 0 && delimiters.has(char)) {
+      lastDelimiter = i;
       emptyCell = true;
       head = headAt(line, i + 1, delimiters);
       continue;

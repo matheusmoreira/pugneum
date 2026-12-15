@@ -860,3 +860,31 @@ test('a generated reference cannot swallow a malformed sibling of its label', ()
     );
   }
 });
+
+test('marker protection respects complete child spans even when another marker changes', () => {
+  for (const q of ["'", '"']) {
+    const word = '*(' + q + 'x' + q + ')';
+    for (const between of ['} #{', '} *(ok) #{', '']) {
+      const first = '?(' + q + '#{' + word + between;
+      for (const opener of ['!(', '#(']) {
+        const item = first + opener + '} !() )' + q + ' title)';
+        const view = parse.prepareInlineText(item);
+        assert.ok(view.text.includes(word), item);
+        assert.equal(view.scanInlineGroup(0), item.length, item);
+        assert.equal(
+          parse.escapeInlineInterpolations(view.text),
+          view.text,
+          item,
+        );
+        const bad = {code: 'PUGNEUM:INVALID_IMAGE'};
+        for (const run of [
+          () => parse(lex('p ' + view.text)),
+          () => parse(parse.expandInline(lex('p ' + view.text))),
+          () => pg.render(':table\n  caption ' + item + '\n  | ok |'),
+          () => pg.render(':table\n  | ' + item + ' | next |'),
+        ])
+          assert.throws(run, bad, item);
+      }
+    }
+  }
+});

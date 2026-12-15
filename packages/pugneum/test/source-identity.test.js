@@ -236,6 +236,103 @@ test('an inactive locked scalar keeps the last committed source name', () => {
   }
 });
 
+test('layout substitution preserves the authored inputs of each root', () => {
+  for (const mode of [
+    'implicit',
+    'entry',
+    'layout',
+    'nested',
+    'later',
+    'frozen',
+  ]) {
+    let reads = 0;
+    const sources = {};
+    for (const key of ['host.pg', 'middle.pg', 'layout.pg'])
+      Object.defineProperty(sources, key, {
+        get() {
+          assert.equal(this, sources);
+          return 'frame ' + ++reads;
+        },
+      });
+    if (mode === 'frozen') Object.freeze(sources);
+    function publish(root) {
+      root.nodes.push(...parseAt(':gen').nodes);
+      filter(
+        root,
+        {gen: {type: 'pugneum', filter: () => 'p Other'}},
+        {sources},
+      );
+      root.nodes.pop();
+    }
+    function forward(source, filename, value) {
+      const root = parseAt(source, filename);
+      const [outer] = parseAt(':outer:text\n  ' + value, filename).nodes;
+      root.nodes.at(-1).nodes.push(outer.block);
+      filter(root, {}, {sources});
+      if (mode === value) publish(root);
+      return {root, outer};
+    }
+
+    const entry = forward(
+      'extends middle.pg\nblock content',
+      'host.pg',
+      'entry',
+    );
+    const middle = forward(
+      'extends layout.pg\nblock note',
+      'middle.pg',
+      'middle',
+    );
+    const layout = forward(
+      'block content\nblock note\nblock footer',
+      'layout.pg',
+      'layout',
+    );
+    const foreign = forward('block content', 'host.pg', 'foreign');
+    entry.root.nodes[0].file.ast = middle.root;
+    middle.root.nodes[0].file.ast = layout.root;
+    if (mode === 'nested') layout.root.nodes.push(make('p Other'));
+    const assembled = link.assemble(entry.root, {sources});
+    assert.equal(
+      !!filter.sources(assembled),
+      ['entry', 'layout', 'nested'].includes(mode),
+    );
+    const doc = walk(assembled, null, {clone: true});
+    if (mode === 'later' || mode === 'frozen') publish(doc);
+    for (const [index, {outer}] of [entry, middle, layout].entries()) {
+      const slot = doc.nodes[index];
+      outer.block = slot.nodes[0];
+      slot.nodes = [outer];
+    }
+    doc.nodes.push(foreign.outer);
+    reads = 0;
+    const seen = [];
+    filter(
+      doc,
+      {
+        outer: {
+          type: 'text',
+          filter(value, attrs, {invocation, body}) {
+            seen.push([value, invocation.source, body.source, reads]);
+            return value;
+          },
+        },
+      },
+      {sources: filter.sources(doc) || sources},
+    );
+    assert.deepEqual(
+      seen,
+      [
+        ['entry', 'frame 1', 'frame 1', 1],
+        ['middle', 'frame 2', 'frame 2', 2],
+        ['layout', 'frame 3', 'frame 3', 3],
+        ['foreign', 'frame 4', 'frame 5', 5],
+      ],
+      mode,
+    );
+  }
+});
+
 test('an include reserves its visible data path while the edge is live', () => {
   for (const first of [true, false]) {
     for (const mode of ['own', 'shadow', 'accessor', 'inherited']) {

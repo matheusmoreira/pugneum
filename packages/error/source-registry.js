@@ -230,7 +230,9 @@ function generatedAllocation(block, registry, token, filename) {
   const allocation = location?.token === token && location.allocation;
   // The receiving registry may never have seen this occurrence's local
   // name. Trust the assigned spelling only while the field still has it.
-  const assigned = allocation && location.filename;
+  const assigned = allocation
+    ? location.filename
+    : generatedProviders.get(token)?.filename;
   if (assigned && assigned !== filename) return;
   const candidates = [];
   for (const name of registrationNames(registry, token)) {
@@ -1841,7 +1843,7 @@ function trackLocations(
     registerGenerated(filename, origin, source) {
       const token = Symbol();
       rememberEntry(options.sources, filename, token);
-      generatedProviders.set(token, {source, origin});
+      generatedProviders.set(token, {filename, source, origin});
       markChanged(options.sources);
       if (indexedRegistry === options.sources)
         indexedRevision = revisions.byRegistry.get(options.sources);

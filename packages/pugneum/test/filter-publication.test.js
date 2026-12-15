@@ -830,3 +830,81 @@ test('failed publication after a callback freezes the map can be retried', () =>
   assert.equal(filter.sources(root)[next.filename], 'p More');
   assert.equal(registry[next.filename], undefined);
 });
+
+test('syntax metadata shares the accepted origin table before publication', () => {
+  for (const accessor of [false, true]) {
+    for (const replacement of ['neither', 'registry', 'origins']) {
+      const root = generate('p Local');
+      const registry = filter.sources(root);
+      const table = registry[origins];
+      if (accessor)
+        Object.defineProperty(registry, origins, {
+          get() {
+            assert.equal(this, registry);
+            return table;
+          },
+        });
+      if (replacement === 'registry') Object.freeze(registry);
+      if (replacement === 'origins') Object.freeze(table);
+      const data = Object.freeze({registry, table});
+      const text = Object.freeze({type: 'Text', val: 'Bar', data});
+      const [bring, next] = parseAt(':bring\n:more').nodes;
+      root.nodes.push(bring, next);
+      let accepted;
+      filter(root, {
+        bring: {type: 'syntax', filter: () => [text]},
+        more: {
+          type: 'pugneum',
+          filter() {
+            accepted = bring.nodes[0].data;
+            return 'p More';
+          },
+        },
+      });
+      assert.notEqual(accepted, data);
+      assert.equal(accepted.registry, registry);
+      assert.equal(accepted.table, table);
+      const published = bring.nodes[0].data;
+      assert.equal(published.registry, filter.sources(root));
+      assert.equal(published.table, published.registry[origins]);
+      assert.equal(published.table[next.filename], 'host.pg');
+      assert.equal(published.registry[next.filename], 'p More');
+      assert.equal(text.data, data);
+    }
+  }
+});
+
+test('syntax metadata follows a new origin table observed after a callback', () => {
+  const root = generate('p Local');
+  const registry = filter.sources(root);
+  let table = registry[origins];
+  Object.defineProperty(registry, origins, {
+    get() {
+      return table;
+    },
+  });
+  // This declaration has no publisher in the document. Sharing a table
+  // already used by the root must leave the other provider lazy.
+  const [card] = generate('mixin card\n  p Card').nodes[0].nodes;
+  Object.defineProperty(filter.sources(card), origins, {
+    get() {
+      assert.fail('unrelated table was read');
+    },
+  });
+  const [choose, bring] = parseAt(':choose\n:bring').nodes;
+  root.nodes.push(choose, bring, card);
+  filter(root, {
+    choose: {
+      type: 'text',
+      filter() {
+        table = {...table};
+        return '';
+      },
+    },
+    bring: {
+      type: 'syntax',
+      filter: () => [Object.freeze({type: 'Text', val: '', table})],
+    },
+  });
+  assert.equal(bring.nodes[0].table, table);
+});

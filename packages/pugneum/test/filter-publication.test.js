@@ -994,3 +994,138 @@ test('retained invocations publish direct source aliases after rollback', () => 
     assert.equal(base.stack, registry);
   }
 });
+
+function publishPair(together, reverse, replacement, edit, field) {
+  const local = 'mixin a\n  img(src=a)';
+  const remote = 'mixin b\n  img(src=b)';
+  const root = filter(parseAt(':a\n:b'), {
+    a: {type: 'pugneum', filter: () => local},
+    b: {type: 'pugneum', filter: () => remote},
+  });
+  const registry = filter.sources(root);
+  const common = Object.freeze({registry, table: registry[origins]});
+  const [one, two] = root.nodes;
+  const originals = root.nodes.map((part) => {
+    const card = part.nodes.pop();
+    card.common = common;
+    card.data = Object.freeze({
+      card,
+      registry,
+      table: registry[origins],
+      providers: new Map([[registry, registry[origins]]]),
+      get lazy() {
+        assert.fail('unrelated getter was read');
+      },
+    });
+    const [image] = card.block.nodes;
+    image.alias = registry;
+    image.attrs.table = registry[origins];
+    capture(image.attrs[0], registry);
+    return Object.freeze(card);
+  });
+  const own = (cards) =>
+    filter(parseAt(':take'), {
+      take: {type: 'syntax', filter: () => cards},
+    }).nodes[0].nodes;
+  const [first, second] = together
+    ? own(originals)
+    : originals.flatMap((card) => own([card]));
+  const previous = filter.sources(second);
+  assert.equal(filter.sources(first) === previous, together);
+  one.nodes.push(first);
+  two.nodes.push(second);
+  if (reverse) root.nodes.reverse();
+  Object.freeze(replacement === 'registry' ? registry : registry[origins]);
+  const key = second.filename;
+  function write(value) {
+    // Make exactly the same local registration diverge in both layouts.
+    for (const card of [first, second]) {
+      const copy = filter.sources(card);
+      const entries = field === 'source' ? copy : copy[origins];
+      entries[key] = value;
+    }
+  }
+  if (edit === 'before' || edit === 'restore') write('changed');
+  const [next, ...calls] = parseAt(':more\n+a\n+b').nodes;
+  let pending = true;
+  const trigger = {
+    type: 'Text',
+    val: '',
+    get filename() {
+      if (pending && next.type === 'Block') {
+        pending = false;
+        if (edit === 'final') write('changed');
+        if (edit === 'restore') write(field === 'source' ? remote : 'host.pg');
+      }
+      return 'host.pg';
+    },
+  };
+  root.nodes.push(trigger, next, ...calls);
+  filter(root, {
+    more: {
+      type: 'pugneum',
+      filter() {
+        if (edit === 'callback') write('changed');
+        return 'p More';
+      },
+    },
+  });
+  const current = filter.sources(root);
+  const matches = edit === 'restore' || edit === 'unchanged';
+  const [a] = one.nodes;
+  const [b] = two.nodes;
+  function check(card, expected, filename) {
+    const [image] = card.block.nodes;
+    assert.equal(filter.sources(card), expected);
+    assert.equal(card.filename, filename);
+    assert.equal(image.filename, filename);
+    assert.equal(image.attrs[0].filename, filename);
+    assert.equal(card.data.card, card);
+    assert.equal(card.data.registry, expected);
+    assert.equal(card.data.table, expected[origins]);
+    assert.equal(card.data.providers.get(expected), expected[origins]);
+    assert.equal(image.alias, expected);
+    assert.equal(image.attrs.table, expected[origins]);
+    assert.equal(image.attrs[0].stack, expected);
+  }
+  check(a, current, first.filename);
+  check(b, matches ? current : previous, key);
+  // Metadata shared across conflicting scopes keeps the common binding.
+  assert.equal(a.common === b.common, together);
+  const shared = matches ? current : previous;
+  assert.equal(b.common.registry, shared);
+  assert.equal(b.common.table, shared[origins]);
+  assert.equal(a.common.registry, together ? shared : current);
+  assert.equal(first.data.registry, filter.sources(first));
+  assert.equal(second.data.registry, previous);
+  const warnings = [];
+  link.resolve(root, {warnings});
+  assert.deepEqual(
+    warnings.map((w) => [w.filename, w.source]),
+    [
+      [first.filename, local],
+      [key, matches ? remote : ''],
+    ],
+  );
+}
+
+test('publication keeps separate source decisions for joint declaration copies', () => {
+  for (const replacement of ['registry', 'origins'])
+    for (const together of [false, true])
+      for (const reverse of [false, true])
+        for (const edit of [
+          'unchanged',
+          'restore',
+          'final',
+          'callback',
+          'before',
+        ])
+          publishPair(together, reverse, replacement, edit, 'source');
+});
+
+test('private origin aliases follow each declaration through final validation', () => {
+  for (const together of [false, true])
+    for (const reverse of [false, true])
+      for (const edit of ['restore', 'final'])
+        publishPair(together, reverse, 'registry', edit, 'origin');
+});

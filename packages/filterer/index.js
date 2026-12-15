@@ -824,6 +824,11 @@ function rootSourceProjection(root, retained, options, fields) {
     // the private graph that lead to one, keeping unrelated data intact.
     // Roots and rewritten invocations stay in place even in metadata cycles.
     const changes = context.rollback.changes;
+    // Discover references through the same accepted fields, list bounds and
+    // pending input deletions that the published graph will expose.
+    const materialize = (record) =>
+      cloneGraph.materializedFields(record, fields);
+    const select = (record, key) => !changes.get(record)?.remove.includes(key);
     const parents = new Map();
     const owns = (value) => syntaxOwners.has(value) || aliases.has(value);
     function follow(parent, value, key) {
@@ -853,7 +858,7 @@ function rootSourceProjection(root, retained, options, fields) {
         for (const key of Reflect.ownKeys(value)) {
           if (
             (value === root && key === sourceRegistry) ||
-            changes.get(value)?.remove.includes(key) ||
+            !select(value, key) ||
             keys.includes(key)
           )
             continue;
@@ -861,7 +866,12 @@ function rootSourceProjection(root, retained, options, fields) {
           follow(value, descriptor.value, key);
         }
       } else {
-        for (const child of cloneGraph.objectReferences(value, prototypes))
+        for (const child of cloneGraph.objectReferences(
+          value,
+          prototypes,
+          materialize,
+          select,
+        ))
           follow(value, child);
       }
     }
@@ -886,9 +896,8 @@ function rootSourceProjection(root, retained, options, fields) {
           compilationContext: context.compilation,
           location: nodeLocation(parent, options),
           detail: 'publishing syntax source aliases',
-          property: (record, key) => !changes.get(record)?.remove.includes(key),
-          materialize: (record) =>
-            cloneGraph.materializedFields(record, fields),
+          select,
+          materialize,
         });
       remap(parent, key, copies.get(value), context);
     }

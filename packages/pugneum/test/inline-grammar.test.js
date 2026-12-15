@@ -3792,3 +3792,32 @@ test('every marker in a committed diagnostic keeps its own spelling and extent',
         );
     }
 });
+
+test('generated marker roles belong to the final reference label', () => {
+  const defs = 'references\n  r /r\n  k#{v} /key\n';
+  for (const sigil of ['@', '!'])
+    for (const text of ['', ' label']) {
+      const key = sigil + '[k#{v}' + text + ']';
+      const item = '@[r #{@[}] ' + key + ']';
+      const generated = '@[r \\#{@[}] ' + key.replace('#{', '\\#{') + ']';
+      const view = parse.prepareInlineText(item);
+      assert.equal(view.text, generated);
+      assert.equal(parse.escapeInlineInterpolations(view.text), generated);
+      assert.equal(view.scanInlineGroup(0), item.length);
+      assert.equal(parse.escapeInlineInterpolations(key), key);
+      const html = '<a href="/r">#{@[}] ' + key + '</a>';
+      const table = ':table\n  caption ' + item + '\n  | ' + item + ' | next |';
+      const expected =
+        '<table><caption>' +
+        html +
+        '</caption><tbody><tr><td>' +
+        html +
+        '</td><td>next</td></tr></tbody></table>';
+      for (const body of [
+        table,
+        'mixin demo(v)\n  ' + table.replaceAll('\n', '\n  ') + '\n+demo(BOUND)',
+      ]) {
+        assert.equal(pg.render(defs + body, {warnings: []}), expected, body);
+      }
+    }
+});

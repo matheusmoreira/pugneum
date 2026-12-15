@@ -675,3 +675,188 @@ test('generated literal bindings introduce no whitespace inside an abbreviation 
     }
   }
 });
+
+test('only the expression containing a marker can settle its punctuation', () => {
+  const error = {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'};
+  const earlier = '*(#{(}x)|y)';
+  const done = '*(\\#{(}x)|y)';
+  for (const marker of ['#{(}', '#{x[}']) {
+    const protectedText = marker === '#{(}' ? '\\#{\\(}' : '\\#{x\\[}';
+    for (const before of ['', earlier + ' ']) {
+      for (const between of ['*(ok)', '@(url ok) #(i body)', earlier]) {
+        const tail = ' ' + between + ' !(p)(a A) )';
+        const body = before + marker + tail;
+        const view = parse.prepareInlineText(body);
+        assert.equal(
+          view.scanProtectedMarker(before.length),
+          before.length + marker.length,
+          body,
+        );
+        if (before) {
+          assert.equal(view.scanProtectedMarker(2), -1, body);
+          assert.equal(view.scanInlineGroup(0), earlier.length, body);
+        }
+        assert.equal(
+          view.text,
+          (before ? done + ' ' : '') +
+            protectedText +
+            tail.replace('#{', '\\#{'),
+          body,
+        );
+        assert.throws(() => parse(lex('p ' + view.text)), error, body);
+        for (const source of [
+          'caption ' + body + '\n  | ok |',
+          '| ' + body + ' | next |',
+          '│ ' + body + ' │ next │',
+        ])
+          assert.throws(() => pg.render(':table\n  ' + source), error, source);
+      }
+    }
+  }
+});
+
+test('the end of an unfinished expression retains pending diagnostic evidence', () => {
+  for (const [start, fixed, code] of [
+    ['?("open)', '?("open")', 'INVALID_ABBR'],
+    ['!("open)', '!("open")', 'INVALID_IMAGE'],
+    ['@("open)', '@("open")', 'INVALID_LINK'],
+    ['#(b(t="x) hi)', '#(b(t="x") hi)', 'NO_END_BRACKET'],
+  ]) {
+    const failure = {code: 'PUGNEUM:' + code};
+    assert.throws(() => parse(lex('p ' + start)), failure, start);
+    for (const gap of [' ', ' *(ok) ']) {
+      const body = '#{!(}' + gap + start + ' )';
+      const view = parse.prepareInlineText(body);
+      assert.equal(view.scanProtectedMarker(0), 5, body);
+      assert.equal(view.text, '\\#{!\\(}' + gap + start + ' )', body);
+      assert.equal(parse.escapeInlineInterpolations(view.text), view.text);
+      assert.throws(() => parse(lex('p ' + view.text)), failure, body);
+      assert.throws(
+        () => pg.render(':table\n  caption ' + body + '\n  | ok |'),
+        failure,
+        body,
+      );
+      assert.throws(
+        () => pg.render(":table\n  | '" + body + "' | next |"),
+        {code: 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT'},
+        body,
+      );
+      const valid = '#{!(}' + gap + fixed + ' )';
+      const protectedView = parse.prepareInlineText(valid);
+      assert.equal(protectedView.scanProtectedMarker(0), -1, valid);
+      assert.equal(protectedView.text, '\\' + valid, valid);
+      assert.match(
+        pg.render(':table\n  caption ' + valid + '\n  | ok |'),
+        /<caption>#\{<img src="}"/,
+        valid,
+      );
+    }
+  }
+});
+
+test('an incomplete generated group cannot replace a later child error', () => {
+  const failure = {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'};
+  for (const between of [' ', ' *(ok) ']) {
+    const tail = between + '#(i(a A) !(p))';
+    const body = '*(#{(}x)' + tail;
+    const view = parse.prepareInlineText(body);
+    assert.equal(view.scanProtectedMarker(2), 6, body);
+    assert.equal(view.text, '*(\\#{\\(}x)' + tail, body);
+    assert.throws(() => parse(lex('p ' + view.text)), failure, body);
+    for (const source of [
+      'caption ' + body + '\n  | ok |',
+      '| ' + body + ' | next |',
+    ])
+      assert.throws(() => pg.render(':table\n  ' + source), failure, source);
+    const balanced = '*(#{(}x)|y)' + tail;
+    const active = parse.prepareInlineText(balanced);
+    assert.equal(active.text, '*(\\#{(}x)|y)' + tail, balanced);
+    assert.equal(active.scanProtectedMarker(2), -1, balanced);
+    assert.equal(active.scanInlineGroup(0), '*(#{(}x)|y)'.length, balanced);
+    assert.throws(() => parse(lex('p ' + active.text)), failure, balanced);
+  }
+});
+
+test('a complete marker child keeps its quotes beside a diagnostic', () => {
+  for (const quote of ['"', "'"]) {
+    for (const [tag, child] of [
+      ['strong', '*('],
+      ['em', '_('],
+    ]) {
+      const text = quote + 'x' + quote;
+      const marker = '#{' + child + text + ')}';
+      const start = '?(' + quote + marker + ' ';
+      const end = quote + ' t)';
+      for (const [invalid, code] of [
+        ['!()', 'PUGNEUM:INVALID_IMAGE'],
+        ['#(i(a A) !(p))', 'PUGNEUM:DUPLICATE_ATTRIBUTE'],
+      ]) {
+        const item = start + invalid + end;
+        const generated = start.replace('#{', '\\#{') + invalid + end;
+        const view = parse.prepareInlineText(item);
+        assert.equal(view.scanInlineGroup(0), item.length, item);
+        assert.equal(view.scanProtectedMarker(3), -1, item);
+        assert.equal(view.text, generated, item);
+        const raw = lex('p ' + view.text);
+        for (const read of [
+          () => parse(raw),
+          () => parse(parse.expandInline(raw)),
+        ])
+          assert.throws(read, {code}, item);
+        for (const line of [
+          'caption ' + item + '\n  | ok |',
+          '| ' + item + ' | next |',
+        ])
+          assert.throws(() => pg.render(':table\n  ' + line), {code}, line);
+      }
+      const good = start + '!(p)' + end;
+      assert.equal(
+        pg.render(':table\n  | ' + good + ' |'),
+        '<table><tbody><tr><td><abbr title="t">#{<' +
+          tag +
+          '>' +
+          text +
+          '</' +
+          tag +
+          '>} <img src="p" alt=""></abbr></td></tr></tbody></table>',
+        good,
+      );
+    }
+  }
+});
+
+test('a generated reference cannot swallow a malformed sibling of its label', () => {
+  const failure = {code: 'PUGNEUM:INVALID_IMAGE'};
+  for (const between of [' ', ' ] ', ' ] *(ok) ']) {
+    const before = '@[r #{!(}' + between;
+    const item = before + '!() )]';
+    const view = parse.prepareInlineText(item);
+    assert.equal(view.scanProtectedMarker(4), 9, item);
+    assert.equal(view.scanInlineGroup(0), parse.scanInlineGroup(item, 0), item);
+    assert.equal(view.text, item.replace('#{!(}', '\\#{!\\(}'), item);
+    const raw = lex('p ' + view.text);
+    for (const read of [() => parse(raw), () => parse(parse.expandInline(raw))])
+      assert.throws(read, failure, item);
+    for (const line of [
+      'caption ' + item + '\n  | ok |',
+      '| ' + item + ' | next |',
+    ])
+      assert.throws(
+        () => pg.render(definitions + ':table\n  ' + line),
+        failure,
+        line,
+      );
+    const good = before + '!(photo) )]';
+    const valid = parse.prepareInlineText(good);
+    assert.equal(valid.scanProtectedMarker(4), -1, good);
+    assert.equal(valid.scanInlineGroup(0), good.length, good);
+    assert.equal(valid.text, good.replace('#{', '\\#{'), good);
+    assert.equal(
+      render(valid.text),
+      '<a href="/r">#{<img src="}" alt="' +
+        between.trimStart() +
+        '!(photo) "></a>',
+      good,
+    );
+  }
+});

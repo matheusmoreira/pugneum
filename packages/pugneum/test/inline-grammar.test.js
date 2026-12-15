@@ -3927,3 +3927,80 @@ test('brackets in a complete following group cannot erase a literal title', () =
     }
   }
 });
+
+test('an optional abbreviation title leaves every enclosing delimiter available', () => {
+  const defs = 'references\n  r /r\n';
+  const first = '?(\\@[)]';
+  const left = '<abbr>@[</abbr>]';
+  for (const [before, after, open, close] of [
+    ['*(', ')', '<strong>', '</strong>'],
+    ['#(b ~(', '))', '<b><del>', '</del></b>'],
+    ['@(/ ', ')', '<a href="/">', '</a>'],
+    ['@[r *(', ')]', '<a href="/r"><strong>', '</strong></a>'],
+    ['*(v(', '))', '<strong>v(', ')</strong>'],
+  ])
+    for (const right of ['*(x)', 'plain', '!(p)', '#(i x)']) {
+      const rest = pg.render('p ' + right, {warnings: []}).slice(3, -4);
+      const item = before + first + ' ' + right + after;
+      const body = open + left + ' ' + rest + close;
+      assert.equal(parse.scanInlineGroup(item, 0), item.length, item);
+      const html = (source) => pg.render(defs + source, {warnings: []});
+      const raw = lex('p ' + item);
+      assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), item);
+      assert.equal(html('p ' + item), '<p>' + body + '</p>', item);
+      assert.equal(
+        html('p.\r\n  🚲 ' + before + first + '\r\n    ' + right + after),
+        '<p>🚲 ' + body + '</p>',
+        item,
+      );
+      assert.equal(
+        html(':table\n  | ' + item + ' | next |'),
+        '<table><tbody><tr><td>' +
+          body +
+          '</td><td>next</td></tr></tbody></table>',
+        item,
+      );
+      const longer = before + first + ' ' + right + ')' + after;
+      assert.equal(parse.scanInlineGroup(longer, 0), longer.length, longer);
+      assert.equal(
+        html('p ' + longer),
+        '<p>' +
+          open +
+          '<abbr title="' +
+          right +
+          '">@[)]</abbr>' +
+          close +
+          '</p>',
+        longer,
+      );
+    }
+});
+
+test('restoring a wrapper closer preserves the next child and its errors', () => {
+  const prefix = '*(?(\\@[)] ';
+  const first = prefix + '*(x))';
+  for (const [tail, right] of [
+    ['*(\\@[)])', '<strong>@[)]</strong>'],
+    ['#(i(t=")"))', '<i t=")"></i>'],
+  ]) {
+    const input = first + ' ' + tail;
+    assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
+    assert.equal(
+      pg.render('p ' + input),
+      '<p><strong><abbr>@[</abbr>] <strong>x</strong></strong> ' +
+        right +
+        '</p>',
+      input,
+    );
+  }
+  const bad = prefix + '#(i(a A) !(p)))';
+  const tokens = lex('p ' + bad);
+  for (const input of [tokens, parse.expandInline(tokens)])
+    assert.throws(() => parse(input), {
+      code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+      column: bad.indexOf('A') + 3,
+    });
+  assert.throws(() => pg.render(':table\n  | ' + bad + ' |'), {
+    code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+  });
+});

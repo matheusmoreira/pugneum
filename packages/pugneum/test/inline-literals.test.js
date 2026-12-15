@@ -272,6 +272,11 @@ test('a generated marker cannot swallow a malformed sibling in prose', () => {
     for (const prefix of ['', '🚲 #{x} ', '*(ok) ']) {
       const item = prefix + '#{!(} ' + tag + ' )';
       const view = parse.prepareInlineText(item);
+      assert.equal(
+        view.scanProtectedMarker(prefix.length),
+        prefix.length + '#{!(}'.length,
+      );
+      assert.equal(view.scanProtectedMarker(prefix.length + 1), -1);
       const where = view.text.indexOf('A');
       assert.equal(parse.escapeInlineInterpolations(view.text), view.text);
       const raw = lex('p ' + view.text);
@@ -284,6 +289,7 @@ test('a generated marker cannot swallow a malformed sibling in prose', () => {
       for (const body of [
         'caption ' + item + '\n  | ok |',
         '| "' + item + '" | next |',
+        '| ' + item + ' | next |',
       ])
         assert.throws(
           () => pg.render(definitions + ':table\n  ' + body, {warnings: []}),
@@ -319,7 +325,10 @@ test('generated diagnostics use the parser for every active shorthand', () => {
     ]) {
       const item = open + '#{!(} ' + child + ' )' + close;
       const view = parse.prepareInlineText(item);
-      assert.equal(view.scanInlineGroup(0), item.length, item);
+      // The marker opens nothing in the authored diagnostic. The last
+      // parenthesis follows the wrapper and remains plain prose.
+      assert.equal(parse.scanInlineGroup(item, 0), item.length - 1, item);
+      assert.equal(view.scanInlineGroup(0), item.length - 1, item);
       assert.equal(
         parse.escapeInlineInterpolations(view.text),
         view.text,
@@ -343,6 +352,10 @@ test('generated diagnostics leave independent punctuation and data alone', () =>
   const invalid = '#(i(a A) !(p))';
   for (const part of ['*(#{(}x)|y)', '#{!(} ok )', '?()']) {
     const prepared = parse.escapeInlineInterpolations(part);
+    assert.equal(
+      parse.prepareInlineText(part).scanProtectedMarker(part.indexOf('#{')),
+      -1,
+    );
     for (const rest of [invalid, '!(p)(a A)']) {
       assert.equal(
         parse.escapeInlineInterpolations(part + ' ' + rest),

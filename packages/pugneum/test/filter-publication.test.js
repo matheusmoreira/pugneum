@@ -95,6 +95,187 @@ test('a retained syntax root publishes its visible native stack aliases', () => 
   }
 });
 
+test('generated inputs keep origin aliases and image warnings through publication', () => {
+  for (const repeat of ['same', 'copy', 'empty']) {
+    const source = 'img(src=x)';
+    const donor = generate(source);
+    const old = filter.sources(donor);
+    donor.data = Object.freeze({
+      registry: old,
+      origins: old[origins],
+      root: donor,
+    });
+    capture(donor, donor.data);
+    const root = ownBlock(donor);
+    const registry = filter.sources(root);
+    const table = registry[origins];
+    const key = root.nodes[0].filename;
+    const [next] = parseAt(':more').nodes;
+    next.filename = key;
+    root.nodes.push(next);
+    let after = false;
+    let reads = 0;
+    Object.defineProperty(registry, origins, {
+      get() {
+        assert.equal(this, registry);
+        if (!after || ++reads === 1 || repeat === 'same') return table;
+        return repeat === 'copy' ? {...table} : {};
+      },
+    });
+    Object.freeze(registry);
+    filter(root, {
+      more: {
+        type: 'pugneum',
+        filter() {
+          after = true;
+          return 'p More';
+        },
+      },
+    });
+    after = false;
+    const published = filter.sources(root);
+    assert.equal(root.stack, root.data);
+    assert.equal(root.stack.root, root);
+    assert.equal(root.stack.registry, published);
+    assert.equal(root.stack.origins, published[origins]);
+    assert.equal(root.stack.origins[next.filename], 'host.pg');
+    const warnings = [];
+    link.resolve(root, {warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.filename, w.source]),
+      [['PUGNEUM:IMG_WITHOUT_ALT', key, source]],
+      repeat,
+    );
+  }
+});
+
+test('recording a generated mixin reuses its enclosing origin table', () => {
+  for (const wrapped of [true, false]) {
+    const root = generate('p Local');
+    const registry = filter.sources(root);
+    const table = registry[origins];
+    let after = false;
+    let reads = 0;
+    Object.defineProperty(registry, origins, {
+      get() {
+        if (after) assert.equal(++reads, 1);
+        return table;
+      },
+    });
+    Object.freeze(registry);
+    // A wrapped Filter keeps its input coordinates. Only the declaration
+    // needs to record an input in that case.
+    const next = wrapped
+      ? Object.preventExtensions(
+          Object.assign(Object.create({name: 'more', attrs: []}), {
+            type: 'Filter',
+            nodes: [],
+            filename: 'host.pg',
+            line: 1,
+            column: 1,
+          }),
+        )
+      : parseAt(':more').nodes[0];
+    root.nodes.push(next);
+    filter(root, {
+      more: {
+        type: 'pugneum',
+        filter() {
+          after = true;
+          return 'mixin card\n  p More\n+card';
+        },
+      },
+    });
+    after = false;
+    assert.equal(reads, 1);
+    const [card] = (wrapped ? next.nodes[0] : next).nodes;
+    assert.equal(filter.sources(card)[origins][card.filename], 'host.pg');
+    assert.equal(render(root), '<p>Local</p><p>More</p>');
+  }
+});
+
+test('generated source registration observes each table once per write', () => {
+  for (const mode of [
+    'retained',
+    'options',
+    'frozen overlay',
+    'frozen table',
+  ]) {
+    const donor = generate('p Local');
+    const registry = filter.sources(donor);
+    const table = registry[origins];
+    const [next] = parseAt(':more').nodes;
+    next.filename = donor.nodes[0].filename;
+    const overlay = mode === 'options' || mode === 'frozen overlay';
+    const root = overlay ? parseAt('') : donor;
+    if (mode === 'frozen overlay') root.nodes.push(donor);
+    root.nodes.push(next);
+    const reads = [];
+    let after = false;
+    Object.defineProperty(registry, origins, {
+      get() {
+        // Adding the new source permits a fresh observation on this map.
+        if (after) reads.push(Object.getOwnPropertyNames(this).length);
+        return table;
+      },
+    });
+    if (mode === 'frozen overlay') Object.freeze(registry);
+    if (mode === 'frozen table') Object.freeze(table);
+    filter(
+      root,
+      {
+        more: {
+          type: 'pugneum',
+          filter() {
+            after = true;
+            return 'mixin card\n  p More\n+card';
+          },
+        },
+      },
+      overlay ? {sources: registry} : {},
+    );
+    after = false;
+    assert.equal(filter.sources(root)[origins][next.filename], 'host.pg');
+    assert.deepEqual(reads, mode.startsWith('frozen') ? [1] : [1, 2], mode);
+  }
+});
+
+test('returning syntax uses the table that identified its generated allocation', () => {
+  for (const assembled of [false, true]) {
+    const donor = generate('img(src=x)');
+    const root = assembled ? link.assemble(donor) : donor;
+    const block = root.nodes.pop();
+    const [bring] = parseAt(':bring').nodes;
+    bring.filename = block.filename;
+    root.nodes.push(bring);
+    const registry = filter.sources(root);
+    const table = registry[origins];
+    let reads = 0;
+    filter(root, {
+      bring: {
+        type: 'syntax',
+        filter() {
+          Object.defineProperty(registry, origins, {
+            get() {
+              assert.equal(++reads, 1);
+              return table;
+            },
+          });
+          return [block];
+        },
+      },
+    });
+    assert.equal(reads, 1);
+    Object.defineProperty(registry, origins, {value: table});
+    const warnings = [];
+    link.resolve(root, {warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.filename, w.source]),
+      [[block.filename, 'img(src=x)']],
+    );
+  }
+});
+
 test('shadowed native stacks on retained syntax stay private', () => {
   const donor = generate('p Local');
   const registry = Object.freeze(filter.sources(donor));

@@ -57,14 +57,14 @@ function readHead(reader) {
       reader.advance();
     } catch (error) {
       if (!error.code?.startsWith('PUGNEUM:')) throw error;
+      if (reader.unclosedField) return;
       malformedAt ??= reader.tokens.length;
       // A delimited field can fail after consuming its entire spelling.
       // Continue with the actual lexer so a following colon child still
       // chooses its own text mode. The committed reader reports the error.
       if (before === reader.input) {
-        // An unclosed field has no boundary. For an unrecognized head,
-        // resume at the next attached field, colon or text separator.
-        if (before[0] === '(') return;
+        // For an unrecognized head, resume at the next attached field,
+        // colon or text separator.
         let i = 1;
         while (!endsHead(before, i) && before[i] !== '(' && before[i] !== ':')
           i++;

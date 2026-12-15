@@ -983,6 +983,7 @@ class Lexer {
         this.advanceLocation(this.input.slice(0, ex.index));
       }
       if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
+        this.unclosedField = true;
         this.error(
           'NO_END_BRACKET',
           'The end of the string reached with no closing bracket ' +
@@ -1520,10 +1521,13 @@ class Lexer {
           frame,
           tok.args,
         );
-        // Consume the full scanned span, including any leading padding.
-        // Diagnostics still point inside it at the first invalid boundary.
-        const spelling = end === -1 ? input : input.slice(0, end + 1);
-        this.consume(spelling.length);
+        // An unterminated field leaves the input at its opening delimiter,
+        // just like an attribute list. Its diagnostic can still point at a
+        // specific invalid argument or the end of the scanned input.
+        if (end === -1) {
+          this.unclosedField = true;
+          this.consume(argumentList[0].length - 1);
+        } else this.consume(end + 1);
         if (frame.invalidBoundary !== undefined) {
           this.advanceLocation(input.slice(0, frame.invalidBoundary));
           this.rejectNonAsciiStructuralWhitespace(input[frame.invalidBoundary]);
@@ -1539,6 +1543,7 @@ class Lexer {
             'End of source reached with no closing ) for mixin call arguments.',
           );
         }
+        const spelling = input.slice(0, end + 1);
         // Report raw binding offsets before argument decoding changes them.
         if (this.onBinding)
           for (const offset of variableMarkers(spelling))

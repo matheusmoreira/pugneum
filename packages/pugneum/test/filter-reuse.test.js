@@ -1517,7 +1517,14 @@ test('two references to the same declaration map check their own enclosing Block
       ];
       assert.deepEqual(seen, expected, stage);
       assert.deepEqual(imageWarnings(doc), expected, stage);
-      assert.deepEqual(imageWarnings(link.assemble(doc)), expected, stage);
+      const assembled = link.assemble(doc);
+      assert.deepEqual(imageWarnings(assembled), expected, stage);
+      assembled.nodes.push(donor);
+      assert.deepEqual(
+        imageWarnings(assembled),
+        [expected[0], expected[0]],
+        stage,
+      );
     }
   }
 });

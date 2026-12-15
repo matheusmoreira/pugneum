@@ -817,6 +817,44 @@ test('native clone values retain state, own descriptors, cycles and shared backi
   assert.equal(new Uint8Array(values[12])[0], 0);
 });
 
+test('typed arrays stop numeric lookup through ordinary records', () => {
+  const hidden = ['1', '-0', '-1', '1.5', 'NaN', 'Infinity', '4294967295'];
+  const visible = ['01', '+1', '1.0', Symbol('metadata')];
+  const item = Object.freeze({value: 4});
+  const parent = Object.create(Uint8Array.prototype);
+  for (const key of ['0', ...hidden, ...visible])
+    Object.defineProperty(parent, key, {value: item});
+  const bytes = Object.setPrototypeOf(new Uint8Array([7]), parent);
+  const near = Object.create(bytes, {
+    1: {value: item},
+    lazy: {get: () => assert.fail('read application accessor')},
+  });
+  for (const view of [bytes, Object.create(bytes), Object.create(near)]) {
+    const copy = walk({...block(), item, view}, null, {clone: true});
+    assert.notEqual(copy.item, item);
+    assert.equal(copy.view[0], 7);
+    for (const key of [...hidden, ...visible]) {
+      assert.equal(copy.view[key], view[key] === item ? copy.item : undefined);
+      assert.equal(Object.hasOwn(copy.view, key), false);
+    }
+  }
+});
+
+test('replacement ownership ignores aliases hidden behind a typed array', () => {
+  const original = {...block(), item: {}};
+  const parent = Object.create(Uint8Array.prototype, {
+    1: {value: original.item},
+  });
+  const bytes = Object.setPrototypeOf(new Uint8Array([7]), parent);
+  const near = Object.create(bytes);
+  const replacement = {...block(), view: Object.create(near)};
+  const replace = () =>
+    walk(original, (_, r) => r.final(replacement), {clone: true});
+  assert.equal(replace(), replacement);
+  Object.defineProperty(near, '1', {value: original.item});
+  assert.throws(replace, {code: 'INVALID_AST', kind: 'ownership'});
+});
+
 test('unsupported native clone values fail before hooks instead of publishing unusable objects', () => {
   for (const value of [
     new WeakMap(),
@@ -1047,6 +1085,28 @@ test('prototype-visible native stacks keep receiver state and cloned frame alias
       descriptor.set.call(copy.record, {independent: true});
       assert.equal(record[symbol], frames);
     }
+  }
+});
+
+test('typed array ancestors hide only numeric native stack accessors', () => {
+  for (const key of ['01', '1']) {
+    const {record, formats} = runInNewContext(`
+      let count = 0;
+      Error.prepareStackTrace = () => ++count;
+      const record = {};
+      Error.captureStackTrace(record);
+      ({record, formats: () => count})
+    `);
+    const stack = Object.getOwnPropertyDescriptor(record, 'stack');
+    const frames = {record};
+    if (key === '01') record.stack = frames;
+    delete record.stack;
+    const parent = Object.create(Uint8Array.prototype, {[key]: stack});
+    const bytes = Object.setPrototypeOf(new Uint8Array([7]), parent);
+    Object.setPrototypeOf(record, Object.create(bytes));
+    const copy = walk({...block(), record, frames}, null, {clone: true});
+    assert.equal(formats(), 0);
+    assert.equal(copy.record[key], key === '01' ? copy.frames : undefined);
   }
 });
 

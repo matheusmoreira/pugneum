@@ -3052,6 +3052,28 @@ for (const stage of ['assembly', 'syntax']) {
     assert.equal(active.bytes['01'], waiting.nodes.common);
   });
 
+  test(stage + ' scopes aliases through typed array ancestors', () => {
+    for (const direct of [true, false]) {
+      const [active, waiting] = copyScopedBodies(
+        stage,
+        (first, second, meta) => {
+          const parent = Object.create(Uint8Array.prototype, {
+            1: {value: meta},
+            '-0': {value: meta},
+            '01': {value: second.nodes.common},
+          });
+          const bytes = Object.setPrototypeOf(new Uint8Array([7]), parent);
+          const near = Object.create(bytes, {1: {value: second.nodes.common}});
+          first.record = Object.create(direct ? bytes : near);
+        },
+      );
+      assert.equal(active.record[0], 7);
+      assert.equal(active.record[1], direct ? undefined : waiting.nodes.common);
+      assert.equal(active.record['-0'], undefined);
+      assert.equal(active.record['01'], waiting.nodes.common);
+    }
+  });
+
   test(stage + ' preserves a prototype also held as application data', () => {
     for (const direct of [true, false]) {
       const [active, waiting] = copyScopedBodies(

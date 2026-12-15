@@ -486,7 +486,7 @@ test('an earlier image leaves a complete tag and its children intact', () => {
     }
 });
 
-test('nested candidate validation reuses completed child boundaries', () => {
+test('a reference boundary ignores all later nested expressions', () => {
   const depth = 12;
   let source = 'ok';
   for (let i = 0; i < depth; i++) source = '@[k@[x]#(b ' + source + '])';
@@ -494,7 +494,7 @@ test('nested candidate validation reuses completed child boundaries', () => {
   const push = Array.prototype.push;
   Array.prototype.push = function (...items) {
     if (items[0]?.kind && ++frames > 4 * depth * depth)
-      assert.fail('nested trials repeatedly scanned completed children');
+      assert.fail('a completed name must not scan later children');
     return Reflect.apply(push, this, items);
   };
   try {
@@ -527,37 +527,37 @@ function checkNeighbors(defs, first, second, left, right, quoteSecond = false) {
     assert.equal(pg.render(defs + input, {warnings: []}), html, input);
 }
 
-test('a literal image owns its complete attributes during sibling recovery', () => {
+test('a literal image owns its complete attributes before formatting', () => {
   for (const value of ['xx', '@[', '![', '^[']) {
     checkNeighbors(
       'references\n  r /r\n',
-      '![r \\@[x] ?(](t="' + value + '")',
-      '*(\\@[)])',
-      '<img src="/r" alt="\\@[x] ?(" t="' + value + '">',
+      '![r \\@[x\\] ?(](t="' + value + '")',
+      '*(\\@[\\)])',
+      '<img src="/r" alt="@[x] ?(" t="' + value + '">',
       '<strong>@[)]</strong>',
     );
   }
 });
 
-test('a literal image protects its escaped text and complete suffix before another wrapper', () => {
+test('a literal image keeps its explicitly escaped brackets before another wrapper', () => {
   const defs = 'references\n  r /r\n';
   const second = '*(![r \\@[x] #(b ok]))';
-  const right = '<strong><img src="/r" alt="\\@[x"> <b>ok]</b></strong>';
+  const right = '<strong><img src="/r" alt="@[x"> <b>ok]</b></strong>';
   for (const [first, left] of [
-    ['![r \\@[x] *(\\@[x]', '<img src="/r" alt="\\@[x] *(\\@[x">'],
-    ['![r \\@[x] *(\\@[x]]', '<img src="/r" alt="\\@[x] *(\\@[x]">'],
+    ['![r \\@[x\\] *(\\@[x]', '<img src="/r" alt="@[x] *(@[x">'],
+    ['![r \\@[x\\] *(\\@[x\\]]', '<img src="/r" alt="@[x] *(@[x]">'],
     [
-      '*(![r \\@[x] ?(\\@[x](t="]"))',
-      '<strong><img src="/r" alt="\\@[x] ?(\\@[x" t="]"></strong>',
+      '*(![r \\@[x\\] ?(\\@[x](t="]"))',
+      '<strong><img src="/r" alt="@[x] ?(@[x" t="]"></strong>',
     ],
-    ['![r \\@[x] *(open]', '<img src="/r" alt="\\@[x] *(open">'],
+    ['![r \\@[x\\] *(open]', '<img src="/r" alt="@[x] *(open">'],
     [
-      '*(![r \\@[x] ?(](t="@["))',
-      '<strong><img src="/r" alt="\\@[x] ?(" t="@["></strong>',
+      '*(![r \\@[x\\] ?(](t="@["))',
+      '<strong><img src="/r" alt="@[x] ?(" t="@["></strong>',
     ],
     [
-      '*(![r \\@[x] ?(](t="xx"))',
-      '<strong><img src="/r" alt="\\@[x] ?(" t="xx"></strong>',
+      '*(![r \\@[x\\] ?(](t="xx"))',
+      '<strong><img src="/r" alt="@[x] ?(" t="xx"></strong>',
     ],
   ]) {
     assert.equal(parse.scanInlineGroup(first, 0), first.length);
@@ -568,12 +568,12 @@ test('a literal image protects its escaped text and complete suffix before anoth
 
 test('one wrapper cannot spend the closing parenthesis of the next', () => {
   const defs = 'references\n  r /r\n';
-  const left = '*(![r \\@[x](d[y])';
-  const first = '<strong><img src="/r" alt="\\@[x](d[y"></strong>';
+  const left = '*(![r \\@[x\\](d[y])';
+  const first = '<strong><img src="/r" alt="@[x](d[y"></strong>';
   for (const alt of ['ok', ']']) {
     const right = '*(![r \\@[x] !(pic ' + alt + '))';
     const second =
-      '<strong><img src="/r" alt="\\@[x"> <img src="pic" alt="' +
+      '<strong><img src="/r" alt="@[x"> <img src="pic" alt="' +
       alt +
       '"></strong>';
     for (const [group, html] of [
@@ -600,7 +600,7 @@ test('complete structured children keep their own closing parentheses at any dep
   ]) {
     for (const left of [1, 2, 3])
       for (const right of [1, 2, 3]) {
-        const first = '*('.repeat(left) + image + '(d[y]' + ')'.repeat(left);
+        const first = '*('.repeat(left) + image + '(d[y])' + ')'.repeat(left);
         const second =
           '*('.repeat(right) + image + ' ' + child + ')'.repeat(right);
         for (const join of [' ', ' | ', '\n  '])
@@ -613,7 +613,7 @@ test('complete structured children keep their own closing parentheses at any dep
   }
 });
 
-test('a proposed immediate image has to accept its whole attribute list', () => {
+test('image attributes stay attached and invalid attributes report their own error', () => {
   const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
   for (const [invalid, valid, code] of [
     ['!(pic)(alt=x data[y])', '!(pic)(id=x data[y])', 'DUPLICATE_ATTRIBUTE'],
@@ -623,74 +623,49 @@ test('a proposed immediate image has to accept its whole attribute list', () => 
   ]) {
     assert.throws(() => paragraph(invalid), {code: 'PUGNEUM:' + code});
     const html = pg.render('p ' + valid).slice(3, -4);
-    for (const [image, src, before] of [
-      ['![k@[x]', '/long', ''],
-      ['![r \\@[x]', '/r', '\\@[x] '],
-    ]) {
+    for (const image of ['![k@[x]', '![r \\@[x]']) {
       const first = pg.render(defs + 'p ' + image, {warnings: []}).slice(3, -4);
       for (const gap of ['', ' ', ' see ']) {
-        const source = image + gap + invalid;
-        const close = source.indexOf(']', image.length);
-        assert.equal(parse.scanInlineGroup(source, 0), close + 1, source);
+        const bad = image + gap + invalid,
+          good = image + gap + valid;
+        checkFollowing(image, gap, invalid);
+        checkFollowing(image, gap, valid);
+        const render = (s) => pg.render(defs + s, {warnings: []});
         assert.equal(
-          parse.scanInlineGroup(image + gap + valid, 0),
-          image.length,
-          valid,
+          render('p ' + good),
+          '<p>' + first + gap + html + '</p>',
+          good,
         );
-        if (!gap) continue;
-        const expected =
-          '<img src="' +
-          src +
-          '" alt="' +
-          before +
-          source.slice(image.length + 1, close) +
-          '">' +
-          source.slice(close + 1);
-        for (const [candidate, result, folded] of [
-          [invalid, expected, expected],
-          [valid, first + gap + html, first + gap.slice(0, -1) + '\n  ' + html],
-        ]) {
-          const item = image + gap + candidate;
-          assert.equal(
-            pg.render(defs + 'p ' + item, {warnings: []}),
-            '<p>' + result + '</p>',
-          );
-          assert.equal(
-            pg.render(
-              defs +
-                'p.\r\n  ' +
-                image +
-                gap.slice(0, -1) +
-                '\r\n    ' +
-                candidate,
-              {warnings: []},
-            ),
-            '<p>' + folded + '</p>',
-          );
-          const table = () =>
-            pg.render(defs + ':table\n  | ' + item + ' | next |', {
-              warnings: [],
-            });
-          // Outside the image, this unclosed '(' belongs to the row.
-          if (candidate === invalid && code === 'NO_END_BRACKET')
-            assert.throws(table, {
-              code: 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT',
-            });
-          else
-            assert.equal(
-              table(),
-              '<table><tbody><tr><td>' +
-                result +
-                '</td><td>next</td></tr></tbody></table>',
-            );
-        }
+        assert.throws(() => render('p ' + bad), {code: 'PUGNEUM:' + code}, bad);
+        const folded = (child) =>
+          'p.\r\n  ' + image + gap.trimEnd() + '\r\n    ' + child;
+        assert.throws(() => render(folded(invalid)), {code: 'PUGNEUM:' + code});
+        assert.equal(
+          render(folded(valid)),
+          '<p>' + first + gap.trimEnd() + '\n  ' + html + '</p>',
+        );
+        assert.equal(
+          render(':table\n  | ' + good + ' | next |'),
+          '<table><tbody><tr><td>' +
+            first +
+            gap +
+            html +
+            '</td><td>next</td></tr></tbody></table>',
+        );
+        assert.throws(() => render(':table\n  | ' + bad + ' | next |'), {
+          code:
+            'PUGNEUM:' +
+            (code === 'NO_END_BRACKET'
+              ? 'INVALID_TABLE_DELIMITER_CONTEXT'
+              : code),
+        });
       }
     }
   }
 });
 
-test('a key trial and an image label share the same unfinished attribute field', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x](a /full\n';
+test('a name and an explicit image alternative both commit attached fields', () => {
+  const defs = 'references\n  k@[x /short\n  r /r\n';
   for (const value of [
     'hi]',
     'x(hi])',
@@ -700,111 +675,57 @@ test('a key trial and an image label share the same unfinished attribute field',
     '@[s](d[y])',
     '![s \\@[x] a]',
   ]) {
-    const input = '![k@[x](a t="' + value + '"';
-    const end = input.lastIndexOf(']') + 1;
-    const alt = input.slice(input.indexOf('t='), end - 1);
-    const expected =
-      '<img src="/full" alt="' +
-      alt.replace('"', '&quot;') +
-      '">' +
-      input.slice(end);
-    const closed = input + ')';
-    assert.equal(parse.scanInlineGroup(input, 0), end, input);
-    assert.equal(parse.scanInlineGroup(closed, 0), closed.length, closed);
-    assert.equal(paragraph(input).nodes[0].name, 'k@[x](a');
-    assert.equal(paragraph(input).nodes[0].block.nodes[0].val, alt);
-    assert.equal(paragraph(closed).nodes[0].name, 'k@[x');
-    assert.equal(paragraph(closed).nodes[0].attrs[1].val, value);
-    const raw = lex('p ' + input);
-    const tokens = parse.expandInline(raw);
-    assert.equal(
-      tokens.find((t) => t.type === 'end-ref-image').loc.start.column,
-      end + 2,
-    );
-    assert.deepEqual(parse(raw), parse(tokens));
-    for (const [line, html] of [
-      [input, expected],
-      [closed, '<img src="/short" alt="" a t="' + value + '">'],
-    ]) {
-      const render = (s) => pg.render(defs + s, {warnings: []});
-      assert.equal(render('p ' + line), '<p>' + html + '</p>', line);
-      assert.equal(render('p.\r\n  ' + line), '<p>' + html + '</p>', line);
+    for (const image of ['![k@[x]', '![r \\@[x]']) {
+      const input = image + '(a t="' + value + '"';
+      assert.equal(parse.scanInlineGroup(input, 0), -1, input);
+      assert.throws(
+        () => paragraph(input),
+        {code: 'PUGNEUM:NO_END_BRACKET'},
+        input,
+      );
+      const complete = input + ')';
       assert.equal(
-        render(':table\n  | ' + line + ' | next |'),
+        parse.scanInlineGroup(complete, 0),
+        complete.length,
+        complete,
+      );
+      const tokens = parse.expandInline(lex('p ' + complete));
+      assert.equal(
+        tokens.find((t) => t.type === 'end-ref-image').loc.start.column,
+        2 + image.length,
+      );
+      const html = pg.render(defs + 'p ' + complete, {warnings: []});
+      assert.ok(html.includes(' t="' + value + '"'), html);
+      assert.equal(
+        pg.render(defs + 'p.\r\n  ' + image + '(a\r\n    t="' + value + '")', {
+          warnings: [],
+        }),
+        html,
+      );
+      assert.equal(
+        pg.render(defs + ':table\n  | ' + complete + ' | next |', {
+          warnings: [],
+        }),
         '<table><tbody><tr><td>' +
-          html +
+          html.slice(3, -4) +
           '</td><td>next</td></tr></tbody></table>',
-        line,
       );
     }
   }
-  assert.throws(() => paragraph('![k@[x](a t="missing"'), {
-    code: 'PUGNEUM:NO_END_BRACKET',
-  });
 });
 
-test('unfinished attributes keep their own field after a disputed bracket', () => {
+test('an explicitly escaped bracket stays in an image even next to a quoted field', () => {
   const defs = 'references\n  r /r\n';
-  const image = '![r \\@[x]';
-  for (const value of [
-    'hi]',
-    'x(hi])',
-    '*(hi])',
-    '#(i hi])',
-    '!(pic ])',
-    '@[s](d[y])',
-    '![s \\@[x] a]',
-  ]) {
-    const field = '(t="' + value + '"';
-    const incomplete = image + field;
-    const complete = incomplete + ')';
-    const close = incomplete.lastIndexOf(']');
-    const alt = incomplete.slice(4, close);
-    const expected =
-      '<img src="/r" alt="' +
-      alt.replace('"', '&quot;') +
-      '">' +
-      incomplete.slice(close + 1);
-    assert.equal(parse.scanInlineGroup(incomplete, 0), close + 1, incomplete);
-    const raw = lex('p ' + incomplete);
-    const tokens = parse.expandInline(raw);
-    assert.equal(
-      tokens.find((t) => t.type === 'end-ref-image').loc.start.column,
-      close + 3,
-    );
-    assert.equal(parse(raw).nodes[0].block.nodes[0].block.nodes[0].val, alt);
-    assert.equal(parse.scanInlineGroup(complete, 0), complete.length, complete);
-    assert.equal(paragraph(complete).nodes[0].attrs[0].val, value);
-    for (const [text, html] of [
-      [incomplete, expected],
-      [complete, '<img src="/r" alt="\\@[x" t="' + value + '">'],
-    ]) {
-      for (const prefix of ['p ', 'p.\r\n  ']) {
-        assert.equal(
-          pg.render(defs + prefix + text),
-          '<p>' + html + '</p>',
-          text,
-        );
-      }
-      assert.equal(
-        pg.render(defs + ':table\n  | ' + text + ' | next |'),
-        '<table><tbody><tr><td>' +
-          html +
-          '</td><td>next</td></tr></tbody></table>',
-        text,
-      );
-    }
+  for (const value of ['hi', 'x(hi)', '*(hi)', '#(i hi)', '!(pic)', 'd[y']) {
+    const image = '![r \\@[x\\](t="' + value + ']';
+    const s = image + '"';
+    const html = '<img src="/r" alt="@[x](t=&quot;' + value + '">"';
+    assert.equal(parse.scanInlineGroup(s, 0), image.length);
+    assert.equal(pg.render(defs + 'p ' + s), '<p>' + html + '</p>');
   }
-  assert.throws(() => paragraph(image + '(alt=x t="hi]")'), {
-    code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
-  });
-  assert.throws(() => paragraph(image + '(t="none"'), {
-    code: 'PUGNEUM:NO_END_BRACKET',
-  });
 });
 
-test('a rejected sibling keeps quoted fields private even when unfinished', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+test('an incomplete quoted expression reports its own error after an image', () => {
   for (const [head, end] of [
     ['!(pic)(title=', ')'],
     ['![r](title=', ')'],
@@ -816,68 +737,23 @@ test('a rejected sibling keeps quoted fields private even when unfinished', () =
   ]) {
     const field = head + '"*(hi])"';
     const complete = field + end;
-    assert.equal(independentExpression(complete), true, complete);
-    for (const left of ['![k@[x]', '![r \\@[x]']) {
-      const [name, url, prefix] =
-        left === '![k@[x]' ? ['k@[x]', '/long', ''] : ['r', '/r', '\\@[x] '];
-      assert.equal(
-        parse.scanInlineGroup(left + ' ' + complete, 0),
-        left.length,
-        complete,
-      );
-      for (const tail of end === '))' ? [field, field + ')'] : [field]) {
-        assert.throws(() => paragraph(tail), {code: 'PUGNEUM:NO_END_BRACKET'});
-        const close = tail.lastIndexOf(']');
-        const alt = prefix + tail.slice(0, close);
-        const text = tail.slice(close + 1);
-        const expected =
-          '<img src="' +
-          url +
-          '" alt="' +
-          alt.replace('"', '&quot;') +
-          '">' +
-          text;
-        for (const gap of [' ', '\r\n    ']) {
-          const item = left + gap + tail;
-          assert.equal(
-            parse.scanInlineGroup(item, 0),
-            item.lastIndexOf(']') + 1,
-            item,
-          );
-          const folded = gap !== ' ';
-          const source = (folded ? 'p.\r\n  ' : 'p ') + item;
-          const tokens = lex(source);
-          const expanded = parse.expandInline(tokens, {source});
-          const finish = expanded.find((t) => t.type === 'end-ref-image').loc
-            .start;
-          assert.deepEqual(
-            [finish.line, finish.column],
-            folded ? [3, close + 5] : [1, item.lastIndexOf(']') + 3],
-          );
-          const [image, rest] = parse(tokens, {source}).nodes[0].block.nodes;
-          assert.equal(image.name, name);
-          assert.equal(image.block.nodes[0].val, alt);
-          assert.equal(rest.val, text);
-          assert.equal(
-            pg.render(defs + source, {warnings: []}),
-            '<p>' + expected + '</p>',
-          );
-          if (!folded)
-            assert.equal(
-              pg.render(defs + ':table\n  | ' + item + ' | next |', {
-                warnings: [],
-              }),
-              '<table><tbody><tr><td>' +
-                expected +
-                '</td><td>next</td></tr></tbody></table>',
-            );
-        }
+    assert.equal(expressionError(complete), undefined, complete);
+    assert.equal(expressionError(field), 'PUGNEUM:NO_END_BRACKET', field);
+    for (const left of ['![k@[x]', '![r \\@[x]'])
+      for (const gap of ['', ' ', ' see ']) {
+        checkFollowing(left, gap, field);
+        checkFollowing(left, gap, complete);
+        const full = left + gap + complete;
+        assert.equal(
+          parse.scanInlineGroup(full, left.length + gap.length),
+          full.length,
+          full,
+        );
       }
-    }
   }
 });
 
-test('each intervening group keeps only its own delimiters during image recovery', () => {
+test('each intervening expression keeps its own syntax and diagnostics', () => {
   const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
   for (const [bad, good] of [
     ['!(pic ])(a A)', '!(pic ])(a b)'],
@@ -887,58 +763,36 @@ test('each intervening group keeps only its own delimiters during image recovery
     ['@[r](a A t="@[s](d[y])")', '@[r](a b t="@[s](d[y])")'],
     ['![r](a A t="![s](d[y])")', '![r](a b t="![s](d[y])")'],
   ]) {
-    assert.equal(independentExpression(bad), false);
-    assert.equal(independentExpression(good), true);
-    for (const [left, name, url, before] of [
-      ['![r \\@[x]', 'r', '/r', '\\@[x] '],
-      ['![k@[x]', 'k@[x]', '/long', ''],
-    ]) {
-      for (const between of ['', '*(x) ', '#(i x) *(y) ']) {
-        const item = left + ' ' + between + bad;
-        const end = item.lastIndexOf(']') + 1;
-        const alt = before + between + bad.slice(0, bad.lastIndexOf(']'));
-        const expected =
-          '<img src="' +
-          url +
-          '" alt="' +
-          alt.replace('"', '&quot;') +
-          '">' +
-          item.slice(end);
-        const valid = left + ' ' + between + good;
-        assert.equal(parse.scanInlineGroup(valid, 0), left.length, valid);
-        assert.equal(parse.scanInlineGroup(item, 0), end, item);
-        const expanded = parse.expandInline(lex('p ' + item));
+    assert.ok(expressionError(bad), bad);
+    assert.equal(expressionError(good), undefined, good);
+    for (const image of ['![k@[x]', '![r \\@[x]'])
+      for (const middle of [
+        '',
+        ' *(x)',
+        ' #(b x])',
+        ' @[r](title="]")',
+        ' !(p)',
+      ]) {
+        for (const candidate of [bad, good]) {
+          const s = middle + ' ' + candidate;
+          assert.equal(
+            expressionError(image + s),
+            expressionError(candidate),
+            s,
+          );
+          assert.equal(parse.scanInlineGroup(image + s, 0), image.length, s);
+        }
+        const render = (s) =>
+          pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
         assert.equal(
-          expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
-          end + 2,
-        );
-        const image = paragraph(item).nodes[0];
-        assert.equal(image.name, name);
-        assert.equal(image.block.nodes[0].val, alt);
-        const render = (source) => pg.render(defs + source, {warnings: []});
-        assert.equal(
-          render('p ' + valid),
-          render('p ' + left).slice(0, -4) +
-            ' ' +
-            render('p ' + between + good).slice(3),
-        );
-        assert.equal(render('p ' + item), '<p>' + expected + '</p>');
-        assert.equal(
-          render('p.\r\n  ' + left + '\r\n    ' + between + bad),
-          '<p>' + expected + '</p>',
-        );
-        assert.equal(
-          render(':table\n  | ' + item + ' | next |'),
-          '<table><tbody><tr><td>' +
-            expected +
-            '</td><td>next</td></tr></tbody></table>',
+          render(image + middle + ' ' + good),
+          render(image + middle) + ' ' + render(good),
         );
       }
-    }
   }
 });
 
-test('the chosen image label keeps delimiters protected during name lookup', () => {
+test('a closing bracket in a following field stays with that field', () => {
   const defs = 'references\n  k@[x /short\n  k@[x] /full\n  r /r\n';
   const render = (source) => pg.render(defs + source, {warnings: []});
   for (const first of [
@@ -949,66 +803,23 @@ test('the chosen image label keeps delimiters protected during name lookup', () 
     '!(pic alt])',
     '#(i(title="]")) *(x)',
   ]) {
-    for (const [prefix, url, alt] of [
-      ['![k@[x]', '/full', ''],
-      ['![r \\@[x]', '/r', '\\@[x] '],
-    ]) {
+    for (const image of ['![k@[x]', '![r \\@[x]']) {
       for (const suffix of [' after]', ' #(i(a A) hi])']) {
-        const text = first + suffix;
-        const body = prefix + ' ' + text;
-        const close = body.lastIndexOf(']');
-        const value = alt + text.slice(0, text.lastIndexOf(']'));
-        const expected =
-          '<img src="' +
-          url +
-          '" alt="' +
-          value.replace(/"/g, '&quot;') +
-          '">' +
-          body.slice(close + 1);
-        assert.equal(parse.scanInlineGroup(body, 0), close + 1, body);
-        const expanded = parse.expandInline(lex('p ' + body));
-        assert.equal(
-          expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
-          close + 3,
-        );
-        assert.equal(paragraph(body).nodes[0].block.nodes[0].val, value);
-        assert.equal(render('p ' + body), '<p>' + expected + '</p>', body);
-        assert.equal(
-          render('p.\r\n  ' + prefix + '\r\n    ' + text),
-          '<p>' + expected + '</p>',
-          body,
-        );
-        assert.equal(
-          render(':table\n  | ' + body + ' | next |'),
-          '<table><tbody><tr><td>' +
-            expected +
-            '</td><td>next</td></tr></tbody></table>',
-          body,
-        );
-      }
-      for (const suffix of ['', ' #(i(a b) hi])']) {
-        const rest = first + suffix;
-        const body = prefix + ' ' + rest;
-        assert.equal(parse.scanInlineGroup(body, 0), prefix.length, body);
-        assert.equal(
-          render('p ' + body),
-          render('p ' + prefix).slice(0, -4) +
-            ' ' +
-            render('p ' + rest).slice(3),
-          body,
-        );
+        const child = first + suffix;
+        checkFollowing(image, ' ', child);
+        if (!expressionError(child)) {
+          const html = render('p ' + child).slice(3, -4);
+          assert.equal(
+            render('p ' + image + ' ' + child),
+            render('p ' + image).slice(0, -4) + ' ' + html + '</p>',
+          );
+        }
       }
     }
   }
-  // A closer still inside the word belongs to the opaque name scanner.
-  for (const name of ['doc@[a]s@[b]', 'doc@[a]s#(cat])', 'doc@[a]e@[b]end']) {
-    const body = '![' + name + ' Label]';
-    assert.equal(parse.scanInlineGroup(body, 0), body.length);
-    assert.equal(paragraph(body).nodes[0].name, name);
-  }
 });
 
-test('an accepted field does not decide the next bracketed proposal', () => {
+test('an accepted field does not absorb an invalid following label', () => {
   const defs = 'references\n  r /r\n';
   const left = '![r \\@[x]';
   const render = (content) => pg.render(defs + 'p ' + content);
@@ -1017,20 +828,15 @@ test('an accepted field does not decide the next bracketed proposal', () => {
       const pair = left + field + gap;
       const good = '@[r #(b hi])]';
       const bad = '@[r #(1bad hi])]';
-      assert.equal(
-        parse.scanInlineGroup(pair + good, 0),
-        left.length + field.length,
-      );
+      checkFollowing(left + field, gap, good);
+      checkFollowing(left + field, gap, bad);
       assert.equal(
         render(pair + good),
-        render(left + field).slice(0, -4) +
-          ' ' +
-          render(gap.slice(1) + good).slice(3),
+        render(pair).slice(0, -4) + render(good).slice(3),
       );
-      const first = pair + bad;
-      const text = '\\@[x]' + field + gap + bad.slice(0, -1);
-      assert.equal(parse.scanInlineGroup(first, 0), first.length);
-      assert.equal(render(first), '<p><img src="/r" alt="' + text + '"></p>');
+      assert.throws(() => render(pair + bad), {
+        code: 'PUGNEUM:INVALID_TAG_NAME',
+      });
     }
   }
 });

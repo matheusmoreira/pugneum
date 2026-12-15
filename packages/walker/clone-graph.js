@@ -287,7 +287,7 @@ module.exports = function cloneGraph(root, options = {}) {
     );
     if (stack) {
       if (kind !== 'error') {
-        Error.captureStackTrace(copy);
+        nativeErrorStack.capture(copy, value);
         if (!stackDescriptor) delete copy.stack;
       }
       stack.set.call(copy, allocate(stack.get.call(value), value));
@@ -484,15 +484,17 @@ function visibleStack(
   own = selectedProperties(value, materialize?.(value), select),
 ) {
   return nativeErrorStack.find(
+    value,
     own,
     inheritedProperties(value, inherited, own, materialize, select),
   );
 }
 module.exports.visibleStack = visibleStack;
+module.exports.publishStacks = nativeErrorStack.publish;
 
 function* objectReferences(value, inherited, materialize, select) {
   const own = selectedProperties(value, materialize?.(value), select);
-  let stack = nativeErrorStack.find(own);
+  let stack = nativeErrorStack.find(value, own);
   for (const [, descriptor] of inheritedProperties(
     value,
     inherited,

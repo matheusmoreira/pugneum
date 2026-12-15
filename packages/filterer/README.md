@@ -177,6 +177,16 @@ inherit the filter invocation's filename, line, and column. Frozen records
 receive this information on an owned copy. Application metadata retains its
 property descriptors and aliases.
 
+If a native stack on a retained root or invocation refers to a replaced source
+map, the filterer updates the reference without writing to an external
+prototype. For inherited storage it can insert a private prototype in the
+chain. On a non-extensible receiver the update requires evidence that the
+stack belongs to the receiver, such as a capture made during copying or
+verified in a previous pass. If the caller captures a stack after copying
+and immediately prevents extensions, the filterer may be unable to establish
+ownership without formatting an unrelated prototype stack. In that case
+filtering raises `INVALID_AST` and rolls the pass back.
+
 ```js
 {
   custom: {

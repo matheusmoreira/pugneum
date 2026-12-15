@@ -865,8 +865,8 @@ function rootSourceProjection(root, retained, options, fields) {
     for (const value of owned) {
       follow(value, Object.getPrototypeOf(value), prototype);
       if (fixed.has(value)) {
-        // The native stack lives on the receiver even when its accessor is
-        // inherited. Leave application getters and their descriptors alone.
+        // Discover the visible native stack independently of its storage.
+        // Leave application getters and their descriptors alone.
         const stack = cloneGraph.visibleStack(
           value,
           prototypes,
@@ -902,6 +902,7 @@ function rootSourceProjection(root, retained, options, fields) {
       for (const parent of parents.get(value) || []) affected.add(parent);
 
     const copies = new Map(aliases);
+    const stacks = new Map();
     const shared = (value) => aliases.has(value) || !affected.has(value);
     for (const {parent, key, value, stack} of edges) {
       if (affected.has(parent) || !affected.has(value)) continue;
@@ -920,13 +921,20 @@ function rootSourceProjection(root, retained, options, fields) {
           materialize,
         });
       const replacement = copies.get(value);
-      if (stack) {
-        // Restoring property descriptors cannot undo private receiver state.
-        const change = rememberNode(parent, context);
-        change.restoreStack ??= () => stack.set.call(parent, value);
-        stack.set.call(parent, replacement);
-      } else remap(parent, key, replacement, context);
+      if (stack) stacks.set(parent, {value, replacement});
+      else remap(parent, key, replacement, context);
     }
+    // Install all projected prototypes before deciding where a stack lives.
+    cloneGraph.publishStacks(stacks, {
+      save(record, restore) {
+        // Restoring property descriptors cannot undo private receiver state.
+        rememberNode(record, context).restoreStack ??= restore;
+      },
+      install(record, layer) {
+        remap(record, prototype, layer, context);
+        syntaxOwners.set(layer, syntaxOwners.get(record));
+      },
+    });
     return copies;
   }
   return {

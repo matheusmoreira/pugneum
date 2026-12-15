@@ -4707,3 +4707,50 @@ test('all titles share the same mandatory closing bracket while scanning a label
       }
     }
 });
+
+test('an earlier link cannot shorten the child of a complete following link', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  for (const sigil of ['*', '~', '?'])
+    for (const follow of ['*', '~', '?']) {
+      const a = '@[r ' + sigil + '(\\@[)]',
+        b = '@[r ' + follow + '(\\@[)])]';
+      assert.equal(parse.scanInlineGroup(a, 0), a.length, a);
+      assert.equal(parse.scanInlineGroup(b, 0), b.length, b);
+      for (const gap of ['', ' ', ' | ']) {
+        const pair = a + gap + b;
+        assert.equal(parse.scanInlineGroup(pair, 0), a.length, pair);
+        assert.equal(h(pair), h(a) + gap + h(b), pair);
+        assert.equal(
+          h('*(' + pair + ')'),
+          '<strong>' + h(a) + gap + h(b) + '</strong>',
+          pair,
+        );
+        const raw = lex('p ' + pair);
+        assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), pair);
+      }
+    }
+});
+
+test('an optional title in a link cannot consume a later paired example', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  for (const term of ['?(\\@[)]', '?(*(\\@[)])'])
+    for (const title of ['plain', '*(x)', '#(i x)'])
+      for (const depth of [1, 2, 4]) {
+        const first =
+          '@[r ' +
+          '*('.repeat(depth) +
+          term +
+          ' ' +
+          title +
+          ')'.repeat(depth) +
+          ']';
+        assert.equal(parse.scanInlineGroup(first, 0), first.length, first);
+        for (const next of ['\\@[)]', '\\![))]', '\\^[))))]']) {
+          const s = first + ' ' + next;
+          assert.equal(parse.scanInlineGroup(s, 0), first.length, s);
+          assert.equal(h(s), h(first) + ' ' + h(next), s);
+        }
+      }
+});

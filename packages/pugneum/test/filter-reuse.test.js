@@ -1487,6 +1487,41 @@ test('a moved declaration checks the enclosing Block at each public stage', () =
   }
 });
 
+test('two references to the same declaration map check their own enclosing Blocks', () => {
+  const source = 'mixin a\n  img(src=a)\nmixin b\n  img(src=b)';
+  for (const reverse of [false, true]) {
+    for (const stage of ['direct', 'copy', 'assembly', 'syntax']) {
+      const donor = link.assemble(generate(source));
+      const target = link.assemble(generate(source));
+      const first = donor.nodes.pop();
+      const second = target.nodes.pop();
+      second.nodes = [first.nodes.pop()];
+      const key = first.filename;
+      const nodes = reverse ? [target, donor] : [donor, target];
+      let doc = link.assemble({type: 'Block', nodes});
+      for (const item of [first, second])
+        item.nodes[0].block.nodes.push(...parseAt(':probe', key).nodes);
+      if (stage === 'syntax') doc.nodes.push(...parseAt(':reuse').nodes);
+      else doc.nodes.push(first, second);
+      doc.nodes.push(...parseAt('+a\n+b').nodes);
+      if (stage === 'copy') doc = walk(doc, null, {clone: true});
+      if (stage === 'assembly') doc = link.assemble(doc);
+      const seen = [];
+      filter(doc, {
+        reuse: {type: 'syntax', filter: () => [first, second]},
+        probe: probeSource(seen),
+      });
+      const expected = [
+        [key + ' [fragment 2]', source],
+        [key, ''],
+      ];
+      assert.deepEqual(seen, expected, stage);
+      assert.deepEqual(imageWarnings(doc), expected, stage);
+      assert.deepEqual(imageWarnings(link.assemble(doc)), expected, stage);
+    }
+  }
+});
+
 test('a transplanted declaration can rejoin its own publisher', () => {
   const source = 'mixin card\n  img(src=x)';
   for (const index of [1, 0]) {

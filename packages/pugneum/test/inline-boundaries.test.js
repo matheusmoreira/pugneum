@@ -956,39 +956,83 @@ test('proposed attributes in a mixed key cannot close inside following prose esc
   );
 });
 
+// An alternative can contain a literal bracket followed by apparent syntax.
+// Escape its closing bracket independently of the literal opener.
+function imageWithExample(tail) {
+  return '![r \\@[x\\]' + tail + ']';
+}
+
 test('complete siblings retain their own reference keys, escapes and enclosing delimiters', () => {
   const refs = 'references\n  doc@[draft /docs\n  r /r\n';
-  const key = '@[doc@[draft]';
-  const image = '![r \\@[x] *(open]';
-  const bare = '![r \\@[open]';
-  for (const [first, second] of [
-    [key, '*(\\@[x ) d] end)'],
-    [key, '#(i \\@[x ) d] end)'],
-    [key, '*(![doc@[draft])'],
-    [image, '*(\\@[x ) d] end)'],
-    ['*(' + bare + ')', '`(])'],
-    ['#(i ' + bare + ')', '#(b ])'],
-    ['*(' + image + ')', '![r \\@[open](title="]")'],
-    ['#(i ' + image + ')', '@[r \\@[open](data[y]=yes)'],
-    [image, '![r \\@[open](title="]")'],
-    ['![r \\@[open](title="]")', '*(![r \\@[x](data[y])'],
-    [bare, '*(' + image + ')'],
-    ['*(' + bare + ')', '!(/i)(title="]")'],
-    ['@[r \\@[x]', '![r](title="]")'],
-    [bare, '@[r `(])]'],
-    [bare, '![r \\@[y] o](title="]")'],
-    ['![r \\@[x](data[y]', "Here's `(it's)"],
-    ["![r \\@[x](don't]", "`(don't)"],
+  const key = ['@[doc@[draft]', '<a href="/docs">doc@[draft</a>'];
+  const image = [
+    imageWithExample(' *(open'),
+    '<img src="/r" alt="@[x] *(open">',
+  ];
+  const bare = ['![r \\@[open]', '<img src="/r" alt="@[open">'];
+  const titled = [
+    '![r \\@[open](title="]")',
+    '<img src="/r" alt="@[open" title="]">',
+  ];
+  const strong = ['*(\\@[x \\) d] end)', '<strong>@[x ) d] end</strong>'];
+  const wrap = ([item, html]) => [
+    '*(' + item + ')',
+    '<strong>' + html + '</strong>',
+  ];
+  for (const [[first, left], [second, right]] of [
+    [key, strong],
+    [key, ['#(i \\@[x \\) d] end)', '<i>@[x ) d] end</i>']],
+    [key, wrap(['![doc@[draft]', '<img src="/docs" alt="">'])],
+    [image, strong],
+    [wrap(bare), ['`(])', '<code>]</code>']],
+    [
+      ['#(i ' + bare[0] + ')', '<i>' + bare[1] + '</i>'],
+      ['#(b ])', '<b>]</b>'],
+    ],
+    [wrap(image), titled],
+    [
+      ['#(i ' + image[0] + ')', '<i>' + image[1] + '</i>'],
+      ['@[r \\@[open](data[y]=yes)', '<a href="/r" data[y]="yes">@[open</a>'],
+    ],
+    [image, titled],
+    [
+      titled,
+      wrap([imageWithExample('(data[y'), '<img src="/r" alt="@[x](data[y">']),
+    ],
+    [bare, wrap(image)],
+    [wrap(bare), ['!(/i)(title="]")', '<img src="/i" alt="" title="]">']],
+    [
+      ['@[r \\@[x]', '<a href="/r">@[x</a>'],
+      ['![r](title="]")', '<img src="/r" alt="" title="]">'],
+    ],
+    [bare, ['@[r `(])]', '<a href="/r"><code>]</code></a>']],
+    [
+      bare,
+      ['![r \\@[y\\] o](title="]")', '<img src="/r" alt="@[y] o" title="]">'],
+    ],
+    [
+      [imageWithExample('(data[y'), '<img src="/r" alt="@[x](data[y">'],
+      ["Here's `(it's)", "Here's <code>it's</code>"],
+    ],
+    [
+      [imageWithExample("(don't"), '<img src="/r" alt="@[x](don\'t">'],
+      ["`(don't)", "<code>don't</code>"],
+    ],
   ]) {
-    const markup = (part) =>
-      pg.render(refs + 'p ' + part, {warnings: []}).slice(3, -4);
-    const left = markup(first);
-    const right = markup(second);
+    for (const [item, html] of [
+      [first, left],
+      [second, right],
+    ]) {
+      assert.equal(
+        pg.render(refs + 'p ' + item, {warnings: []}),
+        '<p>' + html + '</p>',
+      );
+    }
     assertIndependentGroups(refs, [first, second], [left, right]);
   }
 });
 
-test('unquoted attribute backslashes remain literal after a disputed bracket', () => {
+test('unquoted attribute backslashes remain literal after a reference', () => {
   const refs = 'references\n  r /r\n';
   for (const [sigil, tag] of [
     ['!', 'img'],
@@ -1010,23 +1054,28 @@ test('outside prose respects both complete attributes and escaped parentheses', 
     ['*(', 'strong'],
     ['#(i ', 'i'],
   ]) {
-    for (const [tail, html] of [
-      ['(x=z\\)', '<img src="/r" alt="\\@[x" x="z\\">'],
-      ['(data[y]=C:\\)', '<img src="/r" alt="\\@[x" data[y]="C:\\">'],
+    const image = '![r \\@[x]';
+    const literal = imageWithExample('(a');
+    for (const [body, html] of [
+      [image + '(x=z\\)', '<img src="/r" alt="@[x" x="z\\">'],
+      [image + '(data[y]=C:\\)', '<img src="/r" alt="@[x" data[y]="C:\\">'],
       [
-        '(title="]" data-root=C:\\)',
-        '<img src="/r" alt="\\@[x" title="]" data-root="C:\\">',
+        image + '(title="]" data-root=C:\\)',
+        '<img src="/r" alt="@[x" title="]" data-root="C:\\">',
       ],
-      ['(title="(")', '<img src="/r" alt="\\@[x" title="(">'],
-      ['(a] \\)', '<img src="/r" alt="\\@[x](a"> )'],
-      ['(a] (hi \\))', '<img src="/r" alt="\\@[x](a"> (hi ))'],
-      ['(a] (one (two \\)))', '<img src="/r" alt="\\@[x](a"> (one (two )))'],
+      [image + '(title="(")', '<img src="/r" alt="@[x" title="(">'],
+      [literal + ' \\)', '<img src="/r" alt="@[x](a"> )'],
+      [literal + ' (hi \\))', '<img src="/r" alt="@[x](a"> (hi ))'],
       [
-        '(a] (hi \\) `(x))',
-        '<img src="/r" alt="\\@[x](a"> (hi ) <code>x</code>)',
+        literal + ' (one (two \\)))',
+        '<img src="/r" alt="@[x](a"> (one (two )))',
+      ],
+      [
+        literal + ' (hi \\) `(x))',
+        '<img src="/r" alt="@[x](a"> (hi ) <code>x</code>)',
       ],
     ]) {
-      const first = opening + '![r \\@[x]' + tail + ')';
+      const first = opening + body + ')';
       const result = '<' + tag + '>' + html + '</' + tag + '>';
       assertIndependentGroups(
         refs,
@@ -1035,19 +1084,24 @@ test('outside prose respects both complete attributes and escaped parentheses', 
       );
     }
   }
-  const image = '![r \\@[x](a]';
+  const image = imageWithExample('(a');
   assert.equal(parse.scanInlineGroup(image + ' \\)', 0), image.length);
   assert.equal(parse.scanInlineGroup(image + ' (hi \\))', 0), image.length);
 });
 
-test('a recovered reference leaves the full enclosing depth for later siblings', () => {
+test('attached reference fields and image examples keep separate wrapper boundaries', () => {
   const refs = 'references\n  r /r\n';
   for (const attrs of ['title="]"', 'data[y]', 'title="ok"']) {
     for (const [sigil, html] of [
       ['@', '<a href="/r" ' + attrs + '>@[x</a>'],
-      ['!', '<img src="/r" alt="\\@[x" ' + attrs + '>'],
+      ['!', '<img src="/r" alt="@[x" ' + attrs + '>'],
     ]) {
       const first = sigil + '[r \\@[x](' + attrs + ')';
+      const left = '*(' + first;
+      assert.equal(parse.scanInlineGroup(left, 0), -1);
+      assert.throws(() => pg.render(refs + 'p ' + left), {
+        code: 'PUGNEUM:NO_END_BRACKET',
+      });
       for (const [tail, standalone] of [
         ['(a'],
         [' *(open', '<strong>open]</strong>'],
@@ -1055,29 +1109,23 @@ test('a recovered reference leaves the full enclosing depth for later siblings',
         [' #(b(attr'],
         [' `(open', '<code>open]</code>'],
       ]) {
-        const child = '*(![r \\@[x]' + tail + '])';
-        // Both wrappers can stand alone. The first must not turn the
-        // second one's formatting into literal alternative text.
-        if (attrs.includes(']') && standalone) {
-          const left = '*(' + first;
-          const right = child + ')';
-          const before = pg.render(refs + 'p ' + left).slice(3, -4);
+        if (standalone) {
+          const right = '*(![r \\@[x]' + tail + ']))';
+          const before = '<strong>' + html + '</strong>';
           const after =
-            '<strong><img src="/r" alt="\\@[x"> ' + standalone + '</strong>';
-          assert.equal(parse.scanInlineGroup(left, 0), left.length);
+            '<strong><img src="/r" alt="@[x"> ' + standalone + '</strong>';
           assert.equal(parse.scanInlineGroup(right, 0), right.length);
           assert.equal(pg.render(refs + 'p ' + right), '<p>' + after + '</p>');
           assertIndependentGroups(
             refs,
-            [left, right, '`(])'],
+            [left + ')', right, '`(])'],
             [before, after, '<code>]</code>'],
           );
-          continue;
         }
-        // A missing delimiter or invalid standalone field still needs
-        // the enclosing interpretation.
+        // An escaped bracket keeps the same suffix inside the alternative.
+        const child = '*(' + imageWithExample(tail) + ')';
         const group = '*(' + first + ' ' + child + ')';
-        const image = '<img src="/r" alt="\\@[x]' + tail + '">';
+        const image = '<img src="/r" alt="@[x]' + tail + '">';
         const result =
           '<strong>' + html + ' <strong>' + image + '</strong></strong>';
         assert.equal(parse.scanInlineGroup(group, 0), group.length);
@@ -1092,39 +1140,48 @@ test('a recovered reference leaves the full enclosing depth for later siblings',
   }
 });
 
-test('proposed image siblings leave following code and rich references intact', () => {
+test('an image with a literal bracket leaves following code and rich references intact', () => {
   const refs = 'references\n  r /r\n';
-  const image = '![r \\@[x] ';
+  const image = '![r \\@[x]';
   assertIndependentGroups(
     refs,
-    [image + '#(b]', '`(\\))'],
-    ['<img src="/r" alt="\\@[x] #(b">', '<code>)</code>'],
+    [imageWithExample(' #(b'), '`(\\))'],
+    ['<img src="/r" alt="@[x] #(b">', '<code>)</code>'],
   );
   assertIndependentGroups(
     refs,
-    [image + '`(a]', '@[r \\@[x ) y]'],
-    ['<img src="/r" alt="\\@[x] `(a">', '<a href="/r">@[x ) y</a>'],
+    [imageWithExample(' `(a'), '@[r \\@[x ) y]'],
+    ['<img src="/r" alt="@[x] `(a">', '<a href="/r">@[x ) y</a>'],
   );
 
-  // An unclaimed later bracket still completes a genuinely paired example.
-  const paired = image + '`(]) @[r inner] tail]';
-  assert.equal(parse.scanInlineGroup(paired, 0), paired.length);
+  const line = image + ' `(]) @[r inner] tail]';
+  assert.equal(parse.scanInlineGroup(line, 0), image.length);
+  assert.equal(
+    pg.render(refs + 'p ' + line),
+    '<p><img src="/r" alt="@[x"> <code>]</code> <a href="/r">inner</a> tail]</p>',
+  );
+  const literal = imageWithExample(' `(\\]) @[r inner] tail');
+  assert.equal(parse.scanInlineGroup(literal, 0), literal.length);
+  assert.equal(
+    pg.render(refs + 'p ' + literal),
+    '<p><img src="/r" alt="@[x] `(]) @[r inner] tail"></p>',
+  );
 
-  const tag = '*(' + image + '#(b(title="]") hi))';
+  const tag = '*(' + image + ' #(b(title="]") hi))';
   assert.equal(parse.scanInlineGroup(tag, 0), tag.length);
   assert.equal(
     pg.render(refs + 'p ' + tag),
-    '<p><strong><img src="/r" alt="\\@[x"> <b title="]">hi</b></strong></p>',
+    '<p><strong><img src="/r" alt="@[x"> <b title="]">hi</b></strong></p>',
   );
 });
 
 test('an unfinished code span cannot use the closer reserved by a preceding image', () => {
   const refs = 'references\n  r /r\n';
   const first = '![r \\@[x](title="] !()")';
-  const second = '![r \\@[x] `(a]';
+  const second = imageWithExample(' `(a');
   const group = '*(' + first + ' ' + second + ')';
   const expected =
-    '<strong><img src="/r" alt="\\@[x" title="] !()"> <img src="/r" alt="\\@[x] `(a"></strong>';
+    '<strong><img src="/r" alt="@[x" title="] !()"> <img src="/r" alt="@[x] `(a"></strong>';
   assert.equal(parse.scanInlineGroup(group, 0), group.length);
   assert.equal(pg.render(refs + 'p ' + group), '<p>' + expected + '</p>');
   assert.equal(
@@ -1139,34 +1196,40 @@ test('an unfinished code span cannot use the closer reserved by a preceding imag
 
 test('a third group cannot supply a closer to either of two earlier images', () => {
   const refs = 'references\n  r /r\n';
-  const bare = ['![r \\@[x]', '<img src="/r" alt="\\@[x">'];
-  const open = [bare[0] + ' *(open]', '<img src="/r" alt="\\@[x] *(open">'];
-  const bracket = [bare[0] + '(data[y]', '<img src="/r" alt="\\@[x](data[y">'];
+  const bare = ['![r \\@[x]', '<img src="/r" alt="@[x">'];
+  const open = [
+    imageWithExample(' *(open'),
+    '<img src="/r" alt="@[x] *(open">',
+  ];
+  const bracket = [
+    imageWithExample('(data[y'),
+    '<img src="/r" alt="@[x](data[y">',
+  ];
   const strong = ([item, html]) => [
     '*(' + item + ')',
     '<strong>' + html + '</strong>',
   ];
   const code = ['`(])', '<code>]</code>'];
-  const paired = ['*(\\@[x ) d] end)', '<strong>@[x ) d] end</strong>'];
+  const escaped = ['*(\\@[x \\) d] end)', '<strong>@[x ) d] end</strong>'];
   const resource = [
-    bare[0] + ' !("" alt]',
-    '<img src="/r" alt="\\@[x] !(&quot;&quot; alt">',
+    imageWithExample(' !("" alt'),
+    '<img src="/r" alt="@[x] !(&quot;&quot; alt">',
   ];
   const fragment = strong([
-    bare[0] + ' `(a]',
-    '<img src="/r" alt="\\@[x] `(a">',
+    imageWithExample(' `(a'),
+    '<img src="/r" alt="@[x] `(a">',
   ]);
   const attributed = [
     bare[0] + '(data[y])',
-    '<img src="/r" alt="\\@[x" data[y]>',
+    '<img src="/r" alt="@[x" data[y]>',
   ];
-  const genuine = [open[0] + ')', bare[1] + ' <strong>open]</strong>'];
+  const genuine = [bare[0] + ' *(open])', bare[1] + ' <strong>open]</strong>'];
   for (const groups of [
     [open, bare, code],
     [strong(open), bare, code],
     [bare, strong(bracket), code],
     [strong(bare), strong(strong(bracket)), code],
-    [strong(bracket), bare, paired],
+    [strong(bracket), bare, escaped],
     [strong(resource), bare, strong(genuine)],
     [strong(resource), attributed],
     [strong(bracket), attributed],
@@ -1175,8 +1238,8 @@ test('a third group cannot supply a closer to either of two earlier images', () 
     [strong(bracket), strong(strong(attributed))],
     [
       strong([
-        bare[0] + '(src=x data[y]',
-        '<img src="/r" alt="\\@[x](src=x data[y">',
+        imageWithExample('(src=x data[y'),
+        '<img src="/r" alt="@[x](src=x data[y">',
       ]),
       attributed,
     ],
@@ -1211,38 +1274,39 @@ test('a third group cannot supply a closer to either of two earlier images', () 
 test('plain and escaped formatting examples still share the outer wrapper', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
-  for (const content of [
-    'hi',
-    '\\#(b hi)',
-    'a (b)',
-    '\\*(\\#(b hi))',
-    '\\@[hi]',
+  for (const [content, text = content] of [
+    ['hi'],
+    ['\\#(b hi)'],
+    ['a (b)'],
+    ['\\*(\\#(b hi))'],
+    ['\\@[hi\\]', '@[hi]'],
   ]) {
-    const source = '*(' + image + ' `(a]) ' + image + ' *(' + content + '])';
+    const source =
+      '*(' + image + ' `(a]) ' + imageWithExample(' *(' + content) + ')';
     assert.equal(parse.scanInlineGroup(source, 0), source.length);
     assert.equal(
       pg.render(refs + 'p ' + source),
-      '<p><strong><img src="/r" alt="\\@[x"> <code>a]</code> <img src="/r" alt="\\@[x] *(' +
-        content +
+      '<p><strong><img src="/r" alt="@[x"> <code>a]</code> <img src="/r" alt="@[x] *(' +
+        text +
         '"></strong></p>',
     );
   }
 });
 
-test('a later wrapper cannot supply a closer to a recovered image', () => {
+test('a later wrapper cannot supply a closer to an image alternative', () => {
   const refs = 'references\n  r /r\n';
   const first = '![r \\@[x](title="] !()")';
   for (const tail of [' `(a', ' *(open', '(src=x data[y']) {
-    const group = '*(' + first + ' ![r \\@[x]' + tail + '])';
+    const group = '*(' + first + ' ' + imageWithExample(tail) + ')';
     const html =
-      '<strong><img src="/r" alt="\\@[x" title="] !()"> <img src="/r" alt="\\@[x]' +
+      '<strong><img src="/r" alt="@[x" title="] !()"> <img src="/r" alt="@[x]' +
       tail +
       '"></strong>';
     assertIndependentGroups(refs, [group, group], [html, html]);
   }
 });
 
-test('replayed image trials respect every enclosing closer and paired escape', () => {
+test('image examples preserve enclosing delimiters across repeated groups', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
   for (const [title, tail, depth, after] of [
@@ -1253,11 +1317,11 @@ test('replayed image trials respect every enclosing closer and paired escape', (
     [']', ' !(src', 2, ''],
     [']', ' `(', 1, ''],
   ]) {
-    const body = image + '(title="' + title + '") ' + image + tail + ']';
+    const body = image + '(title="' + title + '") ' + imageWithExample(tail);
     const html =
-      '<img src="/r" alt="\\@[x" title="' +
+      '<img src="/r" alt="@[x" title="' +
       title +
-      '"> <img src="/r" alt="\\@[x]' +
+      '"> <img src="/r" alt="@[x]' +
       tail +
       '">';
     const group =
@@ -1273,27 +1337,27 @@ test('replayed image trials respect every enclosing closer and paired escape', (
     assertIndependentGroups(refs, [group, group], [output, output]);
     assertIndependentGroups(
       refs,
-      [group, '*(\\@[a ) y] end)'],
+      [group, '*(\\@[a \\) y] end)'],
       [output, '<strong>@[a ) y] end</strong>'],
     );
     assertIndependentGroups(
       refs,
       [group, image + '(data[y])'],
-      [output, '<img src="/r" alt="\\@[x" data[y]>'],
+      [output, '<img src="/r" alt="@[x" data[y]>'],
     );
   }
 });
 
 test('a later bracket cannot pair an escape inside a bounded image alternative', () => {
   const refs = 'references\n  r /r\n';
-  const group = '*(![r \\@[x](title="]") ![r \\@[x] *(\\@[x])';
+  const group = '*(![r \\@[x](title="]") ![r \\@[x\\] *(\\@[x])';
   const html =
-    '<strong><img src="/r" alt="\\@[x" title="]"> <img src="/r" alt="\\@[x] *(\\@[x"></strong>';
+    '<strong><img src="/r" alt="@[x" title="]"> <img src="/r" alt="@[x] *(@[x"></strong>';
   for (const [after, output] of [
     [group, html],
     ['@[r]', '<a href="/r">r</a>'],
     ['`(])', '<code>]</code>'],
-    ['*(\\@[x ) y] end)', '<strong>@[x ) y] end</strong>'],
+    ['*(\\@[x \\) y] end)', '<strong>@[x ) y] end</strong>'],
   ])
     assertIndependentGroups(refs, [group, after], [html, output]);
 });
@@ -1301,7 +1365,7 @@ test('a later bracket cannot pair an escape inside a bounded image alternative',
 test('intervening elements leave the outer closer for a literal image', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
-  const base = '<img src="/r" alt="\\@[x" ';
+  const base = '<img src="/r" alt="@[x" ';
   for (const attr of ['title="])"', 'data[y]']) {
     for (const [middle, output] of [
       ['*(M)', '<strong>M</strong>'],
@@ -1317,15 +1381,15 @@ test('intervening elements leave the outer closer for a literal image', () => {
         ') ' +
         middle +
         ' ' +
-        image +
-        '(src=x data[y])';
+        imageWithExample('(src=x data[y') +
+        ')';
       const html =
         '<strong>' +
         base +
         attr +
         '> ' +
         output +
-        ' <img src="/r" alt="\\@[x](src=x data[y"></strong>';
+        ' <img src="/r" alt="@[x](src=x data[y"></strong>';
       assert.equal(parse.scanInlineGroup(group, 0), group.length);
       assert.equal(pg.render(refs + 'p ' + group), '<p>' + html + '</p>');
       assertIndependentGroups(
@@ -1341,7 +1405,7 @@ test('prose after a literal image leaves its wrapper free to close', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
   const next = '*(' + image + '(data[y]))';
-  const nextHtml = '<strong><img src="/r" alt="\\@[x" data[y]></strong>';
+  const nextHtml = '<strong><img src="/r" alt="@[x" data[y]></strong>';
   for (const [tail, text] of [
     [' ', ' '],
     [' end', ' end'],
@@ -1349,9 +1413,9 @@ test('prose after a literal image leaves its wrapper free to close', () => {
     [' #(b hi)', ' <b>hi</b>'],
     [' `(hi)', ' <code>hi</code>'],
   ]) {
-    const group = '*(' + image + '(data[y]' + tail + ')';
+    const group = '*(' + imageWithExample('(data[y') + tail + ')';
     const html =
-      '<strong><img src="/r" alt="\\@[x](data[y">' + text + '</strong>';
+      '<strong><img src="/r" alt="@[x](data[y">' + text + '</strong>';
     assertIndependentGroups(refs, [group, next], [html, nextHtml]);
 
     for (const title of [']', '] more']) {
@@ -1361,14 +1425,13 @@ test('prose after a literal image leaves its wrapper free to close', () => {
         '(title="' +
         title +
         '") *(M) ' +
-        image +
-        '(src=x data[y]' +
+        imageWithExample('(src=x data[y') +
         tail +
         ')';
       const expected =
-        '<strong><img src="/r" alt="\\@[x" title="' +
+        '<strong><img src="/r" alt="@[x" title="' +
         title +
-        '"> <strong>M</strong> <img src="/r" alt="\\@[x](src=x data[y">' +
+        '"> <strong>M</strong> <img src="/r" alt="@[x](src=x data[y">' +
         text +
         '</strong>';
       assert.equal(parse.scanInlineGroup(shared, 0), shared.length, shared);
@@ -1382,10 +1445,10 @@ test('literal spans in image text leave trailing prose inside the wrapper', () =
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
   const attributed = image + '(data[y])';
-  const tag = '<img src="/r" alt="\\@[x" data[y]>';
+  const tag = '<img src="/r" alt="@[x" data[y]>';
   for (const fragment of [' `(a', ' !(pic alt', ' ?(word meaning']) {
-    const item = image + fragment + ']';
-    const html = '<img src="/r" alt="\\@[x]' + fragment + '">';
+    const item = imageWithExample(fragment);
+    const html = '<img src="/r" alt="@[x]' + fragment + '">';
     for (const [suffix, text] of [
       [' end', ' end'],
       [' #(b hi)', ' <b>hi</b>'],
@@ -1398,7 +1461,7 @@ test('literal spans in image text leave trailing prose inside the wrapper', () =
       assert.equal(parse.scanInlineGroup(titled, 0), titled.length);
       assert.equal(
         pg.render(refs + 'p ' + titled),
-        '<p><strong><img src="/r" alt="\\@[x" title="]"> ' +
+        '<p><strong><img src="/r" alt="@[x" title="]"> ' +
           html +
           text +
           '</strong></p>',
@@ -1416,13 +1479,19 @@ test('literal image text leaves bare and attributed siblings inside prose pairs'
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
   const attributed = image + '(data[y])';
-  const tag = '<img src="/r" alt="\\@[x"';
-  // An actual free bracket beyond a complete sibling still closes the image.
-  const paired = '*(' + image + ' ) then @[r inner] tail])';
-  assert.equal(parse.scanInlineGroup(paired, 0), paired.length);
+  const tag = '<img src="/r" alt="@[x"';
+  const prefix = '*(' + image + ' )';
+  const line = prefix + ' then @[r inner] tail])';
+  assert.equal(parse.scanInlineGroup(line, 0), prefix.length);
   assert.equal(
-    pg.render(refs + 'p ' + paired),
-    '<p><strong><img src="/r" alt="\\@[x] ) then @[r inner] tail"></strong></p>',
+    pg.render(refs + 'p ' + line),
+    '<p><strong><img src="/r" alt="@[x"> </strong> then <a href="/r">inner</a> tail])</p>',
+  );
+  const literal = '*(' + imageWithExample(' ) then @[r inner] tail') + ')';
+  assert.equal(parse.scanInlineGroup(literal, 0), literal.length);
+  assert.equal(
+    pg.render(refs + 'p ' + literal),
+    '<p><strong><img src="/r" alt="@[x] ) then @[r inner] tail"></strong></p>',
   );
   for (const depth of [0, 1, 2]) {
     const open = '('.repeat(depth);
@@ -1431,11 +1500,12 @@ test('literal image text leaves bare and attributed siblings inside prose pairs'
       [image, tag + '>'],
       [attributed, tag + ' data[y]>'],
     ]) {
-      const first = '*(' + open + image + '(data[y] ' + last + close + ')';
+      const first =
+        '*(' + open + imageWithExample('(data[y') + ' ' + last + close + ')';
       const expected =
         '<strong>' +
         open +
-        '<img src="/r" alt="\\@[x](data[y"> ' +
+        '<img src="/r" alt="@[x](data[y"> ' +
         html +
         close +
         '</strong>';
@@ -1459,13 +1529,13 @@ test('a title and a following reference leave ordinary prose pairs inside their 
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
   const titled = image + '(title="]")';
-  const title = '<img src="/r" alt="\\@[x" title="]">';
+  const title = '<img src="/r" alt="@[x" title="]">';
   for (const depth of [0, 1, 3]) {
     const open = '('.repeat(depth);
     const close = ')'.repeat(depth);
     for (const [next, html] of [
-      [image, '<img src="/r" alt="\\@[x">'],
-      ['![r @[s \\@[y] end]', '<img src="/r" alt="@[s \\@[y] end">'],
+      [image, '<img src="/r" alt="@[x">'],
+      ['![r @[s \\@[y] end]', '<img src="/r" alt="@[s @[y] end">'],
       ['@[r @[s \\@[y] end]', '<a href="/r">@[s @[y] end</a>'],
     ]) {
       const item = '*(' + open + titled + ' ' + next + close + ')';
@@ -1481,10 +1551,10 @@ test('a title and a following reference leave ordinary prose pairs inside their 
   }
 });
 
-test('replaying a disputed wrapper protects complete fields in this cell and the next', () => {
+test('nested image examples keep fields separate in this cell and the next', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
-  const tag = '<img src="/r" alt="\\@[x';
+  const tag = '<img src="/r" alt="@[x';
   for (const depth of [1, 2]) {
     const open = '*('.repeat(depth);
     const close = ')'.repeat(depth);
@@ -1494,15 +1564,21 @@ test('replaying a disputed wrapper protects complete fields in this cell and the
       const attr = 't="' + brackets + '"';
       const next = image + '(' + attr + ')';
       const html = tag + '" ' + attr + '>';
-      const group = open + image + ' ' + image + '(d[y]' + close;
+      const group = open + image + ' ' + imageWithExample('(d[y') + close;
       const output = start + tag + '"> ' + tag + '](d[y">' + end;
       assertIndependentGroups(refs, [group, next], [output, html]);
 
-      const rejected =
-        open + image + '(t="]") ' + next + ' ' + image + '(src=x d[y]' + close;
+      const literal =
+        open +
+        image +
+        '(t="]") ' +
+        next +
+        ' ' +
+        imageWithExample('(src=x d[y') +
+        close;
       const expected =
         start + tag + '" t="]"> ' + html + ' ' + tag + '](src=x d[y">' + end;
-      assertIndependentGroups(refs, [rejected, next], [expected, html]);
+      assertIndependentGroups(refs, [literal, next], [expected, html]);
     }
   }
 });
@@ -1514,24 +1590,25 @@ test('closing inner wrappers leaves each remaining outer closer reserved', () =>
     const first = '*('.repeat(depth) + image + '(data[y])' + ')'.repeat(depth);
     const nested =
       '<strong>'.repeat(depth) +
-      '<img src="/r" alt="\\@[x" data[y]>' +
+      '<img src="/r" alt="@[x" data[y]>' +
       '</strong>'.repeat(depth);
     for (const [middle, html] of [
       ['', ''],
       ['#(b M) ', '<b>M</b> '],
-      [image + '(data[y]) ', '<img src="/r" alt="\\@[x" data[y]> '],
+      [image + '(data[y]) ', '<img src="/r" alt="@[x" data[y]> '],
       [
         (image + '(data[y]) ').repeat(2),
-        '<img src="/r" alt="\\@[x" data[y]> '.repeat(2),
+        '<img src="/r" alt="@[x" data[y]> '.repeat(2),
       ],
     ]) {
-      const group = '*(' + first + ' ' + middle + image + '(src=x data[y])';
+      const group =
+        '*(' + first + ' ' + middle + imageWithExample('(src=x data[y') + ')';
       const expected =
         '<strong>' +
         nested +
         ' ' +
         html +
-        '<img src="/r" alt="\\@[x](src=x data[y"></strong>';
+        '<img src="/r" alt="@[x](src=x data[y"></strong>';
       assert.equal(parse.scanInlineGroup(group, 0), group.length);
       assert.equal(pg.render(refs + 'p ' + group), '<p>' + expected + '</p>');
       assertIndependentGroups(refs, [group, group], [expected, expected]);
@@ -1539,40 +1616,51 @@ test('closing inner wrappers leaves each remaining outer closer reserved', () =>
   }
 });
 
-test('only viable attributes can protect a following image bracket', () => {
+test('attached image fields report conflicts while the same text in an alternative stays literal', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
   const first = '*(' + image + '(data[y])';
   for (const attrs of ['src=x', 'Alt=X', 'id=first ID=second']) {
     const second = image + '(' + attrs + ' data[y])';
-    const shared = first + ' ' + second;
+    const incomplete = first + ' ' + second;
+    assert.equal(parse.scanInlineGroup(incomplete, 0), -1);
+    assert.throws(() => pg.render(refs + 'p ' + incomplete), {
+      code: 'PUGNEUM:NO_END_BRACKET',
+    });
+    for (const group of [second, incomplete + ')']) {
+      assert.throws(() => pg.render(refs + 'p ' + group), {
+        code: attrs.startsWith('id')
+          ? 'PUGNEUM:DUPLICATE_ID'
+          : 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+      });
+    }
+    const shared =
+      first + ' ' + imageWithExample('(' + attrs + ' data[y') + ')';
     assert.equal(parse.scanInlineGroup(shared, 0), shared.length);
     assert.equal(
       pg.render(refs + 'p ' + shared),
-      '<p><strong><img src="/r" alt="\\@[x" data[y]> <img src="/r" alt="\\@[x](' +
+      '<p><strong><img src="/r" alt="@[x" data[y]> <img src="/r" alt="@[x](' +
         attrs +
         ' data[y"></strong></p>',
     );
-    assert.throws(() => pg.render(refs + 'p ' + second), {
-      code: attrs.startsWith('id')
-        ? 'PUGNEUM:DUPLICATE_ID'
-        : 'PUGNEUM:DUPLICATE_ATTRIBUTE',
-    });
   }
   assertIndependentGroups(
     refs,
-    [first, image + '(class=x CLASS=y data[y])'],
     [
-      '<strong><img src="/r" alt="\\@[x](data[y"></strong>',
-      '<img class="x y" src="/r" alt="\\@[x" data[y]>',
+      '*(' + imageWithExample('(data[y') + ')',
+      image + '(class=x CLASS=y data[y])',
+    ],
+    [
+      '<strong><img src="/r" alt="@[x](data[y"></strong>',
+      '<img class="x y" src="/r" alt="@[x" data[y]>',
     ],
   );
 });
 
-test('a literal image can end a wrapper where a quoted title cannot', () => {
+test('an image example can contain a literal field or an unfinished shorthand', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
-  const first = '*(' + image + '(data[y])';
+  const first = '*(' + imageWithExample('(data[y') + ')';
   const quoted = '*(' + image + '(title="] !()")';
   for (const [last, html] of [
     ['`(])', '<code>]</code>'],
@@ -1587,31 +1675,43 @@ test('a literal image can end a wrapper where a quoted title cannot', () => {
       refs,
       [first, image, last],
       [
-        '<strong><img src="/r" alt="\\@[x](data[y"></strong>',
-        '<img src="/r" alt="\\@[x">',
+        '<strong><img src="/r" alt="@[x](data[y"></strong>',
+        '<img src="/r" alt="@[x">',
         html,
       ],
     );
-    const shared = quoted + ' ' + image + ' ' + last;
+    const incomplete = quoted + ' ' + image + ' ' + last;
+    assert.equal(parse.scanInlineGroup(incomplete, 0), -1);
+    assert.throws(() => pg.render(refs + 'p ' + incomplete), {
+      code: 'PUGNEUM:NO_END_BRACKET',
+    });
+    const shared =
+      quoted + ' ' + imageWithExample(' ' + last.slice(0, -2)) + ')';
     assert.equal(parse.scanInlineGroup(shared, 0), shared.length, shared);
     assert.equal(
       pg.render(refs + 'p ' + shared),
-      '<p><strong><img src="/r" alt="\\@[x" title="] !()"> <img src="/r" alt="\\@[x] ' +
+      '<p><strong><img src="/r" alt="@[x" title="] !()"> <img src="/r" alt="@[x] ' +
         last.slice(0, -2) +
         '"></strong></p>',
     );
   }
 
-  // An empty source cannot make the third element an independent image.
-  const shared = first + ' ' + image + ' !("" alt])';
+  const prefix = '*(' + image + '(data[y]) ';
+  assert.throws(
+    () => pg.render(refs + 'p ' + prefix + image + ' !("" alt]))'),
+    {
+      code: 'PUGNEUM:INVALID_IMAGE',
+    },
+  );
+  const shared = prefix + imageWithExample(' !("" alt') + ')';
   assert.equal(parse.scanInlineGroup(shared, 0), shared.length);
   assert.equal(
     pg.render(refs + 'p ' + shared),
-    '<p><strong><img src="/r" alt="\\@[x" data[y]> <img src="/r" alt="\\@[x] !(&quot;&quot; alt"></strong></p>',
+    '<p><strong><img src="/r" alt="@[x" data[y]> <img src="/r" alt="@[x] !(&quot;&quot; alt"></strong></p>',
   );
 });
 
-test('later references own the paired escapes in their labels after an opaque key', () => {
+test('a reference after an opaque key ends at its first unescaped label bracket', () => {
   const definitions = 'references\n  doc@[draft /docs\n  r /r\n';
   for (const [sigil, firstHtml] of [
     ['@', '<a href="/docs">doc@[draft</a>'],
@@ -1619,11 +1719,14 @@ test('later references own the paired escapes in their labels after an opaque ke
   ]) {
     const first = sigil + '[doc@[draft]';
     for (const [second, secondHtml] of [
-      ['@[r \\@[x]]', '<a href="/r">@[x]</a>'],
-      ['![r \\@[x] ok]', '<img src="/r" alt="\\@[x] ok">'],
+      ['@[r \\@[x]]', '<a href="/r">@[x</a>]'],
+      ['@[r \\@[x\\]]', '<a href="/r">@[x]</a>'],
+      ['![r \\@[x] ok]', '<img src="/r" alt="@[x"> ok]'],
+      ['![r \\@[x\\] ok]', '<img src="/r" alt="@[x] ok">'],
       ['@[r \\@[open]', '<a href="/r">@[open</a>'],
-      ['![r \\@[open]', '<img src="/r" alt="\\@[open">'],
-      ['@[r \\@[x]](title="]")', '<a href="/r" title="]">@[x]</a>'],
+      ['![r \\@[open]', '<img src="/r" alt="@[open">'],
+      ['@[r \\@[x]](title="]")', '<a href="/r">@[x</a>](title="]")'],
+      ['@[r \\@[x\\]](title="]")', '<a href="/r" title="]">@[x]</a>'],
     ]) {
       for (const gap of ['', ' ']) {
         const items = first + gap + second;

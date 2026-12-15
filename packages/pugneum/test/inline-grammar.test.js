@@ -3659,3 +3659,79 @@ test('a chain of recovered abbreviations preserves each following group', () => 
   );
   assert.deepEqual(parse(raw), parse(expanded));
 });
+
+test('verbatim table heads have no influence on generated cell prose', () => {
+  const content = '<strong>#{(}x)|y</strong>';
+  for (const tag of ['td', 'th'])
+    for (const title of ['ok', '!()', '#(i(a A)', '*(x'])
+      for (const sep of ['|', '│', '║']) {
+        const head = tag + '(title="' + title + '")';
+        const expect = '<' + tag + ' title="' + title + '">';
+        for (const previous of [false, true]) {
+          const row = [
+            sep,
+            head,
+            ...(previous ? ['first', sep] : []),
+            '*(#{(}x)|y)',
+            sep,
+            'next',
+            sep,
+          ].join(' ');
+          const current = previous ? 'td' : tag;
+          const want =
+            expect +
+            (previous ? 'first</' + tag + '><td>' : '') +
+            content +
+            '</' +
+            current +
+            '><td>next</td>';
+          assert.equal(
+            pg.render(':table\n  ' + row),
+            '<table><tbody><tr>' + want + '</tr></tbody></table>',
+            row,
+          );
+        }
+      }
+});
+
+test('a later table attribute cannot supply a closer to earlier cell prose', () => {
+  const defs = 'references\n  r /r\n';
+  for (const first of ['*(![r \\@[x])', '*(a \\@[x)']) {
+    const html = pg.render(defs + 'p ' + first, {warnings: []}).slice(3, -4);
+    for (const title of ['ok', 'foo]', 'x) ] )'])
+      for (const sep of ['|', '||', '│', '║']) {
+        const row = [sep, first, sep, 'td(title="' + title + '") ok', sep].join(
+          ' ',
+        );
+        assert.equal(
+          pg.render(defs + ':table\n  ' + row, {warnings: []}),
+          '<table><tbody><tr><td>' +
+            html +
+            '</td><td title="' +
+            title +
+            '">ok</td></tr></tbody></table>',
+          row,
+        );
+      }
+  }
+});
+
+test('a head-like phrase inside a group is ordinary inline text', () => {
+  for (const group of [
+    '*(x | td(title="a") y)',
+    '!(p left | th(title="a") right)',
+    '*(x | td(title="a") y | th(title="b") z)',
+    '*(x \\| td(title="a") y)',
+    '*(x | td(title="a]") y)',
+    '*(a (| td(title="a") | z))',
+  ]) {
+    const html = pg.render('p ' + group).slice(3, -4);
+    assert.equal(
+      pg.render(':table\n  | ' + group + ' | next |'),
+      '<table><tbody><tr><td>' +
+        html +
+        '</td><td>next</td></tr></tbody></table>',
+      group,
+    );
+  }
+});

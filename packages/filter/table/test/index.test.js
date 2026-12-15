@@ -2210,3 +2210,17 @@ describe('explicit th cells in thead get scope="col"', () => {
     assert.doesNotMatch(tbodyTh, /scope=/);
   });
 });
+
+test('generated rows isolate head attributes from inline punctuation', () => {
+  const row = '| td(title="!()") first | *(#{(}x)|y) | th(title="]") last |';
+  const src = tableFilter.filter(row);
+  assert.deepEqual(
+    src
+      .trimEnd()
+      .split('\n')
+      .slice(-3)
+      .map((s) => s.trim()),
+    ['td(title="!()") first', 'td *(\\#{(}x)|y)', 'th(title="]") last'],
+  );
+  assert.equal(tableFilter.filter(row.replace('#{', '\\#{')), src);
+});

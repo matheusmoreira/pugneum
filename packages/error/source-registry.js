@@ -217,6 +217,10 @@ function generatedAllocation(block, registry, token, filename) {
   const records = allocationRecords(registry);
   const location = generatedLocations.get(block);
   const allocation = location?.token === token && location.allocation;
+  // The receiving registry may never have seen this occurrence's local
+  // name. Trust the assigned spelling only while the field still has it.
+  const assigned = allocation && location.filename;
+  if (assigned && assigned !== filename) return;
   const candidates = [];
   for (const name of registrationNames(registry, token)) {
     if (!isGeneratedFilename(registry, name)) continue;
@@ -228,6 +232,7 @@ function generatedAllocation(block, registry, token, filename) {
       if (!current && !record?.predecessors?.has(allocation)) continue;
     }
     if (
+      assigned ||
       filename === name ||
       record?.base === filename ||
       record?.previous?.has(filename)
@@ -292,6 +297,7 @@ function generatedLocation(block, token, remember) {
   if (location.token !== token) {
     location.token = token;
     delete location.allocation;
+    delete location.filename;
     delete location.binding;
   }
   return location;
@@ -319,11 +325,13 @@ function isGeneratedBinding(block, registry) {
 // even for an unchanged spelling, without keeping the source graph alive.
 function acceptGeneratedAllocation(block, registry, filename, remember) {
   const identities = allocationRecords(registry)?.get(filename)?.identities;
-  if (!identities) return;
+  if (!identities && !generatedLocations.get(block)?.allocation) return;
   const token = Object.getOwnPropertyDescriptor(block, generatedOutput)?.value;
   if (!token || !hasGeneratedToken(registry, filename, token)) return;
   const location = generatedLocation(block, token, remember);
-  if (!identities.has(location.allocation))
+  // Returning to the unprojected publisher also restores its local name.
+  location.filename = filename;
+  if (identities && !identities.has(location.allocation))
     location.allocation = identities.has(token)
       ? token
       : identities.values().next().value;

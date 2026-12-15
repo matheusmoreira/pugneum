@@ -2897,7 +2897,7 @@ test('punctuation in closed invalid variables stays inside the token', () => {
     for (const marker of [
       '#{(}',
       '#{x!(}',
-      '#{x)}',
+      '#{x(y)}',
       '#{x@[}',
       '#{x@[q]}',
       '#{!(x)}',
@@ -3150,4 +3150,24 @@ test('a brace beyond the enclosing group cannot finish a variable', () => {
           line,
         );
     }
+});
+
+test('a free group closer outside a variable stays in its own reading', () => {
+  for (const left of ['#(b #{x)', '*(#{x)', '@[r #{x]']) {
+    const line = left + '} !(p) ])';
+    assert.equal(parse.scanInlineGroup(line, 0), left.length, line);
+    assert.throws(
+      () => paragraph(line),
+      {code: 'PUGNEUM:NO_END_BRACKET'},
+      line,
+    );
+  }
+  const first = '![r \\@[x]';
+  const input = first + ' #(i(a="x"b) #{x)} !(p) ])';
+  assert.equal(
+    parse.scanInlineGroup(input, 0),
+    input.lastIndexOf(']') + 1,
+    input,
+  );
+  assert.equal(paragraph(input).nodes[0].type, 'ReferenceImage');
 });

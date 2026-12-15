@@ -50,16 +50,39 @@ function nativeErrorStack(getter) {
 
 // Accessors can live on a prototype or under another key. The copier supplies
 // the same visible descriptors it uses to discover ordinary object aliases.
-nativeErrorStack.find = function (record, ...properties) {
+nativeErrorStack.find = function (...properties) {
   if (!stack?.get) return;
-  // A private layer can hold the state for an accessor that exists only
-  // on its derived receiver. Its own copy must still follow that edge.
-  if (captured.get(record) === 'layer') return stack;
   for (const descriptors of properties)
     for (const [, descriptor] of descriptors) {
       const native = descriptor?.get && nativeErrorStack(descriptor.get);
       if (native) return native;
     }
+};
+
+// Publication follows the descriptors visible on each receiver. A private
+// layer can keep the storage for a renamed or inherited accessor, even when
+// the layer exposes no getter of its own. Only a live receiver can introduce
+// that edge. Keep the observed value for the layer's copy in either order.
+nativeErrorStack.references = function (follow) {
+  const layers = new WeakMap();
+  function visit(record, descriptor) {
+    if (captured.get(record) === 'layer') return;
+    const value = descriptor.get.call(record);
+    follow(record, value, undefined, descriptor);
+    if (!value || typeof value !== 'object') return;
+    for (let node = record; node; node = Object.getPrototypeOf(node)) {
+      const state = captured.get(node);
+      if (state === 'layer') {
+        if (!layers.has(node) && !ownsStack(record, value)) {
+          layers.set(node, {descriptor, value});
+          follow(node, value);
+        }
+        return;
+      }
+      if (state || types.isNativeError(node)) return;
+    }
+  }
+  return {layers, visit};
 };
 
 nativeErrorStack.capture = function (copy, source) {

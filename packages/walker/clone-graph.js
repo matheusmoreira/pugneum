@@ -278,19 +278,23 @@ module.exports = function cloneGraph(root, options = {}) {
     }
     if (lengthDescriptor)
       Object.defineProperty(copy, 'length', lengthDescriptor);
-    const stack = visibleStack(
-      value,
-      inherited,
-      options.materialize,
-      options.select,
-      ownDescriptors,
-    );
+    const layer = options.stackLayers?.get(value);
+    const stack =
+      layer?.descriptor ||
+      visibleStack(
+        value,
+        inherited,
+        options.materialize,
+        options.select,
+        ownDescriptors,
+      );
     if (stack) {
       if (kind !== 'error') {
         nativeErrorStack.capture(copy, value);
         if (!stackDescriptor) delete copy.stack;
       }
-      stack.set.call(copy, allocate(stack.get.call(value), value));
+      const frames = layer ? layer.value : stack.get.call(value);
+      stack.set.call(copy, allocate(frames, value));
     }
     if (stackDescriptor) Object.defineProperty(copy, 'stack', stackDescriptor);
     // An identity can depend on the actual map installed on the owned copy.
@@ -484,17 +488,17 @@ function visibleStack(
   own = selectedProperties(value, materialize?.(value), select),
 ) {
   return nativeErrorStack.find(
-    value,
     own,
     inheritedProperties(value, inherited, own, materialize, select),
   );
 }
 module.exports.visibleStack = visibleStack;
+module.exports.stackReferences = nativeErrorStack.references;
 module.exports.publishStacks = nativeErrorStack.publish;
 
-function* objectReferences(value, inherited, materialize, select) {
+function* objectReferences(value, inherited, materialize, select, visitStack) {
   const own = selectedProperties(value, materialize?.(value), select);
-  let stack = nativeErrorStack.find(value, own);
+  let stack = nativeErrorStack.find(own);
   for (const [, descriptor] of inheritedProperties(
     value,
     inherited,
@@ -517,7 +521,10 @@ function* objectReferences(value, inherited, materialize, select) {
     );
   for (const descriptor of own.values())
     if (Object.hasOwn(descriptor, 'value')) yield descriptor.value;
-  if (stack) yield stack.get.call(value);
+  if (stack) {
+    if (visitStack) visitStack(value, stack);
+    else yield stack.get.call(value);
+  }
 }
 module.exports.objectReferences = objectReferences;
 

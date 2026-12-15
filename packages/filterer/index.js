@@ -2408,13 +2408,29 @@ function applyFilters(ast, filters, options, context) {
     const locations = sourceRegistries.trackLocations(
       ast,
       options,
-      (record, key, fields) =>
-        record === sourceRoot && key === sourceRegistry
-          ? retained
-          : cloneGraph.readField(record, key, fields || inputs.fields(record)),
+      (record, key, accepted) => {
+        const value =
+          record === sourceRoot && key === sourceRegistry
+            ? retained
+            : cloneGraph.readField(
+                record,
+                key,
+                accepted || inputs.fields(record),
+              );
+        // During input validation the tracker can observe the table as soon
+        // as it receives the binding. Syntax candidates acquire ownership
+        // separately, once their actual copies have been selected.
+        if (accepted === fields && key === sourceRegistry && value)
+          ownedRegistries.set(value, value);
+        return value;
+      },
       // Reusing a retained map for output does not make it an explicit
       // downstream override of independently retained fragments.
       overlay ?? null,
+      (registry, table) => {
+        if (ownedRegistries.has(registry) && typeof table === 'object')
+          ownedRegistries.set(table, table);
+      },
     );
     locations.input = inputs.view;
     Object.defineProperty(options, filterLocations, {value: locations});
@@ -2440,17 +2456,6 @@ function applyFilters(ast, filters, options, context) {
             parent,
             fields,
           );
-          const registry = locations.roots.get(record);
-          if (registry && !ownedRegistries.has(registry)) {
-            ownedRegistries.set(registry, registry);
-            // Share an existing origin table without evaluating a provider.
-            const table = Object.getOwnPropertyDescriptor(
-              registry,
-              generatedSourceOrigins,
-            )?.value;
-            if (table && typeof table === 'object')
-              ownedRegistries.set(table, table);
-          }
           ownRecord(ownedNodes, record, parent);
           if (filterFields[role]?.outputs) rootProjection?.fixed.add(record);
           if (role === 'FileReference') files.push(record);

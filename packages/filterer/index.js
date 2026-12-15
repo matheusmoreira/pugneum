@@ -1008,6 +1008,8 @@ function rootSourceProjection(root, retained, options, fields) {
             filename ?? coordinates?.filename,
             remember,
             coordinates?.filename,
+            undefined,
+            locations.readOrigins,
           );
         }
         if (type === 'Text' && names)
@@ -1365,6 +1367,7 @@ function restoreBinaryInputs(buffers) {
 }
 
 function registerGeneratedSource(result, name, invocation, options, state) {
+  const locations = options[filterLocations];
   let sources = options.sources;
   if (
     sources == null ||
@@ -1373,7 +1376,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     sources = Object.create(null);
     options.sources = sources;
   } else if (!Object.isExtensible(sources)) {
-    sources = sourceRegistries.merge(sources);
+    sources = locations.copySources(sources);
     options.sources = sources;
   }
 
@@ -1381,7 +1384,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     sources,
     generatedSourceOrigins,
   );
-  let origins = originDescriptor && sources[generatedSourceOrigins];
+  let origins = locations.readOrigins(sources);
   if (origins == null || !Object.isExtensible(origins)) {
     const previous = origins;
     origins = sourceRegistries.copyEntries(Object.create(null), previous);
@@ -1395,16 +1398,16 @@ function registerGeneratedSource(result, name, invocation, options, state) {
       configurable: true,
       value: origins,
     });
+    sourceRegistries.markChanged(sources);
     if (state.ownedRegistries.has(sources))
       state.ownedRegistries.set(origins, origins);
   }
 
-  const locations = options[filterLocations];
   const carrier = locations.owners.get(invocation);
   const input = locations.input(invocation);
   const inputFilename = input.filename;
   const retained = locations.sources(inputFilename, carrier).sources;
-  const retainedOrigins = sourceRegistries.originsOf(retained);
+  const retainedOrigins = locations.readOrigins(retained);
   const inputOrigins = retainedOrigins || origins;
   const inputRegistry = retainedOrigins ? retained : sources;
   locations.reserveOrigins(inputRegistry, inputOrigins);
@@ -1945,6 +1948,7 @@ function applyFilterResult(
           node,
           generated.inputFilename,
           enclosing || options.sources,
+          locations.readOrigins,
         );
       // A declaration can leave its enclosing Block through assembly or
       // inter-stage edits. Keep its provider and authored input together.
@@ -1958,6 +1962,7 @@ function applyFilterResult(
           record,
           generated.authoredOrigin,
           enclosing || options.sources,
+          locations.readOrigins,
         );
       }
       if (foreign && !wrap)

@@ -391,13 +391,15 @@ function acceptGeneratedAllocation(
   remember,
   original,
   verifiedIdentity,
+  readOrigins = originsOf,
 ) {
   const token = Object.getOwnPropertyDescriptor(block, generatedOutput)?.value;
   const contributor = allocationRecords(registry)
     ?.get(filename)
     ?.registrations.get(token);
   if (!contributor && !generatedLocations.get(block)?.allocation) return;
-  if (!token || !hasGeneratedToken(registry, filename, token)) return;
+  if (!token || !hasGeneratedToken(registry, filename, token, readOrigins))
+    return;
   // Divergent copies of one registration can have different names in
   // this same map. A caller edit to another copy's name is not a projection.
   if (assignedName(generatedLocations.get(block), token) !== original) return;
@@ -421,7 +423,7 @@ function acceptGeneratedAllocation(
       sameProvider(
         prior.provider,
         registry,
-        originsOf(registry),
+        readOrigins(registry),
         filename,
         sourceEntryIdentities(),
       ))
@@ -734,8 +736,13 @@ function allocationRecords(registry) {
 // A filter's output coordinates can replace the last visible occurrence
 // of its input filename. Keep that authored claim on the rewritten Block.
 // A call inside a generated fragment uses that fragment's own allocation.
-function rememberFilterInput(record, filename, registry) {
-  if (filename && !isGeneratedFilename(registry, filename))
+function rememberFilterInput(
+  record,
+  filename,
+  registry,
+  readOrigins = originsOf,
+) {
+  if (filename && !isGeneratedFilename(registry, filename, readOrigins))
     Object.defineProperty(record, filterInput, {
       configurable: true,
       value: filename,
@@ -2239,6 +2246,9 @@ function trackLocations(
     afterCallback,
     refreshEntries,
     readOrigins,
+    copySources(registry) {
+      return copyRegistry([registry], undefined, readOrigins);
+    },
     dependsOnPublisher(record) {
       return deferred.has(record);
     },
@@ -2342,6 +2352,7 @@ function trackLocations(
             remember,
             scope.original,
             scope.verified.identity,
+            readOrigins,
           );
       }
       for (const [record, scope] of owners) {

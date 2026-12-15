@@ -2357,3 +2357,25 @@ test('escaped punctuation cannot pair across a complete next cell', () => {
       );
     }
 });
+
+test('compact cells preserve independent abbreviation titles', () => {
+  const right = '?(\\@[)] t)';
+  for (const left of ['?(\\@[)', '?(\\![x)', '?(*(\\@[x))'])
+    for (const pad of ['', ' '])
+      for (const pipe of ['|', '│']) {
+        const row = pipe + pad + left + pad + pipe + pad + right + pad + pipe;
+        const {src, html} = roundTrip(row);
+        assert.equal(
+          src,
+          'table\n  tbody\n    tr\n      td ' + left + '\n      td ' + right,
+          row,
+        );
+        assert.equal(
+          html,
+          '<table><tbody><tr><td>' +
+            render(parse(lex('p ' + left))).slice(3, -4) +
+            '</td><td><abbr title="t">@[)]</abbr></td></tr></tbody></table>',
+          row,
+        );
+      }
+});

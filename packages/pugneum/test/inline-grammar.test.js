@@ -4323,3 +4323,126 @@ test('a following title protects its word as well as its final closer', () => {
     assert.equal(h('~(' + s + ')'), '<del>' + expected + '</del>', s);
   }
 });
+
+test('an abbreviation cannot pair an escape across the next complete term', () => {
+  const h = (s) => pg.render('p ' + s, {warnings: []}).slice(3, -4);
+  for (const left of [
+    '?(\\@[)',
+    '?(\\@[x)',
+    '?(a\\![b)',
+    '?(\\^[x)',
+    '?(\\@[*(i)x)',
+    '?(\\@[x\\)y)',
+    '?(@(u)\\@[x)',
+    '?(*(\\@[x)\\@[x)',
+  ])
+    for (const right of [
+      '?(\\@[)] t)',
+      '?(\\![)] title)',
+      '?(\\^[)] \\@[x)',
+      '?(\\@[)] *(q))',
+    ]) {
+      const a = h(left),
+        b = h(right);
+      assert.equal(parse.scanInlineGroup(left, 0), left.length, left);
+      assert.equal(parse.scanInlineGroup(right, 0), right.length, right);
+      assert.match(b, /<abbr title=/);
+      for (const sep of ['', ' ', '|']) {
+        const pair = left + sep + right;
+        const expected = a + sep + b;
+        assert.equal(parse.scanInlineGroup(pair, 0), left.length, pair);
+        assert.equal(
+          parse.prepareInlineText(pair).scanInlineGroup(0),
+          left.length,
+          pair,
+        );
+        assert.equal(h(pair), expected, pair);
+        assert.equal(
+          h('*(' + pair + ')'),
+          '<strong>' + expected + '</strong>',
+          pair,
+        );
+        const raw = lex('p 🚲 ' + pair);
+        assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), pair);
+      }
+    }
+  const left = '?(\\@[)',
+    right = '?(\\@[)] t)';
+  const src = 'p.\r\n  🚲 ' + left + right.replace(' ', '\r\n    ');
+  const raw = lex(src),
+    expanded = parse.expandInline(raw);
+  assert.deepEqual(parse(raw), parse(expanded));
+  assert.deepEqual(
+    expanded
+      .filter((t) => t.type === 'end-interpolation')
+      .map((t) => t.loc.start),
+    [
+      {line: 2, column: 11},
+      {line: 3, column: 6},
+    ],
+  );
+  assert.equal(pg.render(src), '<p>🚲 ' + h(left) + h(right) + '</p>');
+  // Here the example has its own closing bracket and the entire
+  // nested abbreviation fits before the actual title separator.
+  const nested = '?(\\@[x)?(\\@[)])] more)';
+  assert.equal(parse.scanInlineGroup(nested, 0), nested.length);
+  assert.equal(h(nested), '<abbr title="more">@[x)<abbr>@[)]</abbr>]</abbr>');
+});
+
+test('a bounded term keeps paired and unpaired examples inside a rich label', () => {
+  const h = (s) => pg.render('references\n  r /r\n' + s, {warnings: []});
+  for (const first of ['\\@[)]', '\\^[)]', '\\![)]', '*(\\@[)])'])
+    for (const second of [
+      '\\@[',
+      '\\![x',
+      '\\^[',
+      '\\@[\\^[',
+      ' \\@[',
+      '\\![x title',
+      '\\@[)]\\![',
+    ]) {
+      const term = '?(' + first + second + ')';
+      const expected = h('p ' + term).slice(3, -4);
+      assert.match(expected, /<abbr[^>]*>.*\)\]/);
+      assert.equal(parse.scanInlineGroup(term, 0), term.length);
+      for (const tail of [' y', '', ' ~(tail)'])
+        for (const attrs of ['', '(title="T")']) {
+          const label = '@[r ' + term + tail + ']',
+            s = label + attrs;
+          const html =
+            '<a href="/r"' +
+            (attrs ? ' title="T"' : '') +
+            '>' +
+            expected +
+            tail.replace('~(tail)', '<del>tail</del>') +
+            '</a>';
+          assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
+          assert.equal(
+            parse.prepareInlineText(s).scanInlineGroup(0),
+            s.length,
+            s,
+          );
+          const raw = lex('p 🚲 ' + s),
+            expanded = parse.expandInline(raw);
+          assert.deepEqual(parse(raw), parse(expanded), s);
+          assert.equal(
+            expanded.find((t) => t.type === 'end-ref-link').loc.start.column,
+            'p 🚲 '.length + label.length,
+            s,
+          );
+          assert.equal(h('p ' + s), '<p>' + html + '</p>', s);
+          assert.equal(
+            h(':table\n  | ' + s + ' | next |'),
+            '<table><tbody><tr><td>' +
+              html +
+              '</td><td>next</td></tr></tbody></table>',
+            s,
+          );
+        }
+    }
+  const src = 'p.\r\n  @[r ?(\\@[)]\\@[)\r\n  y](title="T")';
+  assert.equal(
+    h(src),
+    '<p><a href="/r" title="T"><abbr>@[)]@[</abbr>\ny</a></p>',
+  );
+});

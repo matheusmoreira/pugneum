@@ -1853,7 +1853,9 @@ function captureSourceRegistry(node, state) {
   // The absence of either edge is also an accepted value. A subsequent
   // getter can install it before ownership copying begins.
   const registry = readEdge(node, retainedSources, state);
-  if (!isNode(registry) || state.sourceRegistries.has(registry)) return;
+  if (!isNode(registry)) return;
+  // This map may already supply another registry's origins. Let the field
+  // cache decide whether its own table has been read.
   state.sourceRegistries.add(registry);
   // Only an own table registers origins. An inherited provider is metadata.
   const origins = readEdge(registry, generatedOrigins, state, {own: true});

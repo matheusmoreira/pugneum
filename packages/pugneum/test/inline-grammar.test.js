@@ -4364,7 +4364,11 @@ test('a completed label child cannot lend punctuation across the label boundary'
 test('successive escaped titles keep their shared label and attached fields', () => {
   const defs = 'references\n  r /r\n';
   const h = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
-  const terms = ['?(\\@[)] \\@[)', '?(\\![)] \\^[)', '?(*(\\@[)]) \\![x)'];
+  const terms = [
+    '?(\\@[\\)] \\@[)',
+    '?(\\![\\)] \\^[)',
+    '?(*(\\@[\\)]) \\![x)',
+  ];
   for (const first of terms)
     for (const last of terms) {
       const a = h(first),
@@ -4408,6 +4412,13 @@ test('successive escaped titles keep their shared label and attached fields', ()
           );
         }
     }
+  const original = '?(\\@[)] \\@[)';
+  const early = '@[r ' + original + ' ' + original + '](title="T")';
+  assert.equal(parse.scanInlineGroup(early, 0), early.indexOf(']') + 1);
+  assert.equal(
+    h(early),
+    '<a href="/r"><abbr>@[</abbr></a> @[) <abbr>@[</abbr>] @[)](title="T")',
+  );
   const t = terms[0];
   const folded =
     defs + 'p.\r\n  @[r ' + t + '\r\n  ' + t + '\r\n  ' + t + '](title="T")';
@@ -4423,7 +4434,7 @@ test('successive escaped titles keep their shared label and attached fields', ()
   });
 });
 
-test('a recovered label keeps its attributes before a complete sibling', () => {
+test('a completed label keeps its attributes before a complete sibling', () => {
   const defs = 'references\n  r /r\n';
   const h = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
   for (const open of ['*(', '~(', '#(i '])
@@ -4432,7 +4443,7 @@ test('a recovered label keeps its attributes before a complete sibling', () => {
       const a = link + '(title="' + title + '")';
       const left = h(a);
       assert.ok(left.includes(' title="' + title + '"'), a);
-      for (const b of ['*(\\@[)])', '@[r *(\\@[)])]', '~(\\![)])']) {
+      for (const b of ['*(\\@[\\)])', '@[r *(\\@[\\)])]', '~(\\![\\)])']) {
         const right = h(b);
         for (const gap of ['', ' ', ' | ']) {
           const pair = a + gap + b;
@@ -4471,33 +4482,33 @@ test('a recovered label keeps its attributes before a complete sibling', () => {
         );
       }
     }
-  // An extra bracket outside both groups allows the longer label.
-  const spare = '@[r *(\\@[)](title=")") *(\\@[)])]';
-  assert.equal(parse.scanInlineGroup(spare, 0), spare.length);
-  assert.equal(
-    h(spare),
-    '<a href="/r"><strong>@[)](title=")"</strong> <strong>@[)]</strong></a>',
-  );
+  // An extra closing bracket cannot reopen the link.
+  const a = '@[r *(\\@[)](title=")")';
+  const b = '*(\\@[)])';
+  const spare = a + ' ' + b + ']';
+  assert.equal(parse.scanInlineGroup(spare, 0), a.length);
+  assert.equal(h(spare), h(a) + ' ' + h(b) + ']');
+  for (const right of [b, '@[r ' + b + ']']) {
+    const s = a + ' ' + right;
+    assert.equal(parse.scanInlineGroup(s, 0), a.length);
+    assert.equal(h(s), h(a) + ' ' + h(right));
+  }
 });
 
-test('only a reachable label ending can own an attribute list', () => {
+test('only the actual label ending can own an attribute list', () => {
   const defs = 'references\n  r /r\n';
   const h = (s) => pg.render(defs + 'p ' + s).slice(3, -4);
+  const short = '@[r *(?(\\@[)] t) \\](t=")")]';
+  assert.equal(
+    h(short),
+    '<a href="/r"><strong><abbr>@[</abbr>] t</strong> ](t=")")</a>',
+  );
   for (const depth of [1, 2, 4])
     for (const bracket of ['\\]', ']', 'x']) {
       const pre = '@[r *(' + '('.repeat(depth - 1);
-      const word = '?(\\@[)] t)';
+      const word = '?(\\@[\\)] t)';
       const s =
         pre + word + ' ' + bracket + '(t=")")' + ')'.repeat(depth - 1) + ']';
-      if (depth === 1 && bracket === ']') {
-        assert.equal(parse.scanInlineGroup(s, 0), s.length - 1, s);
-        assert.equal(
-          h(s),
-          '<a href="/r" t=")"><strong><abbr>@[</abbr>] t</strong> </a>]',
-          s,
-        );
-        continue;
-      }
       const expected =
         '<a href="/r"><strong>' +
         '('.repeat(depth - 1) +
@@ -4527,13 +4538,14 @@ test('only a reachable label ending can own an attribute list', () => {
     }
 });
 
-test('several completed children can each release a closer to the same prefix', () => {
+test('explicit closers separate siblings and allow real shared wrappers', () => {
   const h = (s) => pg.render('p ' + s).slice(3, -4);
   for (const depth of [2, 3, 4])
     for (const nested of [false, true]) {
       const child = '~(\\@[)])';
       const open = '*(' + (nested ? '*(' : '(').repeat(depth - 1);
-      const right = '?(\\@[' + ')'.repeat(depth) + '] t)';
+      const right = '?(\\@[' + '\\)'.repeat(depth) + '] t)';
+      const early = '?(\\@[' + ')'.repeat(depth) + '] t)';
       const left = open + child.repeat(depth);
       const oneShort = open + child.repeat(depth - 1);
       assert.equal(parse.scanInlineGroup(left, 0), left.length, left);
@@ -4552,13 +4564,21 @@ test('several completed children can each release a closer to the same prefix', 
         assert.equal(h(s), first + gap + second, s);
         const raw = lex('p ' + s);
         assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
-        const full = oneShort + gap + right + ')'.repeat(depth);
+        const original = left + gap + early;
+        assert.equal(parse.scanInlineGroup(original, 0), left.length, original);
+        assert.equal(h(original), first + gap + h(early), original);
+        const full =
+          open +
+          child.replace(')]', '\\)]').repeat(depth - 1) +
+          gap +
+          right +
+          ')'.repeat(depth);
         assert.equal(parse.scanInlineGroup(full, 0), full.length, full);
         assert.equal(
           h(full),
           '<strong>' +
             (nested ? '<strong>' : '(').repeat(depth - 1) +
-            h(child).repeat(depth - 1) +
+            '<del>@[)]</del>'.repeat(depth - 1) +
             gap +
             second +
             (nested ? '</strong>' : ')').repeat(depth - 1) +
@@ -4577,14 +4597,21 @@ test('several completed children can each release a closer to the same prefix', 
     }
 });
 
-test('an unfinished wrapper reserves its own closers after a titled abbreviation', () => {
+test('a shared wrapper needs explicit closers around its abbreviation and link', () => {
   const defs = 'references\n  r /r\n';
   const h = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  const original = '*((?(\\@[)] t) @[r \\@[]*((\\@[))]))';
+  assert.equal(parse.scanInlineGroup(original, 0), original.length - 1);
+  assert.equal(
+    h(original),
+    '<strong>(<abbr>@[</abbr>] t) <a href="/r">@[</a><strong>(@[)</strong>]</strong>)',
+  );
   for (const depth of [2, 3, 4])
     for (const nested of [false, true]) {
       const end = ')'.repeat(depth);
-      const right = '@[r \\@[]*(' + '('.repeat(depth - 1) + '\\@[' + end + ']';
-      for (const left of ['?(\\@[)] t)', '?(\\![)] x)', '~(\\@[)])']) {
+      const right =
+        '@[r \\@[\\]*(' + '('.repeat(depth - 1) + '\\@[' + end + ']';
+      for (const left of ['?(\\@[\\)] t)', '?(\\![\\)] x)', '~(\\@[\\)])']) {
         const prefix = '*(' + (nested ? '*(' : '(').repeat(depth - 1) + left;
         assert.equal(parse.scanInlineGroup(prefix, 0), -1, prefix);
         for (const gap of [' ', '', ' | ']) {

@@ -1372,8 +1372,7 @@ module.exports = function createBoundaries(assessGroup) {
     if (distance <= cache[key]) return;
     // The same suffix may first be visited as suppressed text inside another
     // reference and later as independent rich text.
-    const opener = distance + ':' + context;
-    if (!cache.unpaired?.has(opener)) return opener;
+    return distance + ':' + context;
   }
 
   // Inside the original word an unfinished marker is name text. In a label
@@ -1732,12 +1731,18 @@ module.exports = function createBoundaries(assessGroup) {
         }
       }
 
-      if (state.outside && state.stack.length === 1 && frame.depth === 1) {
-        const position = state.end - i;
-        const result = state.outside.boundaries.get(position);
-        if (result !== undefined)
-          return result === -1 ? -1 : state.end - result;
-        state.outside.visited.push(position);
+      if (state.outside && state.stack.length === 1) {
+        // A child of ordinary parenthesized prose is still independent.
+        // Only a free continuation can share a suffix result or complete
+        // an outside reservation. Nested prose keeps its current depth.
+        const free = frame.depth === 1;
+        if (free) {
+          const position = state.end - i;
+          const result = state.outside.boundaries.get(position);
+          if (result !== undefined)
+            return result === -1 ? -1 : state.end - result;
+          state.outside.visited.push(position);
+        }
         const groups = state.outside.groups;
         if (groups && (next === '(' || next === '[')) {
           const sibling = scanSibling(str, i, groups);
@@ -1746,7 +1751,7 @@ module.exports = function createBoundaries(assessGroup) {
             const group = sibling.after;
             // A complete intervening element keeps its closing parenthesis.
             // Continue in the same suffix cache until a free closer appears.
-            if (groups.reserve)
+            if (free && groups.reserve)
               return outsideBoundary(str, groups, group, {
                 reserve: groups.reserve,
                 required: groups.required,
@@ -1889,6 +1894,13 @@ module.exports = function createBoundaries(assessGroup) {
           if (state.keyProbe) frame.keyEscape = true;
           const child = bracketFrame(next, true, false, frame);
           const opener = escapedBracketOpener(str, state, i, frame);
+          // The available brackets depend only on this suffix. Whether
+          // this reading can pair them is a separate decision, regardless
+          // of whether it came from a local retry or a shared cache.
+          const canPair =
+            opener !== undefined &&
+            !state.literalOpeners?.has(opener) &&
+            !state.cache?.unpaired?.has(opener);
           // A later example can pair in the prose outside a closed wrapper.
           // Before replacing the earlier exit, check for a free bracket
           // or enough spare parentheses beyond the complete groups.
@@ -1908,11 +1920,7 @@ module.exports = function createBoundaries(assessGroup) {
               ) === -1)
           )
             return -1;
-          if (
-            opener === undefined &&
-            state.outside &&
-            state.stack.length === 1
-          ) {
+          if (!canPair && state.outside && state.stack.length === 1) {
             // Outside prose has no parent that needs a ')'. A paired escaped
             // example can therefore own the last parenthesis in the source.
             const last = (state.lastOutsideBracket ??= str.lastIndexOf(']'));
@@ -1925,7 +1933,7 @@ module.exports = function createBoundaries(assessGroup) {
               }
             }
           }
-          if (opener === undefined || state.literalOpeners?.has(opener)) {
+          if (!canPair) {
             if (state.closedSiblings?.has(opener)) frame.recoveredImage = true;
             i += 3;
             continue;

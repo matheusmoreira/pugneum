@@ -1584,15 +1584,28 @@ for (const when of ['an earlier callback', 'nested serialization']) {
           doc.nodes.push(item, ...parseAt('+card').nodes);
           const options = {filename: 'host.pg', warnings};
           const expected = [[key, edit === 'restore' ? source : '']];
-          const seen = [];
-          filter(
-            doc,
-            {
-              edit: {type: 'text', filter: change},
-              probe: probeSource(seen),
+          const before = table[key];
+          const filters = {
+            edit: {type: 'text', filter: change},
+            probe: {
+              type: 'text',
+              filter() {
+                throw Error('probe failed');
+              },
             },
-            options,
-          );
+          };
+          assert.throws(() => filter(doc, filters, options), {
+            code: 'PUGNEUM:FILTER_ERROR',
+            filename: key,
+            source: expected[0][1],
+          });
+          assert.equal(edits, 1);
+          table[key] = before;
+          edits = 0;
+          warnings.length = 0;
+          const seen = [];
+          filters.probe = probeSource(seen);
+          filter(doc, filters, options);
           assert.equal(edits, 1);
           assert.deepEqual(seen, expected, field + ' ' + edit);
           assert.deepEqual(imageWarnings(doc), expected);

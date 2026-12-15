@@ -1040,7 +1040,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
   const entries = [];
   const expanded = new WeakMap();
   const paths = new WeakMap();
-  const boundaries = new WeakMap();
+  const unrestricted = {boundaries: new WeakMap()};
   const references = new WeakMap();
   const isolated = new Map();
   const projected = new WeakSet();
@@ -1064,19 +1064,46 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
       enclosing.set(key, [outer.token]);
       break;
     }
-    return {parent: {registry, enclosing}, key};
+    return {parent: {registry, enclosing, waiting: path.waiting}, key};
+  }
+
+  // A nested declaration can have a private copy of any enclosing
+  // registration. Keep those requirements across intervening publishers.
+  // Share the same path when a helper repeats an existing requirement.
+  function requiresPublisher(waiting, token) {
+    for (let entry = waiting; entry; entry = entry.parent)
+      if (entry.token === token) return true;
+    return false;
+  }
+  function requireRegistration(parent, registry, key) {
+    const token = generatedEntry(registry, key);
+    if (requiresPublisher(parent, token)) return parent;
+    const children = ((parent || unrestricted).children ??= new Map());
+    if (!children.has(token))
+      children.set(token, {token, parent, boundaries: new WeakMap()});
+    return children.get(token);
   }
 
   // A restricted miss is a decision. A waiting declaration cannot
   // establish ownership from the enclosing invocation's coordinates.
-  function declarationPublisher(record, registry) {
-    if (isGeneratedBinding(record, registry))
+  function declarationPublisher(record, registry, parent, key) {
+    if (!registry) return;
+    if (
+      isGeneratedBinding(record, registry) ||
+      (parent?.waiting &&
+        requiresPublisher(parent.waiting, generatedEntry(registry, key)))
+    )
       return publisher(registry, true) || independentInput;
     return publisher(registry);
   }
   function referenceFor(record, reference) {
     const registry = roots.get(record);
-    const carrier = declarationPublisher(record, registry);
+    const carrier = declarationPublisher(
+      record,
+      registry,
+      reference?.parent,
+      reference?.key,
+    );
     if (!reference || carrier === registry || carrier === independentInput)
       return carrier;
     const {parent, key} = reference;
@@ -1103,13 +1130,22 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
   // outputs are siblings. Ordinary descendants share the same path. Keep
   // the accepted fields of each generated Block for a later declaration.
   function childPath(record, role, parent, fields, own) {
+    let waiting = parent?.waiting;
+    if (role === 'Mixin' && own === independentInput)
+      waiting = requireRegistration(
+        waiting,
+        roots.get(record),
+        read(record, 'filename', fields),
+      );
     if (
       own &&
       (own !== parent?.registry ||
+        waiting !== parent?.waiting ||
         (role === 'Block' && !isGeneratedBinding(record, own)))
     ) {
-      if (!boundaries.has(own)) boundaries.set(own, {registry: own});
-      parent = boundaries.get(own);
+      const scopes = (waiting || unrestricted).boundaries;
+      if (!scopes.has(own)) scopes.set(own, {registry: own, waiting});
+      parent = scopes.get(own);
     }
     if (!parent || role !== 'Block') return parent;
     const token = Object.getOwnPropertyDescriptor(
@@ -1122,6 +1158,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     if (current?.token !== token || current.fields !== fields)
       children.set(record, {
         registry: parent.registry,
+        waiting,
         parent,
         record,
         fields,
@@ -1213,6 +1250,8 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     },
     withdraw,
     rootFor,
+    requireRegistration,
+    waitingFor: (record) => paths.get(record)?.waiting,
     pathFor,
     atFailure: (frame, fields) => framePath(frame, fields)?.registry,
     synchronize,
@@ -1302,7 +1341,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
           pending.push({entry: child, parent: path, file});
       }
     },
-    add(record, role, parent, fields) {
+    add(record, role, parent, fields, local) {
       // Mixin parameter descriptors have no source-location schema.
       if (role === 'MixinParameter') return;
       let own;
@@ -1334,11 +1373,14 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
           if (implicit) implicitInputs.set(registries, implicit);
         }
       }
-      const effective = own || owners.get(parent) || fallback;
+      const effective = own || local || owners.get(parent) || fallback;
+      path = childPath(record, role, path, fields, own || local);
+      const changed =
+        effective !== owners.get(record) || path !== paths.get(record);
       owners.set(record, effective);
-      path = childPath(record, role, path, fields, own);
       if (path) paths.set(record, path);
       else paths.delete(record);
+      return changed;
     },
     // A validation charge can precede this occurrence's registration. Its
     // parent is on the last accepted path, but an intervening sibling may
@@ -1466,12 +1508,12 @@ function trackLocations(
     while (affected.length) {
       const entry = affected.pop();
       const {record, role, parent} = entry;
-      if (deferred.get(record) !== entry || seen.has(entry)) continue;
+      if (edges.get(record) !== entry || seen.has(entry)) continue;
       seen.add(entry);
-      const own = carriers.rootFor(record, role);
-      const carrier = own || entry.local || carriers.owners.get(parent);
-      if (carriers.owners.get(record) === carrier) continue;
-      carriers.owners.set(record, carrier);
+      // A new publisher also changes the path below a fixed inner root.
+      // Replay the accepted fields until both path and carrier agree.
+      if (!carriers.add(record, role, parent, entry.fields, entry.local))
+        continue;
       pending.add(entry);
       if (entry.children)
         for (const child of entry.children) affected.push(child);
@@ -1819,8 +1861,18 @@ function trackLocations(
     }
 
     const outer = invocationScope();
+    outer.waiting = carriers.waitingFor(invocation);
     const scopes = [outer];
     const owners = new Map();
+
+    function declarationPublisher(record, registry, parent, key) {
+      return carriers.declarationPublisher(
+        record,
+        registry,
+        owners.get(parent) || outer,
+        key,
+      );
+    }
 
     function select(
       record,
@@ -1831,7 +1883,7 @@ function trackLocations(
       // The syntax path can verify a rename that ordinary attachment
       // could not. Start with the publisher, then check the projected key.
       carrier = role === 'Mixin'
-        ? carriers.declarationPublisher(record, binding)
+        ? declarationPublisher(record, binding, parentRecord, key)
         : carriers.rootFor(record, role),
     ) {
       if (role === 'MixinParameter') return;
@@ -1890,6 +1942,9 @@ function trackLocations(
           directBody: body && role !== 'Block',
         });
         scopes.push(scope);
+        scope.waiting = separate
+          ? carriers.requireRegistration(parent.waiting, binding, key)
+          : parent.waiting;
         if (verified) {
           scope.names = generatedSubstitutions(
             scope.names,
@@ -1944,7 +1999,7 @@ function trackLocations(
           scope.local !== registry || scope.local === independentInput;
       }
     }
-    return {outer, scopes, owners, select, localize};
+    return {outer, scopes, owners, select, localize, declarationPublisher};
   }
 
   return {
@@ -1960,7 +2015,10 @@ function trackLocations(
       incoming,
       completed,
     ) {
-      const {select} = syntaxScopes(invocation, completed);
+      const {select, declarationPublisher} = syntaxScopes(
+        invocation,
+        completed,
+      );
       const declarations = new Map();
       const isolated = new Map();
       const identify = sourceEntryIdentities();
@@ -1970,20 +2028,14 @@ function trackLocations(
           role === 'Mixin' && Object.hasOwn(record, registryKey);
         const registry =
           (reference || role === 'Block') && read(record, registryKey, fields);
+        const key = read(record, 'filename', fields);
+        const parent = parents.get(record);
         const carrier =
           registry &&
           (incoming.has(registry)
             ? registry
-            : carriers.declarationPublisher(record, registry));
-        const key = read(record, 'filename', fields);
-        const scope = select(
-          record,
-          role,
-          parents.get(record),
-          key,
-          registry,
-          carrier,
-        );
+            : declarationPublisher(record, registry, parent, key));
+        const scope = select(record, role, parent, key, registry, carrier);
         if (!reference || !registry || carrier === registry) continue;
         const name = scope.names?.get(key) ?? key;
         let target = carrier === independentInput ? undefined : carrier;
@@ -2192,7 +2244,10 @@ function trackLocations(
       for (const [record, scope] of owners) {
         if (!scope.isolated) continue;
         const edge = edges.get(record);
-        if (edge.parent === invocation) edge.local = scope.local;
+        // Only a new private map fixes the incoming source. An inherited
+        // wait must still follow a publisher returned during the callback.
+        if (edge.parent === invocation && scope.local !== independentInput)
+          edge.local = scope.local;
         carriers.owners.set(record, scope.local);
         pending.add(edge);
       }

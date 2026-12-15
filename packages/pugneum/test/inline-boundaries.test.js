@@ -898,8 +898,41 @@ test('a reference preserves the syntax and diagnostics of the following head', (
         expanded.find((t) => t.type === 'end-ref-link').loc.start.column,
         2 + first.length,
       );
-      assert.deepEqual(parse(raw), parse(expanded), sibling);
+      const tree = parse(raw);
+      assert.deepEqual(tree, parse(expanded), sibling);
+      // Use prose of the same width to isolate the head without moving it.
+      const padding = ' '.repeat(first.length);
+      const comparison = parse(lex('p ' + padding + sibling));
+      const [space, ...after] = comparison.nodes[0].block.nodes;
+      assert.equal(space.val, padding, sibling);
+      assert.ok(after.length, sibling);
+      assert.deepEqual(
+        tree.nodes[0].block.nodes,
+        [...parse(lex('p ' + first)).nodes[0].block.nodes, ...after],
+        sibling,
+      );
     }
+});
+
+test('a tag after a short reference retains its fields and physical columns', () => {
+  const tree = parse(lex('p @[k@[x]#(b(id=y) hi])'));
+  const nodes = tree.nodes[0].block.nodes;
+  assert.deepEqual(
+    nodes.map((n) => [n.type, n.name, n.column]),
+    [
+      ['ReferenceLink', 'k@[x', 3],
+      ['Tag', 'b', 12],
+    ],
+  );
+  const tag = nodes[1];
+  assert.deepEqual(
+    tag.attrs.map((a) => [a.name, a.val, a.column]),
+    [['id', 'y', 14]],
+  );
+  assert.deepEqual(
+    tag.block.nodes.map((n) => [n.type, n.val, n.column]),
+    [['Text', 'hi]', 20]],
+  );
 });
 
 test('multiline sibling heads preserve physical offsets after a reference', () => {

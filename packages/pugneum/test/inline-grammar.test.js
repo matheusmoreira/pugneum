@@ -25,9 +25,23 @@ function checkFollowing(first, gap, sibling) {
   const s = first + gap + sibling;
   assert.equal(parse.scanInlineGroup(s, 0), first.length, s);
   const code = expressionError(sibling);
-  if (code) assert.throws(() => paragraph(s), {code}, s);
-  else
-    assert.equal(paragraph(s).nodes[0].name, paragraph(first).nodes[0].name, s);
+  if (code) {
+    assert.throws(() => paragraph(s), {code}, s);
+    return;
+  }
+
+  // Plain padding puts the independent expression at its authored column.
+  // The gap may itself contain inline markup.
+  const prefix = first + gap;
+  const padding = ' '.repeat(prefix.length);
+  const [space, ...after] = paragraph(padding + sibling).nodes;
+  assert.equal(space.val, padding, s);
+  assert.ok(after.length, s);
+  assert.deepEqual(
+    paragraph(s).nodes,
+    [...paragraph(prefix).nodes, ...after],
+    s,
+  );
 }
 function spellName(name) {
   return name.replace(/[\\\]]/g, '\\$&');

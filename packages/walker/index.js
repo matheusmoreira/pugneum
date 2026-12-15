@@ -1849,11 +1849,18 @@ function validateNodeShape(node, type, path, state) {
 }
 
 function captureSourceRegistry(node, state) {
-  if (!state.sourceRegistries || !(retainedSources in node)) return;
+  if (!state.sourceRegistries) return;
+  // The absence of either edge is also an accepted value. A subsequent
+  // getter can install it before ownership copying begins.
   const registry = readEdge(node, retainedSources, state);
   if (!isNode(registry) || state.sourceRegistries.has(registry)) return;
   state.sourceRegistries.add(registry);
-  if (!Object.hasOwn(registry, generatedOrigins)) return;
+  // Only own origin tables participate. Leave inherited providers lazy.
+  if (
+    generatedOrigins in registry &&
+    !Object.hasOwn(registry, generatedOrigins)
+  )
+    return;
   const origins = readEdge(registry, generatedOrigins, state);
   if (isNode(origins)) state.sourceRegistries.add(origins);
 }

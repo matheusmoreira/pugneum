@@ -3320,6 +3320,95 @@ test('a declaration compares the origin tables accepted during linking and rende
   }
 });
 
+for (const mode of ['one-shot table', 'entry edit', 'entry restoration']) {
+  test(
+    'ordinary validation rechecks declaration sources (' + mode + ')',
+    () => {
+      const source = 'mixin card\n  img(src=x)';
+      const origins = Symbol.for('pugneum.generatedSourceOrigins');
+      for (const side of ['publisher', 'declaration']) {
+        for (const stage of [link.resolve, render, filter]) {
+          for (const phase of ['preflight', 'complete', 'invalid']) {
+            if (phase === 'invalid' && stage === filter) continue;
+            for (const field of mode === 'one-shot table'
+              ? ['table']
+              : ['source', 'origin']) {
+              const donor = link.assemble(generate(source));
+              const [card] = donor.nodes.pop().nodes;
+              const key = card.filename;
+              const live = walk(donor, null, {clone: true});
+              const registry = filter.sources(
+                side === 'publisher' ? live : card,
+              );
+              const table = registry[origins];
+              let reads = 0;
+              if (field === 'table') {
+                Object.defineProperty(registry, origins, {
+                  get() {
+                    assert.equal(++reads, 1);
+                    return table;
+                  },
+                });
+              } else {
+                const entries = field === 'source' ? registry : table;
+                const original = entries[key];
+                const restore = mode === 'entry restoration';
+                if (restore) entries[key] = 'other';
+                Object.defineProperty(card.block.nodes[0], 'filename', {
+                  get() {
+                    entries[key] = restore ? original : 'other';
+                    return key;
+                  },
+                });
+              }
+              const doc = parseAt('+card');
+              doc.nodes.unshift(live, card);
+              const frame = mode === 'entry edit' ? '' : source;
+              const location = {
+                filename: key,
+                line: 2,
+                column: 3,
+                source: frame,
+              };
+              if (phase === 'invalid') {
+                card.block.nodes[0].name = '9';
+                assert.throws(() => stage(doc), {
+                  ...location,
+                  code:
+                    stage === render
+                      ? 'PUGNEUM:INVALID_TAG_NAME'
+                      : 'PUGNEUM:INVALID_AST',
+                });
+              } else if (phase === 'preflight' || stage !== link.resolve) {
+                // Charge the image during validation, filter traversal or output.
+                const compilationLimits =
+                  phase === 'preflight'
+                    ? {astNodes: 8}
+                    : stage === filter
+                    ? {astNodes: 16}
+                    : {outputBytes: 0};
+                const options = {compilationLimits};
+                assert.throws(
+                  () =>
+                    stage === filter
+                      ? filter(doc, {}, options)
+                      : stage(doc, options),
+                  {
+                    ...location,
+                    code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+                  },
+                  side,
+                );
+              } else assert.deepEqual(imageWarnings(doc), [[key, frame]], side);
+              assert.equal(reads, Number(field === 'table'));
+            }
+          }
+        }
+      }
+    },
+  );
+}
+
 test('a callback can revoke or restore an origin table match', () => {
   const source = 'mixin card\n  img(src=x)';
   const origins = Symbol.for('pugneum.generatedSourceOrigins');

@@ -1541,6 +1541,152 @@ test('a declaration beside a generated sibling needs its own publisher', () => {
   }
 });
 
+test('a detached generated Block cannot lend its declaration a source', () => {
+  const source = 'mixin card\n  img(src=x)';
+  const parent = 'p Other';
+  for (const mode of [
+    'generated',
+    'copy',
+    'assembly',
+    'syntax',
+    'bare',
+    'wrapped',
+    'fresh',
+  ]) {
+    let doc = generate(parent);
+    const donor = generate(source);
+    const item = donor.nodes.pop();
+    const key = item.filename;
+    const fresh = mode === 'fresh';
+    const [card] = fresh ? parseAt(source, key).nodes : item.nodes;
+    card.block.nodes.push(...parseAt(':probe', key).nodes);
+    if (fresh) doc.nodes[0].nodes.push(card);
+    else if (mode === 'bare') doc.nodes.push(card);
+    else if (mode === 'wrapped') doc.nodes.push({type: 'Block', nodes: [card]});
+    else if (mode === 'syntax') doc.nodes.push(...parseAt(':reuse').nodes);
+    else doc.nodes.push(item);
+    doc.nodes.push(...parseAt('+card').nodes);
+    if (mode === 'copy') doc = walk(doc, null, {clone: true});
+    if (mode === 'assembly') doc = link.assemble(doc);
+    const seen = [];
+    filter(doc, {
+      probe: probeSource(seen),
+      reuse: {type: 'syntax', filter: () => [item]},
+    });
+    const expected = fresh ? parent : '';
+    assert.deepEqual(seen, [[key, expected]], mode);
+    assert.equal(
+      render(doc),
+      '<p>Other</p><img src="x">' + (fresh ? 'found' : 'missing'),
+    );
+    assert.throws(() => render(doc, {compilationLimits: {outputBytes: 12}}), {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      line: 2,
+      filename: key,
+      source: expected,
+    });
+    for (const stage of [link.resolve, link]) {
+      const warnings = [];
+      stage(doc, {warnings});
+      assert.deepEqual(
+        warnings.map(({filename, source}) => [filename, source]),
+        seen,
+        mode,
+      );
+    }
+    if (!fresh) {
+      doc.nodes.push(donor);
+      const [[name, frame]] = imageWarnings(doc);
+      assert.notEqual(name, key);
+      assert.equal(frame, source, mode);
+    }
+  }
+});
+
+test('a declaration follows the presence of the receiving origin', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const parent = 'p Other';
+  for (const when of [
+    'before',
+    'earlier filter',
+    'descriptor',
+    'nested serialization',
+  ]) {
+    for (const restore of [true, false]) {
+      for (const nested of [false, true]) {
+        const doc = generate(parent);
+        const donor = generate('mixin card\n  img(src=child)');
+        const card = donor.nodes[0].nodes.pop();
+        const key = card.filename;
+        const table = filter.sources(doc)[origins];
+        const origin = table[key];
+        const [probe] = parseAt(':probe', key).nodes;
+        card.block.nodes.push(probe);
+        (nested ? doc.nodes[0] : doc).nodes.push(card);
+        doc.nodes.push(...parseAt('+card').nodes);
+        function change() {
+          if (restore) table[key] = origin;
+          else delete table[key];
+          return '';
+        }
+        const warnings = [];
+        if (when === 'earlier filter')
+          doc.nodes.unshift(...parseAt(':edit').nodes);
+        if (when === 'nested serialization') {
+          probe.block = parseAt('mixin unused\n  p note\np body');
+          warnings.push = function (warning) {
+            assert.equal(warning.code, 'PUGNEUM:UNUSED_MIXIN');
+            change();
+            return Array.prototype.push.call(this, warning);
+          };
+        }
+        const expected = restore ? '' : parent;
+        const seen = [];
+        const before = Object.getOwnPropertyDescriptors(probe);
+        function run(fail) {
+          if (restore) delete table[key];
+          else table[key] = origin;
+          if (when === 'before') change();
+          return filter(
+            doc,
+            {
+              edit: {type: 'text', filter: change},
+              probe: {
+                get type() {
+                  if (when === 'descriptor') change();
+                  return 'text';
+                },
+                filter(...args) {
+                  if (fail) throw Error('retry');
+                  return probeSource(seen).filter(...args);
+                },
+              },
+            },
+            {filename: 'host.pg', warnings},
+          );
+        }
+        assert.throws(
+          () => run(true),
+          {
+            code: 'PUGNEUM:FILTER_ERROR',
+            filename: key,
+            source: expected,
+          },
+          when,
+        );
+        assert.deepEqual(Object.getOwnPropertyDescriptors(probe), before);
+        run(false);
+        assert.deepEqual(seen, [[key, expected]], when);
+        assert.deepEqual(imageWarnings(doc), seen, when);
+        assert.equal(
+          render(doc),
+          '<p>Other</p><img src="child">' + (restore ? 'missing' : 'found'),
+        );
+      }
+    }
+  }
+});
+
 for (const when of ['an earlier callback', 'nested serialization']) {
   test('a declaration rechecks local registrations after ' + when, () => {
     const source = 'mixin card\n  img(src=x)';

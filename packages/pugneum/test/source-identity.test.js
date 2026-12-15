@@ -526,6 +526,67 @@ test('scalar reservations reuse the accepted Text value', () => {
   }
 });
 
+for (const role of ['Block', 'Mixin']) {
+  test(`linking keeps the ${role} source binding accepted before a child getter`, () => {
+    const binding = Symbol.for('pugneum.sourceRegistry');
+    const moved = role === 'Mixin';
+    const source = moved ? 'mixin card\n  img(src=x)' : 'img(src=x)';
+    for (const stage of [link, link.resolve, link.assemble]) {
+      for (const inherited of [false, true]) {
+        for (const edit of ['keep', 'replace', 'install', 'delete']) {
+          const first = make('p First');
+          const publisher = make(source);
+          const doc = block(first, publisher);
+          const [item] = publisher.nodes[0].nodes;
+          if (moved) {
+            publisher.nodes.pop();
+            doc.nodes.push(item, ...parseAt('+card').nodes);
+          }
+          const target = moved ? item : publisher;
+          const holder = inherited ? {} : target;
+          const original = Object.getOwnPropertyDescriptor(target, binding);
+          if (inherited) {
+            delete target[binding];
+            Object.setPrototypeOf(target, holder);
+            Object.defineProperty(holder, binding, original);
+          }
+          if (edit === 'install') delete holder[binding];
+          const image = moved ? item.block.nodes[0] : item;
+          const key = image.filename;
+          let reads = 0;
+          Object.defineProperty(image, 'filename', {
+            get() {
+              reads++;
+              if (edit === 'delete') delete holder[binding];
+              if (edit === 'install')
+                Object.defineProperty(holder, binding, original);
+              if (edit === 'replace')
+                Object.defineProperty(holder, binding, {
+                  value: filter.sources(first),
+                });
+              return key;
+            },
+          });
+          const warnings = [];
+          const result = stage(doc, {warnings});
+          if (stage === link.assemble) link.resolve(result, {warnings});
+          const name = edit === 'install' ? key : key + ' [fragment 2]';
+          const projected = moved ? result.nodes[2] : result.nodes[1].nodes[0];
+          assert.equal(reads, 1, edit);
+          assert.equal(projected.filename, name, edit);
+          assert.equal(warnings.length, 1, edit);
+          const [warning] = warnings;
+          assert.equal(warning.code, 'PUGNEUM:IMG_WITHOUT_ALT');
+          assert.equal(warning.filename, name, edit);
+          assert.equal(warning.source, edit === 'install' ? '' : source, edit);
+          assert.equal(warning.line, moved ? 2 : 1);
+          assert.equal(warning.column, moved ? 3 : 1);
+        }
+      }
+    }
+  });
+}
+
 test('validation charges follow the live publisher of a declaration', () => {
   const filename = 'host.pg';
   for (const mode of ['original', 'copy', 'published', 'detached']) {

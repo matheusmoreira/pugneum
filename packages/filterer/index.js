@@ -991,6 +991,22 @@ function rootSourceProjection(root, retained, options, fields) {
     });
     return copies;
   }
+  // Validation and composition can both materialize a provider that edits
+  // an earlier registration. Choose once for both aliases and coordinates.
+  function selectPublishers() {
+    for (const entry of occurrences) {
+      const {node, type} = entry;
+      if (type !== 'Mixin' && type !== 'Block') continue;
+      entry.publisher = locations.rootFor(node, type);
+      const registry = locations.roots.get(node);
+      if (type !== 'Mixin' || !registry || registry === retained) continue;
+      const target = entry.publisher === retained ? retained : undefined;
+      if (!references.has(registry)) references.set(registry, new Map());
+      const groups = references.get(registry);
+      if (!groups.has(target)) groups.set(target, []);
+      groups.get(target).push(node);
+    }
+  }
   return {
     fields,
     fixed,
@@ -1007,25 +1023,9 @@ function rootSourceProjection(root, retained, options, fields) {
     occurrence(entry) {
       occurrences.push(entry);
     },
-    prepare() {
-      // A later validation getter can revoke or restore an earlier match.
-      // Select each publisher once for both metadata aliases and coordinates.
-      locations.refreshEntries();
-      for (const entry of occurrences) {
-        const {node, type} = entry;
-        if (type !== 'Mixin' && type !== 'Block') continue;
-        entry.publisher = locations.rootFor(node, type);
-        const registry = locations.roots.get(node);
-        if (type !== 'Mixin' || !registry || registry === retained) continue;
-        const target = entry.publisher === retained ? retained : undefined;
-        if (!references.has(registry)) references.set(registry, new Map());
-        const groups = references.get(registry);
-        if (!groups.has(target)) groups.set(target, []);
-        groups.get(target).push(node);
-      }
-    },
     publish(context) {
-      const view = locations.sources(undefined, retained);
+      const view = locations.publicationSources(retained);
+      selectPublishers();
       const names = view.carrierNames?.get(retained);
       const copies = projectSyntax(context, view.sources);
       const inherited = new WeakSet();
@@ -1087,7 +1087,11 @@ function rootSourceProjection(root, retained, options, fields) {
     },
     publishOrigins(context) {
       // A writable registry can replace a frozen origin table in place.
-      if (replacedTables.size) projectSyntax(context, retained);
+      if (!replacedTables.size) return;
+      locations.readOrigins(retained);
+      locations.refreshEntries();
+      selectPublishers();
+      projectSyntax(context, retained);
     },
   };
 }
@@ -2424,7 +2428,6 @@ function transformFilterTree(
   } else if (rootCall && context.inputs.retainedCoordinates)
     validation[collectValidatedFields] = context.inputs.output;
   walk.validate(rootCall ? ast : context.inputs.tree(ast), validation);
-  if (projection && hasSourceChanges(context, options)) projection.prepare();
 }
 
 function applyFilters(ast, filters, options, context) {

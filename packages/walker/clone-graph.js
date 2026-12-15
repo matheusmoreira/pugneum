@@ -82,6 +82,7 @@ function prototypeTracker(has, include) {
 module.exports = function cloneGraph(root, options = {}) {
   const copies = options.copies || new Map();
   const pending = [];
+  const omissions = new Map();
   const trackPrototypes = prototypeTracker(
     (value, receiver) =>
       copies.has(value) ||
@@ -242,6 +243,11 @@ module.exports = function cloneGraph(root, options = {}) {
     let stackDescriptor;
     let lengthDescriptor;
     for (const [key, descriptor] of ownDescriptors) {
+      if (descriptor === absent) {
+        if (!omissions.has(copy)) omissions.set(copy, new Set());
+        omissions.get(copy).add(key);
+        continue;
+      }
       if (options.property && !options.property(value, key, descriptor)) {
         ownDescriptors.delete(key);
         continue;
@@ -308,7 +314,7 @@ module.exports = function cloneGraph(root, options = {}) {
     for (; index < pending.length; index++) copyRecord(pending[index]);
     // Allocating a decorator's visible data can introduce more owned records.
     // Finish copying them before installing prototypes and sealing outputs.
-    aliases = inheritedAliases(pending, copies, options, inherited);
+    aliases = inheritedAliases(pending, copies, options, inherited, omissions);
     for (const entries of aliases.values())
       for (const {descriptor, replacement} of entries.values())
         if (!replacement) allocate(descriptor.value);
@@ -333,8 +339,28 @@ module.exports = function cloneGraph(root, options = {}) {
     // An explicit shared copy can keep this very prototype in place.
     if ((next && next !== prototype) || ownsPrototype(value, prototype))
       installPrototype(copy, next || prototype);
-    if (!Object.isExtensible(value) && !options.extensible?.(value))
-      Object.preventExtensions(copy);
+  }
+  // A copied prototype can restore a field that was gone when a derived
+  // record was validated. Wait for the whole chain, including substitutions
+  // and intermediate records, before deciding whether a shadow is needed.
+  for (const {value, copy} of pending) {
+    const locked = !Object.isExtensible(value) && !options.extensible?.(value);
+    const keys = omissions.get(copy);
+    if (keys) {
+      const prototype = Object.getPrototypeOf(copy);
+      for (const key of keys) {
+        if (!prototype || !(key in prototype)) continue;
+        const inherited = propertyDescriptor(prototype, key, omissions);
+        if (!inherited?.get && inherited?.value === undefined) continue;
+        Object.defineProperty(copy, key, {
+          value: undefined,
+          enumerable: inherited.enumerable,
+          configurable: !locked || !Object.isSealed(value),
+          writable: !locked || !Object.isFrozen(value),
+        });
+      }
+    }
+    if (locked) Object.preventExtensions(copy);
   }
   return result;
 };
@@ -352,9 +378,13 @@ function selectedProperties(value, materialized, select) {
   const indexed = types.isTypedArray(value);
   const keys = Reflect.ownKeys(value);
   const ownDescriptors = new Map();
+  const omissions = omittedFields.get(materialized);
   if (materialized) {
     for (const key of materialized.keys())
       if (!Object.hasOwn(value, key)) keys.push(key);
+    if (omissions)
+      for (const [key, observed] of omissions)
+        if (observed === absent && !materialized.has(key)) keys.push(key);
   }
   const length = Array.isArray(value) ? materialized?.get('length') : undefined;
   for (const key of keys) {
@@ -374,18 +404,21 @@ function selectedProperties(value, materialized, select) {
     // Indexed elements were copied in bulk through the backing store. Own
     // named and symbol metadata still uses the same graph and descriptors.
     if (indexed && isNumericIndex(key)) continue;
+    // An effective absence hides inherited references during discovery.
+    // An own absence leaves all inherited metadata visible.
+    const omission = omissions?.get(key);
+    if (
+      (omission === absent || omission === absentOwn) &&
+      materialized.get(key) === undefined
+    ) {
+      if (omission === absent) ownDescriptors.set(key, absent);
+      continue;
+    }
     let descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (Array.isArray(value) && key === 'length') {
       if (length !== undefined) descriptor.value = length;
     } else if (materialized?.has(key)) {
       const prototype = Object.getPrototypeOf(value);
-      const omission = omittedFields.get(materialized)?.get(key);
-      if (
-        materialized.get(key) === undefined &&
-        (omission === absentOwn ||
-          (omission === absent && (!prototype || !(key in prototype))))
-      )
-        continue;
       descriptor = {
         value: materialized.get(key),
         writable: true,
@@ -541,7 +574,7 @@ function scopedAliases(scoped, records, parents, registries, fields, boundary) {
 }
 module.exports.scopedAliases = scopedAliases;
 
-function inheritedAliases(pending, copies, options, inherited) {
+function inheritedAliases(pending, copies, options, inherited, omissions) {
   const {sharedCopies: shared, edgeCopies} = options;
   const candidates = new Map();
   const work = new Set();
@@ -560,7 +593,7 @@ function inheritedAliases(pending, copies, options, inherited) {
       options.materialize,
       options.select,
     )) {
-      if (descriptor.get) continue;
+      if (descriptor.get || omissions.get(copy)?.has(key)) continue;
       if (!candidates.has(prototype)) candidates.set(prototype, new Map());
       const entries = candidates.get(prototype);
       // One decorator serves all receivers of this prototype, but each
@@ -610,7 +643,9 @@ function inheritedAliases(pending, copies, options, inherited) {
 }
 
 const observedData = new WeakMap();
-const absent = Symbol('absent schema field');
+// In a descriptor map, an effectively absent field still stops lookup.
+// This marker exposes neither a getter nor a value to reference discovery.
+const absent = Object.freeze(Object.create(null));
 const absentOwn = Symbol('absent own field');
 const omittedFields = new WeakMap();
 
@@ -654,18 +689,21 @@ module.exports.readField = function readField(record, key, fields, options) {
 module.exports.retainObservedData = function retainObservedData(fields) {
   const records = observedData.get(fields);
   if (!records) return;
-  for (const record of records.keys()) materializedFields(record, fields);
+  for (const record of records.keys())
+    materializedFields(record, fields, false);
 };
 
 module.exports.materializedFields = materializedFields;
-function materializedFields(record, fields) {
+function materializedFields(record, fields, project = true) {
   let captured = fields.get(record);
   const data = observedData.get(fields)?.get(record);
+  let omitted = false;
   if (data)
     for (const [key, value] of data) {
+      const missing = value === absent || value === absentOwn;
+      omitted ||= missing;
       if (captured?.has(key)) continue;
       const current = Object.getOwnPropertyDescriptor(record, key);
-      const missing = value === absent || value === absentOwn;
       if (
         missing
           ? !current && (value === absentOwn || !(key in record))
@@ -675,22 +713,26 @@ function materializedFields(record, fields) {
       )
         continue;
       if (!captured) fields.set(record, (captured = new Map()));
-      if (missing) {
-        if (!omittedFields.has(captured))
-          omittedFields.set(captured, new Map());
-        omittedFields.get(captured).set(key, value);
-        captured.set(key, undefined);
-      } else captured.set(key, value);
+      captured.set(key, missing ? undefined : value);
     }
+  // An unchanged omission only matters if this graph is copied. Keep it
+  // outside the map that decides whether syntax can stay in place.
+  if (omitted && (project || captured)) {
+    captured ??= new Map();
+    omittedFields.set(captured, data);
+  }
   return captured;
 }
 
-function propertyDescriptor(value, key) {
+function propertyDescriptor(value, key, omissions) {
   for (
     let prototype = value;
     prototype !== null;
     prototype = Object.getPrototypeOf(prototype)
   ) {
+    // A nearer accepted absence already guarantees an undefined lookup,
+    // independent of the order in which copies are finalized.
+    if (omissions?.get(prototype)?.has(key)) return;
     const descriptor = Object.getOwnPropertyDescriptor(prototype, key);
     if (descriptor) return descriptor;
   }

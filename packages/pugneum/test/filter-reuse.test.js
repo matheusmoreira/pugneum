@@ -1372,6 +1372,42 @@ for (const mode of [
   );
 }
 
+test('syntax validation checks a declaration before inheriting its frame', () => {
+  const source = 'mixin card\n  img(src=x)';
+  for (const renamed of [false, true]) {
+    for (const mode of ['own', 'transplanted', 'foreign']) {
+      const parts = [0, 1].map(() => link.assemble(generate(source)));
+      const [other, item] = parts.map((part) => part.nodes.pop());
+      if (mode === 'transplanted') item.nodes = other.nodes;
+      if (mode === 'foreign') item.nodes = generate(source).nodes.pop().nodes;
+      const key = item.filename;
+      const nodes = renamed ? [generate('p First'), ...parts] : parts;
+      const doc = link.assemble({type: 'Block', nodes});
+      doc.nodes.push(...parseAt(':reuse\n+card').nodes);
+      const filters = {reuse: {type: 'syntax', filter: () => [item]}};
+      const filename = mode === 'own' && renamed ? key + ' [fragment 2]' : key;
+      const expected = mode === 'own' ? source : '';
+      // Charge the image in each candidate validation pass before acceptance.
+      for (const limit of [21, 31, 41]) {
+        const astNodes = limit + (renamed ? 14 : 0);
+        assert.throws(
+          () => filter(doc, filters, {compilationLimits: {astNodes}}),
+          {
+            code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+            line: 2,
+            column: 3,
+            filename,
+            source: expected,
+          },
+        );
+        assert.equal(item.filename, key);
+      }
+      filter(doc, filters);
+      assert.deepEqual(imageWarnings(doc), [[filename, expected]]);
+    }
+  }
+});
+
 test('a foreign declaration leaves its enclosing source available', () => {
   const source = 'img(src=parent)';
   for (const conflict of [true, false]) {

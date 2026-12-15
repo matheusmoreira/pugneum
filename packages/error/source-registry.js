@@ -1449,15 +1449,29 @@ function trackLocations(
   // live and are compared by descriptor. A callback or compiler write can
   // replace the table before the next observation.
   let tables, previewFields;
-  function readOrigins(registry) {
+  function captureOrigins(registry) {
     if (!registry) return;
     const revision = revisions.byRegistry.get(registry);
     let entry = tables?.get(registry);
     if (!entry || entry.revision !== revision) {
-      entry = {revision, table: originsOf(registry, previewFields)};
+      // Accept the own descriptor (including absence) with its registry.
+      // A syntax failure may already have materialized this table.
+      const captured = previewFields?.get(registry);
+      const descriptor = captured?.has(originsKey)
+        ? {value: captured.get(originsKey)}
+        : Object.getOwnPropertyDescriptor(registry, originsKey);
+      entry = {revision, table: descriptor?.value, getter: descriptor?.get};
       (tables ??= new WeakMap()).set(registry, entry);
     }
-    return entry.table;
+    return entry;
+  }
+  function readOrigins(registry) {
+    const entry = captureOrigins(registry);
+    if (entry?.getter) {
+      entry.table = Reflect.apply(entry.getter, registry, []);
+      entry.getter = undefined;
+    }
+    return entry?.table;
   }
   const carriers = trackCarriers(read, {refresh, readOrigins});
   const initialSources = options.sources;
@@ -1600,6 +1614,8 @@ function trackLocations(
     const previous = carriers.owners.get(record);
     carriers.add(record, role, parent, fields);
     const carrier = carriers.owners.get(record);
+    if (role === 'Block' || role === 'Mixin')
+      captureOrigins(carriers.roots.get(record));
     if (role === 'Block' && carrier && carriers.roots.get(record)) {
       if (!publishers.has(carrier)) {
         publishers.set(carrier, new Set());
@@ -1768,6 +1784,11 @@ function trackLocations(
   function afterCallback(fields) {
     tables = undefined;
     previewFields = fields;
+    // A new observation includes the live bindings even if the first match
+    // or a source mismatch delays a comparison until validation finishes.
+    for (const registry of publishers.keys()) captureOrigins(registry);
+    for (const uses of references.values())
+      for (const {record} of uses) captureOrigins(carriers.roots.get(record));
     refreshEntries();
   }
 
@@ -2425,6 +2446,12 @@ function trackLocations(
     location,
     preflight(record, coordinates, parent, fields, prepare, project) {
       return location(coordinates, undefined, () => {
+        // Without a field cache the walker defers these getters until a
+        // charge fails. Finish reading them before resolving its publisher.
+        if (coordinates === record) {
+          const {filename, line, column} = record;
+          coordinates = {filename, line, column};
+        }
         // A getter may have changed a publisher before validation failed.
         refreshEntries();
         if (registryKey in record && !carriers.roots.has(record))

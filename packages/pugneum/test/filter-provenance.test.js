@@ -1247,6 +1247,125 @@ test('a forwarded authored input shares only its own publisher or a copy', () =>
   }
 });
 
+test('a forwarded authored input follows its document through first publication', () => {
+  const walk = require('pugneum-walker');
+  const link = require('pugneum-linker');
+  const seen = [];
+  const expected = [];
+  for (const mode of [
+    'before',
+    'after',
+    'frozen',
+    'copy',
+    'assemble',
+    'first assembly',
+    'implicit copy',
+    'implicit',
+    'retained',
+  ]) {
+    let reads = 0;
+    const sources = {
+      get 'host.pg'() {
+        assert.equal(this, sources);
+        return 'frame ' + ++reads;
+      },
+    };
+    if (mode === 'frozen') Object.freeze(sources);
+    const [outer, gen] = parseAt(':outer:text\n  word\n:gen', 'host.pg').nodes;
+    let doc = mode === 'retained' ? make('p Seed', sources) : parseAt('');
+    doc.nodes = [outer.block];
+    const implicit = ['implicit', 'implicit copy', 'first assembly'].includes(
+      mode,
+    );
+    if (mode === 'before') doc.nodes.unshift(gen);
+    else if (!implicit) doc.nodes.push(gen);
+    filter(
+      doc,
+      {gen: {type: 'pugneum', filter: () => 'p Generated'}},
+      {sources},
+    );
+    if (implicit) assert.equal(filter.sources(doc), undefined);
+    else if (mode === 'frozen') assert.notEqual(filter.sources(doc), sources);
+    else assert.equal(filter.sources(doc), sources);
+    if (mode === 'copy' || mode === 'implicit copy')
+      doc = walk(doc, null, {clone: true});
+    if (mode === 'first assembly') doc.nodes.push(make('p Other'));
+    if (mode === 'assemble' || mode === 'first assembly')
+      doc = link.assemble(doc, {sources});
+    const index = mode === 'before' ? 1 : 0;
+    outer.block = doc.nodes[index];
+    doc.nodes[index] = outer;
+    reads = 0;
+    const outerFilter = {
+      type: 'text',
+      filter(input, attrs, {invocation, body}) {
+        seen.push([mode, invocation.source, body.source, reads, input]);
+        return input;
+      },
+    };
+    filter(
+      doc,
+      {outer: outerFilter},
+      {sources: filter.sources(doc) || sources},
+    );
+    expected.push([mode, 'frame 1', 'frame 1', 1, 'word']);
+  }
+  assert.deepEqual(seen, expected);
+});
+
+test('an implicit input shares only its own document’s source after rollback', () => {
+  for (const mode of ['published', 'retry', 'other']) {
+    let reads = 0;
+    const sources = {
+      get 'host.pg'() {
+        return 'frame ' + ++reads;
+      },
+    };
+    const doc = parseAt(':outer:text\n  word\n:gen\n:fail', 'host.pg');
+    const [outer, gen, fail] = doc.nodes;
+    doc.nodes = [outer.block];
+    filter(doc, {}, {sources});
+    doc.nodes.push(gen, fail);
+    const filters = {
+      gen: {type: 'pugneum', filter: () => 'p Generated'},
+      fail: {
+        type: 'html',
+        filter: () => {
+          throw Error('stop');
+        },
+      },
+    };
+    assert.throws(() => filter(doc, filters, {sources}), {
+      code: 'PUGNEUM:FILTER_ERROR',
+    });
+    assert.equal(filter.sources(doc), undefined);
+    let target;
+    if (mode === 'retry') {
+      doc.nodes.pop();
+      filter(doc, filters, {sources});
+      assert.equal(filter.sources(doc), sources);
+      target = doc;
+    } else
+      target = mode === 'published' ? make('p Other', sources) : parseAt('');
+    target.nodes = [outer];
+    reads = 0;
+    let seen;
+    const capture = {
+      type: 'text',
+      filter(input, attrs, {invocation, body}) {
+        seen = [invocation.source, body.source, reads];
+        return input;
+      },
+    };
+    filter(target, {outer: capture}, {sources});
+    assert.deepEqual(
+      seen,
+      mode === 'retry' ? ['frame 1', 'frame 1', 1] : ['frame 1', 'frame 2', 2],
+      mode,
+    );
+  }
+});
+
 test('a forwarded authored input stays independent of a later generated key', () => {
   const doc = make('p Seed');
   const key = doc.nodes[0].filename;

@@ -338,10 +338,15 @@ module.exports = function createBoundaries(assessGroup) {
   function outsideClosingParen(str, state, start, required, options) {
     // Each free parenthesis closes one ancestor. Keep the remaining depth
     // across intervening groups without including earlier speculative trials.
-    while (required-- > 0) {
+    const minimum = options?.minimum ?? start;
+    while (required > 0) {
       const end = outsideBoundary(str, state, start, options);
       if (end === -1) return -1;
       start = end + 1;
+      // Scan the whole continuation to balance prose across the disputed
+      // marker. A free closer before it cannot close the proposed reading.
+      if (end < minimum) continue;
+      required--;
       if (options?.reserve)
         options =
           options.required > 1
@@ -1855,7 +1860,13 @@ module.exports = function createBoundaries(assessGroup) {
             followsClosedWrapper(str, frame, i, state.cache?.reserve) &&
             outsideBoundary(str, state, i, {literal: ']'}) === -1 &&
             (opener === undefined ||
-              outsideClosingParen(str, state, i, frame.requiredParens) === -1)
+              outsideClosingParen(
+                str,
+                state,
+                frame.escapeEnd,
+                frame.requiredParens,
+                {minimum: i},
+              ) === -1)
           )
             return -1;
           if (

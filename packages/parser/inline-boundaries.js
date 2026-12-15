@@ -366,21 +366,25 @@ module.exports = function createBoundaries(assessGroup) {
     str,
     state,
     start,
-    {limit, referenceText, literal, term, reserve, required} = {},
+    {limit, referenceText, literal, term, reserve, required, labelDepth} = {},
   ) {
     const cache = state.cache ?? state;
     if (start >= (limit ?? str.length)) return -1;
-    if (str[start] === (literal ?? ')')) return start;
+    if (labelDepth === undefined && str[start] === (literal ?? ')'))
+      return start;
     const suffixes = (cache.suffixes ??= {});
-    const key = term
-      ? 'term'
-      : literal
-      ? 'literal' + literal
-      : referenceText
-      ? 'referenceParens'
-      : reserve
-      ? reserve + required
-      : 'parens';
+    const key =
+      labelDepth !== undefined
+        ? 'label' + labelDepth
+        : term
+        ? 'term'
+        : literal
+        ? 'literal' + literal
+        : referenceText
+        ? 'referenceParens'
+        : reserve
+        ? reserve + required
+        : 'parens';
     const boundaries = (suffixes[key] ??= new Map());
     const known = boundaries.get(str.length - start);
     if (known !== undefined) return known === -1 ? -1 : str.length - known;
@@ -391,6 +395,7 @@ module.exports = function createBoundaries(assessGroup) {
     const task = {
       start,
       boundaries,
+      labelDepth,
       literal: term ? ')' : literal,
       term,
       reserve,
@@ -409,7 +414,11 @@ module.exports = function createBoundaries(assessGroup) {
     while (work.length) {
       const current = work.at(-1);
       const groups = independent
-        ? (probes[current.reserve ? current.key : 'free'] ??= {
+        ? (probes[
+            current.reserve || current.labelDepth !== undefined
+              ? current.key
+              : 'free'
+          ] ??= {
             suffixes,
             // Each probe scans the same suffix. Share resolved key boundaries,
             // while keeping pending work and escape decisions local.
@@ -419,31 +428,44 @@ module.exports = function createBoundaries(assessGroup) {
             required: current.required,
           })
         : undefined;
-      const frame = parenFrame('*', false, referenceText);
-      frame.stop = true;
-      frame.requiredParens = 1;
-      const probe = {
-        stack: [frame],
-        end: str.length,
-        limit,
-        literalProbe: true,
-        outside: {
-          boundaries: current.boundaries,
-          literal: current.literal,
-          term: current.term,
-          visited: [],
-          groups,
-        },
-      };
-      const end = scanInlineContexts(str, probe, current.start);
+      const visited = [];
+      let end;
+      if (current.labelDepth !== undefined) {
+        // A mandatory label is still open. A later abbreviation is
+        // subject to the same label grammar, even during lookahead.
+        // Only the initial position has this exact outstanding depth.
+        const label = bracketFrame('@', false, true);
+        label.identifier = false;
+        label.literalProbe = true;
+        label.proseDepth = current.labelDepth;
+        visited.push(str.length - current.start);
+        end = scanCompleteInline(str, current.start, label, groups);
+      } else {
+        const frame = parenFrame('*', false, referenceText);
+        frame.stop = true;
+        frame.requiredParens = 1;
+        const probe = {
+          stack: [frame],
+          end: str.length,
+          limit,
+          literalProbe: true,
+          outside: {
+            boundaries: current.boundaries,
+            literal: current.literal,
+            term: current.term,
+            visited,
+            groups,
+          },
+        };
+        end = scanInlineContexts(str, probe, current.start);
+      }
       if (groups?.pending !== undefined) {
         work.push(groups.pending);
         groups.pending = undefined;
         continue;
       }
       const result = end === -1 ? -1 : str.length - end;
-      for (const position of probe.outside.visited)
-        current.boundaries.set(position, result);
+      for (const position of visited) current.boundaries.set(position, result);
       work.pop();
       if (!work.length) return end;
     }
@@ -960,7 +982,7 @@ module.exports = function createBoundaries(assessGroup) {
       if (frame.acceptEnd) {
         if (!frame.acceptEnd(frame, index)) return {end: -1};
       } else if (
-        frame.followsBracketEscape &&
+        (frame.followsBracketEscape || frame.referenceText) &&
         !leavesEnclosingDelimiters(str, state, after)
       )
         return {end: -1};
@@ -1105,8 +1127,13 @@ module.exports = function createBoundaries(assessGroup) {
               true,
             );
         }
-      } else if (frame.swallowedParen) {
-        parent.directEscape = frame.swallowedParen;
+      } else if (
+        frame.escapedOpener &&
+        (frame.swallowedParen || frame.innerParen)
+      ) {
+        // Releasing this more recent pair can expose the parent's
+        // closer even when the punctuation is hidden one level deeper.
+        parent.directEscape = frame.swallowedParen ?? frame.innerParen;
       }
       let hiddenParen = frame.innerParen;
       if (frame.swallowedParen) hiddenParen = frame.swallowedParen;
@@ -1289,6 +1316,14 @@ module.exports = function createBoundaries(assessGroup) {
                 : 1 + (cache?.reserve === 'enclosing' ? cache.required : 0),
           },
         ];
+        // A label continuation can begin inside ordinary parentheses
+        // or formatting. Close this prose before looking for its ']'.
+        if (frame.proseDepth) {
+          const prose = parenFrame('*', false, true);
+          pushInlineFrame(state, prose, start);
+          prose.depth = prose.requiredParens = frame.proseDepth;
+          prose.label = frame;
+        }
       }
       state.exhausted = false;
       const primary = state.stack[0];
@@ -1698,6 +1733,10 @@ module.exports = function createBoundaries(assessGroup) {
     const {stack} = state;
     // The candidate already closed the child itself.
     let required = stack.at(-1).requiredParens - 1;
+    // One earlier exit can account for several open frames. Count it
+    // once and only within the current label.
+    let released = 0;
+    let earlier;
     for (let i = stack.length - 1; i > 0; i--) {
       if (stack[i].afterEscape !== undefined) break;
       const parent = stack[i - 1];
@@ -1715,38 +1754,65 @@ module.exports = function createBoundaries(assessGroup) {
           state.end - stack[i].position,
           hidden?.requiredParens ?? parent.requiredParens,
         );
-        if (remaining < parent.requiredParens)
-          return (
-            outsideClosingParen(
-              str,
-              state,
-              start,
-              required - parent.requiredParens + remaining,
-            ) !== -1
-          );
+        // An unfinished formatting frame may end before the following
+        // child. A completed child of a label cannot release punctuation
+        // across the label boundary.
+        if (
+          hidden &&
+          parent.kind !== 'bracket' &&
+          remaining < parent.requiredParens
+        )
+          earlier = {hidden, limit: state.end - stack[i].position};
+        released = Math.max(released, parent.requiredParens - remaining);
       }
-      if (parent.kind !== 'bracket' || reference) continue;
-      const prose = outsideClosingParen(
-        str,
-        state,
-        start,
-        required - parent.requiredParens,
-      );
-      if (prose === -1) return false;
-      const close = outsideBoundary(str, state, prose + 1, {literal: ']'});
+      if (parent.kind !== 'bracket' || reference || parent.escapedOpener)
+        continue;
+      // Check the earlier prefix with this label's actual obligations.
+      // A following complete link need not surrender its own ']'.
+      if (
+        earlier &&
+        outsideBoundary(
+          str.slice(0, earlier.limit),
+          prefixCache(state, str.length - earlier.limit),
+          earlier.hidden.payload,
+          {
+            labelDepth: Math.max(
+              0,
+              earlier.hidden.requiredParens - parent.requiredParens,
+            ),
+          },
+        ) !== -1
+      ) {
+        required = parent.requiredParens;
+        released = 0;
+        earlier = undefined;
+        continue;
+      }
+      const close = outsideBoundary(str, state, start, {
+        labelDepth: Math.max(0, required - parent.requiredParens - released),
+      });
       if (close === -1) return false;
       start = close + 1;
       if (parent.trailingAttributes)
         start = acceptedAttributeEnd(str, start, parent);
       required = parent.requiredParens;
+      released = 0;
+      earlier = undefined;
     }
-    return outsideClosingParen(str, state, start, required) !== -1;
+    return (
+      outsideClosingParen(
+        str,
+        state,
+        start,
+        Math.max(0, required - released),
+      ) !== -1
+    );
   }
 
   // The bounded term already has a reading. A competing escaped
   // example in the surrounding prose can claim its ')' only if
   // that example can close independently of every enclosing label.
-  function availableTermEnd(str, state, start, end) {
+  function availableTermEnd(str, state, start, end, separator) {
     while (start < end) {
       const next = outsideBoundary(str, state, start, {term: true});
       if (next === -1 || next > end) return false;
@@ -1758,8 +1824,16 @@ module.exports = function createBoundaries(assessGroup) {
       const payload = next + 3;
       const bracket = outsideBoundary(str, state, payload, {literal: ']'});
       if (state.cache?.pending) return false;
-      if (bracket > end && leavesEnclosingDelimiters(str, state, bracket + 1))
-        return false;
+      // The word reader already decided which of its openers paired.
+      // In the possible title, protect an independent escaped example
+      // only if the label still closes outside any attached attributes.
+      if (bracket > end && next >= separator) {
+        const label = state.stack.findLast((frame) => frame.kind === 'bracket');
+        const after = label?.attributes
+          ? acceptedAttributeEnd(str, bracket + 1, label)
+          : bracket + 1;
+        if (leavesEnclosingDelimiters(str, state, after)) return false;
+      }
       start = bracket === -1 || bracket > end ? payload : bracket + 1;
     }
     return start === end;
@@ -1776,7 +1850,7 @@ module.exports = function createBoundaries(assessGroup) {
     // first hidden closer, even inside the disputed escaped pair.
     term.acceptEnd = (word, end) => {
       if (
-        availableTermEnd(str, state, word.innerParen.after, end) &&
+        availableTermEnd(str, state, word.innerParen.after, end, separator) &&
         leavesEnclosingDelimiters(str, state, end + 1)
       )
         return true;
@@ -2129,6 +2203,15 @@ module.exports = function createBoundaries(assessGroup) {
             i += 2;
             continue;
           }
+        }
+        // This bracket could have closed the label on the earlier
+        // reading. Its attributes and independent following groups
+        // keep their punctuation if the prose needs a later exit.
+        if (frame.label && ch === ']') {
+          const outside = acceptedAttributeEnd(str, i + 1, frame.label);
+          const close = outsideClosingParen(str, state, outside, frame.depth);
+          if (close === -1) return -1;
+          return outsideBoundary(str, state, close + 1, {literal: ']'});
         }
         if (ch === '\\' && (next === '\\' || next === '(' || next === ')')) {
           i += 2;

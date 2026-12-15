@@ -989,7 +989,7 @@ test('retained invocations publish direct source aliases after rollback', () => 
   }
 });
 
-function publishPair(together, reverse, replacement, edit, field) {
+function publishPair(together, reverse, replacement, edit, field, wrapper) {
   const local = 'mixin a\n  img(src=a)';
   const remote = 'mixin b\n  img(src=b)';
   const root = filter(parseAt(':a\n:b'), {
@@ -1026,6 +1026,15 @@ function publishPair(together, reverse, replacement, edit, field) {
     : originals.flatMap((card) => own([card]));
   const previous = filter.sources(second);
   assert.equal(filter.sources(first) === previous, together);
+  if (wrapper) {
+    // Only the Tag changes hands. Its accepted attributes still belong to
+    // the private copy and the wrapper's metadata stays with the caller.
+    for (const card of [first, second]) {
+      const [image] = card.block.nodes;
+      card.block.nodes[0] =
+        wrapper === 'own' ? {...image} : Object.create(image);
+    }
+  }
   one.nodes.push(first);
   two.nodes.push(second);
   if (reverse) root.nodes.reverse();
@@ -1078,7 +1087,10 @@ function publishPair(together, reverse, replacement, edit, field) {
     assert.equal(card.data.registry, expected);
     assert.equal(card.data.table, expected[origins]);
     assert.equal(card.data.providers.get(expected), expected[origins]);
-    assert.equal(image.alias, expected);
+    assert.equal(
+      image.alias,
+      wrapper ? filter.sources(card === a ? first : second) : expected,
+    );
     assert.equal(image.attrs.table, expected[origins]);
     assert.equal(image.attrs[0].stack, expected);
   }
@@ -1122,6 +1134,12 @@ test('private origin aliases follow each declaration through final validation', 
     for (const reverse of [false, true])
       for (const edit of ['restore', 'final'])
         publishPair(together, reverse, 'registry', edit, 'origin');
+});
+
+test('a private child list retains its declaration through an ordinary wrapper', () => {
+  for (const together of [false, true])
+    for (const wrapper of ['own', 'inherited'])
+      publishPair(together, false, 'registry', 'final', 'source', wrapper);
 });
 
 function generateSequence(transfer, freezeMap, freezeTable, rollback = false) {

@@ -5,6 +5,7 @@ const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const parse = require('pugneum-parser');
 const filter = require('pugneum-filterer');
+const link = require('pugneum-linker');
 const render = require('pugneum-renderer');
 
 const origins = Symbol.for('pugneum.generatedSourceOrigins');
@@ -153,6 +154,78 @@ test('an in-place invocation publishes the stack visible after its input fields 
     assert.equal(before.registry, registry);
     assert.equal(item[key].registry, registry);
   }
+});
+
+function attachChild(input, frames) {
+  const child = Object.create(input);
+  const descriptor = capture(child, frames);
+  delete child.stack;
+  Object.setPrototypeOf(
+    input,
+    Object.create(Object.getPrototypeOf(input), {name: descriptor}),
+  );
+  input.child = child;
+  return child;
+}
+
+test('a reused invocation exposes the same native stack in one or two passes', () => {
+  for (const split of [true, false]) {
+    const root = parseAt(':verbatim:text\n  hello');
+    const input = root.nodes[0].block.nodes[0];
+    const frames = {input};
+    const child = attachChild(input, frames);
+    frames.child = child;
+    input.frames = frames;
+    if (split) filter(root, {});
+    const [reuse] = parseAt(':reuse').nodes;
+    root.nodes.push(reuse);
+    filter(root, {
+      reuse: {
+        type: 'syntax',
+        filter: () => [Object.freeze({type: 'Text', val: '!'}), input],
+      },
+    });
+    const copy = reuse.nodes[1];
+    assert.notEqual(copy, input);
+    assert.equal(Object.getPrototypeOf(copy.child), copy);
+    assert.equal(copy.frames.child, copy.child);
+    assert.equal(copy.frames.input, copy);
+    assert.equal(copy.child.name, copy.frames);
+    assert.notEqual(copy.frames, frames);
+    assert.equal(child.name, frames);
+    assert.equal(render(root), 'hello!hello');
+  }
+});
+
+test('a stack exposed by syntax reuse keeps source aliases scoped to its declaration', () => {
+  const donor = filter(parseAt(':make\n:other'), {
+    make: {type: 'pugneum', filter: () => 'mixin a\n  p A'},
+    other: {type: 'pugneum', filter: () => 'mixin b\n  p B'},
+  });
+  const items = donor.nodes.splice(0);
+  const registry = filter.sources(donor);
+  const root = link.assemble(donor);
+  // Only the first declaration still matches the assembled publisher.
+  registry[items[1].filename] = 'edited';
+  const [outer, reuse, ...calls] = parseAt(
+    ':verbatim:text\n  hello\n:reuse\n+a\n+b',
+  ).nodes;
+  const input = outer.block.nodes[0];
+  // Only the child's stack leads to the frame holding both aliases.
+  const frames = {registry, origins: registry[origins]};
+  const child = attachChild(input, frames);
+  items[0].nodes[0].block.nodes.push(input);
+  root.nodes.push(outer, reuse, ...calls);
+  filter(root, {reuse: {type: 'syntax', filter: () => items}});
+  const [first, second] = reuse.nodes.map((item) => item.nodes[0]);
+  const copy = first.block.nodes.at(-1);
+  const published = filter.sources(root);
+  assert.equal(filter.sources(first), published);
+  assert.notEqual(filter.sources(second), published);
+  assert.equal(copy.child.name?.registry, published);
+  assert.equal(copy.child.name.origins, published[origins]);
+  assert.equal(child.name, frames);
+  assert.equal(render(root), 'hello<p>A</p>hello<p>B</p>');
 });
 
 test('failed publication restores native stack state before a retry', () => {

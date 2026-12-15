@@ -35,8 +35,15 @@ const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
 // Every disputed sibling must parse on its own. Use the ordinary inline
 // reader and parser with private diagnostics. Reuse the proposed span and
 // all its completed children so nested decisions stay local to this reading.
-function assessGroup(str, start, close, end, referenceText, children) {
-  const evidence = new TrialEvidence();
+function assessGroup(
+  str,
+  start,
+  close,
+  end,
+  referenceText,
+  children,
+  evidence = new TrialEvidence(),
+) {
   const source = str.slice(start, end);
   const trial = new InlineReader(
     '',
@@ -223,7 +230,12 @@ function prepareInlineText(source) {
   // Only the grammar consuming a field can mark it. Reference identifiers
   // and attribute names keep their exact spelling.
   const {line, offset} = foldedSource(source);
-  const inlineMarkers = {replacements: new Map(), calls: [], through: 0};
+  const inlineMarkers = {
+    replacements: new Map(),
+    opaque: new Map(),
+    calls: [],
+    through: 0,
+  };
   const reader = new InlineReader(
     line,
     {},
@@ -267,7 +279,15 @@ function prepareInlineText(source) {
   }
   for (const [index, marker] of inlineMarkers.replacements) {
     const at = offset(index);
-    if (interpolationOpenerIsLive(source, at)) projection.insert(at, marker);
+    if (!interpolationOpenerIsLive(source, at)) continue;
+    projection.insert(at, marker);
+    // Within a committed diagnostic the original token owned this
+    // punctuation. Making its opener literal must not start a new group
+    // or borrow another group's closing delimiter.
+    const length = inlineMarkers.opaque.get(index);
+    if (length !== undefined)
+      for (let i = index + 2; i < index + length - 1; i++)
+        if ('()[]\\'.includes(line[i])) projection.insert(offset(i), '\\');
   }
   return projection.apply(source);
 }
@@ -361,6 +381,10 @@ class InlineReader extends Lexer {
     if (!this.evidence || variable.length === undefined)
       this.raiseVariableError(variable);
     this.evidence.malformed = true;
+    this.evidence.variables?.set(
+      this.inlineOffset + this.colno - 1,
+      variable.length,
+    );
     this.incrementColumn(variable.length);
     return variable.length;
   }
@@ -772,6 +796,7 @@ class InlineReader extends Lexer {
 
   handleInterpolation(type, value, prefix, escaped, pos) {
     this.emitInlineText(type, prefix + value.substring(0, pos), escaped);
+    const opener = this.inlineOffset + this.colno - 1;
     let tok;
     tok = this.tok('start-interpolation');
     this.incrementColumn(2);
@@ -787,6 +812,27 @@ class InlineReader extends Lexer {
     // turning linear source into quadratic work. An unclosed interpolation is
     // left intact so the child retains its established diagnostic path.
     const childInput = end === -1 ? remainder : remainder.slice(0, end + 1);
+    if (this.inlineMarkers && end !== -1 && childInput.includes('#{')) {
+      // Preserve errors selected by the authored grammar, including
+      // parser errors such as duplicate attributes. Only the committed
+      // child can contribute its variable spans to generated text.
+      const evidence = new TrialEvidence();
+      evidence.variables = new Map();
+      const close = pos + 2 + end;
+      const decision = assessGroup(
+        value,
+        pos,
+        close,
+        close + 1,
+        this.referenceText,
+        undefined,
+        evidence,
+      );
+      if (decision === 'diagnostic') {
+        for (const [start, length] of evidence.variables)
+          this.inlineMarkers.opaque.set(opener + start, length);
+      }
+    }
     const child = this.spawnChildReader(
       childInput,
       this.sourceLocationMap(childInput),

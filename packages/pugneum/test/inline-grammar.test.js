@@ -3466,3 +3466,32 @@ test('a generated literal cannot conceal an invalid tag with an image', () => {
         }
       }
 });
+
+test('generated group scans map inserted escapes and quotes to authored offsets', () => {
+  const groups = [
+    '#(+label(#{name} path\\name foo"bar))',
+    '#(b#{v} *(more))',
+    '*(#{(}x)|y)',
+    '@[r#{key} hello #{who}]',
+    '*(before\r\n    #{v} after)',
+    '?(ABC #{title})',
+  ];
+  for (const line of [groups, groups.toReversed()]) {
+    const prefix = '🚲 #{start} \\#{prior} ';
+    const input = prefix + line.join(' | ') + ' | end';
+    const view = parse.prepareInlineText(input);
+    assert.equal(view.text, parse.escapeInlineInterpolations(input));
+    assert.equal(
+      view.text,
+      '🚲 \\#{start} \\#{prior} ' +
+        line.map((item) => parse.escapeInlineInterpolations(item)).join(' | ') +
+        ' | end',
+    );
+    let start = prefix.length;
+    for (const item of line) {
+      assert.equal(view.scanInlineGroup(start), start + item.length, item);
+      assert.equal(view.scanInlineGroup(start + 1), -1, item);
+      start += item.length + 3;
+    }
+  }
+});

@@ -7,7 +7,7 @@ const {
   bracketShorthandBySigil,
   isInlineStart,
   decodeResource,
-  escapeInterpolationOpeners,
+  interpolationOpenerIsLive,
   footnoteIdentifierRe,
   horizontalWhitespaceRe,
   mixinArgumentsFrame,
@@ -162,14 +162,63 @@ function scanInlineGroup(source, start) {
   return end === -1 ? -1 : start + offset(end);
 }
 
+// Generated inline text only inserts escapes, introducers and quotes.
+// Retain their positions so a caller can split the authored text at the
+// boundaries of the exact spelling that will be parsed.
+class InlineProjection {
+  insertions = new Map();
+
+  insert(at, value) {
+    this.insertions.set(at, (this.insertions.get(at) ?? '') + value);
+  }
+
+  apply(source) {
+    const positions = [];
+    const pieces = [];
+    let copied = 0;
+    let extra = 0;
+    for (const at of Array.from(this.insertions.keys()).sort((a, b) => a - b)) {
+      const value = this.insertions.get(at);
+      pieces.push(source.slice(copied, at), value);
+      copied = at;
+      extra += value.length;
+      positions.push({at, after: at + extra, extra});
+    }
+    pieces.push(source.slice(copied));
+    const text = pieces.join('');
+    function shift(index, key) {
+      let lo = 0,
+        hi = positions.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (positions[mid][key] <= index) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo ? positions[lo - 1].extra : 0;
+    }
+    return {
+      text,
+      scanInlineGroup(start) {
+        const end = scanInlineGroup(text, start + shift(start, 'at'));
+        return end === -1 ? -1 : end - shift(end, 'after');
+      },
+    };
+  }
+}
+
+function escapeInlineInterpolations(source) {
+  return prepareInlineText(source).text;
+}
+
 // A top-level call receives an unquoted argument verbatim, whereas a nested
 // call decodes its interpolation escapes. Quoted literal arguments have the
 // same value in both positions. Ask the inline parser which calls actually
 // execute so call-like text in code, image alternatives and attributes stays
 // in its original spelling.
-function escapeInlineInterpolations(source) {
+function prepareInlineText(source) {
   assertInterpolationSource(source);
-  if (!source.includes('#{')) return source;
+  const projection = new InlineProjection();
+  if (!source.includes('#{')) return projection.apply(source);
 
   // Only the grammar consuming a field can mark it. Reference identifiers
   // and attribute names keep their exact spelling.
@@ -190,20 +239,10 @@ function escapeInlineInterpolations(source) {
     for (const marker of variableMarkers(line.slice(inlineMarkers.through))) {
       const index = inlineMarkers.through + marker;
       if (!inlineMarkers.replacements.has(index))
-        inlineMarkers.replacements.set(index, '\\#{');
+        inlineMarkers.replacements.set(index, '\\');
     }
   }
 
-  const authoredMarkers = new Map();
-  for (const [index, marker] of inlineMarkers.replacements)
-    authoredMarkers.set(offset(index), marker);
-  const pieces = [];
-  let copied = 0;
-  function escapeRange(start, end) {
-    return escapeInterpolationOpeners(source.slice(start, end), (marker) =>
-      authoredMarkers.get(start + marker),
-    );
-  }
   for (const token of inlineMarkers.calls) {
     if (!token.args.some((arg) => arg.includes('#{'))) continue;
     const unquoted = [];
@@ -214,18 +253,23 @@ function escapeInlineInterpolations(source) {
     // Parentheses may balance across two unquoted arguments. Quote the whole
     // unquoted portion of the list to preserve these argument boundaries.
     for (const {start, value} of unquoted) {
-      const end = start + value.length;
-      const escaped = escapeRange(offset(start), offset(end));
-      const literal = escaped.replace(/\\+|"/g, (match, offset) => {
-        if (match !== '"' && validVariableAt(escaped, offset + match.length))
-          return match;
-        return match === '"' ? '\\"' : match + match;
-      });
-      pieces.push(escapeRange(copied, offset(start)), '"', literal, '"');
-      copied = offset(end);
+      const from = offset(start);
+      const to = offset(start + value.length);
+      projection.insert(from, '"');
+      for (const match of source.slice(from, to).matchAll(/\\+|"/g)) {
+        const at = from + match.index;
+        if (match[0] === '"') projection.insert(at, '\\');
+        else if (!validVariableAt(source, at + match[0].length))
+          projection.insert(at, match[0]);
+      }
+      projection.insert(to, '"');
     }
   }
-  return pieces.join('') + escapeRange(copied, source.length);
+  for (const [index, marker] of inlineMarkers.replacements) {
+    const at = offset(index);
+    if (interpolationOpenerIsLive(source, at)) projection.insert(at, marker);
+  }
+  return projection.apply(source);
 }
 
 const inlineShorthandByKind = {
@@ -301,9 +345,9 @@ class InlineReader extends Lexer {
     return super.tokEnd(token);
   }
 
-  recordInlineMarker(offset, escaped = '\\#{') {
+  recordInlineMarker(offset, prefix = '\\') {
     const location = this.sourceLocation(this.lineno, this.colno + offset);
-    this.inlineMarkers.replacements.set(location.column - 1, escaped);
+    this.inlineMarkers.replacements.set(location.column - 1, prefix);
   }
 
   recordInlineBindings(value, offset) {
@@ -330,7 +374,7 @@ class InlineReader extends Lexer {
     }
     // Generated text needs a text introducer at an expression head. It
     // supplies no visible bytes, including immediately after a tag name.
-    this.recordInlineMarker(0, '| \\#{');
+    this.recordInlineMarker(0, '| \\');
     this.consume(2);
     this.incrementColumn(2);
   }
@@ -1333,4 +1377,9 @@ for (const table of [parenShorthandBySigil, bracketShorthandBySigil]) {
   }
 }
 
-module.exports = {expandInline, escapeInlineInterpolations, scanInlineGroup};
+module.exports = {
+  expandInline,
+  escapeInlineInterpolations,
+  prepareInlineText,
+  scanInlineGroup,
+};

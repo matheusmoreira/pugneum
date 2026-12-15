@@ -15,6 +15,7 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
   const groups = [];
   let quote = null;
   let quoteStart;
+  let inline;
   let emptyCell = true;
   let cellStart = 0;
   function failure(message, index) {
@@ -34,7 +35,8 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
     // A whole-cell quote preserves text, including active inline constructs.
     // A child's quotes must not close the containing cell quotation.
     if (lex.isInlineStart(line, i)) {
-      const end = parse.scanInlineGroup(line, i);
+      inline ??= parse.prepareInlineText(line);
+      const end = inline.scanInlineGroup(i);
       if (end === -1)
         return failure('Unclosed inline construct in table row', i + 1);
       protectedCharacters.fill(1, i, end);

@@ -139,6 +139,13 @@ literal text.
   markup. It quotes call arguments when needed to keep their literal value.
   A malformed marker such as `#{x1}` keeps its spelling in a URL or image
   alternative.
+- `parse.prepareInlineText(source)` prepares literal interpolation text for a
+  generator such as the table filter. Its `text` equals the result of
+  `parse.escapeInlineInterpolations(source)`. The returned object's
+  `scanInlineGroup(start)` scans that generated spelling. Both the start and
+  returned end are UTF-16 offsets in the original source. For example,
+  `*(#{(}x)|y)` becomes `*(\#{(}x)|y)` and the group ends after the final
+  parenthesis. The pipe stays inside the strong element.
 
 ### AST contract (v1)
 

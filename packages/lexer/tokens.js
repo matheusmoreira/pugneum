@@ -2428,6 +2428,7 @@ module.exports = {
   escapeLiveInterpolations,
   footnoteIdentifierRe,
   hasLiveInterpolation,
+  interpolationOpenerIsLive,
   horizontalWhitespaceRe,
   isNesting,
   isInlineStart,

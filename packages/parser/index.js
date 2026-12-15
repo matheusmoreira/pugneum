@@ -4,6 +4,7 @@ const {Parser} = require('./parser');
 const {
   expandInline,
   escapeInlineInterpolations,
+  prepareInlineText,
   scanInlineGroup,
 } = require('./inline');
 
@@ -156,4 +157,5 @@ parse.expandInline = function (tokens, options) {
   return prepare(tokens, options).tokens;
 };
 parse.scanInlineGroup = scanInlineGroup;
+parse.prepareInlineText = prepareInlineText;
 parse.escapeInlineInterpolations = escapeInlineInterpolations;

@@ -2433,7 +2433,7 @@ function applyFilters(ast, filters, options, context) {
     };
     // A validated input getter may have edited a publisher visited earlier.
     // Refresh once before traversal starts charging work against its frames.
-    locations.afterCallback();
+    locations.refreshEntries();
   }
   const parents = [];
   const mixinContext = context.mixinContext;

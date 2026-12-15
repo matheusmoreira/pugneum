@@ -498,6 +498,7 @@ function prepareLink(ast, options, resolveOnly = false) {
       if (location) return location;
       if (retainedSources in record)
         carriers.add(record, readField(record, 'type', fields), parent);
+      carriers.synchronize(true);
       const carrier = carriers.atCharge(record, parent, lastOccurrence);
       const composed = composeSources(coordinates, carrier);
       const filename =
@@ -534,6 +535,7 @@ function prepareLink(ast, options, resolveOnly = false) {
           carriers.occurrence(entry, role);
         },
         invalid(failure, entry) {
+          carriers.synchronize(true);
           failedCarrier = carriers.atFailure(entry);
         },
         add(record, role, parent) {
@@ -547,6 +549,8 @@ function prepareLink(ast, options, resolveOnly = false) {
         },
       },
     });
+    // Recheck live entries once the accepted schema and tables are fixed.
+    carriers.synchronize(true);
     const ownership = assemble.syntaxOwnership(
       roles,
       fields,

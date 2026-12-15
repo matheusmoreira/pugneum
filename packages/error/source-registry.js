@@ -1014,13 +1014,13 @@ function trackCarriers(
       queries.delete(syntaxFamily(alias), alias);
     }
   }
-  // A callback can edit an exposed map without using a revisioned writer.
+  // A getter or callback can edit a map without a revisioned writer.
   // Recheck only references with related publishers (including prior misses).
   // Exact references never depend on descriptor comparisons.
-  function synchronize(afterCallback = false) {
+  function synchronize(recheck = false) {
     if (
       (!aliases.size && !localReferences.size) ||
-      (!afterCallback && checked >= (revisions.lastFamilyChange || 0))
+      (!recheck && checked >= (revisions.lastFamilyChange || 0))
     )
       return;
     const previous = checked;
@@ -1029,7 +1029,7 @@ function trackCarriers(
     for (const [alias, prior] of aliases) {
       const family = syntaxCopies.get(alias);
       if (
-        !afterCallback &&
+        !recheck &&
         sourceFamilies(family).every(
           (group) => previous >= (group.revision || 0),
         )
@@ -1757,16 +1757,18 @@ function trackLocations(
     return result;
   }
 
-  function afterCallback(fields) {
-    // User code may edit a published map directly. A matching publisher
-    // can retain its identity even though its copied descriptors changed.
-    // Rebuild the view on demand. Only the caller's overlay can also be
-    // indexed directly, without going through a newly composed view.
+  // A validation getter can change the entries within an accepted table.
+  // Recheck descriptors and rebuild the view without rereading its edge.
+  function refreshEntries() {
     view = undefined;
-    tables = undefined;
-    previewFields = fields;
     if (indexedRegistry === overlay) indexedRegistry = undefined;
     carriers.synchronize(true);
+  }
+
+  function afterCallback(fields) {
+    tables = undefined;
+    previewFields = fields;
+    refreshEntries();
   }
 
   function location(coordinates, carrier, prepare, fallback = '') {
@@ -2214,6 +2216,7 @@ function trackLocations(
       if (entry) add(record, record.type, entry.parent);
     },
     afterCallback,
+    refreshEntries,
     readOrigins,
     dependsOnPublisher(record) {
       return deferred.has(record);
@@ -2229,7 +2232,10 @@ function trackLocations(
     roots: carriers.roots,
     rootFor: carriers.rootFor,
     pathFor: carriers.pathFor,
-    atFailure: carriers.atFailure,
+    atFailure(frame, fields) {
+      refreshEntries();
+      return carriers.atFailure(frame, fields);
+    },
     sources,
     // Cache invalidation includes rollbacks. Only committed physical writes
     // and clears require a retained root to adopt a new overlay.
@@ -2420,7 +2426,7 @@ function trackLocations(
     preflight(record, coordinates, parent, fields, prepare, project) {
       return location(coordinates, undefined, () => {
         // A getter may have changed a publisher before validation failed.
-        afterCallback();
+        refreshEntries();
         if (registryKey in record && !carriers.roots.has(record))
           add(record, read(record, 'type', fields), parent, fields, !prepare);
         const last = prepare?.();

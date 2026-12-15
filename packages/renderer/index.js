@@ -315,6 +315,8 @@ class Compiler {
       }
       throw makeError('INVALID_AST', failure.message, location);
     }
+    // Validation may have changed entries within an earlier publisher.
+    this.locations.refreshEntries();
     reserve(this.compilation);
   }
 

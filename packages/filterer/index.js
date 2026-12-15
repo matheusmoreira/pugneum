@@ -2571,6 +2571,7 @@ function applyFilters(ast, filters, options, context) {
       rootCall,
     );
     if (rootCall) {
+      let published;
       if (
         context.sourceState.root &&
         hasSourceChanges(context, options) &&
@@ -2587,6 +2588,7 @@ function applyFilters(ast, filters, options, context) {
           writable: true,
           value: sources,
         });
+        published = sources;
       } else if (context.rootProjection)
         context.rootProjection.publishOrigins(context);
       // Deleting and re-adding an input field changes its enumeration order.
@@ -2595,6 +2597,7 @@ function applyFilters(ast, filters, options, context) {
         for (const key of remove)
           if (!Reflect.deleteProperty(node, key))
             throw new TypeError(`Cannot delete filter field '${key}'`);
+      if (published) sourceRegistries.publishAuthoredInput(ast, published);
     }
     return ast;
   } catch (failure) {

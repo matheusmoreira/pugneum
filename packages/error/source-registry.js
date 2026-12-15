@@ -33,6 +33,7 @@ if (!Object.hasOwn(globalThis, revisionsKey))
 const revisions = globalThis[revisionsKey];
 const publications = (revisions.physical ??= new WeakMap());
 const scalarInputs = (revisions.scalarInputs ??= new WeakMap());
+const implicitInputs = (revisions.implicitInputs ??= new WeakMap());
 const scalarLocations = (revisions.scalarLocations ??= new WeakMap());
 const generatedEntries = (revisions.generatedEntries ??= new WeakMap());
 const generatedNames = (revisions.generatedNames ??= new WeakMap());
@@ -369,6 +370,14 @@ function acceptGeneratedAllocation(
 
 function copySourceIdentities(copy, original, isRegistry) {
   copyScalarInputs(copy, original);
+  const implicit = implicitInputs.get(original);
+  if (implicit) {
+    // Assembly can install the document's first map on the owned root.
+    implicitInputs.set(copy, implicit);
+    const registry = Object.getOwnPropertyDescriptor(copy, registryKey)?.value;
+    if (registry && !(registryKey in original))
+      publishAuthoredInput(copy, registry);
+  }
   const location = scalarLocations.get(original);
   if (location) scalarLocations.set(copy, {...location});
   const generated = generatedEntries.get(original);
@@ -671,6 +680,15 @@ const independentInput = Object.freeze(Object.create(null));
 // Authored inputs can share a publisher across copies without claiming
 // any particular generated registration. Keep this proof off string keys.
 const authoredInputs = Symbol.for('pugneum.authoredInputs');
+
+// The document owns its authored identity until its first successful
+// publication. A caller can reuse the same options map after a failed pass.
+function publishAuthoredInput(root, registry) {
+  const token = implicitInputs.get(root);
+  if (!token) return;
+  inputTokens(registry, authoredInputs).add(token);
+  implicitInputs.delete(root);
+}
 
 // A Text node may move without its generating Block. Match its input
 // to its provider because another tree can use the same synthetic name.
@@ -1910,9 +1928,11 @@ function trackLocations(
         return inputToken(registry, filename);
     },
     authoredInputToken(filename, registry, previous) {
-      // null identifies the implicit document. An absent token means
-      // that an input crossed publishers and cannot establish a match.
-      if (!registry) return null;
+      if (!registry) {
+        if (previous === undefined && !implicitInputs.has(root))
+          implicitInputs.set(root, Symbol());
+        return implicitInputs.get(root);
+      }
       if (previous === undefined) return inputToken(registry, authoredInputs);
       if (
         scalarInputs.get(registry)?.get(authoredInputs)?.has(previous) &&
@@ -2448,6 +2468,7 @@ module.exports = {
   merge,
   originsOf,
   preparePhysicalSources,
+  publishAuthoredInput,
   remapScalarBody,
   rememberFilterInput,
   reserveFilename,

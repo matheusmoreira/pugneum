@@ -2906,6 +2906,148 @@ test('owning immutable syntax keeps references to an existing publisher', () => 
   }
 });
 
+// The declarations start with one registry. Only the first rejoins its
+// publisher, so the second declaration's private data needs a different copy.
+function copyScopedBodies(stage, prepare) {
+  const link = require('pugneum-linker');
+  const source = 'mixin a\n  img(src=a)\nmixin b\n  img(src=b)';
+  const donor = link.assemble(make(source));
+  const target = link.assemble(make(source));
+  const first = donor.nodes.pop();
+  const second = target.nodes.pop();
+  second.nodes = [first.nodes.pop()];
+  const doc = link.assemble({type: 'Block', nodes: [donor, target]});
+  const active = first.nodes[0].block;
+  const waiting = second.nodes[0].block;
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const registry = filter.sources(donor);
+  const meta = Object.freeze({
+    registry,
+    origins: registry[origins],
+    get lazy() {
+      assert.fail('read application metadata');
+    },
+  });
+  waiting.nodes.meta = meta;
+  const common = Object.freeze({name: 'shared'});
+  // A numeric-looking application key survives a change in list length.
+  active.nodes[0].attrs['01'] = waiting.nodes.common = common;
+  prepare(active, waiting, meta);
+
+  let pair;
+  if (stage === 'assembly') {
+    doc.nodes.push(first, second);
+    pair = link.assemble(doc).nodes.slice(2);
+  } else {
+    const [reuse] = parseAt(':reuse', 'host.pg').nodes;
+    doc.nodes.push(reuse);
+    filter(doc, {reuse: {type: 'syntax', filter: () => [first, second]}});
+    pair = reuse.nodes;
+  }
+  const [published, isolated] = pair.map((item) => item.nodes[0]);
+  const retained = filter.sources(isolated);
+  const {nodes} = isolated.block;
+  const attrs = published.block.nodes[0].attrs;
+  assert.notEqual(retained, filter.sources(published));
+  assert.equal(attrs.length, 1);
+  assert.notEqual(nodes.common, common);
+  assert.equal(attrs['01'], nodes.common);
+  assert.notEqual(nodes.meta, meta);
+  assert.ok(Object.isFrozen(nodes.meta));
+  assert.equal(nodes.meta.registry, retained);
+  assert.equal(nodes.meta.origins, retained[origins]);
+  assert.equal(meta.registry, registry);
+  return [published.block, isolated.block];
+}
+
+for (const stage of ['assembly', 'syntax']) {
+  test(stage + ' ignores a shadowed child list when scoping metadata', () => {
+    const prototype = {};
+    const [active] = copyScopedBodies(stage, (first, _, meta) => {
+      prototype.nodes = Object.assign([], {meta});
+      Object.setPrototypeOf(first, prototype);
+    });
+    assert.equal(Object.getPrototypeOf(active), prototype);
+  });
+
+  for (const edit of ['appends an attribute', 'replaces an inherited list']) {
+    test(stage + ' keeps accepted aliases when a getter ' + edit, () => {
+      let reads = 0;
+      const prototype = {};
+      const [active] = copyScopedBodies(stage, (first, second, meta) => {
+        const attrs = first.nodes[0].attrs;
+        if (edit === 'replaces an inherited list') {
+          prototype.nodes = first.nodes;
+          delete first.nodes;
+          Object.setPrototypeOf(first, prototype);
+        }
+        const filename = second.filename;
+        Object.defineProperty(second, 'filename', {
+          get() {
+            reads++;
+            if (edit === 'appends an attribute')
+              attrs.push({name: 'another', val: 'added', meta});
+            else prototype.nodes = Object.assign([], {meta});
+            return filename;
+          },
+        });
+      });
+      assert.equal(reads, 1);
+      assert.ok(Object.hasOwn(active, 'nodes'));
+      if (edit === 'replaces an inherited list')
+        assert.equal(Object.getPrototypeOf(active), prototype);
+    });
+  }
+
+  test(
+    stage + ' scopes inherited aliases by the visible keys on each record',
+    () => {
+      const key = Symbol('registry');
+      const [active, waiting] = copyScopedBodies(
+        stage,
+        (first, second, meta) => {
+          const prototype = Object.freeze({
+            [key]: meta.registry,
+            origins: meta.origins,
+            shared: second.nodes.common,
+          });
+          Object.setPrototypeOf(first, prototype);
+          Object.setPrototypeOf(second, prototype);
+          Object.defineProperties(first, {
+            [key]: {value: null},
+            origins: {get: () => assert.fail('read shadowing accessor')},
+          });
+        },
+      );
+      assert.equal(
+        Object.getPrototypeOf(active),
+        Object.getPrototypeOf(waiting),
+      );
+      assert.equal(active.shared, waiting.nodes.common);
+      assert.equal(waiting.shared, active.shared);
+      assert.equal(active[key], null);
+      assert.equal(Object.hasOwn(waiting, key), false);
+      assert.equal(waiting[key], waiting.nodes.meta.registry);
+      assert.equal(waiting.origins, waiting.nodes.meta.origins);
+    },
+  );
+
+  test(stage + ' preserves a prototype also held as application data', () => {
+    const [active, waiting] = copyScopedBodies(stage, (first, second, meta) => {
+      const alias = Object.freeze({registry: meta.registry});
+      const prototype = Object.freeze({alias});
+      Object.setPrototypeOf(first, prototype);
+      second.nodes.prototype = prototype;
+    });
+    const prototype = waiting.nodes.prototype;
+    assert.equal(Object.getPrototypeOf(active), prototype);
+    assert.ok(Object.isFrozen(prototype));
+    assert.equal(active.alias, prototype.alias);
+    assert.notEqual(active.alias.registry, waiting.nodes.meta.registry);
+    assert.equal(Object.hasOwn(active, 'alias'), false);
+  });
+}
+
 test('owned syntax aliases follow publication of the final source and origin tables', () => {
   const local = 'mixin local\n  p Local';
   const origins = Symbol.for('pugneum.generatedSourceOrigins');

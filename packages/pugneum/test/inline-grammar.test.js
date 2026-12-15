@@ -2273,10 +2273,10 @@ test('a closed invalid variable at the head boundary preserves later images', ()
         ]) {
           assert.equal(
             parse.scanInlineGroup(literal, 0),
-            literal.lastIndexOf(']') + 1,
+            first.length,
             literal,
           );
-          assert.equal(paragraph(literal).nodes[0].type, 'ReferenceImage');
+          assert.throws(() => paragraph(literal), {code}, literal);
         }
         assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
         const raw = lex('p ' + input);
@@ -2333,17 +2333,23 @@ test('escaped prose between complete wrappers preserves both children', () => {
   }
 });
 
-test('a spare closer beyond escaped prose can still enclose both children', () => {
+test('a spare closer does not reopen a completed image or formatting group', () => {
   const defs = 'references\n  r /r\n';
   const input = '*(![r \\@[x]) \\@[l] *(x]) extra)';
-  assert.equal(parse.scanInlineGroup(input, 0), input.length);
+  assert.equal(parse.scanInlineGroup(input, 0), input.indexOf(')') + 1);
   assert.equal(
-    pg.render(defs + 'p ' + input, {warnings: []}),
-    '<p><strong><img src="/r" alt="\\@[x]) \\@[l"> <strong>x]</strong> extra</strong></p>',
+    pg.render(defs + 'p ' + input),
+    '<p><strong><img src="/r" alt="@[x"></strong> @[l] <strong>x]</strong> extra)</p>',
+  );
+  const extended = input.replace('x]', 'x\\]');
+  assert.equal(parse.scanInlineGroup(extended, 0), extended.length);
+  assert.equal(
+    pg.render(defs + 'p ' + extended, {warnings: []}),
+    '<p><strong><img src="/r" alt="@[x]) @[l"> <strong>x]</strong> extra</strong></p>',
   );
 });
 
-test('repeated bracket recovery preserves examples inside a rejected reference field', () => {
+test('repeated examples in a quoted field stay separate from a real duplicate', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const group = '#(b(a A) !(p))';
   const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
@@ -2351,17 +2357,25 @@ test('repeated bracket recovery preserves examples inside a rejected reference f
     for (const pair of ['\\@[x]', '\\@[x] \\@[y]', '\\![x] \\@[y]']) {
       const quoted = '@[r #(i(a A t="' + pair + ' ' + group + '"))]';
       const input = first + ' ' + quoted;
-      const expected = render(input.replace('!(p)', '*(p)')).replace(
-        '*(p)',
-        '!(p)',
-      );
-      assert.equal(parse.scanInlineGroup(input, 0), input.length, input);
-      assert.equal(render(input), expected, input);
-      const raw = lex('p ' + input);
-      assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
-      checkNeighbors(defs, input, '*(next)', expected, '<strong>next</strong>');
-      assert.throws(() => paragraph(first + ' @[r ' + group + ']'), {
+      const error = {
         code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+        column: 3 + input.indexOf('A'),
+      };
+      assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
+      const raw = lex('p ' + input);
+      for (const tokens of [raw, parse.expandInline(raw)])
+        assert.throws(() => parse(tokens), error);
+      const good = input.replace('a A', 'a b');
+      checkNeighbors(
+        defs,
+        first,
+        quoted.replace('a A', 'a b'),
+        render(first),
+        render(quoted.replace('a A', 'a b')),
+      );
+      assert.ok(render(good).includes(group));
+      assert.throws(() => paragraph(first + ' @[r ' + group + ']'), {
+        code: error.code,
       });
     }
 });
@@ -2486,12 +2500,13 @@ test('punctuation in closed invalid variables stays inside the token', () => {
             assert.throws(() => paragraph(literal), error, literal);
             continue;
           }
-          assert.ok(parse.scanInlineGroup(literal, 0) > first.length, literal);
           assert.equal(
-            paragraph(literal).nodes[0].type,
-            'ReferenceImage',
+            parse.scanInlineGroup(literal, 0),
+            first.length,
             literal,
           );
+          assert.throws(() => paragraph(literal), error, literal);
+          assert.equal(paragraph(plain).nodes[0].type, 'ReferenceImage', plain);
         }
         for (const source of [
           'p.\r\n  ' + stem + '\r\n    !(p) ])',
@@ -2590,22 +2605,18 @@ test('bounded abbreviation terms retain quoted fields on rejection', () => {
           {code: 'PUGNEUM:DUPLICATE_ID'},
           reference,
         );
-        const alt = reference.slice(0, -1).replaceAll('"', '&quot;');
-        const expected = first.startsWith('![r ')
-          ? '<img src="/r" alt="\\@[x] ' + alt + '">'
-          : '<img src="/full" alt="' + alt + '">';
-        assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
-        assert.equal(parse.scanInlineGroup(s + ' next', 0), s.length, s);
+        assert.equal(parse.scanInlineGroup(s, 0), first.length, s);
+        assert.equal(parse.scanInlineGroup(s + ' next', 0), first.length, s);
         const raw = lex('p ' + s);
-        assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
-        assert.equal(render(s), expected, s);
-        checkNeighbors(defs, s, '*(next)', expected, '<strong>next</strong>');
+        for (const tokens of [raw, parse.expandInline(raw)])
+          assert.throws(() => parse(tokens), {code: 'PUGNEUM:DUPLICATE_ID'}, s);
         if (title)
-          assert.equal(
-            pg.render(defs + 'p.\r\n  ' + s.replace(' t)', '\r\n    t)'), {
-              warnings: [],
-            }),
-            '<p>' + expected + '</p>',
+          assert.throws(
+            () =>
+              pg.render(defs + 'p.\r\n  ' + s.replace(' t)', '\r\n    t)'), {
+                warnings: [],
+              }),
+            {code: 'PUGNEUM:DUPLICATE_ID'},
           );
         const valid = s.replace('i#a#b', 'i#a');
         assert.equal(parse.scanInlineGroup(valid, 0), first.length, valid);
@@ -2620,27 +2631,28 @@ test('a complete final field protects quoted examples in a rejected group', () =
     for (const element of ['@[r]', '![r]', '!(pic)']) {
       const resource = element + '(a A t="\\@[x] #(b(a A) !(p)) ]")';
       const input = first + ' ' + resource;
-      const end = input.lastIndexOf(']') + 1;
-      const expected = html(input.replace('!(p)', '*(p)')).replace(
-        '*(p)',
-        '!(p)',
-      );
+      const end = first.length;
       assert.equal(parse.scanInlineGroup(input, 0), end, input);
-      assert.equal(html(input), expected, input);
+      assert.throws(() => html(input), {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'});
       const tokens = lex('p ' + input);
       const expanded = parse.expandInline(tokens);
       assert.equal(
         expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
         end + 2,
       );
-      assert.deepEqual(parse(tokens), parse(expanded));
+      for (const stream of [tokens, expanded])
+        assert.throws(() => parse(stream), {
+          code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+          column: 3 + input.indexOf('A'),
+        });
       const good = resource.replace('a A', 'a b');
       checkNeighbors(defs, first, good, html(first), html(good));
-      assert.equal(
-        pg.render(defs + 'p.\r\n  ' + input.replace(' #(b', '\r\n    #(b'), {
-          warnings: [],
-        }),
-        '<p>' + expected + '</p>',
+      assert.throws(
+        () =>
+          pg.render(defs + 'p.\r\n  ' + input.replace(' #(b', '\r\n    #(b'), {
+            warnings: [],
+          }),
+        {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
       );
     }
 });
@@ -2726,20 +2738,17 @@ test('a free group closer outside a variable stays in its own reading', () => {
   }
   const first = '![r \\@[x]';
   const input = first + ' #(i(a="x"b) #{x)} !(p) ])';
-  assert.equal(
-    parse.scanInlineGroup(input, 0),
-    input.lastIndexOf(']') + 1,
-    input,
-  );
-  assert.equal(paragraph(input).nodes[0].type, 'ReferenceImage');
+  assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
+  assert.throws(() => paragraph(input), {code: 'PUGNEUM:MALFORMED_ATTRIBUTE'});
 });
 
-test('a paired example in an abbreviation owns its parentheses before a title', () => {
+test('an abbreviation prints explicitly escaped parentheses before its title', () => {
   for (const sigil of ['@', '!', '^'])
     for (const symbol of [')', '(', '))', '((']) {
-      const word = '\\' + sigil + '[' + symbol + ']';
+      const word = '\\' + sigil + '[' + symbol.replace(/[()]/g, '\\$&') + ']';
       for (const term of [word, '*(' + word + ')']) {
-        const visible = pg.render('p ' + term).slice(3, -4);
+        const text = sigil + '[' + symbol + ']';
+        const visible = term === word ? text : '<strong>' + text + '</strong>';
         for (const quote of ['', "'"]) {
           const start = '?(' + quote + term + quote;
           const item = start + ' t|u)';

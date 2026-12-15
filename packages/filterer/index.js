@@ -865,6 +865,7 @@ function rootSourceProjection(root, retained, options, fields) {
         follow(list, cloneGraph.readField(list, String(i), fields));
     }
     const prototypes = new WeakMap();
+    const nativeStacks = cloneGraph.stackReferences(follow);
     for (const value of owned) {
       follow(value, Object.getPrototypeOf(value), prototype);
       if (fixed.has(value)) {
@@ -876,7 +877,7 @@ function rootSourceProjection(root, retained, options, fields) {
           materialize,
           select,
         );
-        if (stack) follow(value, stack.get.call(value), undefined, stack);
+        if (stack) nativeStacks.visit(value, stack);
         const keys = attachments.get(value);
         for (const key of Reflect.ownKeys(value)) {
           if (
@@ -894,6 +895,7 @@ function rootSourceProjection(root, retained, options, fields) {
           prototypes,
           materialize,
           select,
+          nativeStacks.visit,
         ))
           follow(value, child);
       }
@@ -920,6 +922,7 @@ function rootSourceProjection(root, retained, options, fields) {
           compilationContext: context.compilation,
           location: nodeLocation(parent, options),
           detail: 'publishing syntax source aliases',
+          stackLayers: nativeStacks.layers,
           select,
           materialize,
         });

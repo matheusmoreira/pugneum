@@ -4799,3 +4799,258 @@ test('a completed label child cannot lend punctuation across the label boundary'
     }
   }
 });
+
+test('successive escaped titles keep their shared label and attached fields', () => {
+  const defs = 'references\n  r /r\n';
+  const h = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  const terms = ['?(\\@[)] \\@[)', '?(\\![)] \\^[)', '?(*(\\@[)]) \\![x)'];
+  for (const first of terms)
+    for (const last of terms) {
+      const a = h(first),
+        b = h(last);
+      assert.match(a, /<abbr title=/);
+      assert.match(b, /<abbr title=/);
+      for (const gap of [' ', '', ' | '])
+        for (const title of ['', 'T', ']']) {
+          const label = '@[r ' + first + gap + last + ']';
+          const attrs = title ? '(title="' + title + '")' : '';
+          const s = label + attrs;
+          const html =
+            '<a href="/r"' +
+            (title ? ' title="' + title + '"' : '') +
+            '>' +
+            a +
+            gap +
+            b +
+            '</a>';
+          assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
+          assert.equal(
+            parse.prepareInlineText(s).scanInlineGroup(0),
+            s.length,
+            s,
+          );
+          assert.equal(h(s), html, s);
+          const raw = lex('p 🚲 ' + s),
+            expanded = parse.expandInline(raw);
+          assert.deepEqual(parse(raw), parse(expanded), s);
+          assert.equal(
+            expanded.find((t) => t.type === 'end-ref-link').loc.start.column,
+            'p 🚲 '.length + label.length,
+            s,
+          );
+          assert.equal(
+            pg.render(defs + ':table\n  |' + s + '|next|'),
+            '<table><tbody><tr><td>' +
+              html +
+              '</td><td>next</td></tr></tbody></table>',
+            s,
+          );
+        }
+    }
+  const t = terms[0];
+  const folded =
+    defs + 'p.\r\n  @[r ' + t + '\r\n  ' + t + '\r\n  ' + t + '](title="T")';
+  const expected =
+    '<a href="/r" title="T">' + [h(t), h(t), h(t)].join(' ') + '</a>';
+  assert.equal(pg.render(folded), '<p>' + expected + '</p>');
+  const raw = lex(folded),
+    expanded = parse.expandInline(raw);
+  assert.deepEqual(parse(raw), parse(expanded));
+  assert.deepEqual(expanded.find((t) => t.type === 'end-ref-link').loc.start, {
+    line: 6,
+    column: 3 + t.length,
+  });
+});
+
+test('a recovered label keeps its attributes before a complete sibling', () => {
+  const defs = 'references\n  r /r\n';
+  const h = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const open of ['*(', '~(', '#(i '])
+    for (const title of [')', 'T']) {
+      const link = '@[r ' + open + '\\@[)]';
+      const a = link + '(title="' + title + '")';
+      const left = h(a);
+      assert.ok(left.includes(' title="' + title + '"'), a);
+      for (const b of ['*(\\@[)])', '@[r *(\\@[)])]', '~(\\![)])']) {
+        const right = h(b);
+        for (const gap of ['', ' ', ' | ']) {
+          const pair = a + gap + b;
+          assert.equal(parse.scanInlineGroup(pair, 0), a.length, pair);
+          assert.equal(
+            parse.prepareInlineText(pair).scanInlineGroup(0),
+            a.length,
+            pair,
+          );
+          assert.equal(h(pair), left + gap + right, pair);
+          assert.equal(
+            h('~(' + pair + ')'),
+            '<del>' + left + gap + right + '</del>',
+            pair,
+          );
+          const raw = lex('p ' + pair),
+            expanded = parse.expandInline(raw);
+          assert.deepEqual(parse(raw), parse(expanded), pair);
+          assert.equal(
+            expanded.find((t) => t.type === 'end-ref-link').loc.start.column,
+            link.length + 2,
+            pair,
+          );
+        }
+        assert.equal(
+          pg.render(defs + ':table\n  |' + a + '|' + b + '|'),
+          '<table><tbody><tr><td>' +
+            left +
+            '</td><td>' +
+            right +
+            '</td></tr></tbody></table>',
+        );
+        assert.equal(
+          pg.render(defs + 'p.\r\n  ' + a + '\r\n  ' + b),
+          '<p>' + left + '\n' + right + '</p>',
+        );
+      }
+    }
+  // An extra bracket outside both groups allows the longer label.
+  const spare = '@[r *(\\@[)](title=")") *(\\@[)])]';
+  assert.equal(parse.scanInlineGroup(spare, 0), spare.length);
+  assert.equal(
+    h(spare),
+    '<a href="/r"><strong>@[)](title=")"</strong> <strong>@[)]</strong></a>',
+  );
+});
+
+test('only a reachable label ending can own an attribute list', () => {
+  const defs = 'references\n  r /r\n';
+  const h = (s) => pg.render(defs + 'p ' + s).slice(3, -4);
+  for (const depth of [1, 2, 4])
+    for (const bracket of ['\\]', ']', 'x']) {
+      const pre = '@[r *(' + '('.repeat(depth - 1);
+      const word = '?(\\@[)] t)';
+      const s =
+        pre + word + ' ' + bracket + '(t=")")' + ')'.repeat(depth - 1) + ']';
+      if (depth === 1 && bracket === ']') {
+        assert.equal(parse.scanInlineGroup(s, 0), s.length - 1, s);
+        assert.equal(
+          h(s),
+          '<a href="/r" t=")"><strong><abbr>@[</abbr>] t</strong> </a>]',
+          s,
+        );
+        continue;
+      }
+      const expected =
+        '<a href="/r"><strong>' +
+        '('.repeat(depth - 1) +
+        '<abbr title="t">@[)]</abbr> ' +
+        bracket.at(-1) +
+        '(t=")"' +
+        ')'.repeat(depth - 1) +
+        '</strong></a>';
+      assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
+      assert.equal(parse.prepareInlineText(s).scanInlineGroup(0), s.length, s);
+      assert.equal(h(s), expected, s);
+      const raw = lex('p ' + s),
+        expanded = parse.expandInline(raw);
+      assert.deepEqual(parse(raw), parse(expanded));
+      assert.deepEqual(
+        expanded
+          .filter((t) => t.type === 'end-interpolation')
+          .map((t) => t.loc.start.column),
+        [pre.length + word.length + 2, s.length + 1],
+        s,
+      );
+      assert.equal(
+        pg.render(defs + ':table\n  |' + s + '|'),
+        '<table><tbody><tr><td>' + expected + '</td></tr></tbody></table>',
+        s,
+      );
+    }
+});
+
+test('several completed children can each release a closer to the same prefix', () => {
+  const h = (s) => pg.render('p ' + s).slice(3, -4);
+  for (const depth of [2, 3, 4])
+    for (const nested of [false, true]) {
+      const child = '~(\\@[)])';
+      const open = '*(' + (nested ? '*(' : '(').repeat(depth - 1);
+      const right = '?(\\@[' + ')'.repeat(depth) + '] t)';
+      const left = open + child.repeat(depth);
+      const oneShort = open + child.repeat(depth - 1);
+      assert.equal(parse.scanInlineGroup(left, 0), left.length, left);
+      assert.equal(parse.scanInlineGroup(oneShort, 0), -1, oneShort);
+      const first = h(left),
+        second = h(right);
+      assert.match(second, /<abbr title="t">/);
+      for (const gap of [' ', '', ' | ']) {
+        const s = left + gap + right;
+        assert.equal(parse.scanInlineGroup(s, 0), left.length, s);
+        assert.equal(
+          parse.prepareInlineText(s).scanInlineGroup(0),
+          left.length,
+          s,
+        );
+        assert.equal(h(s), first + gap + second, s);
+        const raw = lex('p ' + s);
+        assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
+        const full = oneShort + gap + right + ')'.repeat(depth);
+        assert.equal(parse.scanInlineGroup(full, 0), full.length, full);
+        assert.equal(
+          h(full),
+          '<strong>' +
+            (nested ? '<strong>' : '(').repeat(depth - 1) +
+            h(child).repeat(depth - 1) +
+            gap +
+            second +
+            (nested ? '</strong>' : ')').repeat(depth - 1) +
+            '</strong>',
+          full,
+        );
+      }
+      assert.equal(
+        pg.render(':table\n  |' + left + '|' + right + '|'),
+        '<table><tbody><tr><td>' +
+          first +
+          '</td><td>' +
+          second +
+          '</td></tr></tbody></table>',
+      );
+    }
+});
+
+test('an unfinished wrapper reserves its own closers after a titled abbreviation', () => {
+  const defs = 'references\n  r /r\n';
+  const h = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const depth of [2, 3, 4])
+    for (const nested of [false, true]) {
+      const end = ')'.repeat(depth);
+      const right = '@[r \\@[]*(' + '('.repeat(depth - 1) + '\\@[' + end + ']';
+      for (const left of ['?(\\@[)] t)', '?(\\![)] x)', '~(\\@[)])']) {
+        const prefix = '*(' + (nested ? '*(' : '(').repeat(depth - 1) + left;
+        assert.equal(parse.scanInlineGroup(prefix, 0), -1, prefix);
+        for (const gap of [' ', '', ' | ']) {
+          const s = prefix + gap + right + end;
+          const html =
+            '<strong>' +
+            (nested ? '<strong>' : '(').repeat(depth - 1) +
+            h(left) +
+            gap +
+            h(right) +
+            (nested ? '</strong>' : ')').repeat(depth - 1) +
+            '</strong>';
+          assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
+          assert.equal(
+            parse.prepareInlineText(s).scanInlineGroup(0),
+            s.length,
+            s,
+          );
+          assert.equal(h(s), html, s);
+          const raw = lex('p ' + s);
+          assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
+          assert.equal(
+            pg.render(defs + ':table\n  |' + s + '|'),
+            '<table><tbody><tr><td>' + html + '</td></tr></tbody></table>',
+            s,
+          );
+        }
+      }
+    }
+});

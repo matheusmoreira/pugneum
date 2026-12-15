@@ -3524,3 +3524,55 @@ test('nested marker punctuation cannot change the owner of a generated diagnosti
       }
     }
 });
+
+test('an unfinished argument list cannot own the rest of a rejected head', () => {
+  const defs = 'references\n  r /r\n';
+  for (const parent of ['', 'i(t=x): ', 'em(title="\\@[x]"): i: '])
+    for (const call of ['+f(', '+f (', '+f("', '+f("x"y ']) {
+      const left = '![r \\@[x] #(' + parent + call + '\\@[x]';
+      const after = '#(b(a A) !(p)) ]';
+      const item = left + ' ' + after;
+      const raw = lex('p ' + item);
+      const expanded = parse.expandInline(raw);
+      assert.equal(parse.scanInlineGroup(item, 0), left.length, item);
+      assert.equal(
+        expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
+        left.length + 2,
+        item,
+      );
+      for (const tokens of [raw, expanded])
+        assert.throws(
+          () => parse(tokens),
+          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE', column: item.indexOf('A') + 3},
+          item,
+        );
+      for (const input of [
+        'p.\r\n  ' + left + '\r\n  ' + after,
+        ':table\n  | ' + item + ' |',
+      ])
+        assert.throws(
+          () => pg.render(defs + input, {warnings: []}),
+          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
+          input,
+        );
+      const bounded = item + (call.endsWith('"') ? '"' : '') + ')';
+      assert.equal(parse.scanInlineGroup(bounded, 0), item.length, bounded);
+    }
+  for (const [call, line, column] of [
+    ['+f(', 1, 4],
+    ['+f (', 1, 5],
+    ['+f(\n  word with\n   line', 3, 8],
+    ['p #(+f(arg', 1, 11],
+  ])
+    assert.throws(
+      () => parse(lex(call)),
+      {code: 'PUGNEUM:NO_END_BRACKET', line, column},
+      call,
+    );
+  for (const call of ['+f("x"y', '+f("x"y)'])
+    assert.throws(
+      () => lex(call),
+      {code: 'PUGNEUM:INVALID_MIXIN_ARGUMENT', column: 7},
+      call,
+    );
+});

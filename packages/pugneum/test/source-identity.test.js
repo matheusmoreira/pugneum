@@ -1481,6 +1481,72 @@ test('a shared override can return to either contributing allocation', () => {
   }
 });
 
+test('a shared override keeps both registrations before and during composition', () => {
+  const source = 'img(src=b)';
+  for (const before of [true, false]) {
+    for (const reverse of [false, true]) {
+      for (const index of [1, 0]) {
+        for (const mode of ['equal', 'reader', 'detached']) {
+          const parts = [make('img(src=a)'), make(source)];
+          const key = parts[index].nodes[0].filename;
+          const sources = {[key]: source};
+          let reads = 0;
+          if (mode === 'reader')
+            Object.defineProperty(sources, key, {
+              get() {
+                assert.equal(this, sources);
+                reads++;
+                return 'p Shared';
+              },
+            });
+          let item = mode === 'detached' && parts[index].nodes.pop();
+          if (reverse) parts.reverse();
+          const doc = before
+            ? link.assemble(
+                block(...parts.map((part) => link.assemble(part, {sources}))),
+              )
+            : link.assemble(block(...parts), {sources});
+          const holder = doc.nodes[reverse ? 1 - index : index];
+          item ||= holder.nodes.pop();
+          assert.equal(reads, 0);
+          const image = [key, mode === 'reader' ? 'p Shared' : source];
+          reuseAllocation(doc, holder, item, image, [image, image]);
+        }
+      }
+    }
+  }
+});
+
+test('a shared override respects origins, physical masks and noncontributors', () => {
+  const source = 'img(src=b)';
+  for (const mode of ['origin', 'physical', 'foreign']) {
+    const parts = [make('img(src=a)'), make(source)];
+    const key = parts[0].nodes[0].filename;
+    const sources = {[key]: source};
+    if (mode === 'origin') filter.sources(parts[1])[origins][key] = 'other.pg';
+    if (mode === 'physical')
+      load(parseAt('p Physical', key), {
+        lex,
+        parse,
+        sources,
+        filename: key,
+        source: 'p Physical',
+        canonicalize: (name) => name,
+      });
+    const doc = link.assemble(block(...parts), {sources});
+    const holder = doc.nodes[1];
+    const item =
+      mode === 'foreign' ? make(source).nodes.pop() : holder.nodes.pop();
+    const physical = mode === 'physical';
+    const image = physical
+      ? [key, 'p Physical']
+      : [key + ' [fragment 2]', source];
+    const returned = physical ? image : [key, ''];
+    const others = mode === 'foreign' ? [image, image] : [image];
+    reuseAllocation(doc, holder, item, returned, [...others, returned]);
+  }
+});
+
 test('a manual rename cannot claim a new or former allocation', () => {
   const source = 'img(src=x)';
   for (const reserve of [false, true]) {

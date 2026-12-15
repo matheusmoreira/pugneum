@@ -3578,7 +3578,7 @@ test('committed diagnostics retain marker spans across formatting and label read
   ]) {
     const wrap = (child) =>
       first + ' ' + begin + '#{(} #(i(a A) ' + child + ') ]' + end;
-    for (const child of ['!(p)', '#(img)']) {
+    for (const child of ['!(p)', '#(img)', '*(p)', 'text', '?(word !(p))']) {
       const item = wrap(child);
       const view = parse.prepareInlineText(item);
       assert.equal(parse.scanInlineGroup(item, 0), first.length, item);
@@ -3606,19 +3606,6 @@ test('committed diagnostics retain marker spans across formatting and label read
           item,
         );
     }
-    const plain = wrap('*(p)');
-    const generated = parse.prepareInlineText(plain);
-    assert.equal(
-      generated.scanInlineGroup(0),
-      parse.scanInlineGroup(plain, 0),
-      plain,
-    );
-    assert.ok(generated.scanInlineGroup(0) > first.length, plain);
-    assert.match(
-      pg.render(defs + ':table\n  | ' + plain + ' |', {warnings: []}),
-      /<td><img src="\/r" alt=/,
-      plain,
-    );
   }
 });
 

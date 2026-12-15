@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
+const {runInNewContext} = require('node:vm');
 const lex = require('pugneum-lexer');
 const parse = require('pugneum-parser');
 const filter = require('pugneum-filterer');
@@ -369,17 +370,45 @@ test('an immutable root remaps only provably local native stack storage', () => 
       assert.deepEqual(Object.getOwnPropertyDescriptors(invocation), before);
       assert.equal(filter.sources(root), registry);
       assert.equal(base.stack, registry);
-      // Distinct values identify a later caller capture on retry.
+      // Remove the reference to the old map before retrying.
       base.stack = other;
+      if (state === 'captured') root.stack = other;
     }
     filter(root, {more});
-    assert.equal(
-      root.stack,
-      state === 'inherited' ? other : filter.sources(root),
-    );
+    assert.equal(root.stack, state === 'copied' ? filter.sources(root) : other);
     assert.equal(base.stack, state === 'copied' ? registry : other);
     assert.equal(filter.sources(root)[invocation.filename], 'p More');
     assert.equal(registry[invocation.filename], undefined);
+  }
+});
+
+test('a non-extensible root never formats an unrelated prototype stack', () => {
+  for (const copied of [true, false]) {
+    const donor = generate('p Local');
+    const original = Object.freeze(filter.sources(donor));
+    if (copied) capture(donor, original);
+    const root = ownBlock(donor);
+    const registry = filter.sources(root);
+    if (!copied) capture(root, registry);
+    const {base, formats} = runInNewContext(`
+      let count = 0;
+      Error.prepareStackTrace = () => ++count;
+      ({base: new Error(), formats: () => count})
+    `);
+    Object.setPrototypeOf(root, base);
+    Object.preventExtensions(root);
+    const [invocation] = parseAt(':more').nodes;
+    root.nodes.push(invocation);
+    if (copied) {
+      filter(root, {more});
+      assert.equal(root.stack[invocation.filename], 'p More');
+    } else {
+      assert.throws(() => filter(root, {more}), {code: 'PUGNEUM:INVALID_AST'});
+      assert.equal(invocation.type, 'Filter');
+      assert.equal(filter.sources(root), registry);
+    }
+    assert.equal(root.stack, filter.sources(root));
+    assert.equal(formats(), 0);
   }
 });
 

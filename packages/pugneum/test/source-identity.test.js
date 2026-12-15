@@ -1449,6 +1449,84 @@ test('a manual rename cannot claim a new or former allocation', () => {
   }
 });
 
+for (const stage of [
+  'direct',
+  'clone',
+  'assemble',
+  'resolve',
+  'link',
+  'shared',
+  'filter',
+  'reserved',
+]) {
+  test('a sibling name must be assigned before reuse after ' + stage, () => {
+    const source = 'img(src=x)';
+    const override = 'p Different';
+    for (const index of [0, 1]) {
+      for (const manual of [false, true]) {
+        const first = link.assemble(make(source));
+        const key = first.nodes[0].filename;
+        const second = link.assemble(first, {sources: {[key]: override}});
+        const joined = link.assemble(block(first, second));
+        const items = joined.nodes.splice(0).map((part) => part.nodes.pop());
+        const current = items[index];
+        if (manual) {
+          current.filename = items[1 - index].filename;
+          current.nodes = parseAt(source, current.filename).nodes;
+        }
+        joined.nodes.push(current);
+        let doc = joined;
+        if (stage === 'clone') doc = walk(joined, null, {clone: true});
+        if (stage === 'assemble') doc = link.assemble(joined);
+        if (stage === 'resolve') doc = link.resolve(joined);
+        if (stage === 'link') doc = link(joined);
+        if (stage === 'reserved')
+          doc = link.assemble(
+            block(joined, parseAt('p Reserve', current.filename)),
+          );
+        if (stage === 'filter') {
+          joined.nodes.push(...parseAt(':more').nodes);
+          filter(
+            joined,
+            {more: {type: 'pugneum', filter: () => ''}},
+            {sources: {}},
+          );
+        }
+        if (stage === 'shared') {
+          // A shared declaration body receives its filename at expansion.
+          const [a, b, call] = parseAt(
+            'mixin a\n  p A\nmixin b\n  p B\n+a',
+          ).nodes;
+          a.block = b.block = block(current);
+          joined.nodes = [a, b, call, make('p Force')];
+          doc = link.resolve(joined);
+        }
+        const item = (stage === 'reserved' ? doc.nodes[0] : doc).nodes.shift();
+        const name =
+          stage === 'reserved' ? key + ' [fragment 3]' : current.filename;
+        assert.equal(item.filename, name);
+        reuseAllocation(doc, doc, item, [
+          name,
+          manual ? '' : index ? override : source,
+        ]);
+      }
+    }
+  });
+}
+
+test('a manual rename before the first projection cannot claim a sibling', () => {
+  const source = 'img(src=x)';
+  const original = make(source);
+  const item = original.nodes[0];
+  const key = item.filename;
+  const fork = link.assemble(original, {sources: {[key]: 'p Changed'}});
+  fork.nodes.pop();
+  item.filename = key + ' [fragment 2]';
+  item.nodes = parseAt(source, item.filename).nodes;
+  const doc = link.assemble(block(original, fork));
+  reuseAllocation(doc, doc, doc.nodes[0].nodes.pop(), [item.filename, '']);
+});
+
 test('a projected Block can return to its verified original publisher', () => {
   const source = 'img(src=x)';
   for (const renamed of [true, false]) {

@@ -546,20 +546,23 @@ function acceptGeneratedOutput(
   // Classify the entire candidate first. A Block publishes its own map even
   // when an earlier copy could currently satisfy a declaration's reference.
   const incoming = new Set();
+  const roots = new Map();
   if (registries?.size) {
     for (const [record, role] of records) {
-      if (role !== 'Block' || !(sourceRegistry in record)) continue;
+      if (role !== 'Block' && role !== 'Mixin') continue;
+      // A later provider can remove an earlier accepted binding. The
+      // declaration, its alias boundary and its publisher must agree.
       const registry = cloneGraph.readField(
         record,
         sourceRegistry,
         schemaFields,
       );
       if (!registries.has(registry)) continue;
+      roots.set(record, registry);
+      if (role !== 'Block') continue;
       incoming.add(registry);
-      if (Object.hasOwn(registry, generatedSourceOrigins))
-        incoming.add(
-          cloneGraph.readField(registry, generatedSourceOrigins, schemaFields),
-        );
+      const origins = sourceRegistries.originsOf(registry, schemaFields);
+      if (origins) incoming.add(origins);
     }
   }
   // A graph can share an already owned map by identity. A reference to a
@@ -573,9 +576,9 @@ function acceptGeneratedOutput(
   let incomingAliases;
   function alias(map, registry, published) {
     map.set(registry, published);
-    const origins = sourceRegistries.originsOf(registry);
+    const origins = sourceRegistries.originsOf(registry, schemaFields);
     if (origins && !incoming.has(origins))
-      map.set(origins, sourceRegistries.originsOf(published));
+      map.set(origins, sourceRegistries.originsOf(published, schemaFields));
     if (incoming.has(published)) (incomingAliases ??= new Set()).add(map);
   }
   let projected, scoped;
@@ -589,7 +592,7 @@ function acceptGeneratedOutput(
           records,
           parents,
           schemaFields,
-          incoming,
+          {incoming, roots},
           context.sourceState.completedSources,
         );
         const groups = projected.get(registry);
@@ -608,15 +611,8 @@ function acceptGeneratedOutput(
     if (published && published !== registry)
       alias((aliases ??= new Map()), registry, published);
     if (aliases?.has(registry)) fields ||= schemaFields;
-    if (
-      ownedRegistries.has(registry) &&
-      Object.hasOwn(registry, generatedSourceOrigins)
-    ) {
-      const origins = cloneGraph.readField(
-        registry,
-        generatedSourceOrigins,
-        schemaFields,
-      );
+    if (ownedRegistries.has(registry)) {
+      const origins = sourceRegistries.originsOf(registry, schemaFields);
       if (registries.has(origins)) ownedRegistries.set(origins, origins);
     }
   }
@@ -640,8 +636,7 @@ function acceptGeneratedOutput(
           parents,
           registries,
           fields,
-          (record, role) =>
-            role === 'Mixin' && Object.hasOwn(record, sourceRegistry),
+          (record, role) => role === 'Mixin' && roots.has(record),
         ),
       sharedCopies: aliases
         ? {

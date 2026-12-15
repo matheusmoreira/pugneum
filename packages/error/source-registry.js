@@ -133,9 +133,9 @@ function rememberEntry(registry, key, token) {
 
 // A returning filter output needs the actual registration, even after
 // allocation renamed it. A matching spelling alone cannot establish one.
-function generatedToken(registry, filename) {
+function generatedToken(registry, filename, fields) {
   const token = generatedEntries.get(registry)?.get(filename);
-  if (token && isGeneratedFilename(registry, filename)) return token;
+  if (token && isGeneratedFilename(registry, filename, fields)) return token;
 }
 
 // The first publisher still owns the map. A display entry can nevertheless
@@ -146,8 +146,8 @@ function registrationsOf(record, primary) {
     : [primary];
 }
 
-function hasGeneratedToken(registry, filename, token) {
-  const primary = generatedToken(registry, filename);
+function hasGeneratedToken(registry, filename, token, fields) {
+  const primary = generatedToken(registry, filename, fields);
   if (!primary) return false;
   if (primary === token) return true;
   const tokens = allocationRecords(registry)?.get(filename)?.registrations;
@@ -182,8 +182,8 @@ function retainedAllocation(record, origin, identify) {
 // A private binding and its parent can each have a different allocation
 // for the same output. Compare live descriptors, including the original
 // origin when it was projected, without evaluating either provider.
-function registrationOrigin(registry, name, identify) {
-  const origin = identify(originsOf(registry), name);
+function registrationOrigin(registry, name, identify, fields) {
+  const origin = identify(originsOf(registry, fields), name);
   const prior = retainedAllocation(
     allocationRecords(registry)?.get(name),
     origin,
@@ -192,26 +192,27 @@ function registrationOrigin(registry, name, identify) {
   return prior ? identify(prior, 'original') : origin;
 }
 
-function localRegistration(registry, scope, key, identify) {
+function localRegistration(registry, scope, key, identify, fields) {
   const parent = scope.registry;
-  const primary = generatedToken(parent, key);
+  const primary = generatedToken(parent, key, fields);
   if (!primary || !scope.enclosing.has(key)) return;
   const tokens =
     scope.enclosing.get(key) ??
     registrationsOf(allocationRecords(parent)?.get(key), primary);
   const source = identify(parent, key);
-  const origin = registrationOrigin(parent, key, identify);
+  const origin = registrationOrigin(parent, key, identify, fields);
   let match;
   for (const token of tokens) {
     // A detached Block identifies a contributor. Only the live publisher
     // can confirm its registration at the selected name.
-    if (token !== primary && !hasGeneratedToken(parent, key, token)) continue;
+    if (token !== primary && !hasGeneratedToken(parent, key, token, fields))
+      continue;
     for (const name of registrationNames(registry, token)) {
       if (match?.name !== name) {
         if (
-          !isGeneratedFilename(registry, name) ||
+          !isGeneratedFilename(registry, name, fields) ||
           identify(registry, name) !== source ||
-          registrationOrigin(registry, name, identify) !== origin
+          registrationOrigin(registry, name, identify, fields) !== origin
         )
           continue;
         if (match) return;
@@ -227,7 +228,7 @@ function localRegistration(registry, scope, key, identify) {
 
 // A whole-map alias may identify the primary publisher of a shared name.
 // A declaration under one contributor must agree with that occurrence.
-function separateDeclaration(binding, carrier, parent, key, identify) {
+function separateDeclaration(binding, carrier, parent, key, identify, fields) {
   if (
     !binding ||
     (carrier && (carrier !== parent.registry || carrier === binding))
@@ -236,11 +237,12 @@ function separateDeclaration(binding, carrier, parent, key, identify) {
   const projected = parent.names?.get(key) ?? key;
   if (parent.enclosing.has(projected))
     return (
-      localRegistration(binding, parent, projected, identify)?.name !== key
+      localRegistration(binding, parent, projected, identify, fields)?.name !==
+      key
     );
   // A sibling can occupy a declaration's spelling after its parent
   // moved. That entry is outside the enclosing path.
-  return !carrier && isGeneratedFilename(parent.registry, projected);
+  return !carrier && isGeneratedFilename(parent.registry, projected, fields);
 }
 
 // Before the first projection the generation itself assigned the name.
@@ -254,7 +256,7 @@ function assignedName(location, token) {
 // A Block can be off-tree while its registry acquires a local name. Index
 // registrations in both directions. Entries can still be masked or edited
 // through a public registry, so check the descriptors at acceptance time.
-function generatedAllocation(block, registry, token, filename) {
+function generatedAllocation(block, registry, token, filename, fields) {
   const entries = generatedEntries.get(registry);
   if (!entries || !filename) return;
   const records = allocationRecords(registry);
@@ -268,12 +270,12 @@ function generatedAllocation(block, registry, token, filename) {
   // there every projection has the same current and predecessor checks.
   const identity = allocation || token;
   const identify = sourceEntryIdentities();
-  const origins = originsOf(registry);
+  const origins = originsOf(registry, fields);
   let selected;
   let ambiguous = false;
   let restored = false;
   for (const name of registrationNames(registry, token)) {
-    if (!isGeneratedFilename(registry, name)) continue;
+    if (!isGeneratedFilename(registry, name, fields)) continue;
     const record = records?.get(name);
     if (
       !assigned &&
@@ -516,7 +518,12 @@ function lookup(registry, filename) {
   return typeof source === 'string' ? source : undefined;
 }
 
-function originsOf(registry) {
+// Syntax preflight can materialize the edge to the origin table. Plan
+// against the same table the owned graph will carry. Entries within that
+// table remain live, as do later lookups after the candidate is accepted.
+function originsOf(registry, fields) {
+  const captured = fields?.get(registry);
+  if (captured?.has(originsKey)) return captured.get(originsKey);
   return registry && Object.hasOwn(registry, originsKey)
     ? registry[originsKey]
     : undefined;
@@ -1769,7 +1776,7 @@ function trackLocations(
   // Resolve each candidate occurrence before projecting coordinates or
   // publishing bindings. Validation can use the same selection on a partial
   // path without mutating the candidate or advancing the live transaction.
-  function syntaxScopes(invocation, completed) {
+  function syntaxScopes(invocation, completed, fields) {
     const inherited = carriers.owners.get(invocation);
     let identify;
 
@@ -1796,7 +1803,13 @@ function trackLocations(
       const local = new Map();
       identify ??= sourceEntryIdentities();
       for (const key of parent.enclosing.keys()) {
-        const match = localRegistration(registry, parent, key, identify);
+        const match = localRegistration(
+          registry,
+          parent,
+          key,
+          identify,
+          fields,
+        );
         if (!match) continue;
         const {name, tokens} = match;
         const known = enclosing.get(name);
@@ -1810,7 +1823,7 @@ function trackLocations(
         if (
           from === to ||
           Object.hasOwn(registry, from) ||
-          isGeneratedFilename(registry, from) ||
+          isGeneratedFilename(registry, from, fields) ||
           hasPhysicalSource(registry, from)
         )
           return;
@@ -1911,6 +1924,7 @@ function trackLocations(
             parent,
             key,
             (identify ??= sourceEntryIdentities()),
+            fields,
           ));
       if (separate) carrier = independentInput;
       if (carrier || token || body) {
@@ -1919,7 +1933,7 @@ function trackLocations(
         const publisher =
           carrier && !reference && !isGeneratedBinding(record, carrier);
         const verified =
-          token && generatedAllocation(record, registry, token, key);
+          token && generatedAllocation(record, registry, token, key, fields);
         // A caller-supplied map owns the subtree. A compiler-installed
         // binding establishes only its verified registrations.
         if (!carrier && !verified && parent.publisher) {
@@ -1968,7 +1982,7 @@ function trackLocations(
         scope.reference ||
         !filename ||
         (scope === outer && !inherited && !completed.has(filename)) ||
-        !isGeneratedFilename(scope.registry, filename)
+        !isGeneratedFilename(scope.registry, filename, fields)
       )
         return scope;
       // Ordinary coordinates can refer to an enclosing output. A separate
@@ -2012,22 +2026,20 @@ function trackLocations(
       records,
       parents,
       fields,
-      incoming,
+      {incoming, roots},
       completed,
     ) {
       const {select, declarationPublisher} = syntaxScopes(
         invocation,
         completed,
+        fields,
       );
       const declarations = new Map();
       const isolated = new Map();
       const identify = sourceEntryIdentities();
       for (const [record, role] of records) {
         if (role === 'MixinParameter') continue;
-        const reference =
-          role === 'Mixin' && Object.hasOwn(record, registryKey);
-        const registry =
-          (reference || role === 'Block') && read(record, registryKey, fields);
+        const registry = roots.get(record);
         const key = read(record, 'filename', fields);
         const parent = parents.get(record);
         const carrier =
@@ -2036,7 +2048,7 @@ function trackLocations(
             ? registry
             : declarationPublisher(record, registry, parent, key));
         const scope = select(record, role, parent, key, registry, carrier);
-        if (!reference || !registry || carrier === registry) continue;
+        if (role !== 'Mixin' || !registry || carrier === registry) continue;
         const name = scope.names?.get(key) ?? key;
         let target = carrier === independentInput ? undefined : carrier;
         if (scope.separate && target) {
@@ -2047,7 +2059,8 @@ function trackLocations(
           !carrier &&
           (carriers.registries.has(scope.registry) ||
             incoming.has(scope.registry)) &&
-          localRegistration(registry, scope, name, identify)?.name === key
+          localRegistration(registry, scope, name, identify, fields)?.name ===
+            key
         )
           target = scope.registry;
         // A missing match is also a decision. Preserve each occurrence
@@ -2379,9 +2392,9 @@ function reserveFilename(authored, filename, registry) {
     authored.add(filename);
 }
 
-function isGeneratedFilename(registry, filename) {
+function isGeneratedFilename(registry, filename, fields) {
   if (hasPhysicalSource(registry, filename)) return false;
-  const origins = originsOf(registry);
+  const origins = originsOf(registry, fields);
   return origins && Object.hasOwn(origins, filename);
 }
 

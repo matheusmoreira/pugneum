@@ -955,6 +955,7 @@ function rootSourceProjection(root, retained, options, fields) {
             view.sources,
             filename ?? coordinates?.filename,
             remember,
+            coordinates?.filename,
           );
         }
         if (type === 'Text' && names)

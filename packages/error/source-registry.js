@@ -2217,6 +2217,17 @@ function allocateNames(
       }
       if (provider.name !== group.base) group.disambiguated = true;
       if (provider.name !== key) names.set(key, provider.name);
+      // Allocate first. A base override supplies the very same source
+      // descriptor to every entry that kept that name, but does not
+      // extend to a suffix. Only a matching origin can share its history.
+      if (group.overridden && provider.name === group.base) {
+        const shared = (group.shared ??= new Map());
+        const original = entry.prior
+          ? identify(entry.prior, 'original')
+          : origin;
+        if (!shared.has(original)) shared.set(original, provider);
+        provider = shared.get(original);
+      }
       // A caller can select the current filename between any two stages.
       // Preserve only spellings actually allocated to this provider.
       for (const prior of record?.previous || [])

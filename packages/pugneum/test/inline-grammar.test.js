@@ -3640,3 +3640,22 @@ test('an unfinished term keeps its paired reading when only its title can close 
     '<p><abbr title="*(\\@[))]">x(@[)]</abbr></p>',
   );
 });
+
+test('a chain of recovered abbreviations preserves each following group', () => {
+  const count = 24;
+  const pairs = '?(\\@[)] '.repeat(count);
+  const input = pairs + '*(\\@[)])';
+  const html = '<abbr>@[</abbr>] '.repeat(count);
+  assert.equal(parse.scanInlineGroup(input, 0), 6);
+  assert.equal(
+    pg.render('p ' + input),
+    '<p>' + html + '<strong>@[)]</strong></p>',
+  );
+  const raw = lex('p ' + input);
+  const expanded = parse.expandInline(raw);
+  assert.equal(
+    expanded.filter((t) => t.type === 'end-interpolation').length,
+    count + 1,
+  );
+  assert.deepEqual(parse(raw), parse(expanded));
+});

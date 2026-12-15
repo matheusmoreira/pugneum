@@ -1066,6 +1066,131 @@ test('each identity callback resolves its body in the current source view', () =
   }
 });
 
+test('one callback sees the same publishers after descriptor resolution', () => {
+  const link = require('pugneum-linker');
+  const original = 'img(src=x)';
+  const revised = 'p Revised';
+  for (const known of [false, true]) {
+    for (const timing of ['none', 'before', 'callback', 'descriptor']) {
+      const left = make(original);
+      const right = make(original);
+      const target = right.nodes[0];
+      const key = target.filename;
+      if (known) {
+        // Exercise the same registry with an existing scalar input token.
+        target.nodes.push(...parseAt(':text\n  prior', key).nodes);
+        filter(right, {});
+        target.nodes.pop();
+      }
+      target.nodes.push(
+        ...parseAt(':probe\n  input\n:again\n  later', key).nodes,
+      );
+      const doc = {type: 'Block', nodes: [left, right]};
+      const edit = (phase) => {
+        if (phase === timing) filter.sources(right)[key] = revised;
+      };
+      const frames = [];
+      function read(input, attrs, {invocation, body}) {
+        frames.push([
+          attrs.filename,
+          invocation.filename,
+          invocation.source,
+          body.filename,
+          body.source,
+        ]);
+        return input;
+      }
+      edit('before');
+      filter(doc, {
+        probe: {
+          get type() {
+            edit('descriptor');
+            return 'text';
+          },
+          filter(...args) {
+            edit('callback');
+            return read(...args);
+          },
+        },
+        again: {type: 'text', filter: read},
+      });
+      const name = key + ' [fragment 2]';
+      const first = [key, key, original, key, original];
+      const last =
+        timing === 'none' ? first : [name, name, revised, name, revised];
+      assert.deepEqual(
+        frames,
+        [timing === 'callback' ? first : last, last],
+        timing,
+      );
+      const warnings = [];
+      link.resolve(doc, {filename: 'host.pg', warnings});
+      assert.deepEqual(
+        warnings.map((w) => [w.filename, w.source]),
+        [[key, original], last.slice(-2)],
+        timing,
+      );
+    }
+  }
+});
+
+test('option and descriptor getters can change a moved declaration’s publisher', () => {
+  for (const include of [false, true]) {
+    for (const timing of ['none', 'options', 'descriptor']) {
+      const source = 'mixin local\n  p Original';
+      const provider = make(source);
+      const declaration = provider.nodes[0].nodes.pop();
+      const key = declaration.filename;
+      const copy = filter(parseAt(':publish', 'host.pg'), {
+        publish: {type: 'syntax', filter: () => [Object.freeze(provider)]},
+      }).nodes[0].nodes[0];
+      declaration.block = parseAt(
+        include ? 'include:probe file.txt' : ':probe\n  input',
+        key,
+      );
+      const path = '/virtual/file.txt';
+      if (include)
+        Object.assign(declaration.block.nodes[0].file, {
+          str: 'input',
+          fullPath: path,
+        });
+      const edit = (phase) => {
+        if (phase === timing) filter.sources(copy)[key] = 'p Other';
+      };
+      let seen;
+      const probe = {
+        get type() {
+          edit('descriptor');
+          return 'text';
+        },
+        filter(input, attrs, {invocation, body}) {
+          seen = [attrs.filename, invocation.source, body?.source];
+          return input;
+        },
+      };
+      const options = {
+        get filename() {
+          edit('options');
+          return 'ignored.pg';
+        },
+      };
+      filter(
+        {type: 'Block', nodes: [copy, declaration]},
+        {probe},
+        {
+          filterOptions: {probe: options},
+        },
+      );
+      const expected = timing === 'none' ? source : '';
+      assert.deepEqual(
+        seen,
+        [include ? path : key, expected, include ? undefined : expected],
+        timing,
+      );
+    }
+  }
+});
+
 test('forwarded bodies follow the live output map before root publication', () => {
   const source = ':outer:middle:inner\n  input';
   const sources = {};

@@ -831,11 +831,11 @@ function rootSourceProjection(root, retained, options, fields) {
     const select = (record, key) => !changes.get(record)?.remove.includes(key);
     const parents = new Map();
     const owns = (value) => syntaxOwners.has(value) || aliases.has(value);
-    function follow(parent, value, key) {
+    function follow(parent, value, key, stack) {
       if (!owns(value) && !lists.has(value)) return;
       if (syntaxOwners.has(value) && !aliases.has(value)) owned.add(value);
       if (fixed.has(parent)) {
-        if (key !== undefined) edges.push({parent, key, value});
+        if (key !== undefined || stack) edges.push({parent, key, value, stack});
         return;
       }
       if (!parents.has(value)) parents.set(value, new Set());
@@ -852,8 +852,15 @@ function rootSourceProjection(root, retained, options, fields) {
     for (const value of owned) {
       follow(value, Object.getPrototypeOf(value), prototype);
       if (fixed.has(value)) {
-        // Writable application fields on a retained root are also incoming
-        // edges. Keep their descriptors and never evaluate a getter.
+        // The native stack lives on the receiver even when its accessor is
+        // inherited. Leave application getters and their descriptors alone.
+        const stack = cloneGraph.visibleStack(
+          value,
+          prototypes,
+          materialize,
+          select,
+        );
+        if (stack) follow(value, stack.get.call(value), undefined, stack);
         const keys = attachments.get(value);
         for (const key of Reflect.ownKeys(value)) {
           if (
@@ -883,7 +890,7 @@ function rootSourceProjection(root, retained, options, fields) {
 
     const copies = new Map(aliases);
     const shared = (value) => aliases.has(value) || !affected.has(value);
-    for (const {parent, key, value} of edges) {
+    for (const {parent, key, value, stack} of edges) {
       if (affected.has(parent) || !affected.has(value)) continue;
       if (!copies.has(value))
         cloneGraph(value, {
@@ -899,7 +906,13 @@ function rootSourceProjection(root, retained, options, fields) {
           select,
           materialize,
         });
-      remap(parent, key, copies.get(value), context);
+      const replacement = copies.get(value);
+      if (stack) {
+        // Restoring property descriptors cannot undo private receiver state.
+        const change = rememberNode(parent, context);
+        change.restoreStack ??= () => stack.set.call(parent, value);
+        stack.set.call(parent, replacement);
+      } else remap(parent, key, replacement, context);
     }
     return copies;
   }
@@ -1142,6 +1155,7 @@ function rollbackFilterPass(context) {
       }
     }
     Object.defineProperties(record.node, record.descriptors);
+    record.restoreStack?.();
   }
   for (let index = context.rollback.locations.length - 1; index >= 0; index--) {
     const {record, field, descriptor} = context.rollback.locations[index];

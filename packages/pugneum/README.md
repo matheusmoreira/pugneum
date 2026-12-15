@@ -663,8 +663,11 @@ p Uses ?(CSS) for styling.
 <p>Uses <abbr>CSS</abbr> for styling.</p>
 ```
 
-First word is the visible abbreviation, rest is the title.
-Without expansion text, generates `<abbr>` with no title.
+The first word is the visible term. Use single or double quotes for a term
+with spaces. The term supports inline markup. For example, in
+`?("#(i(title="short") HTML)" Hypertext Markup Language)` the quotes around
+`short` belong to the italic tag. The rest of the abbreviation is the title
+and has no inline markup. Omitting the title generates `<abbr>` without one.
 Escape with `\?(` to output a literal `?(`.
 
 ## Sup and sub shorthands

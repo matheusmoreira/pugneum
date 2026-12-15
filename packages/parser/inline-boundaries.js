@@ -5,6 +5,7 @@ const {
   isInlineStart,
   parenShorthandBySigil,
   parseVariableAt,
+  findClosingQuote,
   readLeadingField,
   scanExpressionGroup,
   throwUnclosed,
@@ -146,6 +147,8 @@ function scanInlineGroupAt(str, start, cache, referenceText = false) {
 function variableLength(str, start, frame) {
   const {name, length, error} = parseVariableAt(str, start);
   if (!error || length === undefined) return length;
+  if (frame.quote)
+    return findClosingQuote(name, frame.quote, 0) === -1 ? length : undefined;
   const bracket = frame.kind === 'bracket';
   if (!name.includes(bracket ? ']' : ')')) return length;
   const prose = bracket
@@ -174,7 +177,16 @@ function termEnd(str, start, scan) {
 function startField(str, i, frame, children, scan) {
   frame.resource = null;
   if (str[i] === '"' || str[i] === "'") {
+    if (frame.abbreviation) {
+      // A term contains inline text. Its closing quote is active only
+      // while the term itself is the innermost frame.
+      frame.quote = str[i];
+      frame.quoteStart = i;
+      frame.rich = true;
+      return i + 1;
+    }
     const field = readLeadingField(str.slice(i));
+    if (field.unclosed) frame.quoteStart = i;
     return field.unclosed ? str.length : i + field.afterStart;
   }
   if (!frame.abbreviation) {
@@ -224,6 +236,14 @@ function scanFrames(str, start, outer, children, scan = {}) {
 
     const ch = str[i],
       next = str[i + 1];
+    if (frame.quote && ch === frame.quote) {
+      frame.termEnd = i - frame.quoteStart;
+      frame.quoteStart = undefined;
+      frame.quote = null;
+      frame.rich = false;
+      i++;
+      continue;
+    }
     if (frame.resource === 'unquoted' && whitespaceRe.test(ch))
       frame.resource = null;
     const active = frame.rich && !frame.resource;
@@ -238,6 +258,10 @@ function scanFrames(str, start, outer, children, scan = {}) {
       const delimiter = str[i + 2];
       if ((active || bracket) && isEscapedBracketOpener(str, i)) {
         i += 3;
+        continue;
+      }
+      if (frame.quote) {
+        i += 2;
         continue;
       }
       if (
@@ -274,10 +298,18 @@ function scanFrames(str, start, outer, children, scan = {}) {
       i += 2;
       continue;
     }
+    // Plain parentheses inside quotes belong to the visible term.
+    if (frame.quote) {
+      i++;
+      continue;
+    }
     if (bracket ? ch === ']' : ch === ')' && --frame.depth === 0) {
       if (stack.length === 1) return i;
       if (frame.start !== undefined)
-        children?.set(frame.start, i - frame.start);
+        children?.set(frame.start, {
+          width: i - frame.start,
+          termEnd: frame.termEnd,
+        });
       stack.pop();
       i = afterGroup(str, i, frame);
       if (i === -1) return -1;
@@ -290,8 +322,11 @@ function scanFrames(str, start, outer, children, scan = {}) {
 }
 
 function scanCompleteInline(str, start, frame, cache) {
-  const width = cache?.childSpan?.(str.length - start + 2);
-  if (width !== undefined) return start + width - 2;
+  const span = cache?.childSpan?.(str.length - start + 2);
+  if (span) {
+    frame.termEnd = span.termEnd;
+    return start + span.width - 2;
+  }
   const children = cache?.commitReading ? new Map() : undefined;
   const close = scanFrames(str, start, frame, children, cache);
   if (close !== -1 && children) cache.commitReading(str.length, children);
@@ -299,14 +334,10 @@ function scanCompleteInline(str, start, frame, cache) {
 }
 
 function parseTextUntil(str, start, sigil, referenceText, cache) {
-  const end = scanCompleteInline(
-    str,
-    start,
-    parenFrame(sigil, referenceText),
-    cache,
-  );
-  if (end === -1) throwUnclosed(')', str.length);
-  return {end, src: str.substring(start, end)};
+  const frame = parenFrame(sigil, referenceText);
+  const end = scanCompleteInline(str, start, frame, cache);
+  if (end === -1) throwUnclosed(')', str.length, frame.quoteStart);
+  return {end, src: str.substring(start, end), termEnd: frame.termEnd};
 }
 
 function parseBracketContent(str, start, sigil, cache) {

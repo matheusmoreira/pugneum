@@ -133,6 +133,11 @@ parenthesized group separately. A following expression keeps its own
 delimiters and diagnostics. Code, URLs and abbreviation titles retain
 their own field rules.
 
+An abbreviation's visible term supports inline children. When the term is
+quoted, only a matching quote outside those children ends it. In
+`?("#(+show("hello"))" greeting)`, the call owns its argument quotes.
+The title after the term remains data.
+
 - `parse.expandInline(tokens, options)` exposes the expanded sequence used to
   build the AST. For the link above the span becomes `start-ref-link` with
   `val: "guide"`, `text` with `val: "Read me"`, `end-ref-link`, then the

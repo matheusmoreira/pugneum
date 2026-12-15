@@ -863,8 +863,10 @@ class InlineReader extends Lexer {
       );
     } catch (ex) {
       if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
-        if (readLeadingField(rest.slice(1)).unclosed)
-          this.error(errorCode, `Unclosed quote in ${label} URL.`);
+        if (ex.quoteStart !== undefined) {
+          const field = sigil === '?' ? 'abbreviation term' : label + ' URL';
+          this.error(errorCode, `Unclosed quote in ${field}.`);
+        }
         this.error('NO_END_BRACKET', errorPrefix);
       }
       throw ex;
@@ -873,10 +875,18 @@ class InlineReader extends Lexer {
     const after = rest.substring(range.end + 1);
 
     let text, textStart;
-    const field = readLeadingField(content);
-    if (field.unclosed) {
-      this.error(errorCode, `Unclosed quote in ${label} URL.`);
-    }
+    // A rich term has already consumed its children, including any quotes
+    // they own. Use that boundary instead of scanning it again as a URL.
+    const field =
+      range.termEnd === undefined
+        ? readLeadingField(content)
+        : {
+            quoted: true,
+            start: 1,
+            end: range.termEnd,
+            afterStart: range.termEnd + 1,
+            raw: content.slice(1, range.termEnd),
+          };
     if (field.quoted) {
       const afterUrl = content.substring(field.afterStart);
       this.rejectNonAsciiStructuralWhitespace(

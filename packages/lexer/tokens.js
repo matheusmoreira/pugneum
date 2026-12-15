@@ -2442,6 +2442,7 @@ module.exports = {
   parenShorthandBySigil,
   parseExpressionUntil,
   parseVariableAt,
+  findClosingQuote,
   readLeadingField,
   retainAttributeInterpolationSource,
   scanChar,

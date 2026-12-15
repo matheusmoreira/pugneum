@@ -1499,8 +1499,15 @@ test('two references to the same declaration map check their own enclosing Block
       const key = first.filename;
       const nodes = reverse ? [target, donor] : [donor, target];
       let doc = link.assemble({type: 'Block', nodes});
-      for (const item of [first, second])
+      const origins = Symbol.for('pugneum.generatedSourceOrigins');
+      const registry = filter.sources(donor);
+      for (const item of [first, second]) {
+        item.nodes[0].metadata = Object.freeze({
+          registry,
+          origins: registry[origins],
+        });
         item.nodes[0].block.nodes.push(...parseAt(':probe', key).nodes);
+      }
       if (stage === 'syntax') doc.nodes.push(...parseAt(':reuse').nodes);
       else doc.nodes.push(first, second);
       doc.nodes.push(...parseAt('+a\n+b').nodes);
@@ -1519,6 +1526,18 @@ test('two references to the same declaration map check their own enclosing Block
       assert.deepEqual(imageWarnings(doc), expected, stage);
       const assembled = link.assemble(doc);
       assert.deepEqual(imageWarnings(assembled), expected, stage);
+      const pair =
+        stage === 'syntax'
+          ? assembled.nodes[2].nodes
+          : assembled.nodes.slice(2, 4);
+      for (const [index, item] of pair.entries()) {
+        const [declaration] = item.nodes;
+        const retained = filter.sources(declaration);
+        assert.equal(retained === filter.sources(assembled), index === 0);
+        assert.equal(retained[declaration.filename], source);
+        assert.equal(declaration.metadata.registry, retained);
+        assert.equal(declaration.metadata.origins, retained[origins]);
+      }
       assembled.nodes.push(donor);
       assert.deepEqual(
         imageWarnings(assembled),

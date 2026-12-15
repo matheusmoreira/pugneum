@@ -4780,3 +4780,22 @@ test('an escaped example cannot take a bracket from a complete child link', () =
       }
     }
 });
+
+test('a completed label child cannot lend punctuation across the label boundary', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  const first = '~(\\@[)])';
+  for (const word of [
+    '?(\\@[)] \\@[)',
+    '?(\\^[)] \\![)',
+    '?(*(\\@[)]) \\@[)',
+  ]) {
+    for (const tail of ['', ' y', ' *(x])']) {
+      const pair = first + ' ' + word + tail;
+      const s = '*(@[r ' + pair + '])';
+      const html =
+        h(first) + ' ' + h(word) + (tail ? ' ' + h(tail.slice(1)) : '');
+      assert.equal(h(s), '<strong><a href="/r">' + html + '</a></strong>', s);
+    }
+  }
+});

@@ -1907,6 +1907,56 @@ test('a helper retains the registration of a waiting declaration', () => {
   }
 });
 
+test('a separately copied helper rechecks its donor with the outer declaration', () => {
+  const source = 'mixin card\n  mixin row\n    img(src=b)\n  +row';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const local of [false, true]) {
+    for (const restore of [true, false]) {
+      const donor = link.assemble(generate(source));
+      const target = link.assemble(generate(source));
+      const original = donor.nodes.pop();
+      const holder = local ? original : target.nodes.pop();
+      const key = original.filename;
+      const [card] = original.nodes;
+      const row = walk(card.block.nodes[0], null, {clone: true});
+      card.block.nodes[0] = row;
+      holder.nodes = [card];
+      row.block.nodes.push(...parseAt(':probe', key).nodes);
+      const doc = link.assemble({
+        type: 'Block',
+        nodes: [donor, local ? generate('p Other') : target],
+      });
+      doc.nodes.push(
+        ...parseAt(':edit').nodes,
+        holder,
+        ...parseAt('+card').nodes,
+      );
+      const tables = [card, row].map(
+        (declaration) => filter.sources(declaration)[origins],
+      );
+      const origin = tables[0][key];
+      if (restore) for (const table of tables) delete table[key];
+      const seen = [];
+      filter(doc, {
+        edit: {
+          type: 'text',
+          filter() {
+            for (const table of tables) {
+              if (restore) table[key] = origin;
+              else delete table[key];
+            }
+            return '';
+          },
+        },
+        probe: probeSource(seen),
+      });
+      const expected = [[key, local && restore ? source : '']];
+      assert.deepEqual(seen, expected);
+      assert.deepEqual(imageWarnings(doc), expected);
+    }
+  }
+});
+
 test('two references to the same declaration map check their own enclosing Blocks', () => {
   const source = 'mixin a\n  img(src=a)\nmixin b\n  img(src=b)';
   for (const reverse of [false, true]) {

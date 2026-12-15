@@ -3626,6 +3626,157 @@ test('final validation compares a restored source with the table left by the cal
   }
 });
 
+test('a delayed origin read can revoke its own source match', () => {
+  const walk = require('pugneum-walker');
+  const link = require('pugneum-linker');
+  const {preparePhysicalSources} = require('pugneum-error/source-registry');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = 'mixin card\n  img(src=x)';
+  for (const local of [false, true]) {
+    for (const edit of ['coordinate', 'same', 'source', 'physical']) {
+      const root = make(source);
+      const [block] = root.nodes;
+      const [card] = walk(block, null, {clone: true}).nodes;
+      const key = card.filename;
+      const copy = filter.sources(card);
+      const table = copy[origins];
+      copy[key] = 'pending';
+      if (local) {
+        block.nodes = [card];
+        // Whole maps differ, but this Block can still prove its own key.
+        copy.other = 'extra';
+      } else root.nodes = [card];
+      Object.freeze(filter.sources(root));
+      const [more, call] = parseAt(':more\n+card', 'host.pg').nodes;
+      root.nodes.push(
+        {
+          type: 'Text',
+          val: '',
+          get filename() {
+            // Restore once during final validation, never again in the linker.
+            if (more.type === 'Block' && copy[key] === 'pending')
+              copy[key] = edit === 'coordinate' ? 'edited' : source;
+            return 'host.pg';
+          },
+        },
+        more,
+        call,
+      );
+      const reads = [];
+      filter(root, {
+        more: {
+          type: 'pugneum',
+          filter() {
+            Object.defineProperty(copy, origins, {
+              get() {
+                reads.push(more.type);
+                if (edit === 'source') copy[key] = 'edited';
+                if (edit === 'physical') preparePhysicalSources(copy).add(key);
+                return table;
+              },
+            });
+            return 'p More';
+          },
+        },
+      });
+      assert.deepEqual(reads, edit === 'coordinate' ? [] : ['Block']);
+      const match = edit === 'same';
+      assert.equal(filter.sources(card), match ? filter.sources(root) : copy);
+      Object.defineProperty(copy, origins, {value: table});
+      const warnings = [];
+      link.resolve(root, {warnings});
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.filename, w.source]),
+        [['PUGNEUM:IMG_WITHOUT_ALT', key, match ? source : '']],
+      );
+    }
+  }
+});
+
+test('a later origin read can revoke or restore an earlier declaration', () => {
+  const walk = require('pugneum-walker');
+  const link = require('pugneum-linker');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const first = 'mixin a\n  img(src=a)';
+  const second = 'mixin b\n  img(src=b)';
+  for (const local of ['neither', 'first', 'second']) {
+    for (const field of ['source', 'origin', 'unrelated']) {
+      for (const restore of [false, true]) {
+        const root = filter(parseAt(':one\n:two', 'host.pg'), {
+          one: {type: 'pugneum', filter: () => first},
+          two: {type: 'pugneum', filter: () => second},
+        });
+        const [one, two] = root.nodes;
+        const [a] = walk(one, null, {clone: true}).nodes;
+        const [b] = walk(two, null, {clone: true}).nodes;
+        const live = Object.freeze(filter.sources(root));
+        const copy = filter.sources(a);
+        const later = filter.sources(b);
+        const table = later[origins];
+        const entries = field === 'origin' ? copy[origins] : copy;
+        const key = field === 'unrelated' ? b.filename : a.filename;
+        const initial = entries[key];
+        if (restore) entries[key] = 'edited';
+        if (local === 'first') copy.extra = 'extra';
+        if (local === 'second') {
+          later.extra = 'extra';
+          delete live[origins][b.filename];
+        } else later[b.filename] = 'pending';
+        one.nodes = [a];
+        two.nodes = [b];
+        root.nodes = [
+          local === 'first' ? one : a,
+          local === 'second' ? two : b,
+        ];
+        const [more, ...calls] = parseAt(':more\n+a\n+b', 'host.pg').nodes;
+        root.nodes.push(
+          {
+            type: 'Text',
+            val: '',
+            get filename() {
+              if (more.type === 'Block') {
+                if (local === 'second') live[origins][b.filename] = 'host.pg';
+                else later[b.filename] = second;
+              }
+              return 'host.pg';
+            },
+          },
+          more,
+          ...calls,
+        );
+        let reads = 0;
+        filter(root, {
+          more: {
+            type: 'pugneum',
+            filter() {
+              Object.defineProperty(later, origins, {
+                get() {
+                  assert.equal(more.type, 'Block');
+                  reads++;
+                  entries[key] = restore ? initial : 'edited';
+                  return table;
+                },
+              });
+              return 'p More';
+            },
+          },
+        });
+        assert.equal(reads, 1);
+        const match = restore || (local === 'first' && field === 'unrelated');
+        assert.equal(filter.sources(a), match ? filter.sources(root) : copy);
+        assert.equal(filter.sources(b), filter.sources(root));
+        Object.defineProperty(later, origins, {value: table});
+        const warnings = [];
+        link.resolve(root, {warnings});
+        assert.deepEqual(
+          warnings.map((w) => w.source),
+          [match ? first : '', second],
+        );
+      }
+    }
+  }
+});
+
 test('replacing the root map preserves aliases on surviving syntax siblings', () => {
   const origins = Symbol.for('pugneum.generatedSourceOrigins');
   for (const replace of ['registry', 'origins']) {

@@ -1805,13 +1805,32 @@ module.exports = function createBoundaries(assessGroup) {
             continue;
           }
         }
-        // Paired escaped examples in following prose own their brackets
-        // just as complete groups do. Let the escape reader handle them.
-        const escapedBracket =
+        // The outside scan has no parent closer to reserve. An escaped
+        // example can protect even the last ')' if it pairs. Resolve its
+        // bracket outside following groups before skipping any of its text.
+        if (
           ch === '\\' &&
           delimiter === '[' &&
-          bracketShorthandBySigil[next] !== undefined;
-        if (state.outside.literal && !escapedBracket) {
+          bracketShorthandBySigil[next] !== undefined
+        ) {
+          const last = (state.lastOutsideBracket ??= str.lastIndexOf(']'));
+          const start = i + 3;
+          if (last < start) {
+            i = start;
+            continue;
+          }
+          const end = groups
+            ? outsideBoundary(str, groups, start, {literal: ']'})
+            : scanCompleteInline(
+                str,
+                start,
+                bracketFrame(next, true, true, frame),
+              );
+          if (groups?.pending) return -1;
+          i = end === -1 ? start : end + 1;
+          continue;
+        }
+        if (state.outside.literal) {
           if (ch === state.outside.literal) return i;
           i += ch === '\\' ? 2 : 1;
           continue;
@@ -1956,19 +1975,6 @@ module.exports = function createBoundaries(assessGroup) {
               ) === -1)
           )
             return -1;
-          if (!canPair && state.outside && state.stack.length === 1) {
-            // Outside prose has no parent that needs a ')'. A paired escaped
-            // example can therefore own the last parenthesis in the source.
-            const last = (state.lastOutsideBracket ??= str.lastIndexOf(']'));
-            if (last >= i + 3) {
-              child.stop = true;
-              const end = scanCompleteInline(str, i + 3, child);
-              if (end !== -1) {
-                i = end + 1;
-                continue;
-              }
-            }
-          }
           if (!canPair) {
             if (state.closedSiblings?.has(opener)) frame.recoveredImage = true;
             i += 3;

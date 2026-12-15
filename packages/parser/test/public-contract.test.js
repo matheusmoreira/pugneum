@@ -262,22 +262,47 @@ test('a raw reference span survives transport before any boundary decision', () 
   }
 });
 
-test('a physical line defers all choices between a name and the following expression', () => {
+test('a reference name ends independently of the following expression', () => {
   for (const sigil of ['@', '!']) {
-    const candidate = sigil + '[k@[x]#(';
-    for (const [head, valid] of [
-      [':text(a A)', true],
-      ['a(a A)', false],
-    ]) {
-      const body = '(' + candidate + head + ' hi])';
-      const tokens = lex('p ' + body);
-      assert.equal(tokens[1].type, 'inline-source');
-      assert.equal(tokens[1].val, body);
-      const nodes = parse(tokens).nodes[0].block.nodes;
-      // The first space separates the name from the label in the long reading.
-      assert.equal(nodes[1].name, valid ? 'k@[x' : 'k@[x]#(a(a');
-      if (valid) assert.equal(nodes[2].type, 'Filter');
-      else assert.equal(nodes[1].block.nodes[0].val, 'A) hi');
+    for (const head of [':text', 'a']) {
+      for (const close of [']', '\\]']) {
+        const body = '(' + sigil + '[k@[x' + close + '#(' + head + '(a A) hi])';
+        const source = 'p ' + body;
+        const raw = lex(source);
+        assert.equal(raw[1].type, 'inline-source');
+        assert.equal(raw[1].val, body);
+        const expanded = parse.expandInline(raw);
+        const literal = close === '\\]';
+        const name = literal ? 'k@[x]#(' + head + '(a' : 'k@[x';
+        assert.equal(expanded[2].val, name);
+        const end = expanded.find((t) => t.type.startsWith('end-ref-'));
+        assert.equal(
+          end.loc.start.column,
+          (literal ? source.lastIndexOf(']') : source.indexOf(']')) + 1,
+        );
+        if (!literal && head === 'a') {
+          for (const tokens of [raw, expanded])
+            assert.throws(() => parse(tokens, {source}), {
+              code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+              line: 1,
+              column: source.indexOf('A') + 1,
+              source,
+            });
+          continue;
+        }
+        const ast = parse(raw);
+        assert.deepEqual(parse(expanded), ast);
+        const [, reference, next] = ast.nodes[0].block.nodes;
+        assert.equal(reference.name, name);
+        if (literal) {
+          // The first space separates this name from its label.
+          assert.equal(reference.block.nodes[0].val, 'A) hi');
+          assert.equal(next.val, ')');
+        } else {
+          assert.equal(next.type, 'Filter');
+          assert.equal(next.block.nodes[0].val, 'hi]');
+        }
+      }
     }
   }
 });

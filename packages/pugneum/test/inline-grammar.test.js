@@ -3630,3 +3630,13 @@ test('an abbreviation title cannot take the closer from a complete following gro
       assert.equal(parse.scanInlineGroup(title, 0), title.length, title);
     }
 });
+
+test('an unfinished term keeps its paired reading when only its title can close it', () => {
+  const item = '?(x(\\@[)] *(\\@[))])';
+  assert.equal(parse.scanInlineGroup('?(x(\\@[)]', 0), -1);
+  assert.equal(parse.scanInlineGroup(item, 0), item.length);
+  assert.equal(
+    pg.render('p ' + item),
+    '<p><abbr title="*(\\@[))]">x(@[)]</abbr></p>',
+  );
+});

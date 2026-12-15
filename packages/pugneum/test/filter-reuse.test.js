@@ -1591,6 +1591,7 @@ test('a private map can identify either contributor to a shared ancestor', () =>
       'own',
       'shared',
       'transplanted',
+      'nested transplant',
       'foreign',
       'edited',
       'origin',
@@ -1617,11 +1618,16 @@ test('a private map can identify either contributor to a shared ancestor', () =>
       if (mode === 'origin')
         local[Symbol.for('pugneum.generatedSourceOrigins')][key] = 'other.pg';
       let item = outer;
-      if (mode === 'transplanted' || mode === 'foreign') {
+      if (
+        mode === 'transplanted' ||
+        mode === 'nested transplant' ||
+        mode === 'foreign'
+      ) {
         const parent =
-          mode === 'transplanted' ? other : filter(parseAt(':make'), filters);
+          mode === 'foreign' ? filter(parseAt(':make'), filters) : other;
         item = parent.nodes.pop();
-        item.nodes = [inner];
+        item.nodes =
+          mode === 'nested transplant' ? parseAt(':give', key).nodes : [inner];
       }
       // An invocation alone can identify the shared source, but no particular
       // contributor. Returning the outer Block also supplies its registration.
@@ -1631,6 +1637,7 @@ test('a private map can identify either contributor to a shared ancestor', () =>
       const seen = [];
       filter(doc, {
         reuse: {type: 'syntax', filter: () => [shared ? inner : item]},
+        give: {type: 'syntax', filter: () => [inner]},
         probe: probeSource(seen),
       });
       const found = mode === 'own' || shared;
@@ -1645,6 +1652,51 @@ test('a private map can identify either contributor to a shared ancestor', () =>
         mode,
       );
     }
+  }
+});
+
+test('a shared ancestor needs exactly one matching private name', () => {
+  for (const mode of ['coalesced', 'distinct', 'ambiguous']) {
+    const first = generate('p A');
+    const second = generate('p B');
+    const key = first.nodes[0].filename;
+    const equal = link.assemble(second, {sources: {[key]: 'p A'}});
+    const child = filter(parseAt(':inner\n:extra'), {
+      inner: {type: 'pugneum', filter: () => 'p inner'},
+      extra: {type: 'pugneum', filter: () => 'p extra'},
+    });
+    // Nest the contributors so both registrations cross into the private map.
+    const local = link.assemble({
+      type: 'Block',
+      nodes: [first, mode === 'coalesced' ? equal : second, child],
+    });
+    const [a, b, c] = local.nodes.splice(0);
+    const [outer] = a.nodes;
+    const [middle] = b.nodes;
+    const [inner, extra] = c.nodes;
+    outer.nodes.push(middle);
+    middle.nodes.push(inner);
+    inner.nodes.push(parseAt('p temp', extra.filename));
+    local.nodes.push(...parseAt(':build').nodes);
+    filter(local, {build: {type: 'syntax', filter: () => [outer]}});
+    const registry = filter.sources(inner);
+    assert.equal(registry[key], 'p A');
+    assert.equal(
+      registry[middle.filename],
+      mode === 'coalesced' ? 'p A' : 'p B',
+    );
+    if (mode === 'ambiguous') registry[middle.filename] = 'p A';
+    const doc = link.assemble({type: 'Block', nodes: [first, equal]});
+    doc.nodes.push(...parseAt(':reuse', key).nodes);
+    inner.nodes.push(...parseAt(':probe\nimg(src=x)', key).nodes);
+    const seen = [];
+    filter(doc, {
+      reuse: {type: 'syntax', filter: () => [inner]},
+      probe: probeSource(seen),
+    });
+    const expected = [key, mode === 'ambiguous' ? '' : 'p A'];
+    assert.deepEqual(seen, [expected], mode);
+    assert.deepEqual(imageWarnings(doc), [expected], mode);
   }
 });
 

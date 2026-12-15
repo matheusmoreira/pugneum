@@ -1754,6 +1754,17 @@ test('renderer limits follow each path to a shared declaration', () => {
       for (const item of parts) doc.nodes.push(item, ...parseAt('+card').nodes);
       const image = '<img src="x">';
       assert.equal(render(doc), image.repeat(2));
+      if (mode === 'shared') {
+        // Stop validation at the second incoming edge, before its schema
+        // is reused. The first declaration has already reserved its name.
+        for (const stage of [render, link.resolve])
+          assert.throws(() => stage(doc, {compilationLimits: {astNodes: 20}}), {
+            code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+            resource: 'astNodes',
+            filename: reverse ? key + ' [fragment 2]' : key,
+            source: reverse ? source : '',
+          });
+      }
       for (const [index, item] of parts.entries()) {
         const outputBytes = index * Buffer.byteLength(image);
         assert.throws(() => render(doc, {compilationLimits: {outputBytes}}), {

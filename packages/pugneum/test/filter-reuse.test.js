@@ -1279,61 +1279,98 @@ test('a renamed declaration keeps its source when its former publisher returns',
   }
 });
 
-test('a shared allocation projects a declaration with its own Block', () => {
-  const source = 'mixin card\n  img(src=x)';
-  for (const index of [1, 0]) {
-    for (const mode of [
-      'renamed',
-      'unchanged',
-      'transplanted',
-      'edited',
-      'origin',
-    ]) {
-      const parts = [0, 1].map(() => link.assemble(generate(source)));
-      const items = parts.map((part) => part.nodes.pop());
-      const item = items[index];
-      const key = item.filename;
-      const renamed = mode !== 'unchanged';
-      const nodes = renamed ? [generate('p First'), ...parts] : parts;
-      const doc = link.assemble({type: 'Block', nodes});
-      if (mode === 'transplanted') item.nodes = items[1 - index].nodes;
-      const registry = filter.sources(parts[index]);
-      if (mode === 'edited') registry[key] = 'p Other';
-      if (mode === 'origin')
-        registry[Symbol.for('pugneum.generatedSourceOrigins')][key] =
-          'other.pg';
-      item.nodes[0].block.nodes.push(...parseAt(':probe', key).nodes);
-      const [reuse, call] = parseAt(':reuse\n+card').nodes;
-      doc.nodes.push(reuse, call);
-      const seen = [];
-      filter(doc, {
-        reuse: {type: 'syntax', filter: () => [item]},
-        probe: probeSource(seen),
-      });
-      const name = renamed ? key + ' [fragment 2]' : key;
-      const own = mode === 'renamed' || mode === 'unchanged';
-      const expected = own ? [name, source] : [key, ''];
-      const [accepted] = reuse.nodes;
-      const [declaration] = accepted.nodes;
-      assert.equal(accepted.filename, name, mode);
-      for (const record of [
-        declaration,
-        declaration.block,
-        ...declaration.block.nodes,
-      ])
-        assert.equal(record.filename, expected[0], mode);
-      assert.deepEqual(seen, [expected], mode);
-      assert.deepEqual(imageWarnings(doc), [expected], mode);
-      assert.equal(
-        render(doc),
-        (renamed ? '<p>First</p>' : '') +
-          '<img src="x">' +
-          (own ? 'found' : 'missing'),
-        mode,
-      );
-    }
-  }
-});
+for (const mode of [
+  'own',
+  'transplanted',
+  'foreign',
+  'edited',
+  'origin',
+  'restored',
+]) {
+  test(
+    'a shared allocation projects a declaration with its own Block (' +
+      mode +
+      ')',
+    () => {
+      const origin = Symbol.for('pugneum.generatedSourceOrigins');
+      const source = 'mixin card\n  img(src=x)';
+      for (const index of [1, 0]) {
+        for (const renamed of [true, false]) {
+          const parts = [0, 1].map(() => link.assemble(generate(source)));
+          const items = parts.map((part) => part.nodes.pop());
+          const item = items[index];
+          const key = item.filename;
+          const nodes = renamed ? [generate('p First'), ...parts] : parts;
+          const doc = link.assemble({type: 'Block', nodes});
+          if (mode === 'transplanted') item.nodes = items[1 - index].nodes;
+          if (mode === 'foreign')
+            item.nodes = generate(source).nodes.pop().nodes;
+          const registry = filter.sources(item.nodes[0]);
+          item.nodes[0].metadata = Object.freeze({
+            registry,
+            origins: registry[origin],
+          });
+          if (mode === 'edited') registry[key] = 'p Other';
+          if (mode === 'origin' || mode === 'restored')
+            registry[origin][key] = 'other.pg';
+          if (mode === 'restored') {
+            registry[origin][key] = 'host.pg';
+            Object.freeze(item);
+          }
+          item.nodes[0].block.nodes.push(...parseAt(':probe', key).nodes);
+          const [reuse, call] = parseAt(':reuse\n+card').nodes;
+          doc.nodes.push(reuse, call);
+          const seen = [];
+          filter(doc, {
+            reuse: {type: 'syntax', filter: () => [item]},
+            probe: probeSource(seen),
+          });
+          const name = renamed ? key + ' [fragment 2]' : key;
+          const own = mode === 'own' || mode === 'restored';
+          const expected = own ? [name, source] : [key, ''];
+          const [accepted] = reuse.nodes;
+          const [declaration] = accepted.nodes;
+          assert.equal(accepted.filename, name, mode);
+          for (const record of [
+            declaration,
+            declaration.block,
+            ...declaration.block.nodes,
+          ])
+            assert.equal(record.filename, expected[0], mode);
+          assert.deepEqual(seen, [expected], mode);
+          assert.deepEqual(imageWarnings(doc), [expected], mode);
+          assert.equal(
+            render(doc),
+            (renamed ? '<p>First</p>' : '') +
+              '<img src="x">' +
+              (own ? 'found' : 'missing'),
+            mode,
+          );
+
+          const retained = filter.sources(declaration);
+          assert.equal(declaration.metadata.registry, retained);
+          assert.equal(declaration.metadata.origins, retained[origin]);
+          assert.equal(retained === filter.sources(doc), own);
+          if (!own) continue;
+          // The enclosing Block can no longer supply an inherited source.
+          accepted.nodes.pop();
+          const moved = {
+            type: 'Block',
+            nodes: [doc, declaration, doc.nodes.pop()],
+          };
+          declaration.block.nodes.push(...parseAt(':probe', name).nodes);
+          filter(moved, {probe: probeSource(seen)});
+          assert.deepEqual(seen, [expected, expected]);
+          assert.deepEqual(imageWarnings(moved), [expected]);
+          assert.equal(
+            render(moved),
+            (renamed ? '<p>First</p>' : '') + '<img src="x">foundfound',
+          );
+        }
+      }
+    },
+  );
+}
 
 test('a declaration keeps its own spelling across a different enclosing rename', () => {
   for (const mode of ['unrelated', 'edited', 'override']) {

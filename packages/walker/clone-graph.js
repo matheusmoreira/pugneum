@@ -424,8 +424,8 @@ function selectedProperties(value, materialized, select) {
         writable: true,
         configurable: true,
         enumerable:
-          (descriptor || propertyDescriptor(prototype, key))?.enumerable ??
-          true,
+          (descriptor || propertyDescriptor(prototype, key, undefined, select))
+            ?.enumerable ?? true,
       };
     }
     ownDescriptors.set(key, descriptor);
@@ -679,11 +679,21 @@ module.exports.readField = function readField(record, key, fields, options) {
     return value === absent || value === absentOwn ? undefined : value;
   }
   const descriptor = Object.getOwnPropertyDescriptor(record, key);
-  if (
-    descriptor
-      ? Object.hasOwn(descriptor, 'value')
-      : options?.own || !(key in record)
-  ) {
+  let provider = record;
+  if (!descriptor) {
+    if (options?.own || !(key in record)) provider = null;
+    else if (options?.select) {
+      // Own fields belong to the submitted schema role. An inherited
+      // field may still be masked by a pending deletion on its prototype.
+      provider = Object.getPrototypeOf(record);
+      while (
+        provider &&
+        (!options.select(provider, key) || !Object.hasOwn(provider, key))
+      )
+        provider = Object.getPrototypeOf(provider);
+    }
+  }
+  if (!provider || (descriptor && Object.hasOwn(descriptor, 'value'))) {
     if (!records) observedData.set(fields, (records = new Map()));
     if (!data) records.set(record, (data = new Map()));
     data.set(
@@ -693,7 +703,8 @@ module.exports.readField = function readField(record, key, fields, options) {
     return descriptor?.value;
   }
   if (!captured) fields.set(record, (captured = new Map()));
-  const value = record[key];
+  const value =
+    provider === record ? record[key] : Reflect.get(provider, key, record);
   captured.set(key, value);
   return value;
 };
@@ -739,7 +750,7 @@ function materializedFields(record, fields, project = true) {
   return captured;
 }
 
-function propertyDescriptor(value, key, omissions) {
+function propertyDescriptor(value, key, omissions, select) {
   for (
     let prototype = value;
     prototype !== null;
@@ -748,6 +759,7 @@ function propertyDescriptor(value, key, omissions) {
     // A nearer accepted absence already guarantees an undefined lookup,
     // independent of the order in which copies are finalized.
     if (omissions?.get(prototype)?.has(key)) return;
+    if (select && !select(prototype, key)) continue;
     const descriptor = Object.getOwnPropertyDescriptor(prototype, key);
     if (descriptor) return descriptor;
   }

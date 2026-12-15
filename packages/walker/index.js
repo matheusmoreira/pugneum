@@ -8,6 +8,7 @@ const locatedDependency = Symbol('located dependency root');
 const collectValidatedTypes = Symbol.for('pugneum.collectValidatedTypes');
 const collectValidatedFields = Symbol.for('pugneum.collectValidatedFields');
 const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
+const selectCloneProperty = Symbol.for('pugneum.selectCloneProperty');
 const collectSourceRegistries = Symbol.for('pugneum.collectSourceRegistries');
 const retainedSources = Symbol.for('pugneum.sourceRegistry');
 const generatedOrigins = Symbol.for('pugneum.generatedSourceOrigins');
@@ -1282,6 +1283,7 @@ function validateAST(ast, options) {
   const completed = new WeakMap();
   const recordObjects = new WeakSet();
   const cloneFields = options[collectCloneFields];
+  const select = cloneFields && options[selectCloneProperty];
   const validationState = {
     active,
     allowAliases,
@@ -1289,6 +1291,7 @@ function validateAST(ast, options) {
     // Cache values read by validation independently of the extra fields a
     // graph copy needs, such as the opaque members of an optional list.
     fields: cloneFields || options[collectValidatedFields],
+    fieldOptions: select && {select},
     cloneFields,
     sourceRegistries: options[collectSourceRegistries],
     deferredRoots:
@@ -1620,7 +1623,12 @@ function readCoordinate(node, field, state, occurrence) {
       if (!first) owners.set(node, occurrence);
       else if (first !== occurrence) fields = undefined;
     }
-    coordinates[field] = cloneGraph.readField(node, field, fields);
+    coordinates[field] = cloneGraph.readField(
+      node,
+      field,
+      fields,
+      state.fieldOptions,
+    );
   }
   return coordinates[field];
 }
@@ -1866,7 +1874,12 @@ function captureSourceRegistry(node, state) {
 // A transaction can then copy those objects with their metadata aliases while
 // ordinary data descriptors and unrelated application getters stay intact.
 function readEdge(record, key, state, options) {
-  return cloneGraph.readField(record, key, state.fields, options);
+  return cloneGraph.readField(
+    record,
+    key,
+    state.fields,
+    options || state.fieldOptions,
+  );
 }
 
 // A validated list is an attachment even when it has no members. Expose its

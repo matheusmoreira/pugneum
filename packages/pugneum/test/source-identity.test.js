@@ -1357,6 +1357,76 @@ test('independent registrations follow their shared provider through a split', (
   }
 });
 
+for (const field of ['source', 'origin']) {
+  test('detached contributors keep their own ' + field + ' history', () => {
+    const source = 'img(src=b)';
+    for (const before of [false, true]) {
+      for (const reverse of [false, true]) {
+        for (const index of [0, 1]) {
+          for (const mode of ['shared', 'restored', 'override', 'split']) {
+            const inputs = [
+              make(field === 'source' ? 'img(src=a)' : source),
+              make(source),
+            ];
+            const key = inputs[0].nodes[0].filename;
+            const table = (doc) => {
+              const registry = filter.sources(doc);
+              return field === 'source' ? registry : registry[origins];
+            };
+            if (field === 'origin') table(inputs[0])[key] = 'old.pg';
+            const previous = table(inputs[0])[key];
+            const detached = (parts) =>
+              parts.map((part) => part.nodes.pop())[index];
+            let item = before && detached(inputs);
+            const parts = inputs.map((part) => link.assemble(part));
+            item ||= detached(parts);
+            table(parts[0])[key] = table(parts[1])[key];
+            if (reverse) parts.reverse();
+            const joined = link.assemble(block(...parts));
+            let doc = joined;
+            if (mode !== 'shared') {
+              const copy = walk(joined, null, {clone: true});
+              if (mode === 'restored') {
+                table(copy)[key] = previous;
+                doc = link.assemble(copy);
+              } else {
+                const fork = link.assemble(copy, {
+                  sources: {[key]: 'p Override'},
+                });
+                doc =
+                  mode === 'split' ? link.assemble(block(copy, fork)) : fork;
+              }
+            }
+            const live = mode === 'restored' ? index === 0 : index === 1;
+            const text =
+              mode === 'override' ? 'p Override' : filter.sources(doc)[key];
+            reuseAllocation(doc, doc, item, [key, live ? text : '']);
+          }
+        }
+      }
+    }
+  });
+}
+
+test('a shared override can return to either contributing allocation', () => {
+  for (const index of [1, 0]) {
+    const source = 'img(src=accepted)';
+    const parts = [make('img(src=a)'), make('img(src=b)')];
+    const item = parts.map((part) => part.nodes.pop())[index];
+    const key = item.filename;
+    const branches = parts.map((part) =>
+      link.assemble(part, {sources: {[key]: source}}),
+    );
+    const doc = link.assemble(block(...branches));
+    const [give] = parseAt(':give').nodes;
+    doc.nodes.push(give);
+    filter(doc, {give: {type: 'syntax', filter: () => [item]}});
+    const accepted = walk(give.nodes[0], null, {clone: true});
+    const original = branches[index];
+    reuseAllocation(original, original, accepted, [key, source]);
+  }
+});
+
 test('a manual rename cannot claim a new or former allocation', () => {
   const source = 'img(src=x)';
   for (const reserve of [false, true]) {

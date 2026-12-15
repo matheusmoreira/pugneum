@@ -2442,3 +2442,73 @@ test('compact cells preserve independent abbreviation titles', () => {
   ])
     for (const pad of ['', ' ']) checkAdjacentCells(left, html, pad);
 });
+
+test('a literal bracket opener in cell prose leaves the next delimiter active', () => {
+  for (const sigil of ['@', '!', '^'])
+    for (const count of [1, 3, 5])
+      for (const pipe of ['|', '│'])
+        for (const pad of ['', ' '])
+          for (const tagged of [false, true]) {
+            const word = '\\'.repeat(count) + sigil + '[';
+            const printed = '\\'.repeat((count - 1) / 2) + sigil + '[';
+            const head = tagged ? 'td(class="a")' : 'td';
+            const first = tagged ? head + ' ' + word : word;
+            for (const last of ['next', 'next]']) {
+              const row = [pipe, first, pipe, last, pipe].join(pad);
+              const {src, html} = roundTrip(row);
+              assert.equal(
+                src,
+                'table\n  tbody\n    tr\n      ' +
+                  head +
+                  ' ' +
+                  word +
+                  '\n      td ' +
+                  last,
+                row,
+              );
+              assert.equal(
+                html,
+                '<table><tbody><tr><td' +
+                  (tagged ? ' class="a"' : '') +
+                  '>' +
+                  printed +
+                  '</td><td>' +
+                  last +
+                  '</td></tr></tbody></table>',
+                row,
+              );
+            }
+          }
+});
+
+test('escaped openers preserve ordinary row groups and backslash pairs', () => {
+  for (const [left, visible] of [
+    ['[a|b]', '[a|b]'],
+    ['\\@(a|b)', '@(a|b)'],
+    ['[\\@[a|b]', '[@[a|b]'],
+    ['(\\![a|b)', '(![a|b)'],
+    ['"\\^[a|b"', '"^[a|b"'],
+    ['\\@[a\\|b', '@[a|b'],
+  ]) {
+    const row = '| ' + left + ' | next |';
+    assert.equal(
+      roundTrip(row).html,
+      '<table><tbody><tr><td>' +
+        visible +
+        '</td><td>next</td></tr></tbody></table>',
+      row,
+    );
+  }
+  for (const sigil of ['@', '!', '^'])
+    for (const even of [2, 4]) {
+      const live = '\\'.repeat(even) + sigil + '[r a|b]';
+      for (const pipe of ['|', '│']) {
+        const row = [pipe, live, pipe, 'next', pipe].join(' ');
+        assert.equal(
+          tableFilter.filter(row, {}),
+          'table\n  tbody\n    tr\n      td ' + live + '\n      td next',
+          row,
+        );
+      }
+    }
+});

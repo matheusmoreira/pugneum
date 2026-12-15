@@ -885,3 +885,24 @@ test('README error table matches parser-coded error sites and names the limit', 
   assert.match(errorSection, /fixed parser nesting limit is 256/);
   assert.match(errorSection, /malformed streams are not grammar diagnostics/);
 });
+
+test('the literal opener helper recognizes one escape at the supplied cursor', () => {
+  for (const sigil of ['@', '!', '^']) {
+    const line = '🚲\\' + sigil + '[rest';
+    assert.equal(parse.isEscapedBracketOpener(line, 2), true);
+    for (const start of [-1, 0, 1, 3, 4, 5, 6, 12, undefined, '2'])
+      assert.equal(parse.isEscapedBracketOpener(line, start), false);
+  }
+  for (const spelling of [
+    null,
+    [],
+    '\\*(',
+    '\\#' + '{',
+    '\\@(',
+    '\\*[',
+    '\\@',
+    '\\[',
+    '\\\\@[',
+  ])
+    assert.equal(parse.isEscapedBracketOpener(spelling, 0), false);
+});

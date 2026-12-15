@@ -4525,3 +4525,44 @@ test('a hidden closer can release only its own part of a shared wrapper', () => 
     '<strong>(<del>@[</del>])' + h(second) + '</strong>',
   );
 });
+
+test('only a spare bracket can pair an example across a proposed title', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  for (const word of ['?(\\@[)]', '?(*(\\@[)])'])
+    for (const marker of ['\\@[', '\\^[', '\\![']) {
+      const start = word + ' ' + marker + 'x)';
+      const standalone = h(start);
+      assert.match(standalone, /<abbr title=/);
+      for (const tail of ['', ' y']) {
+        const pair = marker + 'x)' + tail + ']';
+        const joined = word + ' ' + pair;
+        const expected = h(word) + ' ' + h(pair);
+        assert.equal(
+          parse.scanInlineGroup(joined, 0),
+          parse.scanInlineGroup(word, 0),
+          joined,
+        );
+        assert.equal(h(joined), expected, joined);
+        assert.equal(
+          h('*(' + joined + ')'),
+          '<strong>' + expected + '</strong>',
+          joined,
+        );
+        // Inside a link this bracket is required by the label. A second
+        // free bracket allows both the label and the example to close.
+        const label = '@[r ' + joined;
+        assert.equal(
+          h(label),
+          '<a href="/r">' + standalone + tail + '</a>',
+          label,
+        );
+        if (word.includes('*('))
+          assert.equal(
+            h(label + ']'),
+            '<a href="/r">' + expected + '</a>',
+            label,
+          );
+      }
+    }
+});

@@ -83,6 +83,120 @@ test('reintroducing a consumed scalar invocation keeps the text promise', () => 
   walk.validate(doc, {allowAliases: false});
 });
 
+test('syntax inherits the surviving body of a consumed invocation', () => {
+  for (const split of [true, false]) {
+    for (const override of [true, false]) {
+      const doc = parseAt(':verbatim:text\n  hello');
+      const input = doc.nodes[0].block.nodes[0];
+      const body = parseAt('p Right');
+      Object.setPrototypeOf(input, {block: body});
+      if (split) filter(doc, {});
+      const [reuse] = parseAt(':reuse').nodes;
+      doc.nodes.push(reuse);
+      filter(doc, {
+        reuse: {
+          type: 'syntax',
+          filter() {
+            const tag = Object.assign(Object.create(input), {
+              type: 'Tag',
+              name: 'section',
+              attrs: [],
+              attributeBlocks: [],
+            });
+            if (override) tag.block = parseAt('p Own');
+            return [tag];
+          },
+        },
+      });
+      assert.equal(input.block, body);
+      assert.equal(
+        render(doc),
+        override
+          ? 'hello<section><p>Own</p></section>'
+          : 'hello<section><p>Right</p></section>',
+      );
+    }
+  }
+});
+
+test('syntax captures surviving schema getters once on the derived record', () => {
+  const doc = parseAt(':verbatim:text\n  hello\n:reuse');
+  const [outer, reuse] = doc.nodes;
+  const input = outer.block.nodes[0];
+  const tag = Object.assign(Object.create(input), {type: 'Tag'});
+  const values = {
+    name: 'section',
+    attrs: [{name: 'title', val: 'Kept'}],
+    block: parseAt('p Right'),
+  };
+  const seen = new Set();
+  const provider = {
+    get unrelated() {
+      assert.fail('application getter was read');
+    },
+  };
+  for (const [key, value] of Object.entries(values))
+    Object.defineProperty(provider, key, {
+      get() {
+        assert.equal(this, tag);
+        assert.equal(seen.has(key), false);
+        seen.add(key);
+        return value;
+      },
+    });
+  Object.setPrototypeOf(input, provider);
+  tag.metadata = values;
+  filter(doc, {reuse: {type: 'syntax', filter: () => [tag]}});
+  const [copy] = reuse.nodes;
+  assert.deepEqual(seen, new Set(Object.keys(values)));
+  assert.equal(copy.block, copy.metadata.block);
+  assert.equal(copy.attrs, copy.metadata.attrs);
+  assert.equal(
+    render(doc),
+    'hello<section title="Kept"><p>Right</p></section>',
+  );
+});
+
+test('syntax requires a live inherited body and rolls back a failed lookup', () => {
+  const doc = parseAt(':verbatim:text\n  hello\n:reuse');
+  const [outer, reuse] = doc.nodes;
+  const input = outer.block.nodes[0];
+  const provider = {};
+  Object.setPrototypeOf(input, provider);
+  const before = Object.getOwnPropertyDescriptors(input);
+  const tag = Object.assign(Object.create(input), {
+    type: 'Tag',
+    name: 'section',
+    attrs: [],
+  });
+  const run = () => filter(doc, {reuse: {type: 'syntax', filter: () => [tag]}});
+  assert.throws(run, {
+    code: 'PUGNEUM:INVALID_FILTER_OUTPUT',
+    message: /\.block/,
+  });
+  assert.equal(outer.type, 'Filter');
+  assert.equal(reuse.type, 'Filter');
+  assert.deepEqual(Object.getOwnPropertyDescriptors(input), before);
+  provider.block = parseAt('p Right');
+  assert.equal(render(run()), 'hello<section><p>Right</p></section>');
+});
+
+test('a consumed structured result exposes its inherited text value', () => {
+  const doc = parseAt(':verbatim:first\n:reuse');
+  const input = doc.nodes[0].block.nodes[0];
+  input.val = 'stale';
+  Object.setPrototypeOf(input, {val: 'live'});
+  filter(doc, {
+    first: {type: 'syntax', filter: () => [{type: 'Text', val: 'first'}]},
+    reuse: {
+      type: 'syntax',
+      filter: () => [Object.assign(Object.create(input), {type: 'Text'})],
+    },
+  });
+  assert.equal(input.val, 'live');
+  assert.equal(render(doc), 'firstlive');
+});
+
 test('a later failure rolls back reintroduced syntax and permits a retry', () => {
   const doc = parseAt(':text:reuse\n:reuse\n:late');
   const before = structuredClone(doc);

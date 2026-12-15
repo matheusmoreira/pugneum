@@ -372,13 +372,22 @@ function filterInputs(fields) {
     return view(record, tree);
   }
 
-  // The validated list may move to a rewritten invocation or through a
-  // compiler-created wrapper. Keep its accepted slots and descendants on
-  // the new Block edge without reviving attachments of the old Filter.
-  function bindBlock(record, accepted) {
-    live.set(record, accepted);
-    accepted.attachments.add(record, 'nodes');
-    cloneGraph.readField(record, 'nodes', accepted.fields);
+  // A rewrite creates a new schema role. Keep that role and its value
+  // together until the enclosing body is consumed. Only coordinates can
+  // survive from the old validation. A Block keeps the new validation's
+  // list slots and descendants, including through a compiler-made wrapper.
+  function bindOutput(record, accepted, inputFields) {
+    const shape = filterFields.Filter.outputs[accepted ? 'syntax' : 'text'];
+    const retained = new Map();
+    for (const key of shape.write) retained.set(key, record[key]);
+    retained.set(shape.lineFlag, undefined);
+    for (const key of locationFields)
+      retained.set(key, cloneGraph.readField(record, key, inputFields));
+    if (accepted) {
+      live.set(record, accepted);
+      accepted.attachments.add(record, 'nodes');
+      accepted.fields.set(record, retained);
+    } else output.set(record, retained);
   }
 
   return {
@@ -394,7 +403,7 @@ function filterInputs(fields) {
     },
     wrap(record, parent) {
       const accepted = live.get(parent);
-      if (accepted) bindBlock(record, accepted);
+      if (accepted) bindOutput(record, accepted);
     },
     attachment(record, key) {
       if (live.has(record)) initial.attachments.add(record, key);
@@ -411,19 +420,22 @@ function filterInputs(fields) {
       live.delete(record);
       output.delete(record);
     },
-    // Inherit only the invocation coordinates that survived the rewrite.
-    rewritten(record, location, accepted) {
+    rewritten(record, location, accepted, inBody) {
       const active = live.get(record);
       if (!live.delete(record)) return;
-      if (accepted?.inBody) bindBlock(record, accepted);
+      if (inBody) {
+        bindOutput(record, accepted, location ? undefined : active.fields);
+        return;
+      }
+      // At the document boundary only inherited coordinates can still
+      // depend on providers accepted before the rewrite.
       if (location) return;
       const captured = active.fields.get(record);
       if (!captured) return;
       const retained = new Map();
       for (const key of locationFields)
         if (captured.has(key)) retained.set(key, captured.get(key));
-      if (accepted?.inBody) accepted.fields.set(record, retained);
-      else if (retained.size) {
+      if (retained.size) {
         output.set(record, retained);
         retainedCoordinates = true;
       }
@@ -1799,7 +1811,7 @@ function rewriteFilter(node, type, value, context, {location, accepted} = {}) {
     for (const field of locationFields)
       writeFilterField(node, field, location[field]);
   if (scalar) setFilterOutputType(node, type, context);
-  context.inputs.rewritten(node, location, accepted);
+  context.inputs.rewritten(node, location, accepted, context.inBody);
 }
 
 function applyFilterResult(
@@ -2140,14 +2152,29 @@ function runIncludeFilter(
 function finalizeTypedFilterOutput(node, context) {
   const type = node[filterOutputType];
   if (type === undefined) return;
-  if (node.type !== 'Text')
+  Reflect.deleteProperty(node, filterOutputType);
+  context.typedOutputs.delete(node);
+  const retained = context.inputs.output.get(node);
+  const nested = retained?.get('type') === 'Text';
+  if (!nested && node.type !== 'Text')
     throw new Error('Internal typed filter output is not a Text node');
+  const text = nested ? retained.get('val') : node.val;
+  const html = type === 'text' ? escapeFilterText(text) : text;
+  if (nested) {
+    // Serialization sees the finalized value. If a callback already
+    // repurposed the record, a fresh attachment must see the caller's edit.
+    retained.set('val', html);
+    if (
+      Object.getOwnPropertyDescriptor(node, 'type')?.value !== 'Text' ||
+      Object.getOwnPropertyDescriptor(node, 'val')?.value !== text
+    )
+      return;
+  }
   if (type === 'text') {
-    const text = node.val;
-    node.val = escapeFilterText(text);
+    node.val = html;
     Object.defineProperty(node, literalText, {
       configurable: true,
-      value: {html: node.val, text},
+      value: {html, text},
     });
   }
   // A finalized Text node may be used directly in a later filter body.
@@ -2155,12 +2182,8 @@ function finalizeTypedFilterOutput(node, context) {
   const input = context.inputOrigins.get(node);
   Object.defineProperty(node, scalarBody, {
     configurable: true,
-    value: input?.origin
-      ? {...input, html: node.val, identity: Symbol()}
-      : null,
+    value: input?.origin ? {...input, html, identity: Symbol()} : null,
   });
-  Reflect.deleteProperty(node, filterOutputType);
-  context.typedOutputs.delete(node);
 }
 
 function hasSourceChanges(context, options) {

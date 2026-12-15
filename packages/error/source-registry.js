@@ -648,14 +648,14 @@ function merge(...registries) {
   return copyRegistry(registries);
 }
 
-function copyRegistry(registries, retain) {
+function copyRegistry(registries, retain, fields) {
   const sources = Object.create(null);
   const origins = Object.create(null);
   const allocations = new Map();
   const publishers = new Map();
   for (const registry of registries) {
     overlaySources(sources, registry);
-    const incoming = originsOf(registry);
+    const incoming = originsOf(registry, fields);
     const excluded = physicalNames(registry);
     copyEntries(origins, incoming, undefined, false, false, excluded);
     mergeAllocations(sources, allocations, registry, incoming, publishers);
@@ -882,8 +882,8 @@ function mergeAllocations(
 // A declaration moved under a different contributor cannot use the
 // shared entry as its own publisher. Keep a private reference that can
 // still recognize a later copy of its actual registration set.
-function privateReference(registry) {
-  const copy = copyRegistry([registry]);
+function privateReference(registry, fields) {
+  const copy = copyRegistry([registry], undefined, fields);
   assignFamily(copy, {
     contributors: sourceFamilies(syntaxFamily(registry)),
     privateReference: true,
@@ -894,7 +894,7 @@ function privateReference(registry) {
 // Related copies can be edited independently. Compare source and origin
 // descriptors without reading either provider, including a copied reader's
 // original receiver. Physical refreshes can also remove the text entirely.
-function equivalentSources(left, right, restricted) {
+function equivalentSources(left, right, restricted, fields) {
   const identify = sourceEntryIdentities();
   const family = syntaxCopies.get(left);
   const sameFamily = family === syntaxCopies.get(right);
@@ -936,7 +936,10 @@ function equivalentSources(left, right, restricted) {
   const other = physicalNames(right);
   if ((physical?.size ?? 0) !== (other?.size ?? 0)) return false;
   for (const key of physical || []) if (!other.has(key)) return false;
-  const a = Object.getOwnPropertyDescriptor(left, originsKey);
+  const captured = fields?.get(left);
+  const a = captured?.has(originsKey)
+    ? {value: captured.get(originsKey)}
+    : Object.getOwnPropertyDescriptor(left, originsKey);
   const b = Object.getOwnPropertyDescriptor(right, originsKey);
   return (
     !a?.get &&
@@ -970,15 +973,18 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
   const aliases = new Map();
   const localReferences = new Set();
   let checked = revisions.current;
-  function match(registry, family, restricted) {
+  function match(registry, family, restricted, candidate) {
+    const cache = candidate?.aliases || aliases;
     const selected = family
       .values()
-      .find((candidate) => equivalentSources(registry, candidate, restricted));
-    if (!aliases.has(registry)) {
-      queries.add(syntaxFamily(registry), registry);
-      aliases.set(registry, new Map());
+      .find((published) =>
+        equivalentSources(registry, published, restricted, candidate?.fields),
+      );
+    if (!cache.has(registry)) {
+      if (!candidate) queries.add(syntaxFamily(registry), registry);
+      cache.set(registry, new Map());
     }
-    aliases.get(registry).set(restricted, selected);
+    cache.get(registry).set(restricted, selected);
     return selected;
   }
   function invalidate(family) {
@@ -1022,14 +1028,14 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     }
     for (const family of changed) refresh?.(family);
   }
-  function publisher(registry, restricted = false) {
+  function publisher(registry, restricted = false, candidate) {
     synchronize();
     if (registries.has(registry)) return registry;
-    const matches = aliases.get(registry);
+    const matches = (candidate?.aliases || aliases).get(registry);
     if (matches?.has(restricted)) return matches.get(restricted);
     const family = families.get(syntaxCopies.get(registry));
     if (!family) return;
-    return match(registry, family, restricted);
+    return match(registry, family, restricted, candidate);
   }
   function publish(registry) {
     if (registries.has(registry)) return;
@@ -1093,15 +1099,15 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
 
   // A restricted miss is a decision. A waiting declaration cannot
   // establish ownership from the enclosing invocation's coordinates.
-  function declarationPublisher(record, registry, parent, key) {
+  function declarationPublisher(record, registry, parent, key, candidate) {
     if (!registry) return;
     if (
       isGeneratedBinding(record, registry) ||
       (parent?.waiting &&
         requiresPublisher(parent.waiting, generatedEntry(registry, key)))
     )
-      return publisher(registry, true) || independentInput;
-    return publisher(registry);
+      return publisher(registry, true, candidate) || independentInput;
+    return publisher(registry, false, candidate);
   }
   function referenceFor(record, reference) {
     const registry = roots.get(record);
@@ -1778,6 +1784,9 @@ function trackLocations(
   // path without mutating the candidate or advancing the live transaction.
   function syntaxScopes(invocation, completed, fields) {
     const inherited = carriers.owners.get(invocation);
+    // A candidate can have an accepted origin table that differs from the
+    // caller's current map. Keep these matches local to this admission.
+    const candidate = fields && {fields, aliases: new Map()};
     let identify;
 
     // A generated Block identifies its own contributor. An ordinary
@@ -1884,6 +1893,7 @@ function trackLocations(
         registry,
         owners.get(parent) || outer,
         key,
+        candidate,
       );
     }
 
@@ -2053,7 +2063,7 @@ function trackLocations(
         let target = carrier === independentInput ? undefined : carrier;
         if (scope.separate && target) {
           if (!isolated.has(registry))
-            isolated.set(registry, privateReference(registry));
+            isolated.set(registry, privateReference(registry, fields));
           target = isolated.get(registry);
         } else if (
           !carrier &&

@@ -6677,3 +6677,51 @@ test('a nested serialization error uses the accepted filter name', () => {
     );
   }
 });
+
+test('syntax annotation failures retain their invocation and allow retry', () => {
+  const source = ':text\n  earlier\n:emit';
+  for (const [key, cause, detail] of [
+    ['line', null, 'null'],
+    ['column', Symbol('bad'), 'Symbol(bad)'],
+    ['filename', Object.create(null), '[unprintable thrown value]'],
+  ]) {
+    const doc = parseAt(source, 'host.pg');
+    const [first, emit] = doc.nodes;
+    const [mixin] = parseAt('mixin m(x)\n  p Hi', 'host.pg').nodes;
+    const parameter = mixin.args[0];
+    const value = parameter[key];
+    let reads = 0;
+    Object.defineProperty(parameter, key, {
+      configurable: true,
+      get() {
+        if (++reads === 1) throw cause;
+        return value;
+      },
+    });
+    const run = () =>
+      filter(
+        doc,
+        {emit: {type: 'syntax', filter: () => [mixin]}},
+        {sources: {'host.pg': source}},
+      );
+    assert.throws(
+      run,
+      {
+        code: 'PUGNEUM:INVALID_FILTER_OUTPUT',
+        msg: "Filter 'emit' (type syntax) returned invalid AST: " + detail,
+        filename: 'host.pg',
+        source,
+        line: 3,
+        column: 1,
+      },
+      key,
+    );
+    assert.equal(reads, 1);
+    assert.equal(first.type, 'Filter');
+    assert.equal(emit.type, 'Filter');
+    assert.equal(run(), doc);
+    assert.equal(reads, 2);
+    assert.equal(first.val, 'earlier');
+    assert.equal(emit.nodes[0].args[0].name, 'x');
+  }
+});

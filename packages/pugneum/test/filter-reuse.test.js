@@ -1968,6 +1968,35 @@ test('two references to the same declaration map check their own enclosing Block
   }
 });
 
+test('shared ordinary bodies keep their own nested publisher', () => {
+  const source = 'mixin inner\n  img(src=child)\n+inner';
+  const inner = generate(source);
+  const key = inner.nodes[0].filename;
+  inner.nodes[0].nodes = parseAt(source, key).nodes;
+  const body = {type: 'Block', nodes: [inner]};
+  const doc = filter(parseAt(':make\n:other'), {
+    make: {type: 'pugneum', filter: () => 'mixin a\n  p first'},
+    other: {type: 'pugneum', filter: () => 'mixin b\n  p second'},
+  });
+  // These two generated paths share a registry. Preflight can visit the
+  // ordinary body's children once. Both calls still enter the inner root.
+  for (const item of doc.nodes) item.nodes[0].block = body;
+  doc.nodes.push(...parseAt('+a\n+b').nodes);
+  const expected = [key + ' [fragment 2]', source];
+  assert.deepEqual(imageWarnings(doc), [expected, expected]);
+
+  // An unrelated declaration needs both an active and a private copy.
+  const parts = [0, 1].map(() =>
+    link.assemble(generate('mixin local\n  p X', 'other.pg')),
+  );
+  const [first, second] = parts.map((part) => part.nodes.pop());
+  second.nodes = [first.nodes[0]];
+  const mixed = link.assemble({type: 'Block', nodes: parts});
+  mixed.nodes.push(first, second);
+  doc.nodes.push(mixed);
+  assert.deepEqual(imageWarnings(doc), [expected, expected]);
+});
+
 test('shared ordinary children reserve each source once', () => {
   const {createCompilationContext} = require('pugneum-error');
   const parts = [0, 1].map(() => link.assemble(generate('p child')));

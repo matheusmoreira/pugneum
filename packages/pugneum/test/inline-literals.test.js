@@ -494,3 +494,97 @@ test('table argument quoting preserves a quoted abbreviation term', () => {
           assert.equal(pg.render(define + source), expected, source);
       }
 });
+
+test('children keep matching quotes inside a rich abbreviation term', () => {
+  const define = definitions + 'mixin show(x)\n  b #{x}\n';
+  for (const q of ["'", '"']) {
+    const quoted = q + 'hello | world' + q;
+    const term = (s) => '?(' + q + s + q + ' title)';
+    const wrap = (s) => '<abbr title="title">' + s + '</abbr>';
+    const call = '#(+show(' + quoted + '))';
+    for (const [source, html] of [
+      [call, '<b>hello | world</b>'],
+      ['#(i(title=' + quoted + ') body)', '<i title="hello | world">body</i>'],
+      ['@(' + q + '/hello' + q + ' text)', '<a href="/hello">text</a>'],
+      [
+        '!(p)(title=' + quoted + ')',
+        '<img src="p" alt="" title="hello | world">',
+      ],
+      [
+        '@[r text](title=' + quoted + ')',
+        '<a href="/r" title="hello | world">text</a>',
+      ],
+      ['`(' + quoted + ')', '<code>' + quoted + '</code>'],
+      ['*(' + quoted + ')', '<strong>' + quoted + '</strong>'],
+      [term(call), wrap('<b>hello | world</b>')],
+    ]) {
+      const item = term(source);
+      for (const [outer, expected] of [
+        [item, wrap(html)],
+        ['*(' + item + ')', '<strong>' + wrap(html) + '</strong>'],
+        [term(item), wrap(wrap(html))],
+      ]) {
+        const input = outer + ' *(next)';
+        assert.equal(parse.scanInlineGroup(input, 0), outer.length, input);
+        assert.equal(
+          parse.prepareInlineText(input).scanInlineGroup(0),
+          outer.length,
+          input,
+        );
+        const raw = lex(define + 'p ' + input);
+        const expanded = parse.expandInline(raw);
+        assert.deepEqual(parse(raw), parse(expanded));
+        assert.equal(
+          pg.render(define + 'p ' + input),
+          '<p>' + expected + ' <strong>next</strong></p>',
+          input,
+        );
+        assert.equal(
+          pg.render(define + ':table\n  | ' + outer + ' | next |'),
+          '<table><tbody><tr><td>' +
+            expected +
+            '</td><td>next</td></tr></tbody></table>',
+          outer,
+        );
+      }
+    }
+    const incomplete = '?(' + q + call + ' title)';
+    assert.equal(parse.scanInlineGroup(incomplete, 0), -1, incomplete);
+    assert.throws(
+      () => parse(lex('p ' + incomplete)),
+      {code: 'PUGNEUM:INVALID_ABBR'},
+      incomplete,
+    );
+  }
+});
+
+test('a quoted term can contain both quote styles after generation', () => {
+  const defs = 'mixin show(x)\n  b #{x}\n';
+  const call = '#(+show(#{x}))';
+  for (const [a, b] of [
+    ["'", '"'],
+    ['"', "'"],
+  ]) {
+    const term = '?(' + a + '?(' + b + call + b + ' inner)' + a + ' outer)';
+    const html =
+      '<abbr title="outer"><abbr title="inner"><b>#{x}</b></abbr></abbr>';
+    const prefix = '🚲 #{v} ';
+    const view = parse.prepareInlineText(prefix + term + ' *(x)');
+    assert.equal(
+      view.scanInlineGroup(prefix.length),
+      prefix.length + term.length,
+      term,
+    );
+    assert.equal(pg.render(defs + 'p ' + term), '<p>' + html + '</p>', term);
+    const first = term.replace(' inner)', '\r\n     inner)');
+    const body = defs + 'p.\r\n  ' + first + '\r\n  Done';
+    assert.equal(pg.render(body), '<p>' + html + '\nDone</p>', body);
+    assert.equal(
+      pg.render(defs + ':table\n  | ' + term + ' | next |'),
+      '<table><tbody><tr><td>' +
+        html +
+        '</td><td>next</td></tr></tbody></table>',
+      term,
+    );
+  }
+});

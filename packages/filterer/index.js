@@ -530,6 +530,23 @@ function retainedProperties(changes) {
   return (record, key) => !changes.get(record)?.remove.includes(key);
 }
 
+// Syntax admission and final publication can both encounter one registry
+// shared by declarations that chose different publishers. A miss contributes
+// a group too. Only unanimous choices can redirect every alias in the graph.
+function planDeclarationAliases(plans, registry, groups, alias) {
+  for (const [target, declarations] of groups || []) {
+    if (!target || target === registry) continue;
+    if (groups.size === 1) {
+      alias((plans.shared ??= new Map()), registry, target);
+      continue;
+    }
+    const plan = new Map();
+    alias(plan, registry, target);
+    plans.scoped ??= new Map();
+    for (const record of declarations) plans.scoped.set(record, plan);
+  }
+}
+
 function acceptGeneratedOutput(
   ast,
   {records, accepted},
@@ -555,7 +572,7 @@ function acceptGeneratedOutput(
     }
   const {ownedRegistries} = context.sourceState;
   const locations = context.sourceState.options[filterLocations];
-  let aliases;
+  const plans = {};
   // Classify the entire candidate first. A Block publishes its own map even
   // when an earlier copy could currently satisfy a declaration's reference.
   const incoming = new Set();
@@ -587,7 +604,7 @@ function acceptGeneratedOutput(
     for (const {sources, previous, origins} of context.sourceState
       .originDescriptors)
       if (previous && (ownedRegistries.has(sources) || registries.has(sources)))
-        (aliases ??= new Map()).set(previous, origins);
+        (plans.shared ??= new Map()).set(previous, origins);
   let incomingAliases;
   function alias(map, registry, published) {
     map.set(registry, published);
@@ -595,7 +612,7 @@ function acceptGeneratedOutput(
     if (origins && !incoming.has(origins)) map.set(origins, tableOf(published));
     if (incoming.has(published)) (incomingAliases ??= new Set()).add(map);
   }
-  let projected, scoped;
+  let projected;
   for (const registry of registries || []) {
     let published;
     if (!incoming.has(registry)) {
@@ -609,27 +626,18 @@ function acceptGeneratedOutput(
           {incoming, roots},
           context.sourceState.completedSources,
         );
-        const groups = projected.get(registry);
-        if (groups?.size === 1) [published] = groups.keys();
-        else if (groups) {
-          for (const [target, declarations] of groups) {
-            if (!target) continue;
-            const plan = new Map();
-            alias(plan, registry, target);
-            scoped ??= new Map();
-            for (const record of declarations) scoped.set(record, plan);
-          }
-        }
+        planDeclarationAliases(plans, registry, projected.get(registry), alias);
       }
     }
     if (published && published !== registry)
-      alias((aliases ??= new Map()), registry, published);
-    if (aliases?.has(registry)) fields ||= schemaFields;
+      alias((plans.shared ??= new Map()), registry, published);
+    if (plans.shared?.has(registry)) fields ||= schemaFields;
     if (ownedRegistries.has(registry)) {
       const origins = tableOf(registry);
       if (registries.has(origins)) ownedRegistries.set(origins, origins);
     }
   }
+  const {shared: aliases, scoped} = plans;
   if (scoped) fields ||= schemaFields;
   if (fields) {
     const select = retainedProperties(changes);
@@ -778,7 +786,7 @@ function rootSourceProjection(root, retained, options, fields) {
   const locations = options[filterLocations];
   const occurrences = [];
   const attachments = syntaxAttachments();
-  const references = new Set([retained]);
+  const references = new Map();
   const prototype = Symbol('prototype');
   const fixed = new WeakSet([root]);
   function remap(node, key, value, context) {
@@ -830,13 +838,18 @@ function rootSourceProjection(root, retained, options, fields) {
     }
     const aliases = new Map();
     const publishedOrigins = locations.readOrigins(sources);
-    for (const registry of references) {
-      aliases.set(registry, sources);
+    function alias(plan, registry) {
+      plan.set(registry, sources);
       const origins =
         (registry === retained && priorOrigins) ||
         locations.readOrigins(registry);
-      if (origins) aliases.set(origins, publishedOrigins);
+      if (origins) plan.set(origins, publishedOrigins);
     }
+    alias(aliases, retained);
+    const plans = {shared: aliases};
+    for (const [registry, groups] of references)
+      planDeclarationAliases(plans, registry, groups, alias);
+    const {scoped} = plans;
     // Work backwards from the substituted maps. Copy only the parts of
     // the private graph that lead to one, keeping unrelated data intact.
     // Roots and rewritten invocations stay in place even in metadata cycles.
@@ -845,9 +858,42 @@ function rootSourceProjection(root, retained, options, fields) {
     const materialize = (record) =>
       cloneGraph.materializedFields(record, fields);
     const select = retainedProperties(context.rollback.changes);
+    if (scoped) {
+      // A declaration may have gained an ordinary wrapper between passes.
+      // Carry its scope through every structural edge, but discover metadata
+      // only on the private records and the fixed receivers being projected.
+      const records = new Map();
+      const declarations = new WeakMap();
+      for (const {node, type, parent} of occurrences) {
+        const declaration =
+          type === 'Mixin' && locations.roots.get(node)
+            ? node
+            : declarations.get(parent?.node);
+        declarations.set(node, declaration);
+        if (owned.has(node)) records.set(node, type);
+      }
+      cloneGraph.scopedAliases(
+        scoped,
+        records,
+        declarations,
+        {has: (value) => aliases.has(value) || !syntaxOwners.has(value)},
+        fields,
+        (node) => declarations.get(node) === node,
+        select,
+      );
+    }
+    const affected = new Set();
     const parents = new Map();
     const owns = (value) => syntaxOwners.has(value) || aliases.has(value);
     function follow(parent, value, key, stack) {
+      // A scoped edge changes its owner. Marking its target would redirect
+      // unrelated references to the same registry or origin table.
+      const target = scoped?.get(parent)?.get(value);
+      if (target && target !== value) {
+        if (fixed.has(parent)) edges.push({parent, key, value, stack, target});
+        else affected.add(parent);
+        return;
+      }
       if (!owns(value) && !lists.has(value)) return;
       if (syntaxOwners.has(value) && !aliases.has(value)) owned.add(value);
       if (fixed.has(parent)) {
@@ -900,7 +946,6 @@ function rootSourceProjection(root, retained, options, fields) {
           follow(value, child);
       }
     }
-    const affected = new Set();
     for (const [value, replacement] of aliases)
       if (value !== replacement) affected.add(value);
     for (const value of affected)
@@ -909,11 +954,12 @@ function rootSourceProjection(root, retained, options, fields) {
     const copies = new Map(aliases);
     const stacks = new Map();
     const shared = (value) => aliases.has(value) || !affected.has(value);
-    for (const {parent, key, value, stack} of edges) {
-      if (affected.has(parent) || !affected.has(value)) continue;
-      if (!copies.has(value))
+    for (const {parent, key, value, stack, target} of edges) {
+      if (affected.has(parent) || (!target && !affected.has(value))) continue;
+      if (!target && !copies.has(value))
         cloneGraph(value, {
           copies,
+          edgeCopies: scoped,
           sharedCopies: {
             has: shared,
             get: (value) =>
@@ -926,7 +972,7 @@ function rootSourceProjection(root, retained, options, fields) {
           select,
           materialize,
         });
-      const replacement = copies.get(value);
+      const replacement = target || copies.get(value);
       if (stack) stacks.set(parent, {value, replacement});
       else remap(parent, key, replacement, context);
     }
@@ -970,8 +1016,13 @@ function rootSourceProjection(root, retained, options, fields) {
         const {node, type} = entry;
         if (type !== 'Mixin' && type !== 'Block') continue;
         entry.publisher = locations.rootFor(node, type);
-        if (type === 'Mixin' && entry.publisher === retained)
-          references.add(locations.roots.get(node));
+        const registry = locations.roots.get(node);
+        if (type !== 'Mixin' || !registry || registry === retained) continue;
+        const target = entry.publisher === retained ? retained : undefined;
+        if (!references.has(registry)) references.set(registry, new Map());
+        const groups = references.get(registry);
+        if (!groups.has(target)) groups.set(target, []);
+        groups.get(target).push(node);
       }
     },
     publish(context) {

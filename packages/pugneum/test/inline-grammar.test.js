@@ -2945,3 +2945,51 @@ test('only active variables shield punctuation from their enclosing groups', () 
     assert.equal(parse.scanInlineGroup(s + ')', 0), s.length + 1, s);
   }
 });
+
+test('balanced intervening prose retains all its own closing parentheses', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const image of ['![r \\@[x]', '![k@[x]'])
+    for (const first of [
+      '*(' + image + ')',
+      '#(b ' + image + ')',
+      '*(*(' + image + '))',
+    ])
+      for (const middle of [
+        '(\\@[a])',
+        'x((\\![a]))',
+        '(\\@[a] *(t))',
+        '\\*(\\@[a])',
+      ]) {
+        const last = '*(x])';
+        const right = middle + ' ' + last;
+        const leftHtml = render(first);
+        const rightHtml = render(middle) + ' ' + render(last);
+        const input = first + ' ' + right;
+        const expected = leftHtml + ' ' + rightHtml;
+        assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
+        assert.equal(render(input), expected, input);
+        assert.equal(
+          render('~(' + input + ')'),
+          '<del>' + expected + '</del>',
+          input,
+        );
+        const raw = lex('p ' + input);
+        const expanded = parse.expandInline(raw);
+        assert.deepEqual(parse(raw), parse(expanded));
+        assert.equal(
+          expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
+          first.indexOf(']') + 3,
+          input,
+        );
+        checkNeighbors(defs, first, right, leftHtml, rightHtml);
+        assert.equal(
+          pg.render(
+            defs + 'p.\r\n  ' + first + '\r\n  ' + middle + '\r\n  ' + last,
+            {warnings: []},
+          ),
+          '<p>' + [leftHtml, render(middle), render(last)].join('\n') + '</p>',
+          input,
+        );
+      }
+});

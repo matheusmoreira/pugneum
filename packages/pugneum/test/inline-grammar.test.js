@@ -4443,7 +4443,7 @@ test('a bounded term keeps paired and unpaired examples inside a rich label', ()
   const src = 'p.\r\n  @[r ?(\\@[)]\\@[)\r\n  y](title="T")';
   assert.equal(
     h(src),
-    '<p><a href="/r" title="T"><abbr>@[)]@[</abbr>\ny</a></p>',
+    '<p><a href="/r" title="T"><abbr>@[)]@[</abbr> y</a></p>',
   );
 });
 
@@ -4517,7 +4517,7 @@ test('a hidden closer can release only its own part of a shared wrapper', () => 
     pg.render(
       'references\n  r /r\np.\r\n  ' + prefix + '\r\n  ' + second + '))',
     ),
-    '<p>' + html.replace('</del>', '</del>\n') + '</p>',
+    '<p>' + html.replace('</del>', '</del> ') + '</p>',
   );
   // Without that spare closer the earlier child does have to release one.
   assert.equal(

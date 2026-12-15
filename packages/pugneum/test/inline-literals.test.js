@@ -419,3 +419,23 @@ test('an invalid variable used as literal text can be a complete colon child', (
     );
   }
 });
+
+test('pending literal punctuation cannot replace an element error with a row error', () => {
+  for (const [element, code] of [
+    ['#(i(a A) !(p))', 'PUGNEUM:DUPLICATE_ATTRIBUTE'],
+    ['!(p)(a A)', 'PUGNEUM:DUPLICATE_ATTRIBUTE'],
+    ['#(+show().extra)', 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES'],
+    ['#(i#a#b)', 'PUGNEUM:DUPLICATE_ID'],
+  ])
+    for (const before of ['', '*(a) ', '🚲 #{v} ']) {
+      const body = before + '#{(} ' + element + ' )';
+      for (const sep of ['|', '│']) {
+        const row = [sep, body, sep, 'next', sep].join(' ');
+        assert.throws(
+          () => pg.render(':table\n  ' + row, {warnings: []}),
+          {code},
+          row,
+        );
+      }
+    }
+});

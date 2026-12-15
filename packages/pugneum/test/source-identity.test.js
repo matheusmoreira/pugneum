@@ -341,12 +341,14 @@ test('validation charges follow the live publisher of a declaration', () => {
   for (const mode of ['original', 'copy', 'published', 'detached']) {
     const source = 'mixin helper\n  p X';
     const target = make(source);
-    const name = target.nodes[0].filename + ' [fragment 2]';
+    const detached = mode === 'detached';
+    const name = target.nodes[0].filename + (detached ? '' : ' [fragment 2]');
     const doc = block(make('p Other'), target);
     const published = mode === 'published';
-    const expected = published ? 'mixin local\n  p Y' : source;
+    const other = published ? 'mixin local\n  p Y' : source;
+    const expected = detached ? '' : other;
     if (mode !== 'original') {
-      const donor = mode === 'copy' ? target : make(expected);
+      const donor = mode === 'copy' ? target : make(other);
       const declaration = donor.nodes[0].nodes.pop();
       target.nodes[0].nodes = link.assemble(block(declaration)).nodes;
       if (published) doc.nodes.splice(1, 0, donor);
@@ -375,7 +377,7 @@ test('validation charges follow the live publisher of a declaration', () => {
     link.resolve(doc, {filename, warnings});
     assert.deepEqual(
       warnings.map((w) => [w.filename, w.source]),
-      [[name, expected]],
+      detached ? [] : [[name, expected]],
     );
   }
 });

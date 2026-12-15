@@ -1441,6 +1441,52 @@ test('a foreign declaration leaves its enclosing source available', () => {
   }
 });
 
+test('a moved declaration checks the enclosing Block at each public stage', () => {
+  const source = 'img(src=parent)';
+  const child = 'mixin card\n  img(src=child)';
+  for (const stage of ['direct', 'copy', 'assembly', 'syntax']) {
+    for (const published of [false, true]) {
+      let doc = generate(source);
+      const donor = generate(child);
+      const parent = doc.nodes[0];
+      const key = parent.filename;
+      const declaration = donor.nodes[0].nodes.pop();
+      parent.nodes.push(...parseAt(':probe', key).nodes, declaration);
+      declaration.block.nodes.push(...parseAt(':probe', key).nodes);
+      if (stage === 'syntax') {
+        doc.nodes.pop();
+        doc.nodes.push(...parseAt(':reuse').nodes);
+      }
+      if (published) doc.nodes.push(donor);
+      doc.nodes.push(...parseAt('+card').nodes);
+      if (stage === 'copy') doc = walk(doc, null, {clone: true});
+      if (stage === 'assembly') doc = link.assemble(doc);
+      const seen = [];
+      filter(doc, {
+        reuse: {type: 'syntax', filter: () => [parent]},
+        probe: probeSource(seen),
+      });
+      const suffix = key + ' [fragment 2]';
+      const expected = [
+        [published ? key : suffix, source],
+        published ? [suffix, child] : [key, ''],
+      ];
+      assert.deepEqual(seen, expected, stage);
+      for (const tree of [
+        doc,
+        walk(doc, null, {clone: true}),
+        link.assemble(doc),
+      ])
+        assert.deepEqual(imageWarnings(tree), expected, stage);
+      assert.equal(
+        render(doc),
+        '<img src="parent">found<img src="child">' +
+          (published ? 'found' : 'missing'),
+      );
+    }
+  }
+});
+
 test('a transplanted declaration can rejoin its own publisher', () => {
   const source = 'mixin card\n  img(src=x)';
   for (const index of [1, 0]) {

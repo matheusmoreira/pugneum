@@ -818,12 +818,12 @@ function rootSourceProjection(root, retained, options, fields) {
     }
     if (!owned.size) return;
     const aliases = new Map();
-    const publishedOrigins = sourceRegistries.originsOf(sources);
+    const publishedOrigins = locations.readOrigins(sources);
     for (const registry of references) {
       aliases.set(registry, sources);
       const origins =
         (registry === retained && priorOrigins) ||
-        sourceRegistries.originsOf(registry);
+        locations.readOrigins(registry);
       if (origins) aliases.set(origins, publishedOrigins);
     }
     // Work backwards from the substituted maps. Copy only the parts of
@@ -928,12 +928,20 @@ function rootSourceProjection(root, retained, options, fields) {
     // The validator captures coordinates and incoming fields on occurrences.
     add() {},
     attachment: attachments.add,
-    occurrence(entry, role) {
+    occurrence(entry) {
       occurrences.push(entry);
-      // A declaration copied in another document may still physically
-      // reference its own map while using this root as its publisher.
-      if (role === 'Mixin' && locations.rootFor(entry.node, role) === retained)
-        references.add(locations.roots.get(entry.node));
+    },
+    prepare() {
+      // A later validation getter can revoke or restore an earlier match.
+      // Select each publisher once for both metadata aliases and coordinates.
+      locations.refreshEntries();
+      for (const entry of occurrences) {
+        const {node, type} = entry;
+        if (type !== 'Mixin' && type !== 'Block') continue;
+        entry.publisher = locations.rootFor(node, type);
+        if (type === 'Mixin' && entry.publisher === retained)
+          references.add(locations.roots.get(node));
+      }
     },
     publish(context) {
       const view = locations.sources(undefined, retained);
@@ -944,7 +952,7 @@ function rootSourceProjection(root, retained, options, fields) {
         if (entry.role === 'MixinParameter') continue;
         const {node: original, coordinates, type} = entry;
         const node = copies?.get(original) || original;
-        const own = locations.rootFor(original, type);
+        const own = entry.publisher;
         // Extractable declarations and reaccepted outputs from this root
         // follow its new map even when only a source override changed.
         if (
@@ -952,7 +960,12 @@ function rootSourceProjection(root, retained, options, fields) {
           original !== root &&
           (type === 'Mixin' ||
             (type === 'Block' &&
-              hasGeneratedSource(original, retained, coordinates?.filename)))
+              hasGeneratedSource(
+                original,
+                retained,
+                coordinates?.filename,
+                locations.readOrigins,
+              )))
         )
           remap(node, sourceRegistry, view.sources, context);
         // Project descendants exactly when their final publisher received
@@ -1026,9 +1039,12 @@ function retainBlockSources(node, sources, locations, parent) {
   locations.add(node, 'Block', parent);
 }
 
-function hasGeneratedSource(record, registry, filename) {
+function hasGeneratedSource(record, registry, filename, readOrigins) {
   const token = Object.getOwnPropertyDescriptor(record, generatedOutput)?.value;
-  return token && sourceRegistries.hasGeneratedToken(registry, filename, token);
+  return (
+    token &&
+    sourceRegistries.hasGeneratedToken(registry, filename, token, readOrigins)
+  );
 }
 
 // A reaccepted output inherits its original registration across copies and
@@ -2312,6 +2328,7 @@ function transformFilterTree(
   } else if (rootCall && context.inputs.retainedCoordinates)
     validation[collectValidatedFields] = context.inputs.output;
   walk.validate(rootCall ? ast : context.inputs.tree(ast), validation);
+  if (projection && hasSourceChanges(context, options)) projection.prepare();
 }
 
 function applyFilters(ast, filters, options, context) {

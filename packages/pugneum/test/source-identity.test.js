@@ -1529,13 +1529,76 @@ test('a shared override keeps both registrations before and during composition',
   }
 });
 
-test('a shared override respects origins, physical masks and noncontributors', () => {
+test('a text override preserves each declaration’s authored origin', () => {
+  // The first invocation has a generated parent. The second comes from a
+  // physical file whose spelling happens to match that parent.
+  const local = make('p First');
+  const name = local.nodes[0].filename;
+  local.nodes = parseAt(':decl', name).nodes;
+  const other = parseAt(':decl', name);
+  const emit = (mixin) => ({
+    decl: {type: 'pugneum', filter: () => 'mixin ' + mixin + '\n  p Hi'},
+  });
+  filter(local, emit('local'));
+  filter(other, emit('other'));
+  const key = local.nodes[0].filename;
+  assert.equal(other.nodes[0].filename, key);
+  for (const doc of [block(local, other), block(other, local)]) {
+    let reads = 0;
+    const sources = {
+      get [key]() {
+        assert.equal(this, sources);
+        reads++;
+        return 'p Shared';
+      },
+    };
+    const assembled = link.assemble(doc, {sources});
+    assert.equal(reads, 0);
+    for (const stage of [link.resolve, render]) {
+      for (const [tree, overlay] of [
+        [doc, undefined],
+        [doc, sources],
+        [assembled, undefined],
+        [walk(assembled, null, {clone: true}), undefined],
+      ]) {
+        const warnings = [];
+        stage(tree, {warnings, filename: 'host.pg', sources: overlay});
+        assert.deepEqual(
+          warnings.map((w) => [w.msg, w.source]),
+          [
+            [
+              "Mixin 'local' is defined but never called",
+              tree === doc && !overlay ? 'mixin local\n  p Hi' : 'p Shared',
+            ],
+          ],
+        );
+      }
+    }
+  }
+});
+
+test('a shared override keeps distinct origins and their own registrations', () => {
+  for (const index of [0, 1]) {
+    const parts = [make('img(src=a)'), make('img(src=b)')];
+    const key = parts[0].nodes[0].filename;
+    filter.sources(parts[index])[origins][key] = 'other.pg';
+    const source = 'p Shared';
+    const doc = link.assemble(block(...parts), {sources: {[key]: source}});
+    const holder = doc.nodes[index];
+    const expected = [
+      [key, source],
+      [key + ' [fragment 2]', source],
+    ];
+    reuseAllocation(doc, holder, holder.nodes.pop(), expected[index], expected);
+  }
+});
+
+test('a shared override respects physical masks and noncontributors', () => {
   const source = 'img(src=b)';
-  for (const mode of ['origin', 'physical', 'foreign']) {
+  for (const mode of ['physical', 'foreign']) {
     const parts = [make('img(src=a)'), make(source)];
     const key = parts[0].nodes[0].filename;
     const sources = {[key]: source};
-    if (mode === 'origin') filter.sources(parts[1])[origins][key] = 'other.pg';
     if (mode === 'physical')
       load(parseAt('p Physical', key), {
         lex,

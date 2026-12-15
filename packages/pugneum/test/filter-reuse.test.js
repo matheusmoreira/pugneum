@@ -462,9 +462,9 @@ test('structured input annotations are checked and restored with the invocation'
   }
 });
 
-function imageWarnings(doc) {
+function imageWarnings(doc, stage = link.resolve) {
   const warnings = [];
-  link.resolve(doc, {warnings});
+  stage(doc, {warnings});
   return warnings.map(({code, filename, source}) => {
     assert.equal(code, 'PUGNEUM:IMG_WITHOUT_ALT');
     return [filename, source];
@@ -2728,6 +2728,164 @@ test('a declaration keeps its own spelling across a different enclosing rename',
       const seen = [];
       filter(doc, {probe: probeSource(seen)});
       assert.deepEqual(seen, [expected], mode);
+    }
+  }
+});
+
+test('a syntax declaration follows an incoming or resident allocation', () => {
+  const source = 'mixin card\n  img(src=x)';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const incoming of [false, true]) {
+    for (const frozen of [false, true]) {
+      const donor = link.assemble(generate(source));
+      const item = donor.nodes.pop();
+      const key = item.filename;
+      const name = key + ' [fragment 2]';
+      const registry = filter.sources(donor);
+      const host = link.assemble({
+        type: 'Block',
+        nodes: [generate('p First'), donor],
+      });
+      const [card] = item.nodes;
+      const [probe] = parseAt(':probe', key).nodes;
+      card.block.nodes.push(probe);
+      card.metadata = Object.freeze({registry, origins: registry[origins]});
+      let reads = 0;
+      if (frozen) {
+        Object.defineProperty(card, 'filename', {
+          get() {
+            reads++;
+            return key;
+          },
+        });
+        Object.freeze(item);
+      }
+      const before = Object.getOwnPropertyDescriptors(card);
+      const doc = incoming ? parseAt('') : host;
+      const [reuse, call, late] = parseAt(':reuse\n+card\n:late').nodes;
+      if (incoming) host.nodes.push(item);
+      doc.nodes.push(reuse, call, late);
+      const seen = [];
+      const filters = {
+        reuse: {type: 'syntax', filter: () => [incoming ? host : item]},
+        probe: probeSource(seen),
+        late: {
+          type: 'text',
+          filter() {
+            throw Error('late');
+          },
+        },
+      };
+      assert.throws(() => filter(doc, filters), {
+        code: 'PUGNEUM:FILTER_ERROR',
+        message: /late/,
+      });
+      assert.deepEqual(Object.getOwnPropertyDescriptors(card), before);
+      assert.equal(probe.type, 'Filter');
+      doc.nodes.pop();
+      filter(doc, filters);
+      assert.equal(reads, frozen ? 2 : 0);
+      const expected = [name, source];
+      assert.deepEqual(seen, [expected, expected]);
+      const publisher = incoming ? reuse.nodes[0] : host;
+      const retained = filter.sources(publisher);
+      const [accepted] = (incoming ? publisher : reuse).nodes.at(-1).nodes;
+      assert.equal(filter.sources(accepted), retained);
+      assert.equal(accepted.metadata.registry, retained);
+      assert.equal(accepted.metadata.origins, retained[origins]);
+      assert.equal(retained[name], source);
+      assert.equal(retained[origins][name], 'host.pg');
+      for (const node of [accepted, accepted.block, ...accepted.block.nodes])
+        assert.equal(node.filename, name);
+      if (incoming && frozen) assert.notEqual(retained, filter.sources(host));
+      assert.equal(render(doc), '<p>First</p><img src="x">found');
+      for (const returning of [false, true]) {
+        if (returning) doc.nodes.push(donor);
+        for (const tree of [doc, walk(doc, null, {clone: true})])
+          for (const stage of [link.resolve, link])
+            assert.deepEqual(imageWarnings(tree, stage), [expected]);
+      }
+    }
+  }
+});
+
+test('an incoming allocation transfers only matching declarations and helpers', () => {
+  const source =
+    'mixin card\n  img(src=a)\n  mixin row\n    img(src=b)\n  +row\nmixin other\n  img(src=c)';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const reverse of [false, true]) {
+    for (const edit of ['none', 'source', 'origin']) {
+      const donor = link.assemble(generate(source));
+      const peer = link.assemble(generate(source));
+      const item = donor.nodes.pop();
+      const holder = peer.nodes.pop();
+      // Only the first declaration and its helper stayed with their
+      // generated Block. The peer contributed identical text and origin.
+      holder.nodes = [item.nodes.pop()];
+      const [card] = item.nodes;
+      const [other] = holder.nodes;
+      const key = item.filename;
+      const registry = filter.sources(donor);
+      const host = link.assemble({
+        type: 'Block',
+        nodes: [
+          generate('p First'),
+          ...(reverse ? [peer, donor] : [donor, peer]),
+        ],
+      });
+      if (edit === 'source') registry[key] = 'edited';
+      if (edit === 'origin') registry[origins][key] = 'edited.pg';
+      for (const declaration of [card, card.block.nodes[1], other]) {
+        declaration.block.nodes.unshift(...parseAt(':probe', key).nodes);
+        declaration.block.nodes.metadata = Object.freeze({
+          registry,
+          aliases: new Map([[registry, registry[origins]]]),
+        });
+      }
+      host.nodes.push(...(reverse ? [holder, item] : [item, holder]));
+      const doc = parseAt(':reuse\n+card\n+other');
+      const seen = [];
+      filter(doc, {
+        reuse: {type: 'syntax', filter: () => [Object.freeze(host)]},
+        probe: probeSource(seen),
+      });
+      const active = edit === 'none';
+      const missing = [key, ''];
+      const own = active ? [key + ' [fragment 2]', source] : missing;
+      const expected = [own, own, missing];
+      assert.deepEqual(seen, reverse ? expected.toReversed() : expected);
+      assert.deepEqual(imageWarnings(doc), expected);
+      const [accepted] = doc.nodes[0].nodes;
+      const pair = accepted.nodes.slice(-2);
+      const [first, second] = (reverse ? pair.reverse() : pair).map(
+        (block) => block.nodes[0],
+      );
+      for (const declaration of [first, first.block.nodes[2], second]) {
+        const retained = filter.sources(declaration);
+        const {metadata} = declaration.block.nodes;
+        const transferred = active && declaration !== second;
+        assert.equal(retained === filter.sources(accepted), transferred);
+        assert.equal(declaration.filename, transferred ? own[0] : key);
+        assert.equal(metadata.registry, retained);
+        assert.equal(metadata.aliases.get(retained), retained[origins]);
+        assert.equal(retained[declaration.filename], registry[key]);
+        assert.equal(
+          retained[origins][declaration.filename],
+          registry[origins][key],
+        );
+        declaration.block.nodes.push(
+          ...parseAt(':probe', declaration.filename).nodes,
+        );
+      }
+      doc.nodes.push(donor);
+      seen.length = 0;
+      filter(doc, {probe: probeSource(seen)});
+      const returned = [
+        key + (active ? ' [fragment 2]' : ' [fragment 3]'),
+        registry[key],
+      ];
+      assert.deepEqual(seen, [returned, returned, returned]);
+      assert.deepEqual(imageWarnings(doc), seen);
     }
   }
 });

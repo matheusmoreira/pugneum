@@ -366,13 +366,15 @@ module.exports = function createBoundaries(assessGroup) {
     str,
     state,
     start,
-    {limit, referenceText, literal, reserve, required} = {},
+    {limit, referenceText, literal, term, reserve, required} = {},
   ) {
     const cache = state.cache ?? state;
     if (start >= (limit ?? str.length)) return -1;
     if (str[start] === (literal ?? ')')) return start;
     const suffixes = (cache.suffixes ??= {});
-    const key = literal
+    const key = term
+      ? 'term'
+      : literal
       ? 'literal' + literal
       : referenceText
       ? 'referenceParens'
@@ -386,7 +388,15 @@ module.exports = function createBoundaries(assessGroup) {
     // An independent following group can have its own disputed closing
     // bracket. Resolve its outside prose first without recursing down a line
     // of such groups. Dependencies always start farther to the right.
-    const task = {start, boundaries, literal, reserve, required, key};
+    const task = {
+      start,
+      boundaries,
+      literal: term ? ')' : literal,
+      term,
+      reserve,
+      required,
+      key,
+    };
     const independent = limit === undefined && !referenceText;
     if (independent && cache.probingOutside) {
       cache.pending = task;
@@ -420,6 +430,7 @@ module.exports = function createBoundaries(assessGroup) {
         outside: {
           boundaries: current.boundaries,
           literal: current.literal,
+          term: current.term,
           visited: [],
           groups,
         },
@@ -1095,14 +1106,13 @@ module.exports = function createBoundaries(assessGroup) {
             );
         }
       } else if (frame.swallowedParen) {
-        parent.directEscape = frame.escapedOpener;
+        parent.directEscape = frame.swallowedParen;
       }
       let hiddenParen = frame.innerParen;
-      if (frame.swallowedParen) hiddenParen = frame.escapedOpener;
+      if (frame.swallowedParen) hiddenParen = frame.swallowedParen;
       else if (frame.kind !== 'bracket')
         hiddenParen = frame.directEscape ?? hiddenParen;
-      if (hiddenParen !== undefined)
-        parent.innerParen ??= {key: hiddenParen.key, after};
+      if (hiddenParen !== undefined) parent.innerParen ??= hiddenParen;
     }
     if (frame.stop) return {end: index};
     if (str[index + 1] === '(') {
@@ -1667,6 +1677,20 @@ module.exports = function createBoundaries(assessGroup) {
     if (scanCompleteInline(name, 0, prose) === -1) return length;
   }
 
+  // Releasing an escaped opener makes its payload ordinary prose again.
+  // Count just the free closers before the next child. A completed
+  // descendant can release one parenthesis without closing every ancestor.
+  function remainingParens(str, start, limit, required) {
+    const scope = {};
+    while (required > 0 && start < limit) {
+      const close = outsideBoundary(str, scope, start, {limit});
+      if (close === -1) break;
+      start = close + 1;
+      required--;
+    }
+    return required;
+  }
+
   // A child may use only punctuation left outside complete following
   // groups. Close the remaining prose up to each enclosing reference before
   // reserving the outer prose. A provisional sibling starts its own scope.
@@ -1683,20 +1707,24 @@ module.exports = function createBoundaries(assessGroup) {
       const reference =
         parent.kind === 'bracket' &&
         (parent.directEscape || parent.innerBracket);
-      if (
-        parent.swallowedParen ||
-        parent.innerParen ||
-        (reference &&
-          followsClosedWrapper(str, parent, state.end - stack[i].position))
-      )
-        return (
-          outsideClosingParen(
-            str,
-            state,
-            start,
-            required - parent.requiredParens,
-          ) !== -1
+      const hidden = parent.swallowedParen ?? parent.innerParen;
+      if (hidden || reference) {
+        const remaining = remainingParens(
+          str,
+          hidden?.payload ?? parent.escapeEnd,
+          state.end - stack[i].position,
+          hidden?.requiredParens ?? parent.requiredParens,
         );
+        if (remaining < parent.requiredParens)
+          return (
+            outsideClosingParen(
+              str,
+              state,
+              start,
+              required - parent.requiredParens + remaining,
+            ) !== -1
+          );
+      }
       if (parent.kind !== 'bracket' || reference) continue;
       const prose = outsideClosingParen(
         str,
@@ -1715,6 +1743,28 @@ module.exports = function createBoundaries(assessGroup) {
     return outsideClosingParen(str, state, start, required) !== -1;
   }
 
+  // The bounded term already has a reading. A competing escaped
+  // example in the surrounding prose can claim its ')' only if
+  // that example can close independently of every enclosing label.
+  function availableTermEnd(str, state, start, end) {
+    while (start < end) {
+      const next = outsideBoundary(str, state, start, {term: true});
+      if (next === -1 || next > end) return false;
+      if (next === end) return true;
+      if (str[next] === ')') {
+        start = next + 1;
+        continue;
+      }
+      const payload = next + 3;
+      const bracket = outsideBoundary(str, state, payload, {literal: ']'});
+      if (state.cache?.pending) return false;
+      if (bracket > end && leavesEnclosingDelimiters(str, state, bracket + 1))
+        return false;
+      start = bracket === -1 || bracket > end ? payload : bracket + 1;
+    }
+    return start === end;
+  }
+
   // Use a private suffix cache for the word. Keep all child and field
   // positions in the enclosing reading's coordinate system.
   function abbreviationTerm(str, start, separator, referenceText, state) {
@@ -1722,14 +1772,11 @@ module.exports = function createBoundaries(assessGroup) {
     term.stop = true;
     let deferred;
     // A following group can start in the word and finish in what
-    // looks like the title. Check either proposed ending in the full
-    // input, starting after the child that hid the earlier closer.
+    // looks like the title. Look for independent groups from the
+    // first hidden closer, even inside the disputed escaped pair.
     term.acceptEnd = (word, end) => {
       if (
-        outsideClosingParen(str, state, word.innerParen.after, 1, {
-          minimum: end,
-          literal: ')',
-        }) === end &&
+        availableTermEnd(str, state, word.innerParen.after, end) &&
         leavesEnclosingDelimiters(str, state, end + 1)
       )
         return true;
@@ -1866,6 +1913,9 @@ module.exports = function createBoundaries(assessGroup) {
           delimiter === '[' &&
           bracketShorthandBySigil[next] !== undefined
         ) {
+          // A term owns its enclosing requirements. Cache the next
+          // disputed opener and let the term check its own parents.
+          if (state.outside.term) return i;
           const last = (state.lastOutsideBracket ??= str.lastIndexOf(']'));
           const start = i + 3;
           if (last < start) {
@@ -2351,8 +2401,15 @@ module.exports = function createBoundaries(assessGroup) {
         if (state.enclosing?.cache?.pending) return -1;
         if (free >= i) return free;
       }
+      // Another complete group can start before the tentative pair
+      // ends. Keep the first possible exit even through nested children.
       if (ch === ')' && frame.escapedOpener !== undefined)
-        frame.swallowedParen = true;
+        frame.swallowedParen ??= {
+          ...frame.escapedOpener,
+          after: i + 1,
+          payload: state.end - frame.position + 3,
+          requiredParens: frame.requiredParens,
+        };
       if (ch === ']') {
         const finished = finishInlineFrame(str, state, frame, i);
         if (finished.end !== undefined) return finished.end;

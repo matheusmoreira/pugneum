@@ -2367,7 +2367,6 @@ function sourceEntryIdentities() {
 
 // A prior allocation gets first choice of its existing spelling, regardless of
 // whether a later composition sees the original or the allocated copy first.
-// Index by the original synthetic key as well as both physical providers.
 function allocateNames(
   registries,
   overlay,
@@ -2446,11 +2445,13 @@ function allocateNames(
       }
       const source = identify(registry, key);
       const origin = identify(origins, key);
-      if (!group.providers.has(source))
-        group.providers.set(source, {current: new Map(), original: new Map()});
-      const providers = group.providers.get(source);
       const prior = retainedAllocation(record, origin, identify);
-      entries.push({key, group, providers, origin, record, prior});
+      const retained = descriptors(group, source, origin);
+      // Two names in one accepted map remain independently addressable.
+      // Separate maps can have allocated the same source in different orders.
+      if (retained.last === registry) retained.names ??= new Map();
+      retained.last = registry;
+      entries.push({key, group, retained, source, origin, record, prior});
     }
   }
   for (const name of terminals) {
@@ -2458,65 +2459,82 @@ function allocateNames(
   }
   for (const name of authored) reserved.add(name);
 
-  // The override supplies the text for each claimant of the base name.
-  // Only a physical file also supersedes their authored origins.
-  function overriddenProvider({group, origin, prior}) {
-    const shared = (group.shared ??= new Map());
-    const original = hasPhysicalSource(overlay, group.base)
-      ? group.base
-      : prior
-      ? identify(prior, 'original')
-      : origin;
-    if (!shared.has(original)) shared.set(original, {override: group.base});
-    return shared.get(original);
+  function descriptors(group, source, origin) {
+    if (!group.providers.has(source)) group.providers.set(source, new Map());
+    const origins = group.providers.get(source);
+    if (!origins.has(origin)) origins.set(origin, {});
+    return origins.get(origin);
   }
 
-  for (const {entries} of carriers) {
+  function available({key, group}) {
+    return !authored.has(key) && (key === group.base || !generated.has(key));
+  }
+
+  // Each accepted filename can be overridden independently, even after an
+  // earlier override made two entries equal. At one spelling, the overlay
+  // supplies a single descriptor. Only a physical file replaces its origin.
+  function providerFor(entry) {
+    const {group, key, retained, prior} = entry;
+    const wasSuffix = key !== group.base;
+    if (available(entry) && isOverride(key)) {
+      const overrides = (group.overrides ??= new Map());
+      if (!overrides.has(key)) overrides.set(key, new Map());
+      const origins = overrides.get(key);
+      const origin = hasPhysicalSource(overlay, key)
+        ? key
+        : prior
+        ? identify(prior, 'original')
+        : entry.origin;
+      if (!origins.has(origin)) origins.set(origin, {wasSuffix, override: key});
+      return origins.get(origin);
+    }
+    const {names} = retained;
+    if (!names) return (retained.provider ??= {wasSuffix});
+    if (!names.has(key)) names.set(key, {wasSuffix});
+    return names.get(key);
+  }
+
+  function rememberOriginal(descriptors, token, provider) {
+    const matches = (descriptors.originals ??= new Map());
+    if (!matches.has(token)) matches.set(token, provider);
+    else if (matches.get(token) !== provider) matches.set(token, null);
+  }
+
+  for (const {registry, entries} of carriers) {
     for (const entry of entries) {
-      const {key, group, providers, origin, record, prior} = entry;
+      const {key, group, retained, source, record, prior} = entry;
       if (record?.base === undefined) continue;
       group.disambiguated = true;
-      if (!providers.current.has(origin))
-        providers.current.set(origin, {wasSuffix: key !== group.base});
-      const provider = providers.current.get(origin);
+      const provider = (entry.provider = providerFor(entry));
       if (
         provider.name === undefined &&
-        !authored.has(key) &&
-        (key === group.base || !generated.has(key)) &&
+        available(entry) &&
         !occupied.has(key)
       ) {
         provider.name = key;
         occupied.add(key);
-        if (group.overridden && key === group.base)
-          overriddenProvider(entry).name = key;
       }
-      if (prior) {
-        const original = identify(prior, 'original');
-        if (!providers.original.has(original))
-          providers.original.set(original, provider);
+      // An original can still arrive under its unallocated name. Match its
+      // registration and retained descriptors before following the override.
+      const initial =
+        prior && descriptors(group, source, identify(prior, 'original'));
+      for (const token of registrationsOf(
+        record,
+        generatedEntry(registry, key),
+      )) {
+        rememberOriginal(retained, token, provider);
+        if (initial) rememberOriginal(initial, token, provider);
       }
     }
   }
   for (const {registry, entries, names} of carriers) {
     for (const entry of entries) {
-      const {key, group, providers, origin, record} = entry;
-      let provider = providers.current.get(origin);
-      if (!provider) {
-        provider = providers.original.get(origin) || {};
-        providers.current.set(origin, provider);
-      }
-      // Preserve an earlier suffix and its own source. For entries that
-      // compete for the base, group by effective source and origin before
-      // assigning any new display name or recording its contributors.
+      const {key, group, retained, record} = entry;
+      const provider =
+        entry.provider ||
+        retained.originals?.get(generatedEntry(registry, key)) ||
+        providerFor(entry);
       const base = group.base;
-      if (
-        group.overridden &&
-        (provider.name === base ||
-          (provider.name === undefined &&
-            !provider.wasSuffix &&
-            !authored.has(base)))
-      )
-        provider = overriddenProvider(entry);
       if (provider.name === undefined) {
         let name = base;
         if (provider.wasSuffix || authored.has(base) || occupied.has(base)) {

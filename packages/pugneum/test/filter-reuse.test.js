@@ -2076,6 +2076,44 @@ test('an intervening helper preserves each outstanding registration', () => {
   }
 });
 
+test('a callback refreshes a declaration across a nested publisher', () => {
+  const source = 'mixin card\n  mixin row\n    img(src=x)\n  +row';
+  for (const restore of [false, true]) {
+    const parts = [0, 1].map(() => link.assemble(generate(source)));
+    const [original] = parts.map((part) => part.nodes.pop());
+    const [card] = original.nodes;
+    const key = card.filename;
+    const row = walk(card.block.nodes[0], null, {clone: true});
+    row.block.nodes.push(...parseAt(':probe', key).nodes);
+    // The inner publisher stays fixed. The outer registration can change
+    // while the copied row's map remains equivalent to the merged primary.
+    const library = generate('p Library');
+    library.nodes[0].nodes.push(row);
+    card.block.nodes[0] = library;
+    const doc = link.assemble({type: 'Block', nodes: parts});
+    doc.nodes.push(
+      ...parseAt(':edit').nodes,
+      original,
+      ...parseAt('+card').nodes,
+    );
+    const registry = filter.sources(card);
+    if (restore) registry[key] = 'edited';
+    const seen = [];
+    filter(doc, {
+      edit: {
+        type: 'text',
+        filter() {
+          registry[key] = restore ? source : 'edited';
+          return '';
+        },
+      },
+      probe: probeSource(seen),
+    });
+    assert.deepEqual(seen, [[key, restore ? source : '']]);
+    assert.deepEqual(imageWarnings(doc), seen);
+  }
+});
+
 test('two references to the same declaration map check their own enclosing Blocks', () => {
   const source = 'mixin a\n  img(src=a)\nmixin b\n  img(src=b)';
   for (const reverse of [false, true]) {

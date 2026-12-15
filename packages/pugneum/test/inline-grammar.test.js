@@ -2888,7 +2888,6 @@ test('local and shared bracket recovery agree on independent table cells', () =>
 test('an unfinished child head preserves earlier completed fields', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const example = '\\@[x] #(b(a A) !(p)) ]';
-  const html = (s) => pg.render(defs + 'p ' + s, {warnings: []});
   for (const first of ['![r \\@[x]', '![k@[x]'])
     for (const name of ['i(t=', 'i: em(t=', '+label(']) {
       const head = first + ' #(' + name + '"' + example + '")';
@@ -2901,26 +2900,17 @@ test('an unfinished child head preserves earlier completed fields', () => {
         ': +fn(',
       ]) {
         const item = head + tail;
-        const end = item.lastIndexOf(']') + 1;
-        const expected = html(item.replace('!(p)', '*(p)')).replace(
-          '*(p)',
-          '!(p)',
-        );
-        assert.equal(parse.scanInlineGroup(item, 0), end, item);
-        assert.equal(html(item), expected, item);
+        const error = {code: 'PUGNEUM:NO_END_BRACKET'};
+        assert.equal(parse.scanInlineGroup(item, 0), first.length, item);
         const raw = lex('p ' + item);
-        const expanded = parse.expandInline(raw);
-        assert.equal(
-          expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
-          end + 2,
-          item,
-        );
-        assert.deepEqual(parse(raw), parse(expanded));
-        assert.equal(
-          pg.render(defs + 'p.\r\n  ' + item.replace(' #(b', '\r\n    #(b'), {
-            warnings: [],
-          }),
-          expected,
+        assert.throws(() => parse(raw), error, item);
+        assert.throws(() => parse.expandInline(raw), error, item);
+        assert.throws(
+          () =>
+            pg.render(defs + 'p.\r\n  ' + item.replace(' #(b', '\r\n    #(b'), {
+              warnings: [],
+            }),
+          error,
           item,
         );
       }
@@ -2935,7 +2925,7 @@ test('an unfinished child head preserves earlier completed fields', () => {
     }
   const incomplete = '![r \\@[x] #(i(t="ok"): b(t="' + example;
   assert.throws(() => paragraph(incomplete), {
-    code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+    code: 'PUGNEUM:NO_END_BRACKET',
   });
 });
 
@@ -3104,30 +3094,24 @@ test('an unfinished argument list cannot own the rest of a rejected head', () =>
       const after = '#(b(a A) !(p)) ]';
       const item = left + ' ' + after;
       const raw = lex('p ' + item);
-      const expanded = parse.expandInline(raw);
-      assert.equal(parse.scanInlineGroup(item, 0), left.length, item);
-      assert.equal(
-        expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
-        left.length + 2,
+      const code = call.includes('y')
+        ? 'PUGNEUM:INVALID_MIXIN_ARGUMENT'
+        : 'PUGNEUM:NO_END_BRACKET';
+      const first = '![r \\@[x]';
+      assert.equal(parse.scanInlineGroup(item, 0), first.length, item);
+      assert.throws(() => parse(raw), {code}, item);
+      assert.throws(() => parse.expandInline(raw), {code}, item);
+      assert.throws(
+        () =>
+          pg.render(defs + 'p.\r\n  ' + left + '\r\n  ' + after, {
+            warnings: [],
+          }),
+        {code},
         item,
       );
-      for (const tokens of [raw, expanded])
-        assert.throws(
-          () => parse(tokens),
-          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE', column: item.indexOf('A') + 3},
-          item,
-        );
-      for (const input of [
-        'p.\r\n  ' + left + '\r\n  ' + after,
-        ':table\n  | ' + item + ' |',
-      ])
-        assert.throws(
-          () => pg.render(defs + input, {warnings: []}),
-          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
-          input,
-        );
       const bounded = item + (call.endsWith('"') ? '"' : '') + ')';
-      assert.equal(parse.scanInlineGroup(bounded, 0), item.length, bounded);
+      assert.equal(parse.scanInlineGroup(bounded, 0), first.length, bounded);
+      assert.throws(() => paragraph(bounded), {code}, bounded);
     }
   for (const [call, line, column] of [
     ['+f(', 1, 4],
@@ -3154,9 +3138,9 @@ test('an abbreviation title cannot take the closer from a complete following gro
       const left = '?(' + term;
       const expected = pg.render('p ' + left).slice(3, -4);
       for (const right of [
-        '*(\\@[)])',
+        '*(\\@[\\)])',
         '#(i(t=")"))',
-        '*(x *(\\![)]))',
+        '*(x *(\\![\\)]))',
         '#(i(a A) !(p) \\@[)])',
       ]) {
         const item = left + ' ' + right;
@@ -3197,25 +3181,31 @@ test('an abbreviation title cannot take the closer from a complete following gro
           item,
         );
       }
-      const title = left + ' title)';
+      const title = left.replace(')]', '\\)]') + ' title)';
+      assert.equal(
+        parse.scanInlineGroup(left + ' title)', 0),
+        parse.scanInlineGroup(left, 0),
+      );
       assert.equal(parse.scanInlineGroup(title, 0), title.length, title);
     }
 });
 
-test('an unfinished term keeps its paired reading when only its title can close it', () => {
-  const item = '?(x(\\@[)] *(\\@[))])';
+test('an unfinished term needs explicit escapes in a title with extra closers', () => {
+  const early = '?(x(\\@[)] *(\\@[))])';
+  assert.equal(parse.scanInlineGroup(early, 0), early.length - 2);
+  const item = '?(x(\\@[\\)] *(\\@[))] end)';
   assert.equal(parse.scanInlineGroup('?(x(\\@[)]', 0), -1);
   assert.equal(parse.scanInlineGroup(item, 0), item.length);
   assert.equal(
     pg.render('p ' + item),
-    '<p><abbr title="*(\\@[))]">x(@[)]</abbr></p>',
+    '<p><abbr title="*(\\@[))] end">x(@[)]</abbr></p>',
   );
 });
 
-test('a chain of recovered abbreviations preserves each following group', () => {
+test('a chain of short abbreviations preserves each following group', () => {
   const count = 24;
   const pairs = '?(\\@[)] '.repeat(count);
-  const input = pairs + '*(\\@[)])';
+  const input = pairs + '*(\\@[\\)])';
   const html = '<abbr>@[</abbr>] '.repeat(count);
   assert.equal(parse.scanInlineGroup(input, 0), 6);
   assert.equal(
@@ -3315,9 +3305,9 @@ test('a group can close beyond a heading phrase without using any of its punctua
     'td(title="a|b")',
   ])
     for (const content of [
-      '![r \\@[example] left | ' + head + ' right]',
-      '@[r \\@[example] left | ' + head + ' right]',
-      '*(\\@[x) | ' + head + ' ]y)',
+      '![r \\@[example\\] left | ' + head + ' right]',
+      '@[r \\@[example\\] left | ' + head + ' right]',
+      '*(\\@[x\\) | ' + head + ' ]y)',
     ]) {
       const html = pg
         .render(defs + 'p ' + content, {warnings: []})

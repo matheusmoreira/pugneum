@@ -1261,7 +1261,7 @@ module.exports = function createBoundaries(assessGroup) {
       if (state.resume === undefined) {
         keyProbe?.results.clear();
         const reading =
-          frame.competing || frame.boundedTerm || cache?.imageClosingOffset
+          frame.competing || frame.continueInTitle || cache?.imageClosingOffset
             ? new InlineReading(start - 2)
             : undefined;
         state.stack = [
@@ -1271,7 +1271,7 @@ module.exports = function createBoundaries(assessGroup) {
             ...frame,
             reading,
             requiredParens:
-              frame.kind === 'bracket' || frame.boundedTerm
+              frame.kind === 'bracket' || frame.continueInTitle
                 ? 0
                 : 1 + (cache?.reserve === 'enclosing' ? cache.required : 0),
           },
@@ -1279,9 +1279,19 @@ module.exports = function createBoundaries(assessGroup) {
       }
       state.exhausted = false;
       const primary = state.stack[0];
-      const end = scanInlineContexts(str, state, start);
+      let end = scanInlineContexts(str, state, start);
+      if (
+        frame.continueInTitle &&
+        state.exhausted &&
+        state.stack.length === 1
+      ) {
+        // The term has completed all mandatory children. Try the literal
+        // title before recovering any parentheses inside those children.
+        end = frame.continueInTitle(primary.depth);
+      }
       if (frame.competing) frame.headEnd = primary.headEnd;
-      if (frame.competing || frame.boundedTerm) frame.reading = primary.reading;
+      if (frame.competing || frame.continueInTitle)
+        frame.reading = primary.reading;
       if (cache?.pending || keyProbe?.cache.pending) return -1;
       if (end !== -1) {
         if (cache?.imageClosingOffset)
@@ -1296,7 +1306,7 @@ module.exports = function createBoundaries(assessGroup) {
     if (state.canReserve && state.enclosedImage)
       return scanCompleteInline(str, start, frame, cache, keyProbe, true);
     // A bounded term can end at its separator with its abbreviation open.
-    if (frame.boundedTerm) frame.remainingDepth = state.stack[0].depth;
+    if (frame.continueInTitle) frame.remainingDepth = state.stack[0].depth;
     // A trial that reached the end consumed its whole input. Its children
     // cannot stand alone. If an enclosing delimiter blocked the trial first,
     // only the tag head or quoted resource is known to belong to this field.
@@ -1344,9 +1354,17 @@ module.exports = function createBoundaries(assessGroup) {
     // escape needs its own ']' before the parent's possible closing delimiter.
     const cache = state.cache ?? state;
     const inBracket = parent.kind === 'bracket';
-    const key = inBracket ? 'lastInnerBracketOffset' : 'lastBracketOffset';
+    const key = inBracket
+      ? 'lastInnerBracketOffset'
+      : parent.continueInTitle
+      ? 'lastTermBracketOffset'
+      : 'lastBracketOffset';
     if (cache[key] === undefined) {
-      const parentEnd = str.lastIndexOf(inBracket ? ']' : ')');
+      // The term itself can finish at the word boundary. Its nested
+      // children still need a closing delimiter inside the word.
+      const parentEnd = parent.continueInTitle
+        ? str.length
+        : str.lastIndexOf(inBracket ? ']' : ')');
       const last = parentEnd > 0 ? str.lastIndexOf(']', parentEnd - 1) : -1;
       cache[key] = last < 0 ? Infinity : str.length - last;
     }
@@ -1806,15 +1824,18 @@ module.exports = function createBoundaries(assessGroup) {
             // quoted fields in the enclosing reading's coordinate system.
             const term = parenFrame('*', false, frame.referenceText);
             term.stop = true;
-            term.boundedTerm = true;
-            const close = scanCompleteInline(
-              str.slice(0, i + field.end),
-              i,
-              term,
-            );
+            const separator = i + field.end;
+            term.continueInTitle = (depth) => {
+              const title = parenFrame('?', false);
+              title.resource = null;
+              title.stop = true;
+              title.depth = depth;
+              return scanCompleteInline(str, separator, title);
+            };
+            const close = scanCompleteInline(str.slice(0, separator), i, term);
             frame.reading?.include(term.reading);
             if (close !== -1) {
-              // The abbreviation itself ended before the next separator.
+              // This may be a close in the word or in its literal title.
               i = close;
             } else {
               // Only ordinary prose parentheses may span the separator.
@@ -1965,7 +1986,9 @@ module.exports = function createBoundaries(assessGroup) {
           i += 2;
         } else if (ch === '(') {
           frame.depth++;
-          frame.requiredParens++;
+          // Ordinary depth in an abbreviation can pass to its title.
+          // Only actual child wrappers need to close within this field.
+          if (!frame.continueInTitle) frame.requiredParens++;
           i++;
         } else if (ch === ')') {
           frame.depth--;
@@ -1974,7 +1997,7 @@ module.exports = function createBoundaries(assessGroup) {
             if (finished.end !== undefined) return finished.end;
             i = finished.next;
           } else {
-            frame.requiredParens--;
+            if (!frame.continueInTitle) frame.requiredParens--;
             i++;
           }
         } else {

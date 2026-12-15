@@ -2488,25 +2488,44 @@ test('punctuation in closed invalid variables stays inside the token', () => {
         assert.throws(() => parse(parse.expandInline(tokens)), error, input);
         for (const text of ['\\!(p)', '?(term !(p))', '*(ok)']) {
           const literal = stem + ' ' + text + ' ])';
-          // In literal alt text a marker can itself leave an open bracket.
-          // Only an independently complete label can take the later exit.
-          const plain = '![r word' + literal.slice(first.length);
-          if (parse.scanInlineGroup(plain, 0) === -1) {
-            assert.throws(
-              () => paragraph(plain),
-              {code: 'PUGNEUM:NO_END_BRACKET'},
-              plain,
-            );
-            assert.throws(() => paragraph(literal), error, literal);
-            continue;
-          }
           assert.equal(
             parse.scanInlineGroup(literal, 0),
             first.length,
             literal,
           );
           assert.throws(() => paragraph(literal), error, literal);
-          assert.equal(paragraph(plain).nodes[0].type, 'ReferenceImage', plain);
+
+          // Image alternatives keep tag and formatting examples literal.
+          // Only the unpaired @[ consumes the sole closing bracket.
+          const alt = 'word' + literal.slice(first.length, -2);
+          const plain = '![r ' + alt + '])';
+          if (marker === '#{x@[}') {
+            assert.equal(parse.scanInlineGroup(plain, 0), -1, plain);
+            assert.throws(
+              () => paragraph(plain),
+              {code: 'PUGNEUM:NO_END_BRACKET'},
+              plain,
+            );
+            continue;
+          }
+          assert.equal(
+            parse.scanInlineGroup(plain, 0),
+            plain.length - 1,
+            plain,
+          );
+          const nodes = paragraph(plain).nodes;
+          assert.deepEqual(
+            nodes.map((node) => node.type),
+            ['ReferenceImage', 'Text'],
+            plain,
+          );
+          assert.equal(nodes[0].name, 'r', plain);
+          assert.deepEqual(
+            nodes[0].block.nodes.map((node) => [node.type, node.val]),
+            [['Text', alt]],
+            plain,
+          );
+          assert.equal(nodes[1].val, ')', plain);
         }
         for (const source of [
           'p.\r\n  ' + stem + '\r\n    !(p) ])',

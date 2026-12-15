@@ -693,6 +693,136 @@ test('copies of an allocated missing frame keep the same suffix override', () =>
   }
 });
 
+test('accepted filenames keep independent overrides after their text matches', () => {
+  const source = 'img(src=a)';
+  const raw = link.assemble(
+    block(make(source), make('img(src=b)'), make('img(src=c)')),
+  );
+  const filenames = (doc) => doc.nodes.map((part) => part.nodes[0].filename);
+  const names = filenames(raw);
+  const [base, second, third] = names;
+  for (const prior of [source, 'p Different']) {
+    const accepted = link.assemble(raw, {
+      sources: {[second]: prior, [third]: prior},
+    });
+    assert.deepEqual(filenames(accepted), names);
+    for (const input of [accepted, link.assemble(accepted)]) {
+      for (const both of [true, false]) {
+        let reads = 0;
+        const sources = both ? {[base]: 'p A', [second]: ''} : {};
+        Object.defineProperty(sources, third, {
+          get() {
+            assert.equal(this, sources);
+            reads++;
+            return 'p C';
+          },
+        });
+        const expected = [
+          [base, both ? 'p A' : source],
+          [second, both ? '' : prior],
+          [third, 'p C'],
+        ];
+        const assembled = link.assemble(input, {sources});
+        assert.equal(reads, 0);
+        for (const [stage, doc, overlay] of [
+          [link.resolve, input, sources],
+          [link, input, sources],
+          [link.resolve, assembled],
+        ]) {
+          const warnings = [];
+          stage(doc, {sources: overlay, warnings});
+          assert.deepEqual(
+            warnings.map((w) => [w.filename, w.source]),
+            expected,
+          );
+        }
+        const copy = walk(input, null, {clone: true});
+        for (const part of copy.nodes) {
+          const item = part.nodes[0];
+          item.nodes.push(...parseAt(':probe', item.filename).nodes);
+        }
+        const seen = [];
+        filter(
+          copy,
+          {
+            probe: {
+              type: 'text',
+              filter(_, attrs, {invocation}) {
+                seen.push([attrs.filename, invocation.source]);
+                return invocation.source;
+              },
+            },
+          },
+          {sources},
+        );
+        assert.deepEqual(seen, expected);
+        assert.ok(render(copy).endsWith('p C'));
+      }
+    }
+  }
+});
+
+test('an original follows its allocated suffix across an equal base override', () => {
+  const text = 'img(src=b)';
+  const original = make(text);
+  const raw = link.assemble(block(make('img(src=a)'), original));
+  const [base, suffix] = raw.nodes.map((part) => part.nodes[0].filename);
+  const pair = link.assemble(raw, {sources: {[base]: text}});
+  const sources = {[base]: 'p A', [suffix]: 'p B'};
+  for (const parts of [
+    [pair, original],
+    [original, pair],
+  ]) {
+    const warnings = [];
+    link.resolve(block(...parts), {sources, warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.filename, w.source]),
+      parts.flatMap((part) =>
+        part === pair
+          ? [
+              [base, 'p A'],
+              [suffix, 'p B'],
+            ]
+          : [[suffix, 'p B']],
+      ),
+    );
+  }
+});
+
+test('a suffix override joins equal origins and preserves separate origins', () => {
+  const parts = ['a', 'b', 'c'].map((id) =>
+    link.assemble(block(make('p First'), make('img(src=' + id + ')'))),
+  );
+  const [base, suffix] = parts[0].nodes.map((part) => part.nodes[0].filename);
+  const third = base + ' [fragment 3]';
+  filter.sources(parts[2])[origins][suffix] = 'other.pg';
+  const origin = (part) => filter.sources(part)[origins][suffix];
+  for (const order of [parts, parts.toReversed()]) {
+    for (const physical of [false, true]) {
+      const sources = {[suffix]: 'p Shared'};
+      if (physical)
+        load(parseAt('p Shared', suffix), {
+          lex,
+          parse,
+          sources,
+          filename: suffix,
+          source: 'p Shared',
+          canonicalize: (name) => name,
+        });
+      const doc = link.assemble(block(...order), {sources});
+      const warnings = [];
+      link.resolve(doc, {warnings});
+      assert.deepEqual(
+        warnings.map((w) => [w.filename, w.source]),
+        order.map((part) => [
+          physical || origin(part) === origin(order[0]) ? suffix : third,
+          'p Shared',
+        ]),
+      );
+    }
+  }
+});
+
 test('new entries generated separately in related registries have distinct missing frames', () => {
   const original = make('p Shared');
   const copy = walk(original, null, {clone: true});

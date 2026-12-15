@@ -1214,6 +1214,33 @@ test('shadowed prototype stack accessors stay lazy and selected descriptors dete
   assert.equal(plugin.formats(), 0);
 });
 
+test('stack discovery and copying agree when a prototype drops a shadow', () => {
+  const record = {};
+  const frames = {record};
+  Error.captureStackTrace(record);
+  const descriptor = Object.getOwnPropertyDescriptor(record, 'stack');
+  record.stack = frames;
+  delete record.stack;
+  const parent = Object.defineProperty({}, 'trace', descriptor);
+  const layer = Object.create(parent, {
+    trace: {get: () => assert.fail('application getter read')},
+  });
+  Object.setPrototypeOf(record, layer);
+  const select = (value, key) => value !== layer || key !== 'trace';
+  const copy = cloneGraph({record, layer, frames}, {select});
+  assert.equal(Object.getPrototypeOf(copy.record), copy.layer);
+  assert.equal(Object.hasOwn(copy.layer, 'trace'), false);
+  assert.equal(copy.record.trace, copy.frames);
+  assert.equal(copy.frames.record, copy.record);
+  const inherited = new WeakMap();
+  const stack = cloneGraph.visibleStack(record, inherited, undefined, select);
+  assert.equal(stack.get.call(record), frames);
+  assert.deepEqual(
+    [...cloneGraph.objectReferences(record, inherited, undefined, select)],
+    [frames],
+  );
+});
+
 test('V8 CallSites in structured stacks reject the clone before hooks run', () => {
   const {error, record, frame} = runInNewContext(`
     Error.prepareStackTrace = (_, frames) => frames;

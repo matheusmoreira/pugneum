@@ -12,18 +12,27 @@ function paragraph(content) {
   return parse(lex(source, options), options).nodes[0].block;
 }
 
-// The same parser must make the same decision on a standalone expression.
-function independentExpression(source) {
+function expressionError(source) {
   try {
     paragraph(source);
-    return true;
   } catch (error) {
     assert.match(error.code, /^PUGNEUM:/);
-    return false;
+    return error.code;
   }
 }
 
-test('a reference ends before an expression accepted on its own', () => {
+function checkFollowing(first, gap, sibling) {
+  const s = first + gap + sibling;
+  assert.equal(parse.scanInlineGroup(s, 0), first.length, s);
+  const code = expressionError(sibling);
+  if (code) assert.throws(() => paragraph(s), {code}, s);
+  else
+    assert.equal(paragraph(s).nodes[0].name, paragraph(first).nodes[0].name, s);
+}
+function spellName(name) {
+  return name.replace(/[\\\]]/g, '\\$&');
+}
+test('a completed name stays closed before every following expression head', () => {
   const starts = [
     'a',
     'a.css',
@@ -98,17 +107,8 @@ test('a reference ends before an expression accepted on its own', () => {
   for (const head of starts)
     for (const suffix of tails) {
       const sibling = '#(' + head + suffix + ' hi])';
-      const separate = independentExpression(sibling);
-      for (const sigil of ['@', '!']) {
-        const combined = '(' + sigil + '[k@[x]' + sibling;
-        const node = paragraph(combined).nodes[1];
-        assert.equal(
-          node.type,
-          sigil === '@' ? 'ReferenceLink' : 'ReferenceImage',
-          combined,
-        );
-        assert.equal(node.name === 'k@[x', separate, combined);
-      }
+      for (const sigil of ['@', '!'])
+        checkFollowing(sigil + '[k@[x]', '', sibling);
     }
 });
 
@@ -186,7 +186,7 @@ test('inline filters choose literal input before scanning the body', () => {
   assert.throws(() => paragraph('#(b @[x)'), {code: 'PUGNEUM:NO_END_BRACKET'});
 });
 
-test('a disputed expression must also accept its active children', () => {
+test('active children after a reference retain their own grammar', () => {
   const image = '![k@[x]';
   const samples = [
     '#(i(a A) x)',
@@ -224,20 +224,11 @@ test('a disputed expression must also accept its active children', () => {
   for (const child of samples)
     for (const body of [child, '#(em ' + child + ')', '*(' + child + ')']) {
       const candidate = '#(b ' + body + ' hi])';
-      const source = image + candidate;
-      const short = independentExpression(candidate);
-      assert.equal(
-        parse.scanInlineGroup(source, 0),
-        short ? image.length : source.length - 1,
-        source,
-      );
-      const node = paragraph('(' + source).nodes[1];
-      assert.equal(node.name, short ? 'k@[x' : 'k@[x]#(b', source);
+      checkFollowing(image, '', candidate);
     }
 
   const defs = 'references\n  k@[x /s\n  k@[x]#(b /long\n';
   for (const [child, html] of [
-    ['#(i(a A) bad)', '(<img src="/long" alt="#(i(a A) bad) hi">)'],
     ['#(i(a z) bad)', '(<img src="/s" alt=""><b><i a z>bad</i> hi]</b>'],
     [
       '#(:text #(i(a A) bad))',
@@ -337,7 +328,10 @@ test('balanced punctuation in a reference name cannot silently change its target
       ['@', '<a href="/right">Label</a>'],
       ['!', '<img src="/right" alt="Label">'],
     ]) {
-      const item = sigil + '[' + name + ' Label]';
+      const literal = sigil + '[' + name + ' Label]';
+      assert.equal(parse.scanInlineGroup(literal, 0), short.length + 3);
+      assert.equal(paragraph(literal).nodes[0].name, short);
+      const item = sigil + '[' + spellName(name) + ' Label]';
       assert.equal(parse.scanInlineGroup(item, 0), item.length, name);
       assert.equal(paragraph(item).nodes[0].name, name);
       for (const head of ['p ', 'p.\n  '])
@@ -354,7 +348,7 @@ test('balanced punctuation in a reference name cannot silently change its target
   assert.equal(paragraph('@[doc#(a]#(i ok)').nodes[0].name, 'doc#(a');
 });
 
-test('escaped groups in opaque names keep their own punctuation at every depth', () => {
+test('brackets and backslashes have explicit spellings in reference names', () => {
   for (const slashes of ['', '\\', '\\\\', '\\\\\\']) {
     for (const nested of ['@[a]', '![a]', '^[a]', '*(a]b)', '@(a]b)']) {
       const part = slashes + nested;
@@ -366,7 +360,7 @@ test('escaped groups in opaque names keep their own punctuation at every depth',
           ['@', '<a href="/right">Label</a>'],
           ['!', '<img src="/right" alt="Label">'],
         ]) {
-          const group = sigil + '[' + name + ' Label]';
+          const group = sigil + '[' + spellName(name) + ' Label]';
           const later = ' #(i next])';
           const input = group + later;
           assert.equal(parse.scanInlineGroup(input, 0), group.length, input);
@@ -390,7 +384,7 @@ test('escaped groups in opaque names keep their own punctuation at every depth',
   }
   for (const sigil of ['@', '!']) {
     const key = 'doc@[\\@[a]b';
-    const short = sigil + '[' + key + ']';
+    const short = sigil + '[' + spellName(key) + ']';
     for (const suffix of ['', ' #(i next])']) {
       assert.equal(parse.scanInlineGroup(short + suffix, 0), short.length);
       assert.equal(paragraph(short + suffix).nodes[0].name, key);
@@ -398,7 +392,7 @@ test('escaped groups in opaque names keep their own punctuation at every depth',
   }
 });
 
-test('every disputed sibling uses the standalone grammar across surrounding prose', () => {
+test('surrounding prose does not change the grammar of a following expression', () => {
   const image = '![k@[x]';
   const children = [
     '#(i(a A) x)',
@@ -422,47 +416,43 @@ test('every disputed sibling uses the standalone grammar across surrounding pros
       '_(*( ',
     ]) {
       const sibling = head + child + ' hi])' + (head === '_(*( ' ? ')' : '');
-      const short = independentExpression(sibling);
-      for (const gap of ['', ' ', ' before ']) {
-        const source = image + gap + sibling;
-        const end = short
-          ? image.length
-          : source.indexOf(']', image.length) + 1;
-        assert.equal(parse.scanInlineGroup(source, 0), end, source);
-        const node = paragraph('(' + source).nodes[1];
-        assert.equal(
-          node.name,
-          short ? 'k@[x' : 'k@[x]' + (gap ? '' : head.trim()),
-          source,
-        );
-      }
+      for (const gap of ['', ' ', ' before '])
+        checkFollowing(image, gap, sibling);
     }
 });
 
-test('a rejected call after prose cannot reserve a literal alternative’s bracket', () => {
+test('a call with attributes stays invalid after a reference across folded lines', () => {
   const defs = 'references\n  k@[x /short\n  k@[x] /full\n';
   for (const gap of [' see ', ' see\r\n    ', '\n    see ']) {
     const item = '![k@[x]' + gap + '#(+call.css hi])';
-    assert.equal(parse.scanInlineGroup(item, 0), item.length - 1);
-    assert.equal(
-      pg.render(defs + 'p.\n  ' + item, {warnings: []}),
-      '<p><img src="/full" alt="see #(+call.css hi">)</p>',
-    );
+    assert.equal(parse.scanInlineGroup(item, 0), '![k@[x]'.length);
+    assert.throws(() => pg.render(defs + 'p.\n  ' + item, {warnings: []}), {
+      code: 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
+    });
   }
 });
 
-test('invalid siblings leave a literal alternative in paragraphs and table cells', () => {
+test('neither a paragraph nor a cell absorbs a malformed sibling into a name', () => {
   const defs =
     'references\n  k@[x /short\n  k@[x] /long\n  k@[x]*( /formatted\n';
   for (const [item, expected] of [
-    ['![k@[x] #(i(a A) hi])', '<img src="/long" alt="#(i(a A) hi">)'],
     ['![k@[x] #(i(a b) hi])', '<img src="/short" alt=""> <i a b>hi]</i>'],
-    ['![k@[x]*( #(i(a A))])', '<img src="/formatted" alt="#(i(a A))">)'],
     [
       '![k@[x]*( #(i(a b))])',
       '<img src="/short" alt=""><strong> <i a b></i>]</strong>',
     ],
   ]) {
+    const bad = item.replace('(a b)', '(a A)');
+    for (const body of [
+      'p ' + bad,
+      'p.\n  ' + bad,
+      ':table\n  | ' + bad + ' | next |',
+    ])
+      assert.throws(
+        () => pg.render(defs + body, {warnings: []}),
+        {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
+        body,
+      );
     for (const prefix of ['p ', 'p.\n  ']) {
       assert.equal(
         pg.render(defs + prefix + item, {warnings: []}),
@@ -478,14 +468,14 @@ test('invalid siblings leave a literal alternative in paragraphs and table cells
   }
 });
 
-test('alternate readings inherit completed children and keep their own suffix', () => {
+test('an earlier image leaves a complete tag and its children intact', () => {
   const defs = 'references\n  k@[x /short\n  r /rec\n';
   const image = '![k@[x]';
   const expected = '<img src="/short" alt="">';
   for (const prefix of ['', '#(em x) '])
     for (const next of ['*(ok])', '#(b ok])', '!(pic ])']) {
       const sibling =
-        '#(b ' + prefix + '![r \\@[x] *(open] ![r \\@[x] ' + next + ' hi])';
+        '#(b ' + prefix + '![r \\@[x] *(open]) ![r \\@[x] ' + next + ' hi])';
       const standalone = pg.render(defs + 'p ' + sibling, {warnings: []});
       const pair = image + sibling;
       assert.equal(parse.scanInlineGroup(pair, 0), image.length);

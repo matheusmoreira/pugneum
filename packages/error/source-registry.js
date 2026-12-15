@@ -1448,13 +1448,13 @@ function trackLocations(
   // The table edge is part of this observation. Its filename entries stay
   // live and are compared by descriptor. A callback or compiler write can
   // replace the table before the next observation.
-  let tables;
+  let tables, previewFields;
   function readOrigins(registry) {
     if (!registry) return;
     const revision = revisions.byRegistry.get(registry);
     let entry = tables?.get(registry);
     if (!entry || entry.revision !== revision) {
-      entry = {revision, table: originsOf(registry)};
+      entry = {revision, table: originsOf(registry, previewFields)};
       (tables ??= new WeakMap()).set(registry, entry);
     }
     return entry.table;
@@ -1757,13 +1757,14 @@ function trackLocations(
     return result;
   }
 
-  function afterCallback() {
+  function afterCallback(fields) {
     // User code may edit a published map directly. A matching publisher
     // can retain its identity even though its copied descriptors changed.
     // Rebuild the view on demand. Only the caller's overlay can also be
     // indexed directly, without going through a newly composed view.
     view = undefined;
     tables = undefined;
+    previewFields = fields;
     if (indexedRegistry === overlay) indexedRegistry = undefined;
     carriers.synchronize(true);
   }
@@ -1773,12 +1774,7 @@ function trackLocations(
     function resolve() {
       if (view) return;
       let preview;
-      if (prepare) {
-        // Validation can stop after a field getter runs. Refresh only
-        // when the failing charge actually needs its preflight location.
-        afterCallback();
-        ({carrier, coordinates, preview} = prepare());
-      }
+      if (prepare) ({carrier, coordinates, preview} = prepare());
       const original = coordinates.filename;
       view = sources(original, carrier, preview);
       filename =
@@ -1881,8 +1877,11 @@ function trackLocations(
 
     function invocationScope() {
       const current = inherited || options.sources;
-      if (!current || !Object.hasOwn(current, originsKey))
-        return {registry: current, enclosing: new Map()};
+      const captured = fields?.get(current);
+      const hasOrigins = captured?.has(originsKey)
+        ? captured.get(originsKey)
+        : current && Object.hasOwn(current, originsKey);
+      if (!hasOrigins) return {registry: current, enclosing: new Map()};
       const path = [];
       for (
         let edge = edges.get(invocation);
@@ -2137,6 +2136,10 @@ function trackLocations(
       return location(coordinates, undefined, () => {
         const {invocation, records, parents, fields, project, completed} =
           candidate;
+        // Only a failed charge requests this preview. Use the same accepted
+        // prefix for carrier indexing, declaration selection and display.
+        candidate.retain();
+        afterCallback(fields);
         this.addSyntax(records, parents, fields);
         let role = records.get(record);
         if (
@@ -2148,7 +2151,11 @@ function trackLocations(
         }
         const carrier = carriers.atCharge(record, parent);
         const current = project(coordinates, carrier);
-        const {owners, select, localize} = syntaxScopes(invocation, completed);
+        const {owners, select, localize} = syntaxScopes(
+          invocation,
+          completed,
+          fields,
+        );
         for (const [node, type] of records) {
           if (type === 'MixinParameter') continue;
           const edge = edges.get(node);
@@ -2412,6 +2419,8 @@ function trackLocations(
     location,
     preflight(record, coordinates, parent, fields, prepare, project) {
       return location(coordinates, undefined, () => {
+        // A getter may have changed a publisher before validation failed.
+        afterCallback();
         if (registryKey in record && !carriers.roots.has(record))
           add(record, read(record, 'type', fields), parent, fields, !prepare);
         const last = prepare?.();

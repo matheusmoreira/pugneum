@@ -222,6 +222,11 @@ function validateGeneratedAst(
     records,
     parents: syntaxParents,
     fields,
+    // A failed charge can precede the validator's normal final comparison
+    // of captured data properties against their current descriptors.
+    retain() {
+      if (fields) cloneGraph.retainObservedData(fields);
+    },
     project,
     completed: context.sourceState.completedSources,
   };

@@ -1487,6 +1487,127 @@ test('a moved declaration checks the enclosing Block at each public stage', () =
   }
 });
 
+test('a declaration beside a generated sibling needs its own publisher', () => {
+  const source = 'img(src=parent)';
+  const child = 'mixin card\n  img(src=child)';
+  for (const stage of ['syntax', 'direct', 'copy', 'assembly']) {
+    for (const mode of ['exact', 'copy', 'absent', 'override']) {
+      let doc = generate(source);
+      const donor = generate(child);
+      const declaration = donor.nodes[0].nodes.pop();
+      const key = declaration.filename;
+      declaration.block.nodes.push(...parseAt(':probe', key).nodes);
+      doc.nodes.push(
+        stage === 'syntax' ? parseAt(':reuse').nodes[0] : declaration,
+        ...parseAt('+card').nodes,
+      );
+      if (mode === 'exact') doc.nodes.push(donor);
+      if (mode === 'copy') doc.nodes.push(walk(donor, null, {clone: true}));
+      if (stage === 'copy') doc = walk(doc, null, {clone: true});
+      if (stage === 'assembly') doc = link.assemble(doc);
+      const seen = [];
+      const options =
+        mode === 'override' ? {sources: {[key]: 'p Override'}} : {};
+      filter(
+        doc,
+        {
+          reuse: {type: 'syntax', filter: () => [declaration]},
+          probe: probeSource(seen),
+        },
+        options,
+      );
+      const suffix = key + ' [fragment 2]';
+      const published = mode === 'exact' || mode === 'copy';
+      const expected = [
+        [published ? key : suffix, source],
+        published
+          ? [suffix, child]
+          : [key, mode === 'override' ? 'p Override' : ''],
+      ];
+      assert.deepEqual(seen, [expected[1]], stage);
+      const warnings = [];
+      link.resolve(doc, {...options, warnings});
+      assert.deepEqual(
+        warnings.map(({filename, source}) => [filename, source]),
+        expected,
+        stage,
+      );
+      assert.equal(
+        render(doc),
+        '<img src="parent"><img src="child">' +
+          (mode === 'absent' ? 'missing' : 'found'),
+      );
+    }
+  }
+});
+
+for (const when of ['an earlier callback', 'nested serialization']) {
+  test('a declaration rechecks local registrations after ' + when, () => {
+    const source = 'mixin card\n  img(src=x)';
+    const origins = Symbol.for('pugneum.generatedSourceOrigins');
+    const nested = when === 'nested serialization';
+    for (const extra of [false, true]) {
+      for (const field of ['source', 'origin']) {
+        for (const edit of ['unchanged', 'restore', 'revoke']) {
+          const donor = link.assemble(generate(source));
+          const item = donor.nodes.pop();
+          const key = item.filename;
+          const doc = !extra
+            ? link.assemble(donor)
+            : nested
+            ? link.assemble(donor, {sources: {'other.pg': 'p Other'}})
+            : link.assemble({
+                type: 'Block',
+                nodes: [donor, generate('p Other')],
+              });
+          const [probe] = parseAt(':probe', key).nodes;
+          item.nodes[0].block.nodes.push(probe);
+          const registry = filter.sources(donor);
+          const table = field === 'source' ? registry : registry[origins];
+          const original = table[key];
+          if (edit !== 'revoke') table[key] = 'edited';
+          let edits = 0;
+          function change() {
+            edits++;
+            table[key] = edit === 'restore' ? original : 'edited';
+            return '';
+          }
+          const warnings = [];
+          if (nested) {
+            probe.block = parseAt('mixin unused\n  p note\np body');
+            warnings.push = function (warning) {
+              assert.equal(warning.code, 'PUGNEUM:UNUSED_MIXIN');
+              change();
+              return Array.prototype.push.call(this, warning);
+            };
+          } else doc.nodes.push(...parseAt(':edit').nodes);
+          doc.nodes.push(item, ...parseAt('+card').nodes);
+          const options = {filename: 'host.pg', warnings};
+          const expected = [[key, edit === 'restore' ? source : '']];
+          const seen = [];
+          filter(
+            doc,
+            {
+              edit: {type: 'text', filter: change},
+              probe: probeSource(seen),
+            },
+            options,
+          );
+          assert.equal(edits, 1);
+          assert.deepEqual(seen, expected, field + ' ' + edit);
+          assert.deepEqual(imageWarnings(doc), expected);
+          assert.equal(
+            render(doc),
+            (extra && !nested ? '<p>Other</p>' : '') +
+              '<img src="x">' +
+              (edit === 'restore' ? 'found' : 'missing'),
+          );
+        }
+      }
+    }
+  });
+}
+
 test('a moved declaration cannot borrow a sibling after an enclosing rename', () => {
   const parent = 'img(src=parent)';
   const donor = generate('mixin card\n  img(src=child)');
@@ -1743,6 +1864,60 @@ test('a waiting declaration still requires its donor after source or origin rest
         table(donor)[key] = original;
         copy.nodes.push(donor);
         assert.deepEqual(imageWarnings(copy), [[key, source]]);
+      }
+    }
+  }
+});
+
+test('a second syntax insertion preserves a waiting declaration', () => {
+  const source = 'mixin card\n  img(src=x)';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const field of ['source', 'origin']) {
+    const table = (node) =>
+      field === 'source' ? filter.sources(node) : filter.sources(node)[origins];
+    for (const reverse of [false, true]) {
+      for (const mode of ['new', 'before', 'incoming', 'host', 'same']) {
+        const donor = link.assemble(generate(source));
+        const target = link.assemble(generate(source));
+        const item = target.nodes.pop();
+        const key = item.filename;
+        item.nodes = donor.nodes.pop().nodes;
+        const nodes = reverse ? [target, donor] : [donor, target];
+        const doc = link.assemble({type: 'Block', nodes});
+        let declaration = item.nodes[0];
+        if (mode !== 'new') {
+          const original = table(donor)[key];
+          table(donor)[key] = 'edited';
+          const [reuse] = parseAt(':reuse').nodes;
+          doc.nodes.push(reuse);
+          filter(doc, {reuse: {type: 'syntax', filter: () => [item]}});
+          declaration = reuse.nodes[0].nodes.pop();
+          doc.nodes.pop();
+          table(declaration)[key] = original;
+          table(donor)[key] = original;
+        }
+        if (mode === 'before') doc.nodes.push(donor);
+        declaration.block.nodes.push(...parseAt(':probe', key).nodes);
+        const [again] = parseAt(
+          ':again',
+          mode === 'host' ? 'host.pg' : key,
+        ).nodes;
+        doc.nodes.push(again, ...parseAt('+card').nodes);
+        const seen = [];
+        const returned =
+          mode === 'incoming' ? [declaration, donor] : [declaration];
+        filter(doc, {
+          again: {type: 'syntax', filter: () => returned},
+          probe: probeSource(seen),
+        });
+        const waiting = mode === 'host' || mode === 'same';
+        const expected = [[key, waiting ? '' : source]];
+        assert.deepEqual(seen, expected, mode);
+        assert.deepEqual(imageWarnings(doc), expected, mode);
+        if (waiting) {
+          doc.nodes.push(donor);
+          assert.deepEqual(imageWarnings(doc), [[key, source]]);
+        }
       }
     }
   }

@@ -603,6 +603,37 @@ test('a detached allocation follows the provider accepted at projection', () => 
   }
 });
 
+test('detachment on either side of a projection checks its accepted frame', () => {
+  const source = 'img(src=x)';
+  for (const renamed of [false, true]) {
+    for (const detachFirst of [true, false]) {
+      for (const mode of ['accepted', 'edit', 'origin', 'restored']) {
+        const original = make(source);
+        const key = original.nodes[0].filename;
+        const name = renamed ? key + ' [fragment 2]' : key;
+        let item = detachFirst && original.nodes.pop();
+        const input = renamed
+          ? block(original, parseAt('p Reserve', key))
+          : original;
+        const doc = link.assemble(input, {sources: {[name]: 'p Accepted'}});
+        const holder = renamed ? doc.nodes[0] : doc;
+        item ||= holder.nodes.pop();
+        const registry = filter.sources(doc);
+        if (mode === 'origin') registry[origins][name] = 'other.pg';
+        if (mode === 'edit' || mode === 'restored') registry[name] = 'p Later';
+        if (mode === 'restored') registry[name] = 'p Accepted';
+        const live = mode === 'accepted' || mode === 'restored';
+        reuseAllocation(
+          doc,
+          holder,
+          item,
+          live ? [name, 'p Accepted'] : [item.filename, ''],
+        );
+      }
+    }
+  }
+});
+
 test('an unchanged singleton can return to its original publisher', () => {
   const source = 'img(src=x)';
   const original = make(source);

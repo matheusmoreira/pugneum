@@ -3576,3 +3576,57 @@ test('an unfinished argument list cannot own the rest of a rejected head', () =>
       call,
     );
 });
+
+test('an abbreviation title cannot take the closer from a complete following group', () => {
+  for (const example of ['\\@[)]', '\\![)]', '\\^[)]'])
+    for (const term of [example, '*(' + example + ')']) {
+      const left = '?(' + term;
+      const expected = pg.render('p ' + left).slice(3, -4);
+      for (const right of [
+        '*(\\@[)])',
+        '#(i(t=")"))',
+        '*(x *(\\![)]))',
+        '#(i(a A) !(p) \\@[)])',
+      ]) {
+        const item = left + ' ' + right;
+        assert.equal(
+          parse.scanInlineGroup(item, 0),
+          parse.scanInlineGroup(left, 0),
+          item,
+        );
+        if (right.includes('a A')) {
+          assert.throws(
+            () => paragraph(item),
+            {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
+            item,
+          );
+          continue;
+        }
+        const after = pg.render('p ' + right).slice(3, -4);
+        const raw = lex('p ' + item);
+        const expanded = parse.expandInline(raw);
+        assert.deepEqual(parse(raw), parse(expanded));
+        assert.equal(
+          pg.render('p ' + item),
+          '<p>' + expected + ' ' + after + '</p>',
+          item,
+        );
+        assert.equal(
+          pg.render('p.\r\n  ' + left + '\r\n  ' + right),
+          '<p>' + expected + '\n' + after + '</p>',
+          item,
+        );
+        assert.equal(
+          pg.render(':table\n  | ' + left + ' | ' + right + ' |'),
+          '<table><tbody><tr><td>' +
+            expected +
+            '</td><td>' +
+            after +
+            '</td></tr></tbody></table>',
+          item,
+        );
+      }
+      const title = left + ' title)';
+      assert.equal(parse.scanInlineGroup(title, 0), title.length, title);
+    }
+});

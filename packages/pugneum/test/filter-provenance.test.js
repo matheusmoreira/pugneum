@@ -1154,8 +1154,11 @@ test('option and descriptor getters can change a moved declaration’s publisher
           str: 'input',
           fullPath: path,
         });
+      let fail = true;
       const edit = (phase) => {
-        if (phase === timing) filter.sources(copy)[key] = 'p Other';
+        if (phase !== timing) return;
+        filter.sources(copy)[key] = 'p Other';
+        if (fail) throw Error('after changing the publisher');
       };
       let seen;
       const probe = {
@@ -1174,13 +1177,22 @@ test('option and descriptor getters can change a moved declaration’s publisher
           return 'ignored.pg';
         },
       };
-      filter(
-        {type: 'Block', nodes: [copy, declaration]},
-        {probe},
-        {
-          filterOptions: {probe: options},
-        },
-      );
+      const doc = {type: 'Block', nodes: [copy, declaration]};
+      const run = () => filter(doc, {probe}, {filterOptions: {probe: options}});
+      if (timing !== 'none') {
+        assert.throws(run, {
+          code:
+            timing === 'options'
+              ? 'PUGNEUM:INVALID_FILTER_OPTIONS'
+              : 'PUGNEUM:INVALID_FILTER_DESCRIPTOR',
+          filename: key,
+          source: '',
+        });
+        assert.equal(seen, undefined);
+        filter.sources(copy)[key] = source;
+      }
+      fail = false;
+      run();
       const expected = timing === 'none' ? source : '';
       assert.deepEqual(
         seen,

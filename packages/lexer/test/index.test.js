@@ -1816,19 +1816,22 @@ describe('context-aware reference shorthand boundaries', () => {
     assertBoundedPayload('`(literal @[x)', true);
   });
 
-  test('escaped bracket openers retain their matching literal close', () => {
-    assertBoundedPayload('\\@[literal] end');
-
-    const tokens = expandedTokens('p @[ref \\@[literal] end] tail', {
-      filename: 'boundary.pg',
-    });
-    assert.strictEqual(
-      tokens.filter((tok) => tok.type === 'start-ref-link').length,
-      1,
-    );
-    assert.ok(
-      tokens.some((tok) => tok.type === 'text' && tok.val === '@[literal] end'),
-    );
+  test('an escaped opener leaves the first unescaped bracket to the reference', () => {
+    for (const {open} of families) {
+      for (const [close, label, tail] of [
+        [']', '@[literal', ' end] tail'],
+        ['\\]', '@[literal] end', ' tail'],
+      ]) {
+        const body = open + 'ref \\@[literal' + close + ' end] tail';
+        const use = body.slice(0, -tail.length);
+        assertGroupEnd(body, use.length);
+        const tokens = checkLine(body, 1, [[use, 'ref', label]]);
+        assert.deepEqual(
+          tokens.filter((t) => t.type === 'text').map((t) => t.val),
+          [label, tail],
+        );
+      }
+    }
   });
 
   test('parenthesized shorthands protect literal closing brackets', () => {
@@ -1837,188 +1840,344 @@ describe('context-aware reference shorthand boundaries', () => {
     assertBoundedPayload('*(literal \\] text) end');
   });
 
-  test('multiline escaped brackets do not end the outer shorthand early', () => {
-    const source = 'p.\n  @[ref \\@[literal\n  ] end\n  ]\n  next line';
-    const tokens = expandedTokens(source, {filename: 'boundary.pg'});
-    const next = tokens.find(
-      (tok) => tok.type === 'text' && tok.val === 'next line',
-    );
-
-    assert.ok(tokens.some((tok) => tok.type === 'start-ref-link'));
-    assert.deepStrictEqual(next.loc.start, {line: 5, column: 3});
-    assertPhysicalTokenLocations(source, tokens, source);
-  });
-
-  test('deep nested bracket boundaries use an explicit stack', () => {
-    const depth = 5000;
-    const source =
-      'p @[ref ' + '@['.repeat(depth) + 'x' + ']'.repeat(depth) + ']';
-    const tokens = expandedTokens(source, {filename: 'boundary.pg'});
-
-    assert.strictEqual(
-      tokens.filter((tok) => tok.type === 'start-ref-link').length,
-      1,
-    );
-    assert.strictEqual(tokens.at(-1).type, 'eos');
-    assertPhysicalTokenLocations(source, tokens, source);
-  });
-
-  test('literal images and their prospective siblings take linear boundary work', () => {
-    const count = 512;
-    const image = '![r \\@[x] *(open]';
-    const outer = '*(' + image + ')';
-    const genuine = outer + ' *(k) after)';
-    const recovered = ' ![r \\@[x] `(])';
-    const resource = '*(![r \\@[x] !("" alt])';
-    const siblings = ' ![r \\@[x] *(![r \\@[x] *(open]))';
-    const titled = '*(*(![r \\@[x](title="])@()") ![r \\@[x] *(o]))';
-    const wrapped = '*(![r \\@[x](title="]") ![r \\@[x](a])';
-    const escaped = '*(![r \\@[x](title="]") ![r \\@[x] *(\\@[x])';
-    const literal = '*(![r \\@[x](data[y])';
-    const middle = '*(![r \\@[x](title="])") *(M) ![r \\@[x](src=x data[y])';
-    const fragment = '*(![r \\@[x] `(a])';
-    const rich = fragment + ' | ![r \\@[x] | *(#(b hi)])';
-    const trailing = '*(![r \\@[x](data[y] ![r \\@[x])';
-    const bare = '![r \\@[x]';
-    const quoted = bare + '(t="]]")';
-    const pair = '*(' + bare + ' ' + bare + '(d[y])';
-    const prose = '*((' + bare + '(t="]") ' + bare + '))';
-    const rejected =
-      '*(' + bare + '(t="]") ' + quoted + ' ' + bare + '(src=x d[y])';
-    const disputed = '*(![k@[x] *(open])';
-    const wrappedPair = '*(![k@[x] *(![r \\@[x] *(open]))';
-    const row = '*(' + Array(count).fill(image).join(' ') + ')';
-    for (const [source, expectedEnd, maxFrames] of [
-      [row, row.length, 3 * count],
-      [
-        Array(count)
-          .fill(disputed + ' (ok)')
-          .join(' '),
-        disputed.length,
-        16 * count,
-      ],
-      [
-        Array(count).fill(wrappedPair).join(' '),
-        wrappedPair.length,
-        96 * count,
-      ],
-      [
-        Array(count)
-          .fill(image + recovered)
-          .join(' '),
-        image.length,
-        32 * count,
-      ],
-      [
-        Array(count)
-          .fill(outer + recovered)
-          .join(' '),
-        outer.length,
-        15 * count,
-      ],
-      [
-        Array(count)
-          .fill(outer + ' then `(])')
-          .join(' '),
-        outer.length,
-        5 * count,
-      ],
-      [Array(count).fill(genuine).join(' '), genuine.length, 16],
-      [Array(count).fill(titled).join(' '), titled.length, 32 * count],
-      [Array(count).fill(wrapped).join(' '), wrapped.length, 16 * count],
-      [Array(count).fill(escaped).join(' '), escaped.length, 32 * count],
-      [Array(count).fill(middle).join(' '), middle.length, 16 * count],
-      [Array(count).fill(rich).join(' '), fragment.length, 24 * count],
-      [
-        Array(count)
-          .fill(pair + ' | ' + quoted)
-          .join(' '),
-        pair.length,
-        32 * count,
-      ],
-      [
-        Array(count)
-          .fill(prose + ' `(])')
-          .join(' '),
-        prose.length,
-        32 * count,
-      ],
-      [Array(count).fill(rejected).join(' '), rejected.length, 72 * count],
-      [
-        Array(count)
-          .fill(trailing + ' ![r \\@[x](data[y])')
-          .join(' '),
-        trailing.length,
-        24 * count,
-      ],
-      [
-        Array(count)
-          .fill(trailing + ' ![r \\@[x](title="]]")')
-          .join(' '),
-        trailing.length,
-        24 * count,
-      ],
-      [
-        Array(count)
-          .fill(literal + ' ' + literal + ')')
-          .join(' '),
-        literal.length,
-        16 * count,
-      ],
-      [
-        Array(count)
-          .fill(resource + siblings)
-          .join(' '),
-        resource.length,
-        80 * count,
-      ],
+  test('only a separately escaped bracket keeps the next line inside a label', () => {
+    for (const [close, line, label] of [
+      [']', 3, '@[literal '],
+      ['\\]', 4, '@[literal ] end '],
     ]) {
-      const push = Array.prototype.push;
-      let frames = 0;
-      let end;
-      Array.prototype.push = function (...items) {
-        if (items[0]?.kind && ++frames > maxFrames)
-          throw new Error(frames + ' frames for ' + count + ' images');
-        return Reflect.apply(push, this, items);
-      };
-      try {
-        end = parse.scanInlineGroup(source, 0);
-      } finally {
-        Array.prototype.push = push;
-      }
-      assert.equal(end, expectedEnd);
+      const source =
+        'p.\n  @[ref \\@[literal\n  ' + close + ' end\n  ]\n  next line';
+      const raw = lex(source, {filename: 'boundary.pg'});
+      assert.deepEqual(
+        raw
+          .filter((t) => t.type === 'inline-source' || t.type === 'text')
+          .map((t) => [t.val, t.loc.start.line]),
+        [
+          ['@[ref \\@[literal', 2],
+          [close + ' end', 3],
+          [']', 4],
+          ['next line', 5],
+        ],
+      );
+      const tokens = parse.expandInline(raw);
+      assert.deepEqual(parse(raw), parse(tokens));
+      const start = tokens.findIndex((t) => t.type === 'start-ref-link');
+      assert.equal(tokens[start].val, 'ref');
+      assert.equal(tokens[start + 1].val, label);
+      assert.equal(tokens[start + 2].type, 'end-ref-link');
+      assert.deepEqual(tokens[start + 2].loc.start, {line, column: 3});
+      const next = tokens.find(
+        (t) => t.type === 'text' && t.val === 'next line',
+      );
+      assert.deepEqual(next.loc.start, {line: 5, column: 3});
+      assertPhysicalTokenLocations(source, tokens, source);
     }
   });
 
-  test('repeated images preserve protected parentheses with bounded boundary work', () => {
+  test('deep bracket nesting keeps only the outer reference active', () => {
+    const depth = 5000;
+    const nested = '@['.repeat(depth) + 'x' + ']'.repeat(depth);
+    const body = '@[ref ' + nested + ']';
+    assertGroupEnd(body, body.length);
+    const tokens = checkLine(body, 1, [[body, 'ref', nested]]);
+    assert.equal(tokens.at(-1).type, 'eos');
+  });
+
+  function assertGroupEnd(body, end, start = 0) {
+    const context = body.slice(start, start + 80);
+    assert.equal(parse.scanInlineGroup(body, start), end, context);
+    assert.equal(
+      parse.prepareInlineText(body).scanInlineGroup(start),
+      end,
+      context,
+    );
+  }
+
+  function rawLine(body) {
+    const raw = lex('p ' + body, {filename: 'boundary.pg'});
+    assert.equal(raw[1].type, 'inline-source');
+    assert.equal(raw[1].val, body);
+    assert.deepEqual(raw[1].loc.start, {line: 1, column: 3});
+    assert.deepEqual(raw[1].loc.end, {line: 1, column: 3 + body.length});
+    return raw;
+  }
+
+  function assertLineError(body, code, offset) {
+    const raw = rawLine(body);
+    const source = 'p ' + body;
+    for (const read of [parse.expandInline, parse]) {
+      assert.throws(() => read(raw, {source}), {
+        code: 'PUGNEUM:' + code,
+        filename: 'boundary.pg',
+        line: 1,
+        column: 3 + offset,
+        source,
+      });
+    }
+  }
+
+  // Bound single-character tests across lexing and expansion. Repeatedly
+  // scanning later names from each earlier use would exceed this budget.
+  function expandLine(body) {
+    const testChar = RegExp.prototype.test;
+    let characters = 0;
+    let raw;
+    let tokens;
+    RegExp.prototype.test = function (value) {
+      if (value?.length === 1) characters++;
+      return testChar.call(this, value);
+    };
+    try {
+      raw = rawLine(body);
+      tokens = parse.expandInline(raw);
+    } finally {
+      RegExp.prototype.test = testChar;
+    }
+    assert.ok(
+      characters <= 3 * (body.length + 2),
+      characters +
+        ' single-character tests for ' +
+        body.length +
+        ' input units',
+    );
+    assertPhysicalTokenLocations('p ' + body, tokens, body.slice(0, 80));
+    assert.deepEqual(parse(raw), parse(tokens));
+    return tokens;
+  }
+
+  // Expected entries give each authored spelling, name and decoded text
+  // or field value. Escapes count toward columns even when they disappear.
+  function checkLine(body, count, expected) {
+    const tokens = expandLine(body);
+    let offset = 0;
+    let seen = 0;
+    for (const [i, token] of tokens.entries()) {
+      if (
+        !token.type.startsWith('start-ref-') &&
+        token.type !== 'attribute' &&
+        !(token.type === 'tag' && token.val === 'code')
+      )
+        continue;
+      const [spelling, name, value] = expected[seen++ % expected.length];
+      const start = body.indexOf(spelling, offset);
+      assert.ok(start >= offset, spelling);
+      offset = start + spelling.length;
+      const column = start + 3;
+      const end = offset + 3;
+      if (token.type === 'attribute') {
+        assert.equal(token.name, name);
+        assert.equal(token.val, value);
+        assert.equal(token.loc.start.column, column);
+        assert.equal(token.loc.end.column, end);
+        continue;
+      }
+      const code = spelling.startsWith('`(');
+      const kind = spelling.startsWith('@[') ? 'ref-link' : 'ref-image';
+      if (code) {
+        assert.equal(token.type, 'tag');
+        assert.equal(token.loc.start.column, column + 2);
+      } else {
+        assert.equal(token.type, 'start-' + kind);
+        assert.equal(token.loc.start.column, column);
+      }
+      assert.equal(token.val, name);
+      assert.equal(token.loc.end.column, column + 2);
+      if (value !== undefined) {
+        const payload = tokens[i + 1];
+        assert.equal(payload.type, 'text');
+        assert.equal(payload.val, value);
+        assert.equal(
+          payload.loc.start.column,
+          column + (code ? 2 : spelling.indexOf(' ') + 1),
+        );
+        assert.equal(payload.loc.end.column, end - 1);
+      }
+      const close = tokens[i + (value === undefined ? 1 : 2)];
+      assert.equal(close.type, code ? 'end-interpolation' : 'end-' + kind);
+      assert.equal(close.loc.start.column, end - 1);
+      assert.equal(close.loc.end.column, end);
+    }
+    assert.equal(seen, count * expected.length);
+    return tokens;
+  }
+
+  const bare = ['![r \\@[x]', 'r', '@[x'];
+  const title = ['title="]"', 'title', ']'];
+  const codeBracket = ['`(])', 'code', ']'];
+  const key = ['@[doc@[draft]', 'doc@[draft'];
+  const imageKey = ['![doc@[draft]', 'doc@[draft'];
+
+  test('repeated images keep literal closers separate from formatting and fields', () => {
+    const count = 512;
+    const image = ['![r \\@[x\\] *(open]', 'r', '@[x] *(open'];
+    const outer = '*(' + image[0] + ')';
+    const row = '*(' + Array(count).fill(image[0]).join(' ') + ')';
+    const unclosed = row.replaceAll('\\]', ']');
+    assertGroupEnd(unclosed, -1);
+    assertLineError(unclosed, 'NO_END_BRACKET', 0);
+    assertGroupEnd(row, row.length);
+    checkLine(row, count, [image]);
+
+    const after = ' ![r \\@[x] `(])';
+    // The standalone short image is complete. Only the following strong
+    // shorthand is missing a parenthesis.
+    const standalone = Array(count)
+      .fill(image[0] + after)
+      .join(' ');
+    const short = standalone.replaceAll('\\]', ']');
+    assertGroupEnd(short, bare[0].length);
+    assertLineError(short, 'NO_END_BRACKET', bare[0].length + 1);
+    assertGroupEnd(standalone, image[0].length);
+    checkLine(standalone, count, [image, bare, codeBracket]);
+
+    const literal = ['![r \\@[x\\](data[y]', 'r', '@[x](data[y'];
+    const trailing = '*(' + literal[0] + ' ![r \\@[x])';
+    const quoted = ['t="]]"', 't', ']]'];
+    const single = ['t="]"', 't', ']'];
+    const attr = ['data[y]', 'data[y]', true];
+    for (const [first, tail, expected] of [
+      [
+        '*(![k@[x\\] *(open])',
+        ' (ok)',
+        [['![k@[x\\] *(open]', 'k@[x]', '*(open']],
+      ],
+      ['*(![k@[x] *(' + image[0] + '))', '', [['![k@[x]', 'k@[x'], image]],
+      [outer, after, [image, bare, codeBracket]],
+      [outer, ' then `(])', [image, codeBracket]],
+      [
+        '*(*(![r \\@[x](title="])@()") ![r \\@[x\\] *(o]))',
+        '',
+        [
+          bare,
+          ['title="])@()"', 'title', '])@()'],
+          ['![r \\@[x\\] *(o]', 'r', '@[x] *(o'],
+        ],
+      ],
+      [
+        '*(![r \\@[x](title="]") ![r \\@[x\\](a])',
+        '',
+        [bare, title, ['![r \\@[x\\](a]', 'r', '@[x](a']],
+      ],
+      [
+        '*(![r \\@[x](title="]") ![r \\@[x\\] *(\\@[x])',
+        '',
+        [bare, title, ['![r \\@[x\\] *(\\@[x]', 'r', '@[x] *(@[x']],
+      ],
+      [
+        '*(![r \\@[x](title="])") *(M) ![r \\@[x\\](src=x data[y])',
+        '',
+        [
+          bare,
+          ['title="])"', 'title', '])'],
+          ['![r \\@[x\\](src=x data[y]', 'r', '@[x](src=x data[y'],
+        ],
+      ],
+      [
+        '*(![r \\@[x\\] `(a])',
+        ' | ![r \\@[x] | *(#(b hi)])',
+        [['![r \\@[x\\] `(a]', 'r', '@[x] `(a'], bare],
+      ],
+      [
+        '*(![r \\@[x] ![r \\@[x\\](d[y])',
+        ' | ![r \\@[x](t="]]")',
+        [bare, ['![r \\@[x\\](d[y]', 'r', '@[x](d[y'], bare, quoted],
+      ],
+      [
+        '*(![r \\@[x](t="]") ![r \\@[x](t="]]") ![r \\@[x\\](src=x d[y])',
+        '',
+        [
+          bare,
+          single,
+          bare,
+          quoted,
+          ['![r \\@[x\\](src=x d[y]', 'r', '@[x](src=x d[y'],
+        ],
+      ],
+      [trailing, ' ![r \\@[x](data[y])', [literal, bare, bare, attr]],
+      [
+        trailing,
+        ' ![r \\@[x](title="]]")',
+        [literal, bare, bare, ['title="]]"', 'title', ']]']],
+      ],
+      ['*(' + literal[0] + ')', ' *(' + literal[0] + '))', [literal, literal]],
+      [
+        '*(![r \\@[x\\] !("" alt])',
+        ' ![r \\@[x] *(![r \\@[x] *(open]))',
+        [['![r \\@[x\\] !("" alt]', 'r', '@[x] !("" alt'], bare, bare],
+      ],
+      // These two groups already have enough parentheses in the original.
+      ['*(![r \\@[x] *(open]) *(k) after)', '', [bare]],
+      [
+        '*((![r \\@[x](t="]") ![r \\@[x]))',
+        ' `(])',
+        [bare, single, bare, codeBracket],
+      ],
+    ]) {
+      const body = Array(count)
+        .fill(first + tail)
+        .join(' ');
+      const original = body.replaceAll('\\]', ']');
+      if (original !== body) {
+        assertGroupEnd(original, -1);
+        assertLineError(original, 'NO_END_BRACKET', 0);
+      }
+      assertGroupEnd(body, first.length);
+      assertGroupEnd(
+        body,
+        body.length - tail.length,
+        body.length - tail.length - first.length,
+      );
+      checkLine(body, count, expected);
+    }
+  });
+
+  test('repeated images distinguish protected parentheses from active fields', () => {
     const count = 256;
     const first = '*(![r \\@[x] *(open] \\)) *(\\@[x ) o] end)';
     const second = '![r \\@[x](data[y] `(\\))';
-    const source =
-      'p ' +
-      Array(count)
-        .fill(first + ' ' + second)
-        .join(' ');
-    const push = Array.prototype.push;
-    let frames = 0;
-    let tokens;
-    Array.prototype.push = function (...items) {
-      if (items[0]?.kind) frames++;
-      return Reflect.apply(push, this, items);
-    };
-    try {
-      tokens = expandedTokens(source);
-    } finally {
-      Array.prototype.push = push;
-    }
+    const body = Array(count)
+      .fill(first + ' ' + second)
+      .join(' ');
+    assertGroupEnd(body, first.length);
+    assertGroupEnd(body, first.length + 1 + second.length, first.length + 1);
+    const tokens = checkLine(body, count, [
+      bare,
+      bare,
+      ['data[y] ', 'data[y]', true],
+      ['`(\\)', '`(\\)', true],
+    ]);
     assert.equal(
-      tokens.filter((token) => token.type === 'start-ref-image').length,
-      2 * count,
+      tokens.filter((t) => t.type === 'tag' && t.val === 'strong').length,
+      count * 3,
     );
-    assert.ok(frames <= 24 * count, frames + ' frames for ' + count + ' pairs');
+    assert.equal(
+      tokens.filter((t) => t.type === 'text' && t.val === 'open] )').length,
+      count,
+    );
+
+    const wrapped = '*(![r \\@[x\\] *(open] \\))';
+    const label = '*(\\@[x \\) o] end)';
+    const item = wrapped + ' ' + label + ' ![r \\@[x\\](data[y] `(\\))';
+    const explicit = Array(count).fill(item).join(' ');
+    assertGroupEnd(explicit, wrapped.length);
+    assertGroupEnd(
+      explicit,
+      wrapped.length + 1 + label.length,
+      wrapped.length + 1,
+    );
+    const expanded = checkLine(explicit, count, [
+      ['![r \\@[x\\] *(open]', 'r', '@[x] *(open'],
+      ['![r \\@[x\\](data[y]', 'r', '@[x](data[y'],
+      ['`(\\))', 'code', ')'],
+    ]);
+    assert.equal(
+      expanded.filter((t) => t.type === 'text' && t.val === '@[x ) o] end')
+        .length,
+      count,
+    );
   });
 
-  test('neighboring opaque keys retain their source positions and use bounded work', () => {
+  test('neighboring reference names keep their positions and expose live syntax', () => {
     const source = 'p.\r\n  🌱 @[doc@[draft]\r\n  @[r]';
     const tokens = expandedTokens(source, {filename: 'key.pg'});
     assert.deepEqual(
@@ -2032,132 +2191,80 @@ describe('context-aware reference shorthand boundaries', () => {
     );
     assertPhysicalTokenLocations(source, tokens, source);
 
-    boundedKeys('@[doc@[draft]', ['doc@[draft'], 3);
-    boundedKeys(
-      '@[doc@[draft] @[k@[x]#(a/ hi] ',
-      ['doc@[draft', 'k@[x]#(a/'],
-      8,
-    );
-    boundedKeys('@[doc@[draft]*(![doc@[draft])', ['doc@[draft'], 20);
-  });
-
-  function boundedKeys(group, names, frameBudget) {
     const count = 512;
-    const row = 'p ' + group.repeat(count);
-    const push = Array.prototype.push;
-    const testChar = RegExp.prototype.test;
-    let frames = 0;
-    let characters = 0;
-    let references;
-    Array.prototype.push = function (...items) {
-      if (items[0]?.kind) frames++;
-      return Reflect.apply(push, this, items);
-    };
-    RegExp.prototype.test = function (value) {
-      if (value?.length === 1) characters++;
-      return testChar.call(this, value);
-    };
-    try {
-      references = expandedTokens(row).filter(
-        (token) => token.type === 'start-ref-link',
-      );
-    } finally {
-      Array.prototype.push = push;
-      RegExp.prototype.test = testChar;
-    }
-    assert.equal(references.length, count * names.length);
-    assert.ok(
-      references.every((token, i) => token.val === names[i % names.length]),
-    );
-    assert.ok(
-      frames <= frameBudget * count,
-      frames + ' frames for ' + count + ' groups',
-    );
-    assert.ok(
-      characters <= 3 * row.length,
-      characters + ' single-character tests for ' + row.length + ' input units',
-    );
-  }
+    const original = '@[doc@[draft] @[k@[x]#(a/ hi] '.repeat(count);
+    assertGroupEnd(original, '@[doc@[draft] @[k@[x]'.length, key[0].length + 1);
+    assertLineError(original, 'UNEXPECTED_TEXT', original.indexOf('/'));
 
-  test('opaque keys in adjacent rich elements share suffix scans without recursion', () => {
-    const first = '@[doc@[draft]';
-    const count = 2048;
-    const line = first + '*(![doc@[draft])'.repeat(count);
-    const push = Array.prototype.push;
-    let frames = 0;
-    Array.prototype.push = function (...items) {
-      if (items[0]?.kind && ++frames > 6 * count)
-        throw new Error(frames + ' frames for ' + count + ' keys');
-      return Reflect.apply(push, this, items);
-    };
-    try {
-      assert.equal(parse.scanInlineGroup(line, 0), first.length);
-    } finally {
-      Array.prototype.push = push;
-    }
-  });
-
-  test('literal code after keys and images shares the remaining bracket scan', () => {
-    const count = 512;
-    const image = '![r \\@[x]';
-    const wrapped = '*(' + image + ')';
-    const code = '`(] *(@[x))';
-    for (const [item, codes, budget, first = 7] of [
-      ['@[k@[x]`(]@[)', 1, 16],
-      ['![k@[x] `(] @[x) ', 1, 16],
-      ['![k@[x]`(] *(@[x))`(])', 2, 24],
-      ['@[k@[x]`(] *(@[x))![r \\@[x](title="]]") ', 1, 28],
-      [image + code, 1, 20, image.length],
-      [wrapped + code, 1, 28, wrapped.length],
-      ['@[k@[x]' + wrapped + code, 1, 56],
+    for (const [group, expected] of [
+      [key[0], [key]],
+      [
+        '@[doc@[draft] @[k@[x\\]#(a/ hi] ',
+        [key, ['@[k@[x\\]#(a/ hi]', 'k@[x]#(a/', 'hi']],
+      ],
+      ['@[doc@[draft]*(![doc@[draft])', [key, imageKey]],
     ]) {
-      const line = item.repeat(count);
-      const push = Array.prototype.push;
-      let frames = 0;
-      Array.prototype.push = function (...items) {
-        if (items[0]?.kind && ++frames > budget * count)
-          throw new Error(
-            frames + ' frames for ' + count + ' copies of ' + item,
-          );
-        return Reflect.apply(push, this, items);
-      };
-      try {
-        assert.equal(parse.scanInlineGroup(line, 0), first);
-        assert.equal(
-          expandedTokens('p ' + line).filter(
-            (token) => token.type === 'tag' && token.val === 'code',
-          ).length,
-          codes * count,
-        );
-      } finally {
-        Array.prototype.push = push;
-      }
+      const body = group.repeat(count);
+      assertGroupEnd(body, key[0].length);
+      checkLine(body, count, expected);
     }
   });
 
-  test('repeated references bound their own paired and unpaired escapes after opaque keys', () => {
-    const count = 256;
-    const source =
-      'p ' +
-      Array.from({length: count}, (_, i) =>
-        i % 2 ? '@[doc@[draft] @[r \\@[x]]' : '@[doc@[draft] @[r \\@[open]',
-      ).join(' ');
-    const push = Array.prototype.push;
-    let frames = 0;
-    let tokens;
-    Array.prototype.push = function (...items) {
-      if (items[0]?.kind) frames++;
-      return Reflect.apply(push, this, items);
-    };
-    try {
-      tokens = expandedTokens(source);
-    } finally {
-      Array.prototype.push = push;
+  test('adjacent formatting preserves every reference name and position', () => {
+    const count = 2048;
+    const item = '*(![doc@[draft])';
+    const body = key[0] + item.repeat(count);
+    assertGroupEnd(body, key[0].length);
+    assertGroupEnd(body, body.length, body.length - item.length);
+    const tokens = checkLine(body, 1, [key, ...Array(count).fill(imageKey)]);
+    assert.equal(
+      tokens.filter((t) => t.type === 'tag' && t.val === 'strong').length,
+      count,
+    );
+  });
+
+  test('code after a reference keeps its own literal brackets and positions', () => {
+    const count = 512;
+    const link = ['@[k@[x]', 'k@[x'];
+    const image = ['![k@[x]', 'k@[x'];
+    const wrapped = '*(' + bare[0] + ')';
+    const code = ['`(] *(@[x))', 'code', '] *(@[x)'];
+    for (const [first, tail, expected] of [
+      [link[0], '`(]@[)', [link, ['`(]@[)', 'code', ']@[']]],
+      [image[0], ' `(] @[x) ', [image, ['`(] @[x)', 'code', '] @[x']]],
+      [image[0], code[0] + '`(])', [image, code, codeBracket]],
+      [
+        link[0],
+        code[0] + '![r \\@[x](title="]]") ',
+        [link, code, bare, ['title="]]"', 'title', ']]']],
+      ],
+      [bare[0], code[0], [bare, code]],
+      [wrapped, code[0], [bare, code]],
+      [link[0], wrapped + code[0], [link, bare, code]],
+    ]) {
+      const body = (first + tail).repeat(count);
+      assertGroupEnd(body, first.length);
+      checkLine(body, count, expected);
     }
-    const refs = tokens.filter((token) => token.type === 'start-ref-link');
-    assert.equal(refs.length, 2 * count);
-    assert.ok(refs.every((ref, i) => ref.val === (i % 2 ? 'r' : 'doc@[draft')));
-    assert.ok(frames <= 16 * count, frames + ' frames for ' + count + ' pairs');
+  });
+
+  test('only an escaped closer stays in repeated labels after literal names', () => {
+    const count = 256;
+    const open = ['@[r \\@[open]', 'r', '@[open'];
+    for (const [suffix, label, tail] of [
+      ['@[r \\@[x]]', ['@[r \\@[x]', 'r', '@[x'], ']'],
+      ['@[r \\@[x\\]]', ['@[r \\@[x\\]]', 'r', '@[x]'], ''],
+    ]) {
+      const body = Array.from(
+        {length: count},
+        (_, i) => key[0] + ' ' + (i % 2 ? suffix : open[0]),
+      ).join(' ');
+      const tokens = checkLine(body, count / 2, [key, open, key, label]);
+      assert.equal(
+        tokens.filter((t) => t.type === 'text' && t.val.startsWith(']')).length,
+        tail ? count / 2 : 0,
+      );
+    }
   });
 
   test('footnote references retain the shared bracket boundary for valid names', () => {

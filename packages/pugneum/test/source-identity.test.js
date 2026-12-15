@@ -373,12 +373,20 @@ test('validation charges follow the live publisher of a declaration', () => {
         );
       }
     }
-    const warnings = [];
-    link.resolve(doc, {filename, warnings});
-    assert.deepEqual(
-      warnings.map((w) => [w.filename, w.source]),
-      detached ? [] : [[name, expected]],
-    );
+    for (const stage of [render, link.resolve, link]) {
+      const warnings = [];
+      stage(doc, {filename, warnings});
+      // An unpublished declaration has no verified origin in host.pg.
+      // Naming its own file as the entry still reports the unused mixin.
+      if (detached) {
+        assert.deepEqual(warnings, []);
+        stage(doc, {filename: name, warnings});
+      }
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.filename, w.source]),
+        [['PUGNEUM:UNUSED_MIXIN', name, expected]],
+      );
+    }
   }
 });
 

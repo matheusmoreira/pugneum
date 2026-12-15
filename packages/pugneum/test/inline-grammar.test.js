@@ -4004,3 +4004,59 @@ test('restoring a wrapper closer preserves the next child and its errors', () =>
     code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
   });
 });
+
+test('committed diagnostics retain marker spans across formatting and label readers', () => {
+  const defs = 'references\n  r /r\n';
+  const first = '![r \\@[x]';
+  for (const [begin, end] of [
+    ['*(', ')'],
+    ['#(b ', ')'],
+    ['@(/ ', ')'],
+    ['@[r *(', ')]'],
+    ['*(~(', '))'],
+  ]) {
+    const wrap = (child) =>
+      first + ' ' + begin + '#{(} #(i(a A) ' + child + ') ]' + end;
+    for (const child of ['!(p)', '#(img)']) {
+      const item = wrap(child);
+      const view = parse.prepareInlineText(item);
+      assert.equal(parse.scanInlineGroup(item, 0), first.length, item);
+      assert.equal(view.scanInlineGroup(0), first.length, item);
+      assert.equal(view.text, item.replace('#{(}', '\\#{\\(}'), item);
+      assert.equal(
+        parse.escapeInlineInterpolations(view.text),
+        view.text,
+        item,
+      );
+      const raw = lex('p 🚲 ' + view.text);
+      for (const stream of [raw, parse.expandInline(raw)])
+        assert.throws(
+          () => parse(stream),
+          {
+            code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+            column: 'p 🚲 '.length + view.text.indexOf('A') + 1,
+          },
+          item,
+        );
+      for (const body of ['| ' + item + ' |', 'caption ' + item + '\n  | ok |'])
+        assert.throws(
+          () => pg.render(defs + ':table\n  ' + body, {warnings: []}),
+          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
+          item,
+        );
+    }
+    const plain = wrap('*(p)');
+    const generated = parse.prepareInlineText(plain);
+    assert.equal(
+      generated.scanInlineGroup(0),
+      parse.scanInlineGroup(plain, 0),
+      plain,
+    );
+    assert.ok(generated.scanInlineGroup(0) > first.length, plain);
+    assert.match(
+      pg.render(defs + ':table\n  | ' + plain + ' |', {warnings: []}),
+      /<td><img src="\/r" alt=/,
+      plain,
+    );
+  }
+});

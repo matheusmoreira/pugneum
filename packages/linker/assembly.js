@@ -423,6 +423,7 @@ function applyIncludes(ast, options, state, depth) {
         if (state.extendedTrees.has(childAST)) {
           childAST = removeBlocks(childAST, state);
         }
+        inheritAuthoredInputs(ast, childAST);
         replace.final(applyYield(childAST, node.block, node, options, state));
       }
     },

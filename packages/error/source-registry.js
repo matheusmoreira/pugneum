@@ -730,13 +730,13 @@ function declarationUse(identity, carrier) {
 // any particular generated registration. Keep this proof off string keys.
 const authoredInputs = Symbol.for('pugneum.authoredInputs');
 
-// An extending document contributes its inputs to the owned layout root.
-// Graph copies have their own sets, so the original layout stays independent.
-function inheritAuthoredInputs(layout, entry) {
-  const tokens = implicitInputs.get(entry);
+// Include and extends both combine owned documents. Forward the contributing
+// root's inputs to the surviving root before it publishes or joins another.
+function inheritAuthoredInputs(root, contributor) {
+  const tokens = implicitInputs.get(contributor);
   if (!tokens) return;
-  let inherited = implicitInputs.get(layout);
-  if (!inherited) implicitInputs.set(layout, (inherited = new Set()));
+  let inherited = implicitInputs.get(root);
+  if (!inherited) implicitInputs.set(root, (inherited = new Set()));
   for (const token of tokens) inherited.add(token);
 }
 

@@ -1628,6 +1628,41 @@ test('binary input indexing refreshes the publisher before a limit or callback',
   }
 });
 
+test('an input getter can invalidate a publisher during validation or traversal', () => {
+  const {createCompilationContext} = require('pugneum-error');
+  // Stop at the body's Text during validation or the invocation on traversal.
+  for (const remaining of [2, 8]) {
+    const {doc, node, key, edit} = movedProbe(false);
+    const compilationContext = createCompilationContext();
+    let reads = 0;
+    Object.defineProperty(node, 'name', {
+      configurable: true,
+      get() {
+        reads++;
+        edit();
+        compilationContext.charge(
+          'astNodes',
+          compilationContext.remaining('astNodes') - remaining,
+        );
+        return 'probe';
+      },
+    });
+    const probe = {
+      type: 'text',
+      filter: () => assert.fail('unexpected callback'),
+    };
+    assert.throws(() => filter(doc, {probe}, {compilationContext}), {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      resource: 'astNodes',
+      filename: key,
+      source: '',
+      line: remaining === 2 ? 2 : 1,
+      column: remaining === 2 ? 3 : 1,
+    });
+    assert.equal(reads, 1);
+  }
+});
+
 test('syntax diagnostics refresh a publisher after reading the returned fields', () => {
   for (const mode of ['unchanged', 'invalid', 'throw', 'unsupported']) {
     const {doc, key, source, edit} = movedProbe(false);

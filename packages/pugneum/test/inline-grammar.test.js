@@ -3388,3 +3388,81 @@ test('a failed suffix leaves earlier marker classifications and argument quoting
     }
   }
 });
+
+test('table boundaries use the literal marker grammar of generated cell text', () => {
+  for (const group of [
+    '*(#{(}x)|y)',
+    '#(b #{(}x)|y)',
+    '#(b#{(}x)|y)',
+    '@(url #{x(}x)|y)',
+    '*(#{(}x)|y #{v})',
+    '*(#{(}x)|y !(p))',
+    '*(x #{x(y)}|z)',
+  ]) {
+    const generated = parse.escapeInlineInterpolations(group);
+    const expected = pg.render('p ' + generated, {warnings: []}).slice(3, -4);
+    assert.match(expected, /\|/);
+    assert.equal(parse.scanInlineGroup(generated, 0), generated.length, group);
+    assert.throws(
+      () => paragraph(group),
+      {code: 'PUGNEUM:INVALID_VARIABLE_NAME'},
+      group,
+    );
+    for (const original of [group, generated]) {
+      const table =
+        ':table\n  caption ' +
+        original +
+        '\n  | first | ' +
+        original +
+        ' | next |';
+      assert.equal(
+        pg.render(table, {warnings: []}),
+        '<table><caption>' +
+          expected +
+          '</caption><tbody><tr><td>first</td><td>' +
+          expected +
+          '</td><td>next</td></tr></tbody></table>',
+        table,
+      );
+    }
+  }
+});
+
+test('a generated literal cannot conceal an invalid tag with an image', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  for (const first of ['![r \\@[x]', '![k@[x]'])
+    for (const marker of [
+      '#{(}',
+      '#{((}',
+      '#{x!(}',
+      '#{#(x}',
+      '#{x(y)}',
+      '#{x1}',
+    ])
+      for (const image of ['!(p)', '![r]']) {
+        const group = '#(i(a A) ' + marker + ' ' + image + ' ])';
+        const item = first + ' ' + group;
+        assert.equal(parse.scanInlineGroup(item, 0), first.length, item);
+        const generated = parse.escapeInlineInterpolations(item);
+        assert.equal(
+          parse.scanInlineGroup(generated, 0),
+          first.length,
+          generated,
+        );
+        assert.equal(parse.escapeInlineInterpolations(generated), generated);
+        const error = {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'};
+        const raw = lex('p ' + generated);
+        assert.throws(() => parse(raw), error, item);
+        assert.throws(() => parse(parse.expandInline(raw)), error, item);
+        for (const body of [
+          '| ' + item + ' | next |',
+          'caption ' + item + '\n  | v |',
+        ]) {
+          assert.throws(
+            () => pg.render(defs + ':table\n  ' + body, {warnings: []}),
+            error,
+            body,
+          );
+        }
+      }
+});

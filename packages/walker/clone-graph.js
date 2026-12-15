@@ -52,6 +52,28 @@ function installPrototype(record, prototype, rollback) {
   installedPrototypes.set(record, new WeakRef(prototype));
 }
 
+function prototypeTracker(has, include) {
+  const seenPrototypes = new Set();
+  const derivedPrototypes = new Map();
+  return function trackPrototypes(value) {
+    // A prototype can also be a member elsewhere in this graph, discovered
+    // before or after this record. Own any intervening decorator prototypes.
+    let prototype = Object.getPrototypeOf(value);
+    if (ownsPrototype(value, prototype) && !has(prototype, value))
+      include(prototype);
+    while (prototype && !seenPrototypes.has(prototype)) {
+      seenPrototypes.add(prototype);
+      const parent = Object.getPrototypeOf(prototype);
+      if (!parent) break;
+      if (!derivedPrototypes.has(parent)) derivedPrototypes.set(parent, []);
+      derivedPrototypes.get(parent).push(prototype);
+      if (has(parent, prototype)) include(prototype);
+      prototype = parent;
+    }
+    for (const derived of derivedPrototypes.get(value) || []) include(derived);
+  };
+}
+
 // Internal graph copier shared with the loader. Allocate native shells before
 // copying any properties, so metadata cycles and view/backing-store aliases
 // are preserved without evaluating accessors. The optional property selector
@@ -59,8 +81,13 @@ function installPrototype(record, prototype, rollback) {
 module.exports = function cloneGraph(root, options = {}) {
   const copies = options.copies || new Map();
   const pending = [];
-  const seenPrototypes = new Set();
-  const derivedPrototypes = new Map();
+  const trackPrototypes = prototypeTracker(
+    (value, receiver) =>
+      copies.has(value) ||
+      options.sharedCopies?.has(value) ||
+      options.edgeCopies?.get(receiver)?.has(value),
+    allocate,
+  );
 
   // Ordinary properties, native collections and prototype installation
   // can all attach the same owned value a second time.
@@ -152,7 +179,6 @@ module.exports = function cloneGraph(root, options = {}) {
           bytes / Constructor.BYTES_PER_ELEMENT,
         );
       }
-      kind = dataView ? 'record' : 'indexed';
     } else if (types.isBoxedPrimitive(value)) {
       const prototype = types.isNumberObject(value)
         ? Number.prototype
@@ -205,67 +231,21 @@ module.exports = function cloneGraph(root, options = {}) {
       for (const entry of Set.prototype.values.call(value))
         Set.prototype.add.call(copy, allocate(entry, value));
     }
-    // A phase can supply already-read values for the fields it owns, including
-    // inherited fields. Other properties keep their original descriptors.
-    const materialized = options.materialize?.(value);
-    const keys = Reflect.ownKeys(value);
-    const ownDescriptors = new Map();
+    const ownDescriptors = selectedProperties(
+      value,
+      options.materialize?.(value),
+    );
     let stackDescriptor;
     let lengthDescriptor;
-    if (materialized) {
-      for (const key of materialized.keys())
-        if (!Object.hasOwn(value, key)) keys.push(key);
-    }
-    const length = Array.isArray(value)
-      ? materialized?.get('length')
-      : undefined;
-    for (const key of keys) {
-      if (length !== undefined && typeof key === 'string') {
-        const index = Number(key);
-        if (
-          index >= length &&
-          index < 0xffffffff &&
-          Number.isInteger(index) &&
-          String(index) === key
-        )
-          continue;
-      }
-      // Indexed elements were copied in bulk through the backing store. Own
-      // named and symbol metadata still uses the same graph and descriptors.
-      if (
-        kind === 'indexed' &&
-        typeof key === 'string' &&
-        /^(0|[1-9]\d*)$/.test(key)
-      )
+    for (const [key, descriptor] of ownDescriptors) {
+      if (options.property && !options.property(value, key, descriptor)) {
+        ownDescriptors.delete(key);
         continue;
-      let descriptor = Object.getOwnPropertyDescriptor(value, key);
+      }
       if (Array.isArray(value) && key === 'length') {
-        if (length !== undefined) descriptor.value = length;
-        if (!options.property || options.property(value, key, descriptor))
-          lengthDescriptor = descriptor;
+        lengthDescriptor = descriptor;
         continue;
       }
-      if (materialized?.has(key)) {
-        const prototype = Object.getPrototypeOf(value);
-        if (
-          materialized.get(key) === undefined &&
-          omittedFields.get(materialized)?.has(key) &&
-          (!prototype || !(key in prototype))
-        )
-          continue;
-        descriptor = {
-          value: materialized.get(key),
-          writable: true,
-          configurable: true,
-          enumerable:
-            (
-              descriptor ||
-              propertyDescriptor(Object.getPrototypeOf(value), key)
-            )?.enumerable ?? true,
-        };
-      }
-      if (options.property && !options.property(value, key, descriptor))
-        continue;
       // Source entries can be backed by state keyed to the providing registry.
       // Keep lookup lazy while ordinary metadata retains its accessor receiver.
       if (
@@ -279,7 +259,6 @@ module.exports = function cloneGraph(root, options = {}) {
         !options.reference?.(value, key, descriptor.value)
       )
         descriptor.value = allocate(descriptor.value, value);
-      ownDescriptors.set(key, descriptor);
       if (key === 'stack') {
         // Reserve its original key order. captureStackTrace temporarily
         // installs its own accessor here even when the source renamed it.
@@ -301,22 +280,7 @@ module.exports = function cloneGraph(root, options = {}) {
     // An identity can depend on the actual map installed on the owned copy.
     copySourceIdentities(copy, value, options.sourceRegistries?.has(value));
 
-    // A prototype can also be a member elsewhere in this graph, discovered
-    // before or after this record. Own any intervening decorator prototypes.
-    let prototype = Object.getPrototypeOf(value);
-    if (ownsPrototype(value, prototype) && !copies.has(prototype))
-      allocate(prototype);
-    while (prototype && !seenPrototypes.has(prototype)) {
-      seenPrototypes.add(prototype);
-      const parent = Object.getPrototypeOf(prototype);
-      if (!parent) break;
-      if (!derivedPrototypes.has(parent)) derivedPrototypes.set(parent, []);
-      derivedPrototypes.get(parent).push(prototype);
-      if (copies.has(parent) || options.sharedCopies?.has(parent))
-        allocate(prototype);
-      prototype = parent;
-    }
-    for (const derived of derivedPrototypes.get(value) || []) allocate(derived);
+    trackPrototypes(value);
   }
 
   const result = allocate(root);
@@ -327,23 +291,18 @@ module.exports = function cloneGraph(root, options = {}) {
     for (; index < pending.length; index++) copyRecord(pending[index]);
     // Allocating a decorator's visible data can introduce more owned records.
     // Finish copying them before installing prototypes and sealing outputs.
-    aliases = inheritedAliases(
-      pending,
-      copies,
-      options.sharedCopies,
-      inherited,
-    );
-    for (const [prototype, entries] of aliases)
-      for (const descriptor of entries.values())
-        allocate(descriptor.value, prototype);
+    aliases = inheritedAliases(pending, copies, options, inherited);
+    for (const entries of aliases.values())
+      for (const {descriptor, replacement} of entries.values())
+        if (!replacement) allocate(descriptor.value);
   } while (index < pending.length);
   const decorators = new Map();
   for (const [prototype, entries] of aliases) {
     const decorator = Object.create(prototype);
-    for (const [key, descriptor] of entries)
+    for (const [key, {descriptor, replacement}] of entries)
       Object.defineProperty(decorator, key, {
         ...descriptor,
-        value: allocate(descriptor.value, prototype),
+        value: replacement ?? allocate(descriptor.value),
       });
     decorators.set(prototype, decorator);
   }
@@ -364,11 +323,62 @@ module.exports = function cloneGraph(root, options = {}) {
 };
 module.exports.installPrototype = installPrototype;
 
+function selectedProperties(value, materialized) {
+  // A phase can supply already-read values for the fields it owns, including
+  // inherited fields. Other properties keep their original descriptors.
+  const indexed = types.isTypedArray(value);
+  const keys = Reflect.ownKeys(value);
+  const ownDescriptors = new Map();
+  if (materialized) {
+    for (const key of materialized.keys())
+      if (!Object.hasOwn(value, key)) keys.push(key);
+  }
+  const length = Array.isArray(value) ? materialized?.get('length') : undefined;
+  for (const key of keys) {
+    if (length !== undefined && typeof key === 'string') {
+      const index = Number(key);
+      if (
+        index >= length &&
+        index < 0xffffffff &&
+        Number.isInteger(index) &&
+        String(index) === key
+      )
+        continue;
+    }
+    // Indexed elements were copied in bulk through the backing store. Own
+    // named and symbol metadata still uses the same graph and descriptors.
+    if (indexed && typeof key === 'string' && /^(0|[1-9]\d*)$/.test(key))
+      continue;
+    let descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (Array.isArray(value) && key === 'length') {
+      if (length !== undefined) descriptor.value = length;
+    } else if (materialized?.has(key)) {
+      const prototype = Object.getPrototypeOf(value);
+      if (
+        materialized.get(key) === undefined &&
+        omittedFields.get(materialized)?.has(key) &&
+        (!prototype || !(key in prototype))
+      )
+        continue;
+      descriptor = {
+        value: materialized.get(key),
+        writable: true,
+        configurable: true,
+        enumerable:
+          (descriptor || propertyDescriptor(prototype, key))?.enumerable ??
+          true,
+      };
+    }
+    ownDescriptors.set(key, descriptor);
+  }
+  return ownDescriptors;
+}
+
 // Only visible data descriptors participate. Arbitrary application accessors
 // stay lazy, and an ordinary external prototype with no aliases stays intact.
-function inheritedObjects(value, cache) {
+function* inheritedObjects(value, cache, own) {
   const prototype = Object.getPrototypeOf(value);
-  if (!prototype) return [];
+  if (!prototype) return;
   let entries = cache.get(prototype);
   if (!entries) {
     entries = new Map();
@@ -384,16 +394,25 @@ function inheritedObjects(value, cache) {
     }
     cache.set(prototype, entries);
   }
-  return entries;
+  for (const entry of entries) {
+    const [key] = entry;
+    if (own ? own.has(key) : Object.hasOwn(value, key)) continue;
+    // Typed array numeric indices never consult the prototype, even past
+    // the end of the view. Other named and symbol properties do.
+    if (
+      types.isTypedArray(value) &&
+      typeof key === 'string' &&
+      (key === '-0' || String(Number(key)) === key)
+    )
+      continue;
+    yield entry;
+  }
 }
 
 function* objectReferences(value, inherited, materialized) {
-  // Follow the same accepted edges as copyRecord. An inherited list or
-  // getter result can replace a data property that has since changed.
-  if (materialized) yield* materialized.values();
-  for (const [key, descriptor] of inheritedObjects(value, inherited))
-    if (!Object.hasOwn(value, key) && !materialized?.has(key))
-      yield descriptor.value;
+  const own = selectedProperties(value, materialized);
+  for (const [, descriptor] of inheritedObjects(value, inherited, own))
+    yield descriptor.value;
   if (types.isMap(value))
     for (const [key, item] of Map.prototype.entries.call(value)) {
       yield key;
@@ -404,18 +423,9 @@ function* objectReferences(value, inherited, materialized) {
     yield (types.isDataView(value) ? dataGetters : typedGetters).buffer.call(
       value,
     );
-  for (const key of Reflect.ownKeys(value)) {
-    if (materialized?.has(key)) continue;
-    if (
-      types.isTypedArray(value) &&
-      typeof key === 'string' &&
-      /^(0|[1-9]\d*)$/.test(key)
-    )
-      continue;
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  for (const descriptor of own.values())
     if (Object.hasOwn(descriptor, 'value')) yield descriptor.value;
-  }
-  const stack = nativeErrorStack.find(value);
+  const stack = nativeErrorStack.find(value, own);
   if (stack) yield stack.get.call(value);
 }
 module.exports.objectReferences = objectReferences;
@@ -430,8 +440,18 @@ function scopedAliases(scoped, records, parents, registries, fields, boundary) {
       scoped.set(record, scoped.get(parents.get(record)));
     pending.push(record);
   }
-  const prototypes = new WeakMap();
-  function follow(child, plan) {
+  const inherited = new WeakMap();
+  const owned = new Set(records.keys());
+  const trackPrototypes = prototypeTracker(
+    (value) => owned.has(value) || registries.has(value),
+    include,
+  );
+  function include(value) {
+    if (owned.has(value)) return;
+    owned.add(value);
+    if (scoped.has(value)) pending.push(value);
+  }
+  function follow(child, plan, data) {
     if (
       !child ||
       typeof child !== 'object' ||
@@ -439,6 +459,7 @@ function scopedAliases(scoped, records, parents, registries, fields, boundary) {
       registries.has(child)
     )
       return;
+    if (data) include(child);
     if (scoped.has(child)) {
       if (!scoped.get(child) || scoped.get(child) === plan) return;
       plan = undefined;
@@ -449,34 +470,48 @@ function scopedAliases(scoped, records, parents, registries, fields, boundary) {
   while (pending.length) {
     const value = pending.pop();
     const plan = scoped.get(value);
-    const accepted = materializedFields(value, fields);
-    for (const child of objectReferences(value, prototypes, accepted))
-      follow(child, plan);
-    // Inherited aliases are installed on a decorator per prototype.
-    const prototype = Object.getPrototypeOf(value);
-    if (prototypes.get(prototype)?.size) follow(prototype, plan);
+    // Only a prototype that belongs to the copied graph contributes its
+    // own data. Keep its scope until a data edge or an owned ancestor
+    // establishes that identity, in either discovery order.
+    if (owned.has(value)) {
+      const accepted = materializedFields(value, fields);
+      for (const child of objectReferences(value, inherited, accepted))
+        follow(child, plan, true);
+      trackPrototypes(value);
+    }
+    follow(Object.getPrototypeOf(value), plan, false);
   }
   return scoped;
 }
 module.exports.scopedAliases = scopedAliases;
 
-function inheritedAliases(pending, copies, shared, inherited) {
+function inheritedAliases(pending, copies, options, inherited) {
+  const {sharedCopies: shared, edgeCopies} = options;
   const candidates = new Map();
   const work = new Set();
-  for (const {value} of pending) {
+  const owned = new Set();
+  for (const {value, copy} of pending) {
     const prototype = Object.getPrototypeOf(value);
-    if (copies.has(prototype) || shared?.has(prototype)) continue;
-    for (const [key, descriptor] of inheritedObjects(value, inherited)) {
-      if (Object.hasOwn(value, key)) continue;
+    const plan = edgeCopies?.get(value);
+    // A map replaced only on incoming edges need not have a global copy.
+    if (plan) for (const original of plan.keys()) owned.add(original);
+    if (copies.has(prototype) || shared?.has(prototype) || plan?.has(prototype))
+      continue;
+    for (const [key, descriptor] of inheritedObjects(copy, inherited)) {
       if (!candidates.has(prototype)) candidates.set(prototype, new Map());
-      candidates.get(prototype).set(key, descriptor);
+      const entries = candidates.get(prototype);
+      // One decorator serves all receivers of this prototype, but each
+      // key is shared only by the receivers that expose that property.
+      const replacement = plan?.get(descriptor.value);
+      const prior = entries.get(key);
+      if (!prior) entries.set(key, {descriptor, replacement});
+      else if (prior.replacement !== replacement) prior.replacement = undefined;
       work.add(descriptor.value);
     }
   }
   const parents = new Map();
-  const owned = new Set();
   for (const value of work) {
-    if (copies.has(value) || shared?.has(value)) {
+    if (owned.has(value) || copies.has(value) || shared?.has(value)) {
       owned.add(value);
       continue;
     }
@@ -485,7 +520,7 @@ function inheritedAliases(pending, copies, shared, inherited) {
       proto;
       proto = Object.getPrototypeOf(proto)
     )
-      if (copies.has(proto) || shared?.has(proto)) {
+      if (owned.has(proto) || copies.has(proto) || shared?.has(proto)) {
         owned.add(value);
         break;
       }
@@ -499,7 +534,7 @@ function inheritedAliases(pending, copies, shared, inherited) {
   for (const value of owned)
     for (const parent of parents.get(value) || []) owned.add(parent);
   for (const [prototype, entries] of candidates) {
-    for (const [key, descriptor] of entries)
+    for (const [key, {descriptor}] of entries)
       if (!owned.has(descriptor.value)) entries.delete(key);
     if (!entries.size) candidates.delete(prototype);
   }

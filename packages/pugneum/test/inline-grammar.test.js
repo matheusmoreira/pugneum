@@ -3171,3 +3171,110 @@ test('a free group closer outside a variable stays in its own reading', () => {
   );
   assert.equal(paragraph(input).nodes[0].type, 'ReferenceImage');
 });
+
+test('a paired example in an abbreviation owns its parentheses before a title', () => {
+  for (const sigil of ['@', '!', '^'])
+    for (const symbol of [')', '(', '))', '((']) {
+      const word = '\\' + sigil + '[' + symbol + ']';
+      for (const term of [word, '*(' + word + ')']) {
+        const visible = pg.render('p ' + term).slice(3, -4);
+        for (const quote of ['', "'"]) {
+          const start = '?(' + quote + term + quote;
+          const item = start + ' t|u)';
+          const expected = '<abbr title="t|u">' + visible + '</abbr>';
+          assert.equal(parse.scanInlineGroup(item, 0), item.length, item);
+          assert.equal(pg.render('p ' + item), '<p>' + expected + '</p>', item);
+          assert.equal(
+            pg.render('p ' + start + ')'),
+            '<p><abbr>' + visible + '</abbr></p>',
+            start,
+          );
+          const raw = lex('p ' + item);
+          const expanded = parse.expandInline(raw);
+          assert.equal(expanded.at(-2).loc.start.column, item.length + 2, item);
+          assert.deepEqual(parse(raw), parse(expanded));
+          assert.equal(
+            pg.render('p.\r\n  ' + start + '\r\n    t|u)'),
+            '<p>' + expected + '</p>',
+            item,
+          );
+          assert.equal(
+            pg.render(':table\n  | ' + item + ' | next |'),
+            '<table><tbody><tr><td>' +
+              expected +
+              '</td><td>next</td></tr></tbody></table>',
+            item,
+          );
+        }
+      }
+      const opener = '\\' + sigil + '[';
+      for (const rest of [' tail', '] tail']) {
+        const item = '?(' + opener + ')' + rest;
+        assert.equal(
+          parse.scanInlineGroup(item, 0),
+          item.length - rest.length,
+          item,
+        );
+        assert.equal(
+          pg.render('p ' + item),
+          '<p><abbr>' + opener.slice(1) + '</abbr>' + rest + '</p>',
+          item,
+        );
+      }
+    }
+});
+
+test('ordinary grouping can pass into the title without shortening a visible child', () => {
+  const defs = 'references\n  k@[x /short\n';
+  const html = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const [open, depth] of [
+    ['\\*(', 1],
+    ['v(', 1],
+    ['a(\\#(', 2],
+  ])
+    for (const suffix of ['*(b])', '!(p)(title="]")', '*(*(x]))']) {
+      const close = ')'.repeat(depth);
+      const word = open + '![k@[x]' + suffix;
+      const visible = html(word);
+      assert.match(visible, /src="\/short"/);
+      for (const before of [true, false]) {
+        const term = word + (before ? close : '');
+        const title = 't' + (before ? '' : close) + '|z';
+        const item = '?(' + term + ' ' + title + ')';
+        const expected =
+          '<abbr title="' +
+          title +
+          '">' +
+          visible +
+          (before ? close : '') +
+          '</abbr>';
+        assert.equal(parse.scanInlineGroup(item, 0), item.length, item);
+        assert.equal(html(item), expected, item);
+        const raw = lex('p ' + item);
+        const expanded = parse.expandInline(raw);
+        assert.equal(
+          expanded.find((t) => t.type === 'start-ref-image').val,
+          'k@[x',
+          item,
+        );
+        assert.deepEqual(parse(raw), parse(expanded));
+        assert.equal(
+          pg.render(defs + 'p.\r\n  ?(' + term + '\r\n    ' + title + ')', {
+            warnings: [],
+          }),
+          '<p>' + expected + '</p>',
+          item,
+        );
+        assert.equal(
+          pg.render(defs + ':table\n  | ' + item + ' | next |', {warnings: []}),
+          '<table><tbody><tr><td>' +
+            expected +
+            '</td><td>next</td></tr></tbody></table>',
+          item,
+        );
+      }
+    }
+  assert.throws(() => paragraph('?(*(active title))'), {
+    code: 'PUGNEUM:NO_END_BRACKET',
+  });
+});

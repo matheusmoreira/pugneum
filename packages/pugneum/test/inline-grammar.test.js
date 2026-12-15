@@ -3278,3 +3278,92 @@ test('ordinary grouping can pass into the title without shortening a visible chi
     code: 'PUGNEUM:NO_END_BRACKET',
   });
 });
+
+test('local and shared bracket recovery agree on independent table cells', () => {
+  const defs = 'references\n  r /r\n';
+  const html = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  const first = '*(![r \\@[x])';
+  for (const middle of ['(\\@[x] ![r \\@[x])', '(\\![x] ![r \\@[x])'])
+    for (const last of ['*(b])', '*(a *(b]))', '*(a #(i b]))']) {
+      const parts = [first, middle, last];
+      const row = parts.join(' | ');
+      const raw = lex('p ' + row);
+      const expanded = parse.expandInline(raw);
+      assert.equal(parse.scanInlineGroup(row, 0), first.length, row);
+      assert.equal(
+        expanded.find((t) => t.type === 'end-interpolation').loc.start.column,
+        first.length + 2,
+        row,
+      );
+      assert.deepEqual(parse(raw), parse(expanded));
+      assert.equal(html(row), parts.map(html).join(' | '), row);
+      assert.equal(
+        pg.render(defs + ':table\n  | ' + row + ' |', {warnings: []}),
+        '<table><tbody><tr><td>' +
+          parts.map(html).join('</td><td>') +
+          '</td></tr></tbody></table>',
+        row,
+      );
+      const lines = parts.join('\r\n  ');
+      assert.equal(parse.scanInlineGroup(lines, 0), first.length, lines);
+      assert.equal(
+        pg.render(defs + 'p.\r\n  ' + lines, {warnings: []}),
+        '<p>' + parts.map(html).join('\n') + '</p>',
+        row,
+      );
+    }
+});
+
+test('an unfinished child head preserves earlier completed fields', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const example = '\\@[x] #(b(a A) !(p)) ]';
+  const html = (s) => pg.render(defs + 'p ' + s, {warnings: []});
+  for (const first of ['![r \\@[x]', '![k@[x]'])
+    for (const name of ['i(t=', 'i: em(t=', '+label(']) {
+      const head = first + ' #(' + name + '"' + example + '")';
+      for (const tail of [
+        '(',
+        ': b(',
+        ': b(t="',
+        ': b(z): i(',
+        ': b()',
+        ': +fn(',
+      ]) {
+        const item = head + tail;
+        const end = item.lastIndexOf(']') + 1;
+        const expected = html(item.replace('!(p)', '*(p)')).replace(
+          '*(p)',
+          '!(p)',
+        );
+        assert.equal(parse.scanInlineGroup(item, 0), end, item);
+        assert.equal(html(item), expected, item);
+        const raw = lex('p ' + item);
+        const expanded = parse.expandInline(raw);
+        assert.equal(
+          expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
+          end + 2,
+          item,
+        );
+        assert.deepEqual(parse(raw), parse(expanded));
+        assert.equal(
+          pg.render(defs + 'p.\r\n  ' + item.replace(' #(b', '\r\n    #(b'), {
+            warnings: [],
+          }),
+          expected,
+          item,
+        );
+      }
+      const complete = head + ': b())';
+      assert.equal(parse.scanInlineGroup(complete, 0), first.length, complete);
+      const live = head + ': b(a A) !(p) ])';
+      assert.throws(
+        () => paragraph(live),
+        {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
+        live,
+      );
+    }
+  const incomplete = '![r \\@[x] #(i(t="ok"): b(t="' + example;
+  assert.throws(() => paragraph(incomplete), {
+    code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+  });
+});

@@ -1018,7 +1018,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     const key = read(record, 'filename', fields);
     if (!isGeneratedFilename(registry, key)) return;
     const enclosing = new Map();
-    for (let outer = path; outer; outer = outer.parent) {
+    for (let outer = path; outer?.token; outer = outer.parent) {
       if (!Object.hasOwn(outer, 'key'))
         outer.key = read(outer.record, 'filename', outer.fields);
       if (outer.key !== key) continue;
@@ -1031,17 +1031,19 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     references.set(record, {parent: {registry, enclosing}, key});
   }
 
-  // An isolated syntax declaration reserves its own coordinates until
-  // a real publisher appears. Its parent keeps its own generated source.
-  function referenceFor(record) {
-    const registry = roots.get(record);
-    // A missed lookup can become a whole-map alias after a descriptor
-    // edit. A waiting reference still needs its own registration set.
+  // A restricted miss is a decision. A waiting declaration cannot
+  // establish ownership from the enclosing invocation's coordinates.
+  function declarationPublisher(record, registry) {
     if (isGeneratedBinding(record, registry))
       return publisher(registry, true) || independentInput;
-    const carrier = publisher(registry);
+    return publisher(registry);
+  }
+  function referenceFor(record) {
+    const registry = roots.get(record);
+    const carrier = declarationPublisher(record, registry);
     const reference = references.get(record);
-    if (!reference || carrier === registry) return carrier;
+    if (!reference || carrier === registry || carrier === independentInput)
+      return carrier;
     const {parent, key} = reference;
     if (
       separateDeclaration(
@@ -1091,6 +1093,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
       return scoped;
     },
     publisher,
+    declarationPublisher,
     withdraw,
     rootFor,
     atFailure,
@@ -1173,13 +1176,14 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
       const effective = own || owners.get(parent) || fallback;
       owners.set(record, effective);
       // Carry the nearest generated registration for each spelling through
-      // ordinary descendants. A new publisher starts its own path.
+      // ordinary descendants. Even a publisher without a generated
+      // ancestor can contain a sibling with the declaration's spelling.
       if (
         own &&
         (own !== path?.registry ||
           (role === 'Block' && !isGeneratedBinding(record, own)))
       )
-        path = undefined;
+        path = {registry: own};
       const token =
         role === 'Block' &&
         Object.getOwnPropertyDescriptor(record, generatedOutput)?.value;
@@ -1814,10 +1818,7 @@ function trackLocations(
           registry &&
           (incoming.has(registry)
             ? registry
-            : carriers.publisher(
-                registry,
-                isGeneratedBinding(record, registry),
-              ));
+            : carriers.declarationPublisher(record, registry));
         const key = read(record, 'filename', fields);
         const scope = select(
           record,
@@ -1829,8 +1830,8 @@ function trackLocations(
         );
         if (!reference || !registry || carrier === registry) continue;
         const name = scope.names?.get(key) ?? key;
-        let target = carrier;
-        if (scope.separate && carrier) {
+        let target = carrier === independentInput ? undefined : carrier;
+        if (scope.separate && target) {
           if (!isolated.has(registry))
             isolated.set(registry, privateReference(registry));
           target = isolated.get(registry);

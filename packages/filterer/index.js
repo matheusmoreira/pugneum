@@ -940,6 +940,16 @@ function rootSourceProjection(root, retained, options, fields) {
   return {
     fields,
     fixed,
+    // A callback may freeze a previously writable map or table. Registration
+    // has now selected its actual destination and recorded replaced tables.
+    needed(state) {
+      return (
+        options.sources !== retained ||
+        state.originDescriptors.some(
+          ({sources, previous}) => sources === retained && previous,
+        )
+      );
+    },
     // The validator captures coordinates and incoming fields on occurrences.
     add() {},
     attachment: attachments.add,
@@ -2336,7 +2346,10 @@ function transformFilterTree(
   if (rootCall)
     for (const node of context.typedOutputs)
       finalizeTypedFilterOutput(node, context);
-  const projection = rootCall && context.rootProjection;
+  const projection =
+    rootCall &&
+    context.rootProjection?.needed(context.sourceState) &&
+    context.rootProjection;
   if (projection) {
     validation[Symbol.for('pugneum.collectValidatedObjects')] = projection;
     // A read-only root can finish without publishing a new map. Capture
@@ -2366,9 +2379,6 @@ function applyFilters(ast, filters, options, context) {
     // Resolve it through the validated edges, even for a standalone mixin.
     const sourceRoot = readRoot('type') === 'Mixin' ? undefined : ast;
     const retained = sourceRoot && sourceRoot[sourceRegistry];
-    const origins =
-      retained &&
-      Object.getOwnPropertyDescriptor(retained, generatedSourceOrigins);
     const remapRoot =
       retained &&
       ((overlay && retained !== overlay) || !Object.isExtensible(retained));
@@ -2401,12 +2411,10 @@ function applyFilters(ast, filters, options, context) {
     );
     locations.input = inputs.view;
     Object.defineProperty(options, filterLocations, {value: locations});
+    // Save fixed receivers at admission. Whether they need projection can
+    // only be established after all callbacks and registrations have run.
     const rootProjection =
-      remapRoot ||
-      origins?.get ||
-      (origins?.value && !Object.isExtensible(origins.value))
-        ? rootSourceProjection(ast, retained, options, inputs.output)
-        : undefined;
+      retained && rootSourceProjection(ast, retained, options, inputs.output);
     // A saved input belongs to the Text value accepted at preflight.
     // Keep this snapshot separate from the final, rewritten graph.
     walk.validate(ast, {

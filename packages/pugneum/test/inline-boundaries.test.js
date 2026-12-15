@@ -199,13 +199,19 @@ test('table calls preserve mixed arguments and leave code examples literal', () 
 });
 
 test('tables preserve literal names while protecting adjacent values and labels', () => {
-  for (const slashes of ['', '\\', '\\\\']) {
+  for (const [slashes, spelling] of [
+    ['', ''],
+    ['\\', '\\'],
+    ['\\', '\\\\'],
+    ['\\\\', '\\\\\\\\'],
+  ]) {
     const reference = 'ref' + slashes + '#{x}';
+    const use = 'ref' + spelling + '#{x}';
     const attr = 'data-' + slashes + '#{x}';
     const content = [
-      '@[' + reference + ']',
-      '@[' + reference + ' #{x}]',
-      '![' + reference + ' #{x}](' + attr + '=#{x})',
+      '@[' + use + ']',
+      '@[' + use + ' #{x}]',
+      '![' + use + ' #{x}](' + attr + '=#{x})',
       '!(/#{x} icon)(' + attr + '="#{x}")',
       '#(b("' + attr + '"="#{x}") #{x})',
     ].join(' ');
@@ -246,6 +252,11 @@ test('tables preserve literal names while protecting adjacent values and labels'
   }
 });
 
+// Only a use has an enclosing bracket. A definition spells the word literally.
+function referenceSpelling(name) {
+  return name.replaceAll('\\', '\\\\').replaceAll(']', '\\]');
+}
+
 test('reference keys keep shorthand-looking punctuation out of their label grammar', () => {
   for (const name of [
     'doc*(draft',
@@ -254,16 +265,26 @@ test('reference keys keep shorthand-looking punctuation out of their label gramm
     'doc@[draft',
     'doc@[x]',
     'doc*(a]b)',
+    'doc]x',
     String.raw`doc\]x`,
     String.raw`doc\*(open`,
   ]) {
+    const spelling = referenceSpelling(name);
     const definitions = 'references\n  ' + name + ' /ok\n';
     for (const [sigil, label, expected] of [
       ['@', '*(Rich)', '<a href="/ok"><strong>Rich</strong></a>'],
       ['!', '*(Rich)', '<img src="/ok" alt="*(Rich)">'],
     ]) {
-      const item = sigil + '[' + name + ' ' + label + ']';
+      const item = sigil + '[' + spelling + ' ' + label + ']';
       assert.equal(parse.scanInlineGroup(item + ' tail', 0), item.length, name);
+      const raw = lex('p 🌱 ' + item);
+      assert.equal(raw[1].val, '🌱 ' + item);
+      const tokens = parse.expandInline(raw);
+      assert.deepEqual(parse(raw), parse(tokens));
+      const start = tokens.find((t) => t.type.startsWith('start-ref-'));
+      const end = tokens.find((t) => t.type.startsWith('end-ref-'));
+      assert.equal(start.val, name);
+      assert.equal(end.loc.start.column, 'p 🌱 '.length + item.length);
       assert.equal(
         pg.render(definitions + 'p ' + item),
         '<p>' + expected + '</p>',
@@ -280,7 +301,7 @@ test('reference keys keep shorthand-looking punctuation out of their label gramm
       );
     }
     assert.equal(
-      pg.render(definitions + 'p @[' + name + ']'),
+      pg.render(definitions + 'p @[' + spelling + ']'),
       '<p><a href="/ok">' + name + '</a></p>',
     );
   }
@@ -341,7 +362,7 @@ test('opaque reference keys keep the closers of independent elements separate', 
   }
   const mixedNames = 'references\n  doc@[draft /A\n  doc@[x]word@[open /B\n';
   for (const separator of ['', ' ']) {
-    const inputs = ['@[doc@[draft]', '@[doc@[draft]', '@[doc@[x]word@[open]'];
+    const inputs = ['@[doc@[draft]', '@[doc@[draft]', '@[doc@[x\\]word@[open]'];
     const links = [
       '<a href="/A">doc@[draft</a>',
       '<a href="/A">doc@[draft</a>',
@@ -359,7 +380,7 @@ test('opaque reference keys keep the closers of independent elements separate', 
     ['doc@[x]word@[open', '@', '', '<a href="/A">doc@[x]word@[open</a>'],
     ['doc@[x]word*(open', '@', '', '<a href="/A">doc@[x]word*(open</a>'],
   ]) {
-    const item = sigil + '[' + name + label + ']';
+    const item = sigil + '[' + referenceSpelling(name) + label + ']';
     const line = item + ' `(])';
     assert.equal(parse.scanInlineGroup(line, 0), item.length);
     assert.equal(
@@ -396,21 +417,22 @@ function assertIndependentGroups(definitions, items, html) {
 test('independent groups keep the same meaning in either order and on replay', () => {
   const defs = 'references\n  k@[x /short\n  k@[x]#(a/ /long\n  r /r\n';
   const image = '![r \\@[x]';
-  const tag = '<img src="/r" alt="\\@[x';
+  const literal = '![r \\@[x\\]';
+  const tag = '<img src="/r" alt="@[x';
   const attr = image + '(data[y])';
   const marked = tag + '" data[y]>';
   const examples = [
     ['@[k@[x]', '<a href="/short">k@[x</a>'],
-    ['@[k@[x]#(a/ hi]', '<a href="/long">hi</a>'],
+    ['@[k@[x\\]#(a/ hi]', '<a href="/long">hi</a>'],
     ['`(] *(@[x))', '<code>] *(@[x)</code>'],
-    ['*(' + image + ' `(a] end)', '<strong>' + tag + '] `(a"> end</strong>'],
+    ['*(' + literal + ' `(a] end)', '<strong>' + tag + '] `(a"> end</strong>'],
     [
-      '*((' + image + '(data[y] ' + attr + '))',
+      '*((' + literal + '(data[y] ' + attr + '))',
       '<strong>(' + tag + '](data[y"> ' + marked + ')</strong>',
     ],
     [image + '(title="]]")', tag + '" title="]]">'],
     [
-      '*(*(' + attr + ') ' + attr + ' ' + image + '(src=x data[y])',
+      '*(*(' + attr + ') ' + attr + ' ' + literal + '(src=x data[y])',
       '<strong><strong>' +
         marked +
         '</strong> ' +
@@ -433,11 +455,11 @@ test('independent groups keep the same meaning in either order and on replay', (
 
 test('unfinished parenthesized fragments in mixed keys stop at the key boundary', () => {
   const definitions = 'references\n  k@[x /short\n  k@[x]w*(a /A\n  r /r\n';
-  const key = '@[k@[x]w*(a]';
+  const key = '@[k@[x\\]w*(a]';
   const html = '<a href="/A">k@[x]w*(a</a>';
   for (const [sibling, output] of [
     ['@[r \\@[x](title="]")', '<a href="/r" title="]">@[x</a>'],
-    ['*(\\@[x ) d] end)', '<strong>@[x ) d] end</strong>'],
+    ['*(\\@[x \\) d] end)', '<strong>@[x ) d] end</strong>'],
   ])
     assertIndependentGroups(definitions, [key, sibling], [html, output]);
 
@@ -466,7 +488,7 @@ test('escapes and ordinary parentheses stay opaque in a mixed reference name', (
       ['@', '<a href="/A">' + name + '</a>'],
       ['!', '<img src="/A" alt="">'],
     ]) {
-      const item = sigil + '[' + name + ']';
+      const item = sigil + '[' + referenceSpelling(name) + ']';
       assert.equal(parse.scanInlineGroup(item, 0), item.length);
       assert.equal(
         pg.render(refs + 'p ' + item, {warnings: []}),
@@ -578,7 +600,7 @@ test('literal siblings of mixed keys can contain unfinished shorthand markers', 
   const name = 'k@[x])`(a';
   assertIndependentGroups(
     refs + '  ' + name + ' /A\n',
-    ['@[' + name + ']', '#(b(title=")") T)'],
+    ['@[' + referenceSpelling(name) + ']', '#(b(title=")") T)'],
     ['<a href="/A">' + name + '</a>', '<b title=")">T</b>'],
   );
 });
@@ -598,12 +620,12 @@ test('unfinished markers in code cannot claim a later reference bracket', () => 
     assertIndependentGroups(
       refs,
       [key, '`(] @[r @[r])', '![r \\@[x](data[y])'],
-      [first, '<code>] @[r @[r]</code>', '<img src="/r" alt="\\@[x" data[y]>'],
+      [first, '<code>] @[r @[r]</code>', '<img src="/r" alt="@[x" data[y]>'],
     );
   }
   assertIndependentGroups(
     refs,
-    ['@[' + name + ']', '@[r hi)]'],
+    ['@[' + referenceSpelling(name) + ']', '@[r hi)]'],
     ['<a href="/A">' + name + '</a>', '<a href="/r">hi)</a>'],
   );
 });
@@ -612,7 +634,7 @@ test('nested examples after a mixed key leave following brackets with their owne
   const refs = 'references\n  k@[x /A\n  r /r\n';
   const image = '![r \\@[x]';
   const quoted = image + '(title="]]")';
-  const quotedHtml = '<img src="/r" alt="\\@[x" title="]]">';
+  const quotedHtml = '<img src="/r" alt="@[x" title="]]">';
   for (const [key, first] of [
     ['@[k@[x]', '<a href="/A">k@[x</a>'],
     ['![k@[x]', '<img src="/A" alt="">'],
@@ -635,7 +657,7 @@ test('nested examples after a mixed key leave following brackets with their owne
     assertIndependentGroups(
       refs,
       [key, image + '(data[y] title="]")'],
-      [first, '<img src="/r" alt="\\@[x" data[y] title="]">'],
+      [first, '<img src="/r" alt="@[x" data[y] title="]">'],
     );
   }
 });
@@ -643,7 +665,7 @@ test('nested examples after a mixed key leave following brackets with their owne
 test('an escaped image leaves literal examples intact inside complete following elements', () => {
   const refs = 'references\n  r /r\n  k@[x /short\n';
   const image = '![r \\@[x]';
-  const html = '<img src="/r" alt="\\@[x">';
+  const html = '<img src="/r" alt="@[x">';
   const wrapped = '*(' + image + ')';
   const strong = '<strong>' + html + '</strong>';
   for (const [item, tag] of [
@@ -662,24 +684,22 @@ test('an escaped image leaves literal examples intact inside complete following 
       ['<a href="/short">k@[x</a>', strong, tag],
     );
   }
-  // A following tag also keeps its closing parenthesis when the candidate
-  // beginning at the first image can only close inside that tag's head.
+  // An unfinished formatting example is literal inside the alternative.
   assertIndependentGroups(
     refs,
-    [image + ' *(open]', image, '#(i(title="]") foo)'],
-    ['<img src="/r" alt="\\@[x] *(open">', html, '<i title="]">foo</i>'],
+    ['![r \\@[x\\] *(open]', image, '#(i(title="]") foo)'],
+    ['<img src="/r" alt="@[x] *(open">', html, '<i title="]">foo</i>'],
   );
 });
 
-test('reclaiming an escaped bracket through nested labels leaves the next reference intact', () => {
+test('nested reference text balances its own brackets after a literal opener', () => {
   const refs = 'references\n  r /r\n';
   for (const outer of ['@', '!']) {
     for (const depth of [0, 1, 3]) {
       const prefix = '@[s '.repeat(depth);
       const suffix = ' end]'.repeat(depth);
       const first = outer + '[r ' + prefix + '\\@[y]' + suffix;
-      const label =
-        prefix + (outer === '@' ? '@[y' : '\\@[y') + '] end'.repeat(depth);
+      const label = prefix + '@[y' + '] end'.repeat(depth);
       const html =
         outer === '@'
           ? '<a href="/r">' + label + '</a>'
@@ -706,13 +726,12 @@ test('reclaiming an escaped bracket through nested labels leaves the next refere
   }
 });
 
-test('a mixed key keeps inherited label grammar when proposed attributes fail', () => {
+test('nested reference text keeps parenthesized prose after its closing bracket', () => {
   const refs = 'references\n  k@[x /short\n  k@[x] /actual\n  r /r\n';
   for (const outer of ['@', '!']) {
-    const key = outer + '[k@[x]';
     for (const inner of ['@', '!', '^']) {
       const label = 'see ' + inner + "[draft](don't) here";
-      const item = key + ' ' + label + ']';
+      const item = outer + '[k@[x\\] ' + label + ']';
       const html =
         outer === '@'
           ? '<a href="/actual">' + label + '</a>'
@@ -725,12 +744,12 @@ test('a mixed key keeps inherited label grammar when proposed attributes fail', 
     }
     assertIndependentGroups(
       refs,
-      [key, '![r \\@[x](title="]]")'],
+      [outer + '[k@[x]', '![r \\@[x](title="]]")'],
       [
         outer === '@'
           ? '<a href="/short">k@[x</a>'
           : '<img src="/short" alt="">',
-        '<img src="/r" alt="\\@[x" title="]]">',
+        '<img src="/r" alt="@[x" title="]]">',
       ],
     );
   }
@@ -770,7 +789,7 @@ test('impossible tag heads cannot claim the explicit label of a mixed key', () =
       ['@', '<a href="/A">hi</a>'],
       ['!', '<img src="/A" alt="hi">'],
     ]) {
-      const key = sigil + '[' + name + ' hi]';
+      const key = sigil + '[' + referenceSpelling(name) + ' hi]';
       assertIndependentGroups(
         refs,
         [key, '@[r \\@[x](title="]")'],
@@ -784,7 +803,7 @@ test('impossible tag heads cannot claim the explicit label of a mixed key', () =
   }
 });
 
-test('a disputed inline head uses the grammar of its expression', () => {
+test('inline heads are parsed only after the reference name ends', () => {
   const defs = 'references\n  k@[x /short\nmixin call\n  i C\n';
   for (const [key, html] of [
     ['@[k@[x]', '<a href="/short">k@[x</a>'],
@@ -802,19 +821,22 @@ test('a disputed inline head uses the grammar of its expression', () => {
         [html, expected],
       );
   }
-  for (const head of [
-    ':text(filename=x)',
-    'mixin',
-    '+call().css',
-    '+call()(id=x)',
+  for (const [head, code] of [
+    [':text(filename=x)', 'RESERVED_FILTER_OPTION'],
+    ['mixin', 'UNEXPECTED_TEXT'],
+    ['+call().css', 'UNSUPPORTED_MIXIN_CALL_ATTRIBUTES'],
+    ['+call()(id=x)', 'UNSUPPORTED_MIXIN_CALL_ATTRIBUTES'],
   ]) {
+    assert.throws(() => pg.render(defs + 'p (@[k@[x]#(' + head + ' hi])'), {
+      code: 'PUGNEUM:' + code,
+    });
     const name = 'k@[x]#(' + head;
     assert.equal(
       pg.render(
         'references\n  ' +
           name +
           ' /long\nmixin call\n  i C\np (@[' +
-          name +
+          referenceSpelling(name) +
           ' hi])',
         {warnings: []},
       ),
@@ -823,7 +845,7 @@ test('a disputed inline head uses the grammar of its expression', () => {
   }
 });
 
-test('reference lookahead agrees with independent parsing of inline heads', () => {
+test('a reference preserves the syntax and diagnostics of the following head', () => {
   const first = '@[k@[x]';
   for (const prefix of [
     'b',
@@ -850,18 +872,33 @@ test('reference lookahead agrees with independent parsing of inline heads', () =
       '.foo',
     ]) {
       const sibling = '#(' + prefix + suffix + ' hi])';
-      let valid = true;
+      const line = first + sibling;
+      assert.equal(parse.scanInlineGroup(line, 0), first.length, sibling);
+      assert.equal(
+        parse.prepareInlineText(line).scanInlineGroup(0),
+        first.length,
+        sibling,
+      );
+      const raw = lex('p ' + line);
       try {
         parse(lex('p ' + sibling));
       } catch (error) {
         assert.match(error.code, /^PUGNEUM:/);
-        valid = false;
+        const expected = {
+          code: error.code,
+          line: error.line,
+          column: error.column + first.length,
+        };
+        assert.throws(() => parse(raw), expected, sibling);
+        assert.throws(() => parse(parse.expandInline(raw)), expected, sibling);
+        continue;
       }
+      const expanded = parse.expandInline(raw);
       assert.equal(
-        parse.scanInlineGroup(first + sibling, 0) === first.length,
-        valid,
-        sibling,
+        expanded.find((t) => t.type === 'end-ref-link').loc.start.column,
+        2 + first.length,
       );
+      assert.deepEqual(parse(raw), parse(expanded), sibling);
     }
 });
 
@@ -902,7 +939,7 @@ test('a complete inline head after a mixed key keeps its own text', () => {
 test('proposed attributes in a mixed key cannot close inside following prose escapes', () => {
   for (const name of ['k@[x](a', 'k@[x](#(a', 'k@[x](data[y']) {
     const refs = 'references\n  ' + name + ' /A\n';
-    const key = '@[' + name + ']';
+    const key = '@[' + referenceSpelling(name) + ']';
     const html = '<a href="/A">' + name + '</a>';
     const escapes = '\\)'.repeat(name.includes('#(') ? 2 : 1);
     assertIndependentGroups(

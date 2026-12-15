@@ -189,21 +189,32 @@ function registrationOrigin(registry, name, identify) {
   return prior ? identify(prior, 'original') : origin;
 }
 
-function localRegistration(registry, parent, key, identify) {
-  const token = generatedToken(parent, key);
-  if (!token) return;
+function localRegistration(registry, scope, key, identify) {
+  const parent = scope.registry;
+  const primary = generatedToken(parent, key);
+  if (!primary || !scope.enclosing.has(key)) return;
+  const tokens =
+    scope.enclosing.get(key) ??
+    registrationsOf(allocationRecords(parent)?.get(key), primary);
   const source = identify(parent, key);
   const origin = registrationOrigin(parent, key, identify);
   let match;
-  for (const name of registrationNames(registry, token)) {
-    if (
-      !isGeneratedFilename(registry, name) ||
-      identify(registry, name) !== source ||
-      registrationOrigin(registry, name, identify) !== origin
-    )
-      continue;
-    if (match !== undefined) return;
-    match = name;
+  for (const token of tokens) {
+    for (const name of registrationNames(registry, token)) {
+      if (match?.name !== name) {
+        if (
+          !isGeneratedFilename(registry, name) ||
+          identify(registry, name) !== source ||
+          registrationOrigin(registry, name, identify) !== origin
+        )
+          continue;
+        if (match) return;
+        match = {name, tokens: new Set()};
+      }
+      // Several registrations may prove the same name. Only their
+      // intersection with this map can carry on to another private scope.
+      match.tokens.add(token);
+    }
   }
   return match;
 }
@@ -1320,6 +1331,14 @@ function trackLocations(
     const inherited = carriers.owners.get(invocation);
     let identify;
 
+    // A generated Block identifies its own contributor. An ordinary
+    // coordinate can cite the whole allocation, but cannot widen a more
+    // specific enclosing registration with the same spelling.
+    function enclose(scope, key, token) {
+      if (token) scope.enclosing.set(key, [token]);
+      else if (!scope.enclosing.has(key)) scope.enclosing.set(key, undefined);
+    }
+
     // A caller-supplied publisher starts its own path. A compiler-installed
     // map can carry enclosing registrations under their own local names.
     // The same rule applies to an already attached ancestor and to a new
@@ -1328,21 +1347,20 @@ function trackLocations(
       if (registry === parent.registry)
         return {
           registry,
-          enclosing: new Set(parent.enclosing),
+          enclosing: new Map(parent.enclosing),
           names: parent.names,
         };
-      const enclosing = new Set();
+      const enclosing = new Map();
       const local = new Map();
       identify ??= sourceEntryIdentities();
-      for (const key of parent.enclosing) {
-        const name = localRegistration(
-          registry,
-          parent.registry,
-          key,
-          identify,
-        );
-        if (name === undefined) continue;
-        enclosing.add(name);
+      for (const key of parent.enclosing.keys()) {
+        const match = localRegistration(registry, parent, key, identify);
+        if (!match) continue;
+        const {name, tokens} = match;
+        const known = enclosing.get(name);
+        if (known) {
+          for (const token of tokens) known.add(token);
+        } else enclosing.set(name, tokens);
         local.set(key, name);
       }
       let names;
@@ -1365,7 +1383,7 @@ function trackLocations(
     function invocationScope() {
       const current = inherited || options.sources;
       if (!current || !Object.hasOwn(current, originsKey))
-        return {registry: current, enclosing: new Set()};
+        return {registry: current, enclosing: new Map()};
       const path = [];
       for (
         let edge = edges.get(invocation);
@@ -1389,9 +1407,17 @@ function trackLocations(
         const edge = path.pop();
         const registry = carriers.owners.get(edge.record) || options.sources;
         if (!scope || (edge.role === 'Mixin' && scope.registry !== registry))
-          scope = {registry, enclosing: new Set()};
+          scope = {registry, enclosing: new Map()};
         else if (scope.registry !== registry) scope = inherit(scope, registry);
-        scope.enclosing.add(filenameOf(edge));
+        const key = filenameOf(edge);
+        const token =
+          edge.role === 'Block' &&
+          Object.getOwnPropertyDescriptor(edge.record, generatedOutput)?.value;
+        enclose(
+          scope,
+          key,
+          token && hasGeneratedToken(registry, key, token) ? token : undefined,
+        );
       }
       return scope;
     }
@@ -1431,10 +1457,10 @@ function trackLocations(
         waiting &&
         localRegistration(
           waiting,
-          parent.registry,
+          parent,
           parent.names.get(key),
           (identify ??= sourceEntryIdentities()),
-        ) !== key;
+        )?.name !== key;
       if (carrier || token || body || separate) {
         const registry = carrier || parent.registry;
         const reference =
@@ -1451,7 +1477,7 @@ function trackLocations(
         }
         scope =
           publisher || (reference && registry !== parent.registry)
-            ? {registry, enclosing: new Set()}
+            ? {registry, enclosing: new Map()}
             : inherit(parent, registry);
         Object.assign(scope, {
           record,
@@ -1470,14 +1496,14 @@ function trackLocations(
             verified,
             registry,
           );
-          scope.enclosing.add(verified);
+          enclose(scope, verified, token);
         } else if (token) scope.names = undefined;
         if (separate) {
           scope.names = generatedSubstitutions(scope.names, key, key, registry);
           if (reference && isGeneratedFilename(registry, key))
             (parent.independent ??= new Set()).add(key);
         }
-        if (reference) scope.enclosing.add(scope.names?.get(key) ?? key);
+        if (reference) enclose(scope, scope.names?.get(key) ?? key);
       }
       owners.set(record, scope);
       const filename = scope.names?.get(key) ?? key;
@@ -1548,7 +1574,7 @@ function trackLocations(
         const target =
           name &&
           carriers.registries.has(scope.registry) &&
-          localRegistration(registry, scope.registry, name, identify) === key
+          localRegistration(registry, scope, name, identify)?.name === key
             ? scope.registry
             : undefined;
         // A missing match is also a decision. Preserve each occurrence

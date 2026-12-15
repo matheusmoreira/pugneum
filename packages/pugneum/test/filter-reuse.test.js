@@ -1487,6 +1487,57 @@ test('a moved declaration checks the enclosing Block at each public stage', () =
   }
 });
 
+test('a moved declaration cannot borrow a sibling after an enclosing rename', () => {
+  const parent = 'img(src=parent)';
+  const donor = generate('mixin card\n  img(src=child)');
+  const declaration = donor.nodes[0].nodes.pop();
+  const key = declaration.filename;
+  const doc = link.assemble({
+    type: 'Block',
+    nodes: [generate('p Other'), generate(parent)],
+  });
+  doc.nodes[1].nodes[0].nodes.push(declaration);
+  declaration.block.nodes.push(...parseAt(':probe', key).nodes);
+  doc.nodes.push(...parseAt('+card').nodes);
+  const seen = [];
+  filter(doc, {probe: probeSource(seen)});
+  assert.deepEqual(seen, [[key, '']]);
+  assert.deepEqual(imageWarnings(doc), [
+    [key + ' [fragment 2]', parent],
+    [key, ''],
+  ]);
+});
+
+test('checking a moved declaration reuses each stage’s accepted coordinates', () => {
+  for (const stage of [render, link.resolve, link.assemble, link, filter]) {
+    const doc = generate('img(src=parent)');
+    const parent = doc.nodes[0];
+    const declaration = generate(
+      'mixin card\n  img(src=child)',
+    ).nodes[0].nodes.pop();
+    parent.nodes.push(declaration);
+    doc.nodes.push(...parseAt('+card').nodes);
+    const reads = [0, 0, 0];
+    for (const [i, node] of [
+      parent,
+      declaration,
+      declaration.block,
+    ].entries()) {
+      const filename = node.filename;
+      Object.defineProperty(node, 'filename', {
+        configurable: true,
+        get() {
+          reads[i]++;
+          return filename;
+        },
+      });
+    }
+    stage(doc, {});
+    // Filtering has separate input validation, traversal and output validation.
+    assert.deepEqual(reads, stage === filter ? [3, 3, 3] : [1, 1, 1]);
+  }
+});
+
 test('two references to the same declaration map check their own enclosing Blocks', () => {
   const source = 'mixin a\n  img(src=a)\nmixin b\n  img(src=b)';
   for (const reverse of [false, true]) {

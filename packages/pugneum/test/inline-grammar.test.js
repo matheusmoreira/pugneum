@@ -3821,3 +3821,27 @@ test('generated marker roles belong to the final reference label', () => {
       }
     }
 });
+
+test('diagnostic evidence preserves an introducer at each expression head', () => {
+  for (const gap of ['', ' '])
+    for (const later of [
+      '#(i#{x1} !(p))',
+      '#(b#{v} !(p))',
+      '#(b #{x1} !(p))',
+    ]) {
+      const source = '![r \\@[x] #(i(a A)' + gap + '#{!(} ' + later + ' ])';
+      const generated = parse.prepareInlineText(source);
+      const head = '![r \\@[x] #(i(a A)' + (gap || '| ') + '\\#{!\\(} ';
+      const expected =
+        head +
+        later.replace(/([ib])(#\{)/, '$1| $2').replace('#{', '\\#{') +
+        ' ])';
+      assert.equal(generated.text, expected, source);
+      assert.equal(generated.scanInlineGroup(0), 9, source);
+      assert.throws(
+        () => paragraph(generated.text),
+        {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE', column: 19},
+        source,
+      );
+    }
+});

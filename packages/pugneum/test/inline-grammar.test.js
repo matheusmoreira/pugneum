@@ -4246,3 +4246,31 @@ test('a rich label recovers its child before splitting a later group', () => {
     }
   }
 });
+
+test('a complete following group can start inside a disputed term', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  for (const first of ['?(*(\\@[)])', '@[r \\@[x] ?(\\@[)]']) {
+    const left = h(first);
+    assert.equal(parse.scanInlineGroup(first, 0), first.length, first);
+    for (const second of [
+      '?(\\@[)] t)',
+      '?(*(\\@[)]) t)',
+      '?(word title)',
+      '?(\\@[)])',
+      '*(\\@[)])',
+    ]) {
+      const s = first + second,
+        right = h(second);
+      assert.equal(parse.scanInlineGroup(second, 0), second.length, s);
+      assert.equal(parse.scanInlineGroup(s, 0), first.length, s);
+      assert.equal(h(s), left + right, s);
+      assert.equal(h('~(' + s + ')'), '<del>' + left + right + '</del>', s);
+      const raw = lex('p ' + s);
+      assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), s);
+    }
+  }
+  const nested = '?(\\@[)]*(a) title)';
+  assert.equal(parse.scanInlineGroup(nested, 0), nested.length);
+  assert.equal(h(nested), '<abbr title="title">@[)]<strong>a</strong></abbr>');
+});

@@ -835,7 +835,9 @@ test('a restored source and origin outrank other successors in either order', ()
           return link.assemble(doc, {sources: overlay});
         }
         const other = project(
-          root,
+          // A direct edit before the first projection establishes that
+          // projection's provider. Edit an already accepted pair here.
+          mode === 'edit' || mode === 'origin' ? link.assemble(root) : root,
           mode === 'origin' ? source : 'p B',
           'other.pg',
         );

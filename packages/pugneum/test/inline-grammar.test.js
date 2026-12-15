@@ -4140,3 +4140,109 @@ test('balanced prose keeps the same complete children as a formatting wrapper', 
     );
   }
 });
+
+test('an earlier escape cannot shorten a complete following abbreviation', () => {
+  const title = '?(\\@[)] t)';
+  const full = '<abbr title="t">@[)]</abbr>';
+  const render = (s) => pg.render('references\n  r /r\n' + s, {warnings: []});
+  for (const left of [
+    '*(\\@[x)',
+    '#(i \\![x)',
+    '@(/ \\^[x)',
+    '*(\\@[*(a)x)',
+    '*(~(\\@[)])',
+    '@[r \\@[x] *(\\@[)]',
+  ]) {
+    const first = render('p ' + left).slice(3, -4);
+    assert.equal(parse.scanInlineGroup(left, 0), left.length, left);
+    const pair = left + ' ' + title;
+    assert.equal(parse.scanInlineGroup(pair, 0), left.length, pair);
+    assert.equal(
+      parse.prepareInlineText(pair).scanInlineGroup(0),
+      left.length,
+      pair,
+    );
+    const raw = lex('p 🚲 ' + pair);
+    const expanded = parse.expandInline(raw);
+    assert.deepEqual(parse(raw), parse(expanded), pair);
+    const second = expanded.find((t) => t.type === 'tag' && t.val === 'abbr');
+    assert.equal(
+      second.loc.start.column,
+      'p 🚲 '.length + left.length + 4,
+      pair,
+    );
+    assert.equal(
+      render('p ' + pair),
+      '<p>' + first + ' ' + full + '</p>',
+      pair,
+    );
+    assert.equal(
+      render('p.\r\n  🚲 ' + left + '\r\n  ' + title),
+      '<p>🚲 ' + first + '\n' + full + '</p>',
+      pair,
+    );
+    assert.equal(
+      render('p ~(' + pair + ')'),
+      '<p><del>' + first + ' ' + full + '</del></p>',
+      pair,
+    );
+    assert.equal(
+      render(':table\n  | ' + left + ' | ' + title + ' |'),
+      '<table><tbody><tr><td>' +
+        first +
+        '</td><td>' +
+        full +
+        '</td></tr></tbody></table>',
+      pair,
+    );
+  }
+  const nested = '*(\\@[x) ' + title + '])';
+  assert.equal(parse.scanInlineGroup(nested, 0), nested.length);
+  assert.equal(
+    render('p ' + nested),
+    '<p><strong>@[x) ' + full + ']</strong></p>',
+  );
+  // No earlier close is available here. The abbreviation must leave
+  // the final parenthesis for the outer element.
+  assert.equal(
+    render('p *(\\@[x] ' + title),
+    '<p><strong>@[x] <abbr>@[</abbr>] t</strong></p>',
+  );
+});
+
+test('a rich label recovers its child before splitting a later group', () => {
+  const render = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  for (const child of ['*(\\@[)]', '#(i \\^[)]', '~(\\![q)]']) {
+    const left = '@[r \\@[x] ' + child,
+      first = render(left);
+    assert.match(first, /<\/a>$/);
+    for (const next of [
+      '*(\\@[)])',
+      '?(\\@[)])',
+      '?(\\@[)] t)',
+      '*(?(\\@[)] t))',
+      '@(url \\@[)])',
+      '#(i \\^[)])',
+    ]) {
+      assert.equal(parse.scanInlineGroup(next, 0), next.length, next);
+      const pair = left + ' ' + next,
+        expected = first + ' ' + render(next);
+      assert.equal(parse.scanInlineGroup(pair, 0), left.length, pair);
+      assert.equal(render(pair), expected, pair);
+      assert.equal(
+        render('*(p(' + pair + '))'),
+        '<strong>p(' + expected + ')</strong>',
+        pair,
+      );
+      const raw = lex('p 🚲 ' + pair);
+      const tokens = parse.expandInline(raw);
+      assert.equal(
+        tokens.find((t) => t.type === 'end-ref-link').loc.start.column,
+        'p 🚲 '.length + left.length,
+        pair,
+      );
+      assert.deepEqual(parse(raw), parse(tokens), pair);
+    }
+  }
+});

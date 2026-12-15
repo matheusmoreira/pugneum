@@ -2336,3 +2336,24 @@ describe('verbatim fields in table rows', () => {
       }
   });
 });
+
+test('escaped punctuation cannot pair across a complete next cell', () => {
+  const title = '?(\\@[)] t)';
+  for (const pipe of ['|', '│'])
+    for (const left of ['*(\\@[x)', '*(~(\\@[)])']) {
+      const row = [pipe, left, pipe, title, pipe].join(' ');
+      const {src, html} = roundTrip(row);
+      assert.equal(
+        src,
+        'table\n  tbody\n    tr\n      td ' + left + '\n      td ' + title,
+        row,
+      );
+      assert.equal(
+        html,
+        '<table><tbody><tr><td>' +
+          render(parse(lex('p ' + left))).slice(3, -4) +
+          '</td><td><abbr title="t">@[)]</abbr></td></tr></tbody></table>',
+        row,
+      );
+    }
+});

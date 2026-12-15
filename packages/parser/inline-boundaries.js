@@ -36,11 +36,12 @@ function inlineHead(str, start) {
       interpolated: true,
     },
   );
-  if (readHead(reader))
-    return {
-      body: str.length - reader.input.length,
-      rich: reader.interpolationAllowed,
-    };
+  const head = readHead(reader);
+  return {
+    complete: head !== undefined,
+    end: str.length - reader.input.length,
+    rich: reader.interpolationAllowed,
+  };
 }
 
 // The boundary scan needs the body mode. The trial reader also keeps the
@@ -1806,11 +1807,17 @@ module.exports = function createBoundaries(assessGroup) {
       if (frame.kind === 'interpolation' && !frame.headRead) {
         frame.headRead = true;
         const head = inlineHead(str, i);
-        frame.headEnd = head?.body ?? str.length;
-        frame.reading?.field(i, str.length, head?.body);
-        if (!head) break;
+        // A later unfinished list leaves the cursor at its opener.
+        // Earlier fields have already closed, including on colon parents.
+        frame.reading?.field(i, head.end, head.end);
+        if (!head.complete) {
+          frame.headEnd = str.length;
+          frame.reading?.field(head.end, str.length);
+          break;
+        }
+        frame.headEnd = head.end;
         frame.rich = head.rich;
-        i = head.body;
+        i = head.end;
         continue;
       }
 

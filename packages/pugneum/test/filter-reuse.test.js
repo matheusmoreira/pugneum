@@ -1733,6 +1733,36 @@ test('two references to the same declaration map check their own enclosing Block
   }
 });
 
+test('shared ordinary children reserve each source once', () => {
+  const {createCompilationContext} = require('pugneum-error');
+  const parts = [0, 1].map(() => link.assemble(generate('p child')));
+  const [first, second] = parts.map((part) => part.nodes.pop());
+  const doc = link.assemble({type: 'Block', nodes: parts});
+  const depth = 8;
+  let child = first.nodes[0];
+  for (let i = 0; i < depth; i++)
+    child = {type: 'Block', nodes: [child, child]};
+  first.nodes = [child];
+  second.nodes = [child];
+  doc.nodes.push(first, second);
+  const validation = createCompilationContext();
+  walk.validate(doc, {
+    compilationContext: validation,
+    maxDepth: walk.MAX_AST_DEPTH,
+  });
+  // Root, two publishers, two generated Blocks, two incoming edges,
+  // two edges per shared level, and the paragraph body and text.
+  const astNodes = validation.snapshot().used.astNodes + 9 + 2 * depth;
+  assert.throws(
+    () =>
+      link.resolve(doc, {compilationLimits: {astNodes, materializedNodes: 0}}),
+    {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      resource: 'materializedNodes',
+    },
+  );
+});
+
 test('renderer limits follow each path to a shared declaration', () => {
   const source = 'mixin card\n  img(src=x)';
   for (const reverse of [false, true]) {

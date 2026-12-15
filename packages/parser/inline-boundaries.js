@@ -942,6 +942,18 @@ module.exports = function createBoundaries(assessGroup) {
       }
       after = candidate.after;
     }
+    // A completed sibling keeps its paired examples. If the sibling
+    // would strand a required parent, recover its own closer before
+    // the reference has to surrender an earlier bracket.
+    if (frame.kind !== 'bracket' && frame.innerParen !== undefined) {
+      if (frame.acceptEnd) {
+        if (!frame.acceptEnd(frame, index)) return {end: -1};
+      } else if (
+        frame.followsBracketEscape &&
+        !leavesEnclosingDelimiters(str, state, after)
+      )
+        return {end: -1};
+    }
     const reference = state.stack.at(-2);
     if (frame.afterEscape !== undefined && reference?.image) {
       // A tentative sibling may span the literal image's own closing bracket.
@@ -1654,17 +1666,31 @@ module.exports = function createBoundaries(assessGroup) {
     if (scanCompleteInline(name, 0, prose) === -1) return length;
   }
 
-  // A title may use only punctuation left outside complete following
+  // A child may use only punctuation left outside complete following
   // groups. Close the remaining prose up to each enclosing reference before
   // reserving the outer prose. A provisional sibling starts its own scope.
-  function titleLeavesEnclosingDelimiters(str, state, start) {
+  function leavesEnclosingDelimiters(str, state, start) {
     const {stack} = state;
-    // The candidate already closed the abbreviation itself.
+    // The candidate already closed the child itself.
     let required = stack.at(-1).requiredParens - 1;
     for (let i = stack.length - 1; i > 0; i--) {
       if (stack[i].afterEscape !== undefined) break;
       const parent = stack[i - 1];
       if (parent.kind !== 'bracket') continue;
+      // This reference can finish before the child. If a wrapper
+      // also ends there, only intervening prose still needs closers.
+      if (parent.directEscape || parent.innerBracket) {
+        if (followsClosedWrapper(str, parent, state.end - stack[i].position))
+          return (
+            outsideClosingParen(
+              str,
+              state,
+              start,
+              required - parent.requiredParens,
+            ) !== -1
+          );
+        continue;
+      }
       const prose = outsideClosingParen(
         str,
         state,
@@ -1688,6 +1714,14 @@ module.exports = function createBoundaries(assessGroup) {
     const term = parenFrame('*', false, referenceText);
     term.stop = true;
     let deferred;
+    // A separator can fall after the closing parenthesis, including
+    // after another group's closer. Both the word and the literal title
+    // must check their candidate against the full enclosing input.
+    term.acceptEnd = (word, end) => {
+      if (leavesEnclosingDelimiters(str, state, end + 1)) return true;
+      deferred ??= {end, reading: word.reading};
+      return false;
+    };
     term.continueInTitle = (word) => {
       if (deferred) return -1;
       const title = parenFrame('?', false);
@@ -1706,7 +1740,7 @@ module.exports = function createBoundaries(assessGroup) {
           minimum: end,
           literal: ')',
         }) !== end ||
-          !titleLeavesEnclosingDelimiters(str, state, end + 1))
+          !leavesEnclosingDelimiters(str, state, end + 1))
       ) {
         deferred = {end, reading: word.reading};
         return -1;

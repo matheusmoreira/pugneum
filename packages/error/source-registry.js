@@ -382,13 +382,8 @@ function acceptGeneratedAllocation(
 function copySourceIdentities(copy, original, isRegistry) {
   copyScalarInputs(copy, original);
   const implicit = implicitInputs.get(original);
-  if (implicit) {
-    // Assembly can install the document's first map on the owned root.
+  if (implicit && !Object.getOwnPropertyDescriptor(copy, registryKey)?.value)
     implicitInputs.set(copy, implicit);
-    const registry = Object.getOwnPropertyDescriptor(copy, registryKey)?.value;
-    if (registry && !(registryKey in original))
-      publishAuthoredInput(copy, registry);
-  }
   const location = scalarLocations.get(original);
   if (location) scalarLocations.set(copy, {...location});
   const generated = generatedEntries.get(original);
@@ -1045,6 +1040,13 @@ function trackCarriers(
           );
         own = rootFor(record, role);
         if (role === 'Block' && own) publish(own);
+        // Assembly can give an implicit document its first map. Carry
+        // the root's accepted identity into that composition even if a
+        // former publisher left an empty registry field on the Block.
+        if (role === 'Block' && !own && !parent && !owners.size) {
+          const implicit = implicitInputs.get(record);
+          if (implicit) implicitInputs.set(registries, implicit);
+        }
       }
       const effective = own || owners.get(parent) || fallback;
       owners.set(record, effective);
@@ -2274,6 +2276,8 @@ function inheritAllocation(contributor, identity, provider, guard) {
 
 function compose(registries, overlay, authoredNames, active) {
   const sources = merge();
+  const implicit = implicitInputs.get(registries);
+  if (implicit) inputTokens(sources, authoredInputs).add(implicit);
   const originsOut = sources[originsKey];
   const registryCopies = new Map([
     [sources, sources],

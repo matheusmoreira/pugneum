@@ -43,10 +43,12 @@ Applies filters to a pugneum abstract syntax tree, mutating it in
 place and also returning it. Successful rewrites preserve the root and
 invocation-node identities. Direct calls require each invocation to support the
 field writes and deletions for its output type. An immutable destination raises
-`INVALID_AST` before that invocation's callback runs. If any descriptor, callback,
-generated parse, or later traversal fails, caller-AST rewrites and generated-source bookkeeping
-from earlier in that pass are rolled back, so the same AST can be inspected or
-retried safely. Two kinds of node are processed:
+`INVALID_AST` before that invocation's callback runs. If a descriptor, callback,
+generated parse, or later traversal fails, the filterer rolls back earlier AST
+rewrites and source registrations so the caller can inspect or retry the pass.
+Callbacks must leave the compiler's writes reversible, as described below.
+
+The filterer processes two kinds of node.
 
 - `Filter` nodes — block filters written as `:name`. All four filter
   types (`text`, `html`, `pugneum`, `syntax`) are allowed.
@@ -230,7 +232,13 @@ entries override retained entries, including nonenumerable own filename keys
 and explicit empty strings. Registry accessors retain their original receiver
 and are evaluated only when their source is needed. `filter.sources(ast)` returns the retained
 map for other consumers (or `undefined` when no generated sources were added).
-A failed filter pass restores both the AST and any caller-owned registry.
+Filters can read and edit generated source entries during the pass. A failed
+pass restores the AST and rolls back the compiler's writes to caller-owned
+registries. For rollback to work, callbacks must leave those writes reversible.
+For example, freezing or sealing a registry after an earlier filter added entries
+makes them permanent. Cleanup still reports the original filter error.
+Passing a registry that is already frozen is supported. The compiler can use
+a copy from the first write.
 
 Nested block filters such as `:outer:inner` run from the inside out. A structured
 inner result is serialized to HTML before the outer callback runs, regardless

@@ -789,6 +789,29 @@ test('an original follows its allocated suffix across an equal base override', (
   }
 });
 
+test('equivalent sources still join across different allocation orders', () => {
+  const a = make('img(src=a)');
+  const b = make('img(src=b)');
+  const first = link.assemble(block(a, b));
+  const second = link.assemble(block(b, a));
+  const [base, suffix] = first.nodes.map((part) => part.nodes[0].filename);
+  for (const parts of [
+    [first, second],
+    [second, first],
+  ]) {
+    const warnings = pg.createWarningCollector();
+    const doc = link.resolve(block(...parts), {warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.filename, w.source]),
+      [base, suffix].map((name) => [name, filter.sources(parts[0])[name]]),
+    );
+    assert.deepEqual(Object.getOwnPropertyNames(filter.sources(doc)), [
+      base,
+      suffix,
+    ]);
+  }
+});
+
 test('a suffix override joins equal origins and preserves separate origins', () => {
   const parts = ['a', 'b', 'c'].map((id) =>
     link.assemble(block(make('p First'), make('img(src=' + id + ')'))),

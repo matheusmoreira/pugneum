@@ -386,3 +386,36 @@ test('generated diagnostics leave independent punctuation and data alone', () =>
     );
   }
 });
+
+test('an earlier generated expression keeps its own marker punctuation', () => {
+  const valid = '#{!(} ok )';
+  const hidden = '#{!(} !(p)(a A) )';
+  const earlier = parse.escapeInlineInterpolations(valid);
+  const input = valid + ' ' + hidden;
+  const view = parse.prepareInlineText(input);
+  assert.equal(
+    view.text,
+    earlier + ' ' + parse.escapeInlineInterpolations(hidden),
+  );
+  assert.equal(view.scanProtectedMarker(0), -1);
+  assert.equal(
+    view.scanProtectedMarker(valid.length + 1),
+    valid.length + 1 + '#{!(}'.length,
+  );
+  assert.throws(() => parse(lex('p ' + view.text)), {
+    code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+  });
+});
+
+test('an invalid variable used as literal text can be a complete colon child', () => {
+  for (const child of ['#(i: #{x1})', '#(i: #{})', '#(i: #{v})']) {
+    const item = '#{!(} ' + child + ' )';
+    const view = parse.prepareInlineText(item);
+    assert.equal(view.scanProtectedMarker(0), -1, item);
+    assert.equal(
+      render(view.text),
+      '#{<img src="}" alt="' + child + ' ">',
+      item,
+    );
+  }
+});

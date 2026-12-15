@@ -936,6 +936,19 @@ function equivalentSources(left, right, restricted) {
   );
 }
 
+// Only a branch containing a bound declaration needs different source
+// decisions for two registrations of the same physical carrier. Propagate
+// that fact through ordinary wrappers and already accepted subtrees.
+function markDeclarationPath(entry) {
+  if (
+    !entry.reusedFrom?.hasDeclaration &&
+    !(entry.type === 'Mixin' && Object.hasOwn(entry.node, registryKey))
+  )
+    return;
+  for (let outer = entry; outer && !outer.hasDeclaration; outer = outer.parent)
+    outer.hasDeclaration = true;
+}
+
 // A retained Block publishes a registry. A generated declaration can
 // identify that registry after moving, but cannot republish a removed map.
 function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
@@ -1210,7 +1223,8 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     // a schema, its descendants belong to the previously expanded occurrence.
     occurrence(entry, role) {
       if (role === 'MixinParameter') return;
-      entry.previousChildren = expanded.get(entry.node)?.get(role);
+      entry.reusedFrom = expanded.get(entry.node)?.get(role);
+      markDeclarationPath(entry);
       const parent = entry.parent;
       if (!parent) {
         entries.push(entry);
@@ -1219,12 +1233,13 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
       if (!parent.children) {
         parent.children = [];
         if (!expanded.has(parent.node)) expanded.set(parent.node, new Map());
-        expanded.get(parent.node).set(parent.type, parent.children);
+        expanded.get(parent.node).set(parent.type, parent);
       }
       parent.children.push(entry);
     },
     *occurrences(templates) {
       const files = new WeakMap();
+      const ordinary = new WeakMap();
       const published = new Map();
       publishedAliases.set(registries, published);
       const pending = entries.map((entry) => ({entry, file: document}));
@@ -1262,15 +1277,20 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
           }
         }
         yield [entry, carrier];
-        const children = entry.reused ? entry.previousChildren : entry.children;
+        const children = entry.reused
+          ? entry.reusedFrom?.children
+          : entry.children;
         if (!children) continue;
         // A shared subtree can have many incoming edges. Expand its accepted
-        // children once per enclosing registration path, even across diamonds.
-        const seen = (file.seen ??= new WeakMap());
+        // children once per relevant source context, even across diamonds.
+        const seen = entry.hasDeclaration
+          ? (file.seen ??= new WeakMap())
+          : ordinary;
+        const context = entry.hasDeclaration ? path : carrier;
         if (!seen.has(children)) seen.set(children, new Set());
-        const carriers = seen.get(children);
-        if (carriers.has(path)) continue;
-        carriers.add(path);
+        const contexts = seen.get(children);
+        if (contexts.has(context)) continue;
+        contexts.add(context);
         for (const child of children)
           pending.push({entry: child, parent: path, file});
       }
@@ -2791,6 +2811,7 @@ module.exports = {
   lazySourceRevisions,
   lookup,
   markChanged,
+  markDeclarationPath,
   markPhysicalSource,
   merge,
   originsOf,

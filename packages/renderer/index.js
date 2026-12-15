@@ -144,19 +144,6 @@ function reserveOccurrenceFilenames(
       fields,
     );
     entry.carrier = entry.sourcePath?.registry;
-    // A shared schema can contain a declaration below ordinary wrappers.
-    // Different registrations can share even the same physical carrier.
-    if (
-      entry.reusedFrom?.hasDeclaration ||
-      (entry.type === 'Mixin' && locations.roots.get(entry.node))
-    ) {
-      for (
-        let outer = entry;
-        outer && !outer.hasDeclaration;
-        outer = outer.parent
-      )
-        outer.hasDeclaration = true;
-    }
     reserve(entry, entry.carrier);
   }
   // A skipped subtree can turn a generated filename into an authored spelling
@@ -237,6 +224,7 @@ class Compiler {
       if (role === 'MixinParameter') return;
       entries.push(entry);
       if (entry.type) entry.reusedFrom = expanded.get(entry.node);
+      sourceRegistry.markDeclarationPath(entry);
       const parent = entry.parent;
       if (!parent) this.rootOccurrence = entry;
       else {

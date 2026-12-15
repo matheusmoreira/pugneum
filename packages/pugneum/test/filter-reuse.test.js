@@ -469,6 +469,121 @@ function generate(source, filename) {
   });
 }
 
+function inheritedStackRoot(source = 'p Local') {
+  const donor = generate(source);
+  Object.freeze(donor.nodes[0]);
+  donor.nodes.push({type: 'Text', val: ''});
+  const root = filter(parseAt(':bring'), {
+    bring: {type: 'syntax', filter: () => [donor]},
+  }).nodes[0].nodes[0];
+  const base = new Error();
+  const descriptor = Object.getOwnPropertyDescriptor(base, 'stack');
+  base.stack = filter.sources(root);
+  Object.setPrototypeOf(root, base);
+  return {root, base, descriptor};
+}
+
+const more = {type: 'pugneum', filter: () => 'p More'};
+function publishMore(root) {
+  const [next] = parseAt(':more').nodes;
+  Object.freeze(filter.sources(root));
+  root.nodes.push(next);
+  filter(root, {more});
+  assert.equal(filter.sources(root)[next.filename], 'p More');
+  assert.equal(next.type, 'Block');
+}
+
+test('retained roots ignore storage after the last stack accessor disappears', () => {
+  for (const mode of ['early', 'removed', 'shadowed']) {
+    const {root, base, descriptor} = inheritedStackRoot();
+    if (mode === 'early') delete base.stack;
+    publishMore(root);
+    const layer = Object.getPrototypeOf(root);
+    assert.equal(layer === base, mode === 'early');
+    const before = descriptor.get.call(root);
+    const lazy = {get: () => assert.fail('application getter was read')};
+    Object.defineProperty(root, 'lazy', lazy);
+    if (mode === 'shadowed') Object.defineProperty(root, 'stack', lazy);
+    else delete base.stack;
+    assert.equal('stack' in root, mode === 'shadowed');
+    Object.preventExtensions(root);
+    publishMore(root);
+    assert.equal(Object.getPrototypeOf(root), layer);
+    assert.equal(descriptor.get.call(root), before);
+    assert.equal(render(root), '<p>Local</p><p>More</p><p>More</p>');
+  }
+});
+
+test('a renamed stack still uses its private layer after a failed publication', () => {
+  for (const inherited of [false, true]) {
+    const {root, base, descriptor} = inheritedStackRoot();
+    publishMore(root);
+    const before = filter.sources(root);
+    const layer = Object.getPrototypeOf(root);
+    const key = Symbol('trace');
+    delete base.stack;
+    Object.defineProperty(inherited ? base : root, key, {
+      ...descriptor,
+      configurable: true,
+    });
+    assert.equal(root[key], before);
+    Object.preventExtensions(root);
+    assert.throws(() => publishMore(root), {
+      code: 'PUGNEUM:INVALID_AST',
+      message: /Cannot remap a retained source reference in place/,
+    });
+    assert.equal(Object.getPrototypeOf(root), layer);
+    assert.equal(root[key], before);
+    assert.equal(filter.sources(root), before);
+    assert.equal(root.nodes.at(-1).type, 'Filter');
+    delete (inherited ? base : root)[key];
+    filter(root, {more});
+    assert.equal(Object.getPrototypeOf(root), layer);
+    assert.equal(descriptor.get.call(root), before);
+    assert.equal(render(root), '<p>Local</p><p>More</p><p>More</p>');
+  }
+});
+
+test('a newly visible stack preserves shared storage across rollback and retry', () => {
+  const {root, base, descriptor} = inheritedStackRoot(
+    'mixin locked\n  p Local',
+  );
+  publishMore(root);
+  const before = Object.freeze(filter.sources(root));
+  const layer = Object.getPrototypeOf(root);
+  root.alias = layer;
+  delete base.stack;
+  const child = root.nodes[1];
+  Object.assign(child, parseAt(':text\n  Child').nodes[0]);
+  // Only the child exposes the native getter when its name retires.
+  Object.defineProperty(base, 'name', descriptor);
+  Object.defineProperty(root, 'name', {value: 'hidden'});
+  Object.setPrototypeOf(child, layer);
+  const [next] = parseAt(':more').nodes;
+  const locked = Object.freeze(root.nodes[0].nodes.pop());
+  root.nodes.push(next, locked);
+  assert.throws(() => filter(root, {more}), {
+    code: 'PUGNEUM:INVALID_AST',
+    filename: locked.filename,
+  });
+  assert.equal(Object.getPrototypeOf(root), layer);
+  assert.equal(Object.getPrototypeOf(child), layer);
+  assert.equal(root.alias, layer);
+  assert.equal(child.name, 'text');
+  assert.equal(next.type, 'Filter');
+  assert.equal(filter.sources(root), before);
+  assert.equal(descriptor.get.call(child), before);
+
+  root.nodes.pop();
+  filter(root, {more});
+  assert.equal(child.name, filter.sources(root));
+  assert.equal(child.name[next.filename], 'p More');
+  assert.equal(child.val, 'Child');
+  assert.equal(root.alias, Object.getPrototypeOf(root));
+  assert.equal(Object.getPrototypeOf(child), root.alias);
+  assert.equal(descriptor.get.call(layer), before);
+});
+
 test('a replacement invocation reserves only its current structured input', () => {
   const source = 'mixin local\n  p Generated';
   for (const split of [false, true]) {

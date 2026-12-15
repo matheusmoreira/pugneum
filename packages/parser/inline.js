@@ -175,11 +175,17 @@ function scanInlineGroup(source, start) {
 class InlineProjection {
   insertions = new Map();
 
+  // A syntax change belongs to one authored position even when a
+  // reader revisits that position through an enclosing diagnostic.
+  protect(at, value) {
+    if (!this.insertions.has(at)) this.insertions.set(at, value);
+  }
+
   insert(at, value) {
     this.insertions.set(at, (this.insertions.get(at) ?? '') + value);
   }
 
-  apply(source) {
+  view(source) {
     const positions = [];
     const pieces = [];
     let copied = 0;
@@ -205,9 +211,18 @@ class InlineProjection {
     }
     return {
       text,
+      authored: (index) => index - shift(index, 'after'),
+      projected: (index) => index + shift(index, 'at'),
+    };
+  }
+
+  apply(source) {
+    const {text, authored, projected} = this.view(source);
+    return {
+      text,
       scanInlineGroup(start) {
-        const end = scanInlineGroup(text, start + shift(start, 'at'));
-        return end === -1 ? -1 : end - shift(end, 'after');
+        const end = scanInlineGroup(text, projected(start));
+        return end === -1 ? -1 : authored(end);
       },
     };
   }
@@ -217,19 +232,10 @@ function escapeInlineInterpolations(source) {
   return prepareInlineText(source).text;
 }
 
-// A top-level call receives an unquoted argument verbatim, whereas a nested
-// call decodes its interpolation escapes. Quoted literal arguments have the
-// same value in both positions. Ask the inline parser which calls actually
-// execute so call-like text in code, image alternatives and attributes stays
-// in its original spelling.
-function prepareInlineText(source) {
-  assertInterpolationSource(source);
-  const projection = new InlineProjection();
-  if (!source.includes('#{')) return projection.apply(source);
-
+function inlineFields(view) {
   // Only the grammar consuming a field can mark it. Reference identifiers
   // and attribute names keep their exact spelling.
-  const {line, offset} = foldedSource(source);
+  const {line, offset} = foldedSource(view.text);
   const inlineMarkers = {
     replacements: new Map(),
     opaque: new Map(),
@@ -255,7 +261,67 @@ function prepareInlineText(source) {
     }
   }
 
-  for (const token of inlineMarkers.calls) {
+  return {
+    ...inlineMarkers,
+    line,
+    offset: (index) => view.authored(offset(index)),
+  };
+}
+
+// A committed diagnostic owns the entire spelling of each malformed
+// variable. Its contents can fool the ordinary prose reader into entering
+// a different child before it reaches the remaining markers.
+function protectDiagnostic(projection, fields) {
+  const {line, offset, opaque} = fields;
+  for (const [start, {length, prefix}] of opaque) {
+    projection.protect(offset(start), prefix);
+    for (let i = start + 2; i < start + length - 1; i++) {
+      if ('()[]\\'.includes(line[i]) || line.startsWith('#{', i))
+        projection.protect(offset(i), '\\');
+    }
+  }
+}
+
+function prepareInlineText(source) {
+  assertInterpolationSource(source);
+  const projection = new InlineProjection();
+  if (!source.includes('#{')) return projection.apply(source);
+
+  // Making punctuation literal can change which reader owns a later field.
+  // Resolve syntax first. Each pass protects at least one live opener and
+  // every edit stays anchored to the original, unfolded source.
+  let fields;
+  for (;;) {
+    fields = inlineFields(projection.view(source));
+    const before = projection.insertions.size;
+    if (fields.opaque.size) {
+      protectDiagnostic(projection, fields);
+    } else {
+      // Valid names in prose have no grouping punctuation and can wait.
+      // A text introducer at a head changes its body grammar immediately.
+      for (const [index, prefix] of fields.replacements) {
+        if (prefix === '\\' && validVariableAt(fields.line, index)) continue;
+        if (interpolationOpenerIsLive(fields.line, index))
+          projection.protect(fields.offset(index), prefix);
+      }
+    }
+    if (projection.insertions.size === before) break;
+  }
+  quoteArguments(projection, source, fields);
+  for (const [index, prefix] of fields.replacements) {
+    if (interpolationOpenerIsLive(fields.line, index))
+      projection.insert(fields.offset(index), prefix);
+  }
+  return projection.apply(source);
+}
+
+// A top-level call receives an unquoted argument verbatim, whereas a nested
+// call decodes its interpolation escapes. Quoted literal arguments have the
+// same value in both positions. Ask the inline parser which calls actually
+// execute so call-like text in code, image alternatives and attributes stays
+// in its original spelling.
+function quoteArguments(projection, source, {line, offset, calls}) {
+  for (const token of calls) {
     if (!token.args.some((arg) => arg.includes('#{'))) continue;
     const unquoted = [];
     const start = line.indexOf('(', token.loc.start.column - 1) + 1;
@@ -277,19 +343,6 @@ function prepareInlineText(source) {
       projection.insert(to, '"');
     }
   }
-  for (const [index, marker] of inlineMarkers.replacements) {
-    const at = offset(index);
-    if (!interpolationOpenerIsLive(source, at)) continue;
-    projection.insert(at, marker);
-    // Within a committed diagnostic the original token owned this
-    // punctuation. Making its opener literal must not start a new group
-    // or borrow another group's closing delimiter.
-    const length = inlineMarkers.opaque.get(index);
-    if (length !== undefined)
-      for (let i = index + 2; i < index + length - 1; i++)
-        if ('()[]\\'.includes(line[i])) projection.insert(offset(i), '\\');
-  }
-  return projection.apply(source);
 }
 
 const inlineShorthandByKind = {
@@ -377,14 +430,14 @@ class InlineReader extends Lexer {
 
   // Both expression heads and inline text can meet a malformed variable.
   // Only a trial may continue, and only at a known closing brace.
-  skipInvalidVariable(variable) {
+  skipInvalidVariable(variable, prefix = '\\') {
     if (!this.evidence || variable.length === undefined)
       this.raiseVariableError(variable);
     this.evidence.malformed = true;
-    this.evidence.variables?.set(
-      this.inlineOffset + this.colno - 1,
-      variable.length,
-    );
+    this.evidence.variables?.set(this.inlineOffset + this.colno - 1, {
+      length: variable.length,
+      prefix,
+    });
     this.incrementColumn(variable.length);
     return variable.length;
   }
@@ -393,7 +446,7 @@ class InlineReader extends Lexer {
     if (!this.inlineMarkers) {
       const variable = parseVariableAt(this.input, 0);
       if (variable.error)
-        return this.consume(this.skipInvalidVariable(variable));
+        return this.consume(this.skipInvalidVariable(variable, '| \\'));
       return super.emitVariable(variable);
     }
     // Generated text needs a text introducer at an expression head. It
@@ -829,8 +882,8 @@ class InlineReader extends Lexer {
         evidence,
       );
       if (decision === 'diagnostic') {
-        for (const [start, length] of evidence.variables)
-          this.inlineMarkers.opaque.set(opener + start, length);
+        for (const [start, variable] of evidence.variables)
+          this.inlineMarkers.opaque.set(opener + start, variable);
       }
     }
     const child = this.spawnChildReader(

@@ -4202,11 +4202,11 @@ test('an escaped parenthesis cannot replace a required reference bracket', () =>
 test('following words cannot take the closing bracket of the label being scanned', () => {
   const h = (s) =>
     pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
-  const first = '?(\\@[)] t)';
+  const first = '?(\\@[\\)] t)';
   for (const second of [
-    '?(*(\\@[)])\\@[)',
-    '?(*(\\@[)])\\![x)',
-    '?(*(\\@[)])\\@[ title)',
+    '?(*(\\@[\\)])\\@[)',
+    '?(*(\\@[\\)])\\![x)',
+    '?(*(\\@[\\)])\\@[ title)',
   ]) {
     const s = '@[r ' + first + ' ' + second + ' y]';
     assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
@@ -4220,7 +4220,11 @@ test('following words cannot take the closing bracket of the label being scanned
 
 test('an unchanged abbreviation word keeps its boundary before more prose', () => {
   const h = (s) => pg.render('p ' + s, {warnings: []}).slice(3, -4);
-  for (const word of ['?(\\@[)]\\@[)', '?(\\^[)]\\![x)', '?(*(\\@[)])\\^[)']) {
+  for (const word of [
+    '?(\\@[\\)]\\@[)',
+    '?(\\^[\\)]\\![x)',
+    '?(*(\\@[\\)])\\^[)',
+  ]) {
     const visible = h(word);
     for (const tail of ['] q', ' y]', '] q *(t)', ' *(x])', '] *(y)']) {
       assert.equal(
@@ -4239,11 +4243,11 @@ test('an unchanged abbreviation word keeps its boundary before more prose', () =
   }
 });
 
-test('a later nested escape releases its closer before shortening an earlier child', () => {
+test('literal openers keep titles and nested formatting independent', () => {
   const h = (s) =>
     pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
   for (const count of [1, 2, 4]) {
-    const term = '?(\\@[)]' + '\\!['.repeat(count) + ')';
+    const term = '?(\\@[\\)]' + '\\!['.repeat(count) + ')';
     assert.equal(h(term), '<abbr>@[)]' + '!['.repeat(count) + '</abbr>');
     for (const tail of ['', ' y']) {
       const s = '@[r ' + term + tail + '](title="' + ']'.repeat(count) + '")';
@@ -4259,7 +4263,7 @@ test('a later nested escape releases its closer before shortening an earlier chi
         s,
       );
     }
-    const prefix = '*(@[r ~((~(\\@[)]) ';
+    const prefix = '*(@[r ~((~(\\@[\\)]) ';
     const s = prefix + term + '))])';
     assert.equal(
       h(s),
@@ -4274,8 +4278,8 @@ test('a later nested escape releases its closer before shortening an earlier chi
 test('all titles share the same mandatory closing bracket while scanning a label', () => {
   const h = (s) =>
     pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
-  const first = '?(\\@[)] t)';
-  for (const next of ['?(*(\\@[)]) \\@[)', '?(\\@[)] \\@[)'])
+  const first = '?(\\@[\\)] t)';
+  for (const next of ['?(*(\\@[\\)]) \\@[)', '?(\\@[\\)] \\@[)'])
     for (const tail of [' y', '']) {
       const pair = first + ' ' + next + tail;
       const expected = h(first) + ' ' + h(next) + tail;
@@ -4300,7 +4304,7 @@ test('an earlier link cannot shorten the child of a complete following link', ()
   for (const sigil of ['*', '~', '?'])
     for (const follow of ['*', '~', '?']) {
       const a = '@[r ' + sigil + '(\\@[)]',
-        b = '@[r ' + follow + '(\\@[)])]';
+        b = '@[r ' + follow + '(\\@[\\)])]';
       assert.equal(parse.scanInlineGroup(a, 0), a.length, a);
       assert.equal(parse.scanInlineGroup(b, 0), b.length, b);
       for (const gap of ['', ' ', ' | ']) {
@@ -4318,7 +4322,7 @@ test('an earlier link cannot shorten the child of a complete following link', ()
     }
 });
 
-test('an optional title in a link cannot consume a later paired example', () => {
+test('prose after a term in a link cannot consume a later literal example', () => {
   const h = (s) =>
     pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
   for (const term of ['?(\\@[)]', '?(*(\\@[)])'])
@@ -4348,7 +4352,7 @@ test('an escaped example cannot take a bracket from a complete child link', () =
     for (const count of [1, 2, 4]) {
       const word =
         (sigil === '#' ? '#(i ' : sigil + '(') +
-        '\\@[)]' +
+        '\\@[\\)]' +
         '\\!['.repeat(count) +
         ')';
       const close = ']'.repeat(count);
@@ -4359,7 +4363,8 @@ test('an escaped example cannot take a bracket from a complete child link', () =
         '<a href="/r" title="' + close + '">' + h(word) + '</a>',
         link,
       );
-      const full = '@[r ' + (sigil === '#' ? '#(i ' : sigil + '(') + '\\@[)])]';
+      const full =
+        '@[r ' + (sigil === '#' ? '#(i ' : sigil + '(') + '\\@[\\)])]';
       for (const gap of ['', ' ', ' | ']) {
         const s = '*(\\@[x' + gap + full + ')';
         assert.equal(h(s), '<strong>@[x' + gap + h(full) + '</strong>', s);
@@ -4370,11 +4375,11 @@ test('an escaped example cannot take a bracket from a complete child link', () =
 test('a completed label child cannot lend punctuation across the label boundary', () => {
   const h = (s) =>
     pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
-  const first = '~(\\@[)])';
+  const first = '~(\\@[\\)])';
   for (const word of [
-    '?(\\@[)] \\@[)',
-    '?(\\^[)] \\![)',
-    '?(*(\\@[)]) \\@[)',
+    '?(\\@[\\)] \\@[)',
+    '?(\\^[\\)] \\![)',
+    '?(*(\\@[\\)]) \\@[)',
   ]) {
     for (const tail of ['', ' y', ' *(x])']) {
       const pair = first + ' ' + word + tail;

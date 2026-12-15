@@ -1720,6 +1720,85 @@ test('two references to the same declaration map check their own enclosing Block
   }
 });
 
+for (const stage of ['resolution', 'includes', 'nested includes']) {
+  test(stage + ' checks each path to a shared declaration', () => {
+    const source = 'mixin card\n  img(src=x)';
+    function include(ast) {
+      const [node] = parseAt('include dep.pg').nodes;
+      node.file.ast = ast;
+      return node;
+    }
+    for (const reverse of [false, true]) {
+      for (const mode of ['same owner', 'clone', 'shared']) {
+        const donor = link.assemble(generate(source));
+        const target = link.assemble(generate(source));
+        const first = donor.nodes.pop();
+        const other = target.nodes.pop();
+        const second =
+          mode === 'same owner' ? walk(first, null, {clone: true}) : other;
+        const key = first.filename;
+        const declaration = first.nodes[0];
+        declaration.meta = Object.freeze({registry: filter.sources(donor)});
+        const returned =
+          mode === 'clone'
+            ? walk(declaration, null, {clone: true})
+            : declaration;
+        second.nodes = [returned];
+        const doc = link.assemble({type: 'Block', nodes: [donor, target]});
+        const parts = reverse ? [second, first] : [first, second];
+        const nested = {type: 'Block', nodes: [declaration]};
+        for (const part of parts) {
+          if (stage === 'nested includes')
+            part.nodes = [
+              include(
+                part.nodes[0] === declaration
+                  ? nested
+                  : {type: 'Block', nodes: [returned]},
+              ),
+            ];
+          doc.nodes.push(
+            stage === 'resolution' ? part : include(part),
+            ...parseAt('+card').nodes,
+          );
+        }
+        const own = mode === 'same owner' ? key : key + ' [fragment 2]';
+        const expected = parts.map((part) =>
+          part === first || mode === 'same owner' ? [own, source] : [key, ''],
+        );
+        if (stage === 'resolution') {
+          assert.deepEqual(imageWarnings(doc), expected, mode);
+        } else {
+          const warnings = [];
+          link(doc, {warnings});
+          assert.deepEqual(
+            warnings.map(({filename, source}) => [filename, source]),
+            expected,
+            mode,
+          );
+          const assembled = link.assemble(doc);
+          assert.deepEqual(imageWarnings(assembled), expected, mode);
+          for (const [i, [, frame]] of expected.entries()) {
+            const item = assembled.nodes[2 + i * 2].nodes[0];
+            const copy = stage === 'nested includes' ? item.nodes[0] : item;
+            assert.equal(
+              filter.sources(copy) === filter.sources(assembled),
+              !!frame,
+            );
+            assert.equal(copy.meta.registry, filter.sources(copy));
+          }
+          assembled.nodes.push(donor);
+          assert.deepEqual(imageWarnings(assembled), [
+            [own, source],
+            [own, source],
+          ]);
+        }
+        assert.equal(declaration.filename, key);
+        assert.equal(declaration.meta.registry, filter.sources(donor));
+      }
+    }
+  });
+}
+
 for (const stage of ['assembly', 'syntax']) {
   test(stage + ' preserves source aliases on accepted child lists', () => {
     const source = 'mixin a\n  img(src=a)\nmixin b\n  img(src=b)';

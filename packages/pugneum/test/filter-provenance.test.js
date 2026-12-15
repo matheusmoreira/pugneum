@@ -1628,6 +1628,69 @@ test('binary input indexing refreshes the publisher before a limit or callback',
   }
 });
 
+test('syntax diagnostics refresh a publisher after reading the returned fields', () => {
+  for (const mode of ['unchanged', 'invalid', 'throw', 'unsupported']) {
+    const {doc, key, source, edit} = movedProbe(false);
+    let reads = 0;
+    const result = {
+      get type() {
+        reads++;
+        if (mode !== 'unchanged') edit();
+        if (mode === 'throw') throw Error('bad type');
+        return mode === 'unsupported' ? 'YieldBlock' : 'Invalid';
+      },
+    };
+    const probe = {type: 'syntax', filter: () => [result]};
+    assert.throws(
+      () => filter(doc, {probe}),
+      {
+        code:
+          mode === 'unsupported'
+            ? 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT'
+            : 'PUGNEUM:INVALID_FILTER_OUTPUT',
+        filename: key,
+        source: mode === 'unchanged' ? source : '',
+      },
+      mode,
+    );
+    assert.equal(reads, 1);
+  }
+});
+
+test('syntax validation and acceptance limits agree after a provider runs', () => {
+  const {createCompilationContext} = require('pugneum-error');
+  // Stop on the collection entry, its child, then accepting the whole tree.
+  for (const remaining of [0, 1, 2]) {
+    const {doc, key, edit} = movedProbe(false);
+    const compilationContext = createCompilationContext();
+    const result = {
+      get type() {
+        edit();
+        compilationContext.charge(
+          'astNodes',
+          compilationContext.remaining('astNodes') - remaining,
+        );
+        return 'Block';
+      },
+      filename: key,
+      line: 1,
+      column: 1,
+      nodes: [
+        {type: 'Text', val: 'content', filename: key, line: 2, column: 4},
+      ],
+    };
+    const probe = {type: 'syntax', filter: () => [result]};
+    assert.throws(() => filter(doc, {probe}, {compilationContext}), {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      resource: 'astNodes',
+      filename: key,
+      source: '',
+      line: remaining === 1 ? 2 : 1,
+      column: remaining === 1 ? 4 : 1,
+    });
+  }
+});
+
 test('forwarded bodies follow the live output map before root publication', () => {
   const source = ':outer:middle:inner\n  input';
   const sources = {};

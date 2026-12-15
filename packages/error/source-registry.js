@@ -2277,6 +2277,20 @@ function allocateNames(
     if (!generated.get(name)?.overridden) authored.add(name);
   }
   for (const name of authored) reserved.add(name);
+
+  // The override supplies the text for each claimant of the base name.
+  // Only a physical file also supersedes their authored origins.
+  function overriddenProvider({group, origin, prior}) {
+    const shared = (group.shared ??= new Map());
+    const original = hasPhysicalSource(overlay, group.base)
+      ? group.base
+      : prior
+      ? identify(prior, 'original')
+      : origin;
+    if (!shared.has(original)) shared.set(original, {override: group.base});
+    return shared.get(original);
+  }
+
   for (const {entries} of carriers) {
     for (const entry of entries) {
       const {key, group, providers, origin, record, prior} = entry;
@@ -2293,6 +2307,8 @@ function allocateNames(
       ) {
         provider.name = key;
         occupied.add(key);
+        if (group.overridden && key === group.base)
+          overriddenProvider(entry).name = key;
       }
       if (prior) {
         const original = identify(prior, 'original');
@@ -2309,14 +2325,21 @@ function allocateNames(
         provider = providers.original.get(origin) || {};
         providers.current.set(origin, provider);
       }
+      // Preserve an earlier suffix and its own source. For entries that
+      // compete for the base, group by effective source and origin before
+      // assigning any new display name or recording its contributors.
+      const base = group.base;
+      if (
+        group.overridden &&
+        (provider.name === base ||
+          (provider.name === undefined &&
+            !provider.wasSuffix &&
+            !authored.has(base)))
+      )
+        provider = overriddenProvider(entry);
       if (provider.name === undefined) {
-        const base = group.base;
         let name = base;
-        if (
-          provider.wasSuffix ||
-          authored.has(base) ||
-          (occupied.has(base) && !group.overridden)
-        ) {
+        if (provider.wasSuffix || authored.has(base) || occupied.has(base)) {
           do {
             name = base + ' [fragment ' + group.next++ + ']';
           } while (reserved.has(name) || generated.has(name));
@@ -2327,17 +2350,6 @@ function allocateNames(
       }
       if (provider.name !== group.base) group.disambiguated = true;
       if (provider.name !== key) names.set(key, provider.name);
-      // Allocate first. A base override supplies the very same source
-      // descriptor to every entry that kept that name, but does not
-      // extend to a suffix. Only a matching origin can share its history.
-      if (group.overridden && provider.name === group.base) {
-        const shared = (group.shared ??= new Map());
-        const original = entry.prior
-          ? identify(entry.prior, 'original')
-          : origin;
-        if (!shared.has(original)) shared.set(original, provider);
-        provider = shared.get(original);
-      }
       // A caller can select the current filename between any two stages.
       // Preserve only spellings actually allocated to this provider.
       for (const prior of record?.previous || [])
@@ -2396,6 +2408,7 @@ function compose(registries, overlay, authoredNames, active) {
   const publishers = new Map();
   const overlayOrigins = originsOf(overlay);
   const successors = new Map();
+  const overrides = new Map();
   const identify = sourceEntryIdentities();
   const carriers = allocateNames(
     registries,
@@ -2421,6 +2434,8 @@ function compose(registries, overlay, authoredNames, active) {
       const name = names.get(key) ?? key;
       if (publishers.has(name)) continue;
       publishers.set(name, registry);
+      if (provider.override && name !== provider.override)
+        overrides.set(name, provider.override);
       rememberEntry(sources, name, generatedEntry(registry, key));
       // If this allocation changed the origin provider, its unprojected
       // original can still join this copy. Editing the retained origin revokes
@@ -2501,6 +2516,15 @@ function compose(registries, overlay, authoredNames, active) {
   if (overlay) {
     const names = carrierNames.get(overlay);
     overlaySources(sources, overlay, names);
+    // A newly separated origin still has the explicit text of its input
+    // key. Copy the bound reader lazily unless the new key has its own.
+    for (const [name, base] of overrides)
+      if (!Object.hasOwn(overlay, name) && !hasPhysicalSource(overlay, name))
+        Object.defineProperty(
+          sources,
+          name,
+          Object.getOwnPropertyDescriptor(sources, base),
+        );
     const excluded = physicalNames(overlay);
     copyEntries(originsOut, overlayOrigins, names, false, true, excluded);
     for (const key of excluded || [])

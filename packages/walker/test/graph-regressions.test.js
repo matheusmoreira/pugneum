@@ -1124,6 +1124,51 @@ test('typed array ancestors hide only numeric native stack accessors', () => {
   }
 });
 
+test('a registry also used as an origin table captures its own origin once', () => {
+  const binding = Symbol.for('pugneum.sourceRegistry');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const tableFirst of [false, true]) {
+    for (const initial of ['missing', 'data', 'getter']) {
+      const table = {'generated.pg': 'host.pg'};
+      const registry = {'generated.pg': 'p text'};
+      let reads = 0;
+      if (initial === 'data') registry[origins] = table;
+      if (initial === 'getter')
+        Object.defineProperty(registry, origins, {
+          configurable: true,
+          get() {
+            reads++;
+            return table;
+          },
+        });
+      const provider = {...block(), [binding]: registry};
+      const other = {...block(), [binding]: {[origins]: registry}};
+      const later = Object.defineProperty(text('later'), 'filename', {
+        get() {
+          if (initial === 'missing') registry[origins] = table;
+          else delete registry[origins];
+          return 'host.pg';
+        },
+      });
+      const pair = tableFirst ? [other, provider] : [provider, other];
+      const root = block(...pair, {...block(), [binding]: registry}, later);
+      const copy = walk({...root, registry, table}, null, {clone: true});
+      assert.equal(
+        copy.nodes[tableFirst ? 0 : 1][binding][origins],
+        copy.registry,
+      );
+      assert.equal(copy.nodes[2][binding], copy.registry);
+      assert.equal(
+        Object.hasOwn(copy.registry, origins),
+        initial !== 'missing',
+      );
+      if (initial !== 'missing')
+        assert.equal(copy.registry[origins], copy.table);
+      assert.equal(reads, initial === 'getter' ? 1 : 0);
+    }
+  }
+});
+
 test('an absent comment flag stays unbuffered when its prototype is restored', () => {
   const metadata = Symbol('metadata');
   for (const indirect of [false, true]) {

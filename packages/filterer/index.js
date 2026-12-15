@@ -874,6 +874,14 @@ function rootSourceProjection(root, retained, options, fields) {
         declarations.set(node, declaration);
         if (owned.has(node)) records.set(node, type);
       }
+      // A caller-owned wrapper can retain an owned list. Start discovery
+      // from the accepted attachment so that the list receives every
+      // incoming scope without traversing the wrapper's application data.
+      for (const edge of edges) {
+        if (owned.has(edge.parent) || !owned.has(edge.value)) continue;
+        declarations.set(edge, declarations.get(edge.parent));
+        records.set(edge, undefined);
+      }
       cloneGraph.scopedAliases(
         scoped,
         records,

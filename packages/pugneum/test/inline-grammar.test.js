@@ -3031,3 +3031,35 @@ test('bounded abbreviation terms retain quoted fields on rejection', () => {
         assert.match(render(valid), /<a href="\/r"><abbr/);
       }
 });
+
+test('a complete final field protects quoted examples in a rejected group', () => {
+  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const html = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const first of ['![r \\@[x]', '![k@[x]'])
+    for (const element of ['@[r]', '![r]', '!(pic)']) {
+      const resource = element + '(a A t="\\@[x] #(b(a A) !(p)) ]")';
+      const input = first + ' ' + resource;
+      const end = input.lastIndexOf(']') + 1;
+      const expected = html(input.replace('!(p)', '*(p)')).replace(
+        '*(p)',
+        '!(p)',
+      );
+      assert.equal(parse.scanInlineGroup(input, 0), end, input);
+      assert.equal(html(input), expected, input);
+      const tokens = lex('p ' + input);
+      const expanded = parse.expandInline(tokens);
+      assert.equal(
+        expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
+        end + 2,
+      );
+      assert.deepEqual(parse(tokens), parse(expanded));
+      const good = resource.replace('a A', 'a b');
+      checkNeighbors(defs, first, good, html(first), html(good));
+      assert.equal(
+        pg.render(defs + 'p.\r\n  ' + input.replace(' #(b', '\r\n    #(b'), {
+          warnings: [],
+        }),
+        '<p>' + expected + '</p>',
+      );
+    }
+});

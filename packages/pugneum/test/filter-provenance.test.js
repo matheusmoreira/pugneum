@@ -3902,6 +3902,53 @@ test('syntax limits and successful admission inherit the same live coordinates',
   }
 });
 
+test('a table first needed for composition can change a declaration match', () => {
+  const walk = require('pugneum-walker');
+  const link = require('pugneum-linker');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = 'mixin card\n  img(src=x)';
+  for (const restore of [false, true]) {
+    const root = make(source);
+    const [card] = walk(root.nodes.pop(), null, {clone: true}).nodes;
+    const copy = filter.sources(card);
+    const key = card.filename;
+    const donor = make('p Extra');
+    const unrelated = filter.sources(donor);
+    const table = unrelated[origins];
+    if (restore) copy[key] = 'edited';
+    Object.freeze(filter.sources(root));
+    const [more, done, call] = parseAt(':more\n:done\n+card', 'host.pg').nodes;
+    root.nodes.push(card, donor, more, done, call);
+    const reads = [];
+    filter(root, {
+      more: {type: 'pugneum', filter: () => 'p More'},
+      done: {
+        type: 'text',
+        filter() {
+          // No declaration needs this Block's table to match its source.
+          Object.defineProperty(unrelated, origins, {
+            get() {
+              reads.push(done.type);
+              copy[key] = restore ? source : 'edited';
+              return table;
+            },
+          });
+          return '';
+        },
+      },
+    });
+    assert.deepEqual(reads, ['Text']);
+    assert.equal(filter.sources(card), restore ? filter.sources(root) : copy);
+    Object.defineProperty(unrelated, origins, {value: table});
+    const warnings = [];
+    link.resolve(root, {warnings});
+    assert.deepEqual(
+      warnings.map((w) => w.source),
+      [restore ? source : ''],
+    );
+  }
+});
+
 test('replacing the root map preserves aliases on surviving syntax siblings', () => {
   const origins = Symbol.for('pugneum.generatedSourceOrigins');
   for (const replace of ['registry', 'origins']) {

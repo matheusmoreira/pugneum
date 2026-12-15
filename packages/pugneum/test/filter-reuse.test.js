@@ -1279,6 +1279,62 @@ test('a renamed declaration keeps its source when its former publisher returns',
   }
 });
 
+test('a shared allocation projects a declaration with its own Block', () => {
+  const source = 'mixin card\n  img(src=x)';
+  for (const index of [1, 0]) {
+    for (const mode of [
+      'renamed',
+      'unchanged',
+      'transplanted',
+      'edited',
+      'origin',
+    ]) {
+      const parts = [0, 1].map(() => link.assemble(generate(source)));
+      const items = parts.map((part) => part.nodes.pop());
+      const item = items[index];
+      const key = item.filename;
+      const renamed = mode !== 'unchanged';
+      const nodes = renamed ? [generate('p First'), ...parts] : parts;
+      const doc = link.assemble({type: 'Block', nodes});
+      if (mode === 'transplanted') item.nodes = items[1 - index].nodes;
+      const registry = filter.sources(parts[index]);
+      if (mode === 'edited') registry[key] = 'p Other';
+      if (mode === 'origin')
+        registry[Symbol.for('pugneum.generatedSourceOrigins')][key] =
+          'other.pg';
+      item.nodes[0].block.nodes.push(...parseAt(':probe', key).nodes);
+      const [reuse, call] = parseAt(':reuse\n+card').nodes;
+      doc.nodes.push(reuse, call);
+      const seen = [];
+      filter(doc, {
+        reuse: {type: 'syntax', filter: () => [item]},
+        probe: probeSource(seen),
+      });
+      const name = renamed ? key + ' [fragment 2]' : key;
+      const own = mode === 'renamed' || mode === 'unchanged';
+      const expected = own ? [name, source] : [key, ''];
+      const [accepted] = reuse.nodes;
+      const [declaration] = accepted.nodes;
+      assert.equal(accepted.filename, name, mode);
+      for (const record of [
+        declaration,
+        declaration.block,
+        ...declaration.block.nodes,
+      ])
+        assert.equal(record.filename, expected[0], mode);
+      assert.deepEqual(seen, [expected], mode);
+      assert.deepEqual(imageWarnings(doc), [expected], mode);
+      assert.equal(
+        render(doc),
+        (renamed ? '<p>First</p>' : '') +
+          '<img src="x">' +
+          (own ? 'found' : 'missing'),
+        mode,
+      );
+    }
+  }
+});
+
 test('a declaration keeps its own spelling across a different enclosing rename', () => {
   for (const mode of ['unrelated', 'edited', 'override']) {
     for (const late of [false, true]) {
@@ -1521,6 +1577,74 @@ test('nested syntax inherits verified ancestors across a private source map', ()
         'missing',
       mode,
     );
+  }
+});
+
+test('a private map can identify either contributor to a shared ancestor', () => {
+  const filters = {
+    make: {type: 'pugneum', filter: () => ':inner'},
+    inner: {type: 'pugneum', filter: () => 'p inner'},
+    extra: {type: 'pugneum', filter: () => 'p extra'},
+  };
+  for (const otherFirst of [true, false]) {
+    for (const mode of [
+      'own',
+      'shared',
+      'transplanted',
+      'foreign',
+      'edited',
+      'origin',
+    ]) {
+      const other = filter(parseAt(':make'), filters);
+      const original = filter(parseAt(':make\n:extra'), filters);
+      const [outer, extra] = original.nodes.splice(0);
+      const [inner] = outer.nodes;
+      const key = outer.filename;
+      // A fresh authored occurrence makes the inner Block keep a private map.
+      inner.nodes.push(parseAt('p temp', extra.filename));
+      original.nodes.push(...parseAt(':reuse').nodes);
+      filter(original, {reuse: {type: 'syntax', filter: () => [outer]}});
+      original.nodes.length = 0;
+      const local = filter.sources(inner);
+      assert.notEqual(local, filter.sources(original));
+      assert.equal(local[key], ':inner');
+      const doc = link.assemble({
+        type: 'Block',
+        nodes: otherFirst ? [other, original] : [original, other],
+      });
+      assert.equal(filter.sources(doc)[key], ':inner');
+      if (mode === 'edited') local[key] = 'p Other';
+      if (mode === 'origin')
+        local[Symbol.for('pugneum.generatedSourceOrigins')][key] = 'other.pg';
+      let item = outer;
+      if (mode === 'transplanted' || mode === 'foreign') {
+        const parent =
+          mode === 'transplanted' ? other : filter(parseAt(':make'), filters);
+        item = parent.nodes.pop();
+        item.nodes = [inner];
+      }
+      // An invocation alone can identify the shared source, but no particular
+      // contributor. Returning the outer Block also supplies its registration.
+      const shared = mode === 'shared';
+      doc.nodes.push(...parseAt(':reuse', shared ? key : 'host.pg').nodes);
+      inner.nodes.push(...parseAt(':probe\nimg(src=x)', key).nodes);
+      const seen = [];
+      filter(doc, {
+        reuse: {type: 'syntax', filter: () => [shared ? inner : item]},
+        probe: probeSource(seen),
+      });
+      const found = mode === 'own' || shared;
+      const expected = [key, found ? ':inner' : ''];
+      assert.deepEqual(seen, [expected], mode);
+      assert.deepEqual(imageWarnings(doc), [expected], mode);
+      assert.equal(
+        render(doc),
+        '<p>inner</p><p>inner</p><p>temp</p>' +
+          (found ? 'found' : 'missing') +
+          '<img src="x">',
+        mode,
+      );
+    }
   }
 });
 

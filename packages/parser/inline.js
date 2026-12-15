@@ -174,34 +174,29 @@ function escapeInlineInterpolations(source) {
   // Only the grammar consuming a field can mark it. Reference identifiers
   // and attribute names keep their exact spelling.
   const {line, offset} = foldedSource(source);
-  const inlineMarkers = new Map();
+  const inlineMarkers = {replacements: new Map(), calls: [], through: 0};
   const reader = new InlineReader(
     line,
     {},
     {originalInput: line, inlineMarkers},
   );
-  let complete = true;
   try {
     reader.addText('text', line);
   } catch (failure) {
     if (!failure.code?.startsWith('PUGNEUM:')) throw failure;
-    complete = false;
+    // An absent replacement in a consumed field means keep its spelling.
+    // Only unread text still needs a fallback. Protect valid bindings there
+    // without turning the punctuation of an invalid name into prose.
+    for (const marker of variableMarkers(line.slice(inlineMarkers.through))) {
+      const index = inlineMarkers.through + marker;
+      if (!inlineMarkers.replacements.has(index))
+        inlineMarkers.replacements.set(index, '\\#{');
+    }
   }
 
   const authoredMarkers = new Map();
-  for (const [index, marker] of inlineMarkers)
+  for (const [index, marker] of inlineMarkers.replacements)
     authoredMarkers.set(offset(index), marker);
-  if (!complete) {
-    // Keep the markers classified before the failure. Elsewhere only a
-    // valid binding needs protection. Escaping an unread malformed token
-    // would turn its punctuation into prose and could hide the diagnostic.
-    return escapeInterpolationOpeners(
-      source,
-      (marker) =>
-        authoredMarkers.get(marker) ??
-        (validVariableAt(source, marker) ? '\\#{' : undefined),
-    );
-  }
   const pieces = [];
   let copied = 0;
   function escapeRange(start, end) {
@@ -209,9 +204,8 @@ function escapeInlineInterpolations(source) {
       authoredMarkers.get(start + marker),
     );
   }
-  for (const token of reader.tokens) {
-    if (token.type !== 'call' || !token.args.some((arg) => arg.includes('#{')))
-      continue;
+  for (const token of inlineMarkers.calls) {
+    if (!token.args.some((arg) => arg.includes('#{'))) continue;
     const unquoted = [];
     const start = line.indexOf('(', token.loc.start.column - 1) + 1;
     scanMixinArguments(line, start, mixinArgumentsFrame(), undefined, unquoted);
@@ -296,9 +290,20 @@ class InlineReader extends Lexer {
     if (this.inlineMarkers) this.onBinding = this.recordInlineMarker;
   }
 
+  // A child passes tokens to its parent only after a successful read.
+  // Preserve completed decisions even if a later child fails. Generation
+  // works on one folded line, with absolute offsets into that same line.
+  tokEnd(token) {
+    if (this.inlineMarkers) {
+      this.inlineMarkers.through = this.inlineOffset + this.colno - 1;
+      if (token.type === 'call') this.inlineMarkers.calls.push(token);
+    }
+    return super.tokEnd(token);
+  }
+
   recordInlineMarker(offset, escaped = '\\#{') {
     const location = this.sourceLocation(this.lineno, this.colno + offset);
-    this.inlineMarkers.set(location.column - 1, escaped);
+    this.inlineMarkers.replacements.set(location.column - 1, escaped);
   }
 
   recordInlineBindings(value, offset) {
@@ -331,6 +336,8 @@ class InlineReader extends Lexer {
   }
 
   addText(type, value, prefix, escaped) {
+    if (this.inlineMarkers)
+      this.inlineMarkers.through = this.inlineOffset + this.colno - 1;
     prefix = prefix || '';
     escaped = escaped || 0;
     // Readers share boundaries only within this logical span. Every child

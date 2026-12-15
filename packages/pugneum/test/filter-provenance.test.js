@@ -188,6 +188,76 @@ test('a later child preserves the accepted origin table until the first comparis
   }
 });
 
+for (const state of ['writable', 'frozen']) {
+  test(
+    'final filter limits recheck fallback publishers with a ' +
+      state +
+      ' registry',
+    () => {
+      const link = require('pugneum-linker');
+      const walk = require('pugneum-walker');
+      const origins = Symbol.for('pugneum.generatedSourceOrigins');
+      const source = 'mixin card\n  img(src=x)';
+      for (const edit of ['table', 'entry', 'callback', 'none']) {
+        for (const field of ['filename', 'line', 'column']) {
+          const donor = link.assemble(make(source));
+          const [card] = donor.nodes.pop().nodes;
+          const key = card.filename;
+          const first = walk(donor, null, {clone: true});
+          const second = walk(donor, null, {clone: true});
+          const fallback = filter.sources(second);
+          const replace = () =>
+            Object.defineProperty(fallback, origins, {
+              value: {[key]: 'other.pg'},
+            });
+          const doc = make('p First');
+          if (state === 'frozen') Object.freeze(filter.sources(doc));
+          const [more, call] = parseAt(':more\n+card', 'host.pg').nodes;
+          doc.nodes = [first, second, card, more, call];
+          const [image] = card.block.nodes;
+          const value = image[field];
+          let reads = 0;
+          Object.defineProperty(image, field, {
+            get() {
+              if (more.type === 'Text') {
+                reads++;
+                // Only the failed final charge needs the second publisher.
+                filter.sources(first)[key] = 'changed';
+                if (edit === 'entry') fallback[origins][key] = 'other.pg';
+                if (edit === 'table') replace();
+              }
+              return value;
+            },
+          });
+          const filters = {
+            more: {
+              type: 'text',
+              filter() {
+                if (edit === 'callback') replace();
+                return '';
+              },
+            },
+          };
+          const match = edit === 'none' || edit === 'table';
+          assert.throws(
+            () => filter(doc, filters, {compilationLimits: {astNodes: 37}}),
+            {
+              code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+              filename: match ? key + ' [fragment 3]' : key,
+              line: 2,
+              column: 3,
+              source: match ? source : '',
+            },
+            field + ' ' + edit,
+          );
+          assert.equal(reads, 1);
+          assert.equal(more.type, 'Filter');
+        }
+      }
+    },
+  );
+}
+
 test('source-map copies and mixin warnings use only the child map’s origin table', () => {
   const link = require('pugneum-linker');
   const render = require('pugneum-renderer');

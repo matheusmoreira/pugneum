@@ -1805,6 +1805,80 @@ for (const when of ['an earlier callback', 'nested serialization']) {
   });
 }
 
+for (const stage of ['filter', 'walk', 'assembly', 'syntax']) {
+  test(stage + ' uses the effective registry of a moved declaration', () => {
+    const source = 'mixin card\n  img(src=x)';
+    const parent = 'p Unrelated';
+    const binding = Symbol.for('pugneum.sourceRegistry');
+    for (const kind of ['own', 'inherited', 'getter', 'override', 'shadow']) {
+      for (const publisher of ['present', 'missing', 'copy', 'unrelated']) {
+        const donor = generate(source);
+        const [original] = donor.nodes.pop().nodes;
+        const card = kind === 'own' ? original : Object.create(original);
+        const key = card.filename;
+        card.block.nodes.push(...parseAt(':probe', key).nodes);
+        let doc = generate(parent);
+        const local = kind === 'shadow' || kind === 'override';
+        let reads = 0;
+        if (local || kind === 'getter') {
+          const registry = filter.sources(original);
+          Object.defineProperty(original, binding, {
+            get() {
+              assert.equal(this, card);
+              reads++;
+              return registry;
+            },
+          });
+          if (local)
+            Object.defineProperty(card, binding, {
+              configurable: true,
+              value: kind === 'override' ? filter.sources(doc) : undefined,
+            });
+        }
+        const [reuse] = parseAt(':reuse', key).nodes;
+        doc.nodes[0].nodes.push(stage === 'syntax' ? reuse : card);
+        if (publisher === 'present') doc.nodes.push(donor);
+        if (publisher === 'copy')
+          doc.nodes.push(walk(donor, null, {clone: true}));
+        if (publisher === 'unrelated') {
+          const other = generate(source);
+          other.nodes.pop();
+          doc.nodes.push(other);
+        }
+        doc.nodes.push(...parseAt('+card').nodes);
+        if (stage === 'walk') doc = walk(doc, null, {clone: true});
+        if (stage === 'assembly') doc = link.assemble(doc);
+        const seen = [];
+        filter(doc, {
+          probe: probeSource(seen),
+          reuse: {type: 'syntax', filter: () => [card]},
+        });
+        const matching = publisher === 'present' || publisher === 'copy';
+        const filename = !local && matching ? key + ' [fragment 2]' : key;
+        const frame = local ? parent : matching ? source : '';
+        const label = kind + ' ' + publisher;
+        assert.equal(reads, Number(kind === 'getter'), label);
+        assert.deepEqual(seen, [[filename, frame]], label);
+        assert.throws(
+          () =>
+            render(doc, {
+              compilationLimits: {outputBytes: '<p>Unrelated</p>'.length},
+            }),
+          {code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED', filename, source: frame},
+          label,
+        );
+        assert.deepEqual(imageWarnings(doc), seen, label);
+        assert.equal(
+          render(doc),
+          '<p>Unrelated</p><img src="x">' + (frame ? 'found' : 'missing'),
+          label,
+        );
+        if (local) assert.equal(reads, 0, label);
+      }
+    }
+  });
+}
+
 test('a moved declaration cannot borrow a sibling after an enclosing rename', () => {
   const parent = 'img(src=parent)';
   const donor = generate('mixin card\n  img(src=child)');

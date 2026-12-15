@@ -107,10 +107,9 @@ spellings.
 
 ### Inline grammar
 
-A lexer span preserves all candidate delimiters. During parsing, the same
-expression and attribute rules resolve disputed boundaries and consume
-standalone expressions. The table filter uses these boundaries when splitting
-a row. A pipe inside an inline group belongs to the group.
+A lexer span preserves the original text. The parser finds the end of each
+group as it reads the line. The table filter uses the same rules to split
+rows. A pipe inside an inline group belongs to the group.
 
 For `p @[guide Read me](title="Go")`, the tag and final `eos` surround a
 single `inline-source` token whose `val` is `@[guide Read me](title="Go")`.
@@ -120,6 +119,19 @@ produces `ReferenceImage` for `![...]` and `FootnoteRef` for `^[...]`.
 Footnote names use `[A-Za-z0-9_-]+`. Immediate links and images need a
 nonempty URL. A link without an explicit label displays its decoded URL as
 literal text.
+
+The parser reads each link or image name as plain text through the first
+space, tab or unescaped `]`. A folded line break contributes one space.
+Only `\]` and `\\` decode in a name. For example, `@[doc@[x]` names
+`doc@[x`, while `@[doc@[x\]]` names `doc@[x]`. Definitions use literal
+names. Token locations span the authored spelling.
+
+In inline prose and reference image alternatives, `\@[`, `\![` and `\^[`
+consume only their own three source characters. Each prints the sigil
+and bracket. Escape a literal `]` in a label or a literal `)` in a
+parenthesized group separately. A following expression keeps its own
+delimiters and diagnostics. Code, URLs and abbreviation titles retain
+their own field rules.
 
 - `parse.expandInline(tokens, options)` exposes the expanded sequence used to
   build the AST. For the link above the span becomes `start-ref-link` with

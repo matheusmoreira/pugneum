@@ -504,6 +504,26 @@ p @[docs](class="external" target="_blank")
 <p><a class="external" href="https://docs.example.com" target="_blank">docs</a></p>
 ```
 
+A link or image reference starts with a plain name. A space or tab starts
+the label or alternative text. The first unescaped `]` ends a reference
+with no label. Punctuation in the name never opens another group.
+
+Write the name literally in the `references` block. When using the name,
+write `\]` for a closing bracket and `\\` for a backslash. These two
+references select different URLs.
+
+```pugneum
+references
+  doc@[x /short
+  doc@[x] /full
+
+p @[doc@[x] or @[doc@[x\] Read more]
+```
+
+```html
+<p><a href="/short">doc@[x</a> or <a href="/full">Read more</a></p>
+```
+
 If no link text is given, the default text from the definition
 is used. If no default text was defined, the reference name is
 used. Define default text after the URL:
@@ -1251,6 +1271,12 @@ sigil with `\` to output it literally:
 | `\^[` | `^[` |
 | `\#{` | `#{` |
 | `\#(` | `#(` |
+
+Each of `\@[`, `\![` and `\^[` prints two characters and opens no group.
+Escape a literal closing delimiter separately. In a link label,
+`@[docs \@[example\]]` displays `@[example]`. In bold text,
+`*(\@[\)])` displays `@[)]`. The same opener escapes work in reference
+image alternative text. Formatting remains literal in that field.
 
 The `\#{` escape is also recognized in attribute values and literal code
 shorthand. In those contexts it suppresses variable interpolation and outputs

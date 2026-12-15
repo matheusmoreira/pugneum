@@ -97,15 +97,16 @@ class MixinExpander {
     this.mixinIdentities = ownership.mixinIdentities;
     this.fixedCoordinates = ownership.fixedCoordinates;
     this.callerSources = new WeakMap();
+    const templates = (ownership.templates ??= new WeakMap());
     this.childSite = (node, parent) => {
-      const template = ownership.templates?.get(node);
-      if (template) return template.paths.get(parent) ?? parent;
-      return ownership.sourceRoots.has(node)
-        ? ownership.sourceRoots.get(node)
-        : parent;
+      const template = templates.get(node);
+      if (!template) return parent;
+      return template.paths
+        ? template.paths.get(parent) ?? parent
+        : template.site;
     };
     this.callerWrapper = (wrapper, block, site) => {
-      ownership.sourceRoots.set(wrapper, site);
+      templates.set(wrapper, {site});
       const filename = this.at(block, site).filename;
       if (filename !== undefined) wrapper.filename = filename;
     };
@@ -124,9 +125,7 @@ class MixinExpander {
   }
 
   names(site) {
-    return this.ownership.templates
-      ? this.ownership.carrierNames?.get(site?.registry)
-      : site;
+    return this.ownership.carrierNames?.get(site?.registry);
   }
 
   // The incoming source follows execution, including when the same template
@@ -711,7 +710,7 @@ class MixinExpander {
           declared.block,
           location,
           "materializing mixin '" + mixin.name + "'",
-          this.ownership.templates?.get(declared)?.aliases?.get(binding.site),
+          this.ownership.templates.get(declared)?.aliases?.get(binding.site),
         ),
         binding.site,
       );
@@ -728,7 +727,6 @@ class MixinExpander {
       sourceRegistries,
       recordCopy,
       sharedContainers,
-      sourceRoots,
       sharedFilenames,
       fixedCoordinates,
       mixinIdentities,
@@ -748,8 +746,6 @@ class MixinExpander {
       },
       copied(source, copy) {
         recordCopy(source, copy);
-        if (sourceRoots.has(source))
-          sourceRoots.set(copy, sourceRoots.get(source));
         if (sharedFilenames?.has(source))
           sharedFilenames.set(copy, sharedFilenames.get(source));
         if (fixedCoordinates.has(source)) fixedCoordinates.add(copy);

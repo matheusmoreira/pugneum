@@ -391,7 +391,9 @@ function prepareLink(ast, options, resolveOnly = false) {
   // Retain its registry and origin table even when composition has no work.
   const sourceRegistries = new WeakSet();
   const shared = new WeakSet();
-  let templates;
+  // Direct resolution keeps declarations as templates until their calls run.
+  // Their sources are independent of any private metadata substitutions.
+  const templates = resolveOnly ? new WeakMap() : undefined;
   const carriers = sourceRegistry.trackCarriers((record, key) =>
     readField(record, key, fields),
   );
@@ -520,10 +522,7 @@ function prepareLink(ast, options, resolveOnly = false) {
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         occurrence(entry, role) {
           lastOccurrence = entry;
-          if (roles.has(entry.node)) {
-            shared.add(entry.node);
-            if (resolveOnly) templates ??= new WeakMap();
-          }
+          if (roles.has(entry.node)) shared.add(entry.node);
           carriers.occurrence(entry, role);
         },
         invalid(failure, entry) {
@@ -558,14 +557,14 @@ function prepareLink(ast, options, resolveOnly = false) {
       ownership.isolatedDeclarations = carriers.isolated;
       ownership.document = carriers.document;
       ownership.conditionalCopies = carriers.conditionalCopies;
-      const copies = carriers.isolatedCopies(
+      const scoped = carriers.isolatedCopies(
         composed.registryCopies,
         templates,
       );
-      ownership.templates = copies.templates;
-      if (copies.scoped)
+      ownership.templates = templates;
+      if (scoped)
         ownership.edgeCopies = scopedAliases(
-          copies.scoped,
+          scoped,
           roles,
           parents,
           sourceRegistries,

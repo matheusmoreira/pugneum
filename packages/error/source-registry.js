@@ -1164,7 +1164,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     // separate copy on the waiting edge and its private metadata.
     isolatedCopies(registryCopies, templates) {
       const plans = new Map();
-      let scoped, activeTemplates;
+      let scoped;
       for (const [record, registry] of isolated) {
         if (!registryCopies.has(registry)) continue;
         // A mixed declaration's private map can be projected independently
@@ -1193,12 +1193,11 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
             for (const path of template.paths.values())
               if (path.registry !== independentInput)
                 template.aliases.set(path, aliases);
-            activeTemplates = templates;
           }
         }
         (scoped ??= new Map()).set(record, plan);
       }
-      return {scoped, templates: activeTemplates};
+      return scoped;
     },
     publisher,
     declarationPublisher,
@@ -1249,9 +1248,14 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
         const path = childPath(entry.node, entry.type, parent, undefined, own);
         const carrier = path?.registry || fallback;
         if (templates && (own || path !== parent)) {
-          if (!templates.has(entry.node))
-            templates.set(entry.node, {paths: new Map()});
-          templates.get(entry.node).paths.set(parent, path);
+          // The replay below visits ordinary children once per publisher.
+          // A nested root there has a fixed source even on a skipped path.
+          // Only a bound declaration can need the exact enclosing path.
+          if (entry.hasDeclaration) {
+            if (!templates.has(entry.node))
+              templates.set(entry.node, {paths: new Map()});
+            templates.get(entry.node).paths.set(parent, path);
+          } else if (own) templates.set(entry.node, {site: path});
         }
         // Materialization follows each dependency separately. Remember the
         // decision under that file edge, including a reused dependency AST.

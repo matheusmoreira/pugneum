@@ -116,7 +116,6 @@ function syntaxOwnership(roles, fields, shared, sourceRegistries) {
     },
     sharedContainers: new WeakSet(),
     mixinIdentities: new WeakMap(),
-    sourceRoots: new WeakMap(),
     fixedCoordinates: new Set(),
     dependencies: new WeakMap(),
   };
@@ -479,7 +478,7 @@ function cloneAst(
   {names: inheritedNames, file} = {},
 ) {
   const {types: nodeTypes, fields, carrierNames} = ownership;
-  const carriers = carrierNames && ownership.sourceRoots;
+  const carriers = carrierNames && new WeakMap();
   let remap = Boolean(inheritedNames);
   const copies = new Map();
   const fixedCoordinates = new Set();

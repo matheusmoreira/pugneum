@@ -3063,3 +3063,31 @@ test('a complete final field protects quoted examples in a rejected group', () =
       );
     }
 });
+
+test('literalizing a failed group cannot change the diagnostic owner', () => {
+  const prefix = '#{invalid1} ';
+  const tag = '#(i(a="x"b) #{(} !(p) ])';
+  const first = '![r \\@[x]';
+  const line = first + ' ' + tag;
+  const generated = parse.escapeInlineInterpolations(prefix + line + ' #{v}');
+  assert.ok(generated.startsWith('\\#{invalid1} '), generated);
+  assert.ok(generated.endsWith(' \\#{v}'), generated);
+  assert.equal(
+    parse.scanInlineGroup(generated, prefix.length + 1),
+    prefix.length + 1 + first.length,
+    generated,
+  );
+  assert.throws(() => paragraph(generated), {
+    code: 'PUGNEUM:MALFORMED_ATTRIBUTE',
+  });
+  const defs = 'references\n  r /r\n';
+  for (const s of [
+    '| ' + prefix + line + ' |',
+    'caption ' + prefix + line + '\n  | X |',
+  ])
+    assert.throws(
+      () => pg.render(defs + ':table\n  ' + s),
+      {code: 'PUGNEUM:MALFORMED_ATTRIBUTE'},
+      s,
+    );
+});

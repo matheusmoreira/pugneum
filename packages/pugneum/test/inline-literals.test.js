@@ -588,3 +588,43 @@ test('a quoted term can contain both quote styles after generation', () => {
     );
   }
 });
+
+test('a title brace cannot finish a marker inside the visible term', () => {
+  for (const quote of ['"', "'"])
+    for (const prefix of ['', 'escaped \\' + quote + ' '])
+      for (const title of ['}title', 'caption }']) {
+        const item = '?(' + quote + prefix + '#{x' + quote + ' ' + title + ')';
+        const view = parse.prepareInlineText(item);
+        assert.equal(parse.scanInlineGroup(item, 0), item.length, item);
+        assert.equal(view.scanInlineGroup(0), item.length, item);
+        assert.equal(view.text, item.replace('#{', '\\#{'), item);
+        assert.throws(() => parse(lex('p ' + item)), {
+          code: 'PUGNEUM:NO_END_BRACKET',
+        });
+        const html =
+          '<abbr title="' +
+          title +
+          '">' +
+          prefix.replace('\\', '') +
+          '#{x</abbr>';
+        assert.equal(
+          pg.render(':table\n  | ' + item + ' | next |'),
+          '<table><tbody><tr><td>' +
+            html +
+            '</td><td>next</td></tr></tbody></table>',
+          item,
+        );
+      }
+});
+
+test('a missing quoted term reports the abbreviation field', () => {
+  assert.throws(
+    () => parse(lex('p ?("word)')),
+    (error) => {
+      assert.equal(error.code, 'PUGNEUM:INVALID_ABBR');
+      assert.match(error.msg, /term/);
+      assert.doesNotMatch(error.msg, /URL/);
+      return true;
+    },
+  );
+});

@@ -983,7 +983,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     // equivalence, including when an unrelated key keeps both maps distinct.
     for (const record of localReferences) {
       const registry = roots.get(record);
-      if (referenceFor(record) !== owners.get(record))
+      if (rootFor(record, 'Mixin') !== owners.get(record))
         changed.add(syntaxFamily(registry));
     }
     for (const family of changed) refresh?.(family);
@@ -1013,14 +1013,13 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
   const entries = [];
   const expanded = new WeakMap();
   const paths = new WeakMap();
+  const boundaries = new WeakMap();
   const references = new WeakMap();
   const isolated = new Map();
   let identify;
   // Only a declaration needs the enclosing Block's accepted coordinates.
   // Leave them unread when registering the root ahead of validation.
   function declarationPath(record, path, fields) {
-    references.delete(record);
-    localReferences.delete(record);
     const binding = roots.get(record);
     if (!path || !binding || binding === path.registry) return;
     const {registry} = path;
@@ -1037,8 +1036,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
       enclosing.set(key, [outer.token]);
       break;
     }
-    references.set(record, {parent: {registry, enclosing}, key});
-    if (refresh && enclosing.size) localReferences.add(record);
+    return {parent: {registry, enclosing}, key};
   }
 
   // A restricted miss is a decision. A waiting declaration cannot
@@ -1048,10 +1046,9 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
       return publisher(registry, true) || independentInput;
     return publisher(registry);
   }
-  function referenceFor(record) {
+  function referenceFor(record, reference) {
     const registry = roots.get(record);
     const carrier = declarationPublisher(record, registry);
-    const reference = references.get(record);
     if (!reference || carrier === registry || carrier === independentInput)
       return carrier;
     const {parent, key} = reference;
@@ -1071,15 +1068,66 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
   // reservation time the owning Block may have been visited after the mixin.
   function rootFor(record, role) {
     if (role === 'Block') return roots.get(record);
-    if (role === 'Mixin') return referenceFor(record);
+    if (role === 'Mixin') return referenceFor(record, references.get(record));
+  }
+  // An ordinary publisher introduces a boundary even if all its generated
+  // outputs are siblings. Ordinary descendants share the same path. Keep
+  // the accepted fields of each generated Block for a later declaration.
+  function childPath(record, role, parent, fields, own) {
+    if (
+      own &&
+      (own !== parent?.registry ||
+        (role === 'Block' && !isGeneratedBinding(record, own)))
+    ) {
+      if (!boundaries.has(own)) boundaries.set(own, {registry: own});
+      parent = boundaries.get(own);
+    }
+    if (!parent || role !== 'Block') return parent;
+    const token = Object.getOwnPropertyDescriptor(
+      record,
+      generatedOutput,
+    )?.value;
+    if (!token) return parent;
+    const children = (parent.blocks ??= new WeakMap());
+    const current = children.get(record);
+    if (current?.token !== token || current.fields !== fields)
+      children.set(record, {
+        registry: parent.registry,
+        parent,
+        record,
+        fields,
+        token,
+      });
+    return children.get(record);
+  }
+  // A validated schema can be replayed under several enclosing Blocks.
+  // Supply the actual incoming path, including on a skipped subtree.
+  function occurrenceSource(record, role, parent, fields) {
+    if (role === 'Block') return roots.get(record);
+    if (role === 'Mixin' && roots.get(record))
+      return referenceFor(record, declarationPath(record, parent, fields));
+  }
+  function pathFor(record, role, parent, fields) {
+    if (role !== 'Block' && role !== 'Mixin') return parent;
+    return childPath(
+      record,
+      role,
+      parent,
+      fields,
+      occurrenceSource(record, role, parent, fields),
+    );
   }
   // Preflight can reject a child before recording its role. Use the
   // occurrence actually being validated, including its physical ancestors.
-  function atFailure(frame) {
-    for (; frame; frame = frame.parent) {
-      const own = rootFor(frame.node, frame.type);
-      if (own) return own;
+  function framePath(frame, fields) {
+    const frames = [];
+    for (; frame; frame = frame.parent) frames.push(frame);
+    let path;
+    while (frames.length) {
+      const {node, type} = frames.pop();
+      path = pathFor(node, type, path, fields);
     }
+    return path;
   }
   return {
     registries,
@@ -1113,7 +1161,8 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     },
     withdraw,
     rootFor,
-    atFailure,
+    pathFor,
+    atFailure: (frame, fields) => framePath(frame, fields)?.registry,
     synchronize,
     get owners() {
       synchronize();
@@ -1141,11 +1190,12 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
       const seen = new WeakMap();
       const published = new Map();
       publishedAliases.set(registries, published);
-      const pending = entries.map((entry) => ({entry, carrier: fallback}));
+      const pending = entries.map((entry) => ({entry}));
       while (pending.length) {
-        const {entry, carrier: inherited} = pending.pop();
-        const own = rootFor(entry.node, entry.type);
-        const carrier = own || inherited;
+        const {entry, parent} = pending.pop();
+        const own = occurrenceSource(entry.node, entry.type, parent);
+        const path = childPath(entry.node, entry.type, parent, undefined, own);
+        const carrier = path?.registry || fallback;
         if (entry.type === 'Mixin' && own) {
           const registry = roots.get(entry.node);
           if (own === independentInput) isolated.set(entry.node, registry);
@@ -1155,12 +1205,13 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
         const children = entry.reused ? entry.previousChildren : entry.children;
         if (!children) continue;
         // A shared subtree can have many incoming edges. Expand its accepted
-        // children only once per physical source, even across nested diamonds.
+        // children once per enclosing registration path, even across diamonds.
         if (!seen.has(children)) seen.set(children, new Set());
         const carriers = seen.get(children);
-        if (carriers.has(carrier)) continue;
-        carriers.add(carrier);
-        for (const child of children) pending.push({entry: child, carrier});
+        if (carriers.has(path)) continue;
+        carriers.add(path);
+        for (const child of children)
+          pending.push({entry: child, parent: path});
       }
     },
     add(record, role, parent, fields) {
@@ -1179,7 +1230,13 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
               ? read(record, registryKey, fields)
               : undefined,
           );
-        if (role === 'Mixin') declarationPath(record, path, fields);
+        if (role === 'Mixin') {
+          const reference = declarationPath(record, path, fields);
+          references.set(record, reference);
+          if (refresh && reference?.parent.enclosing.size)
+            localReferences.add(record);
+          else localReferences.delete(record);
+        }
         own = rootFor(record, role);
         if (role === 'Block' && own) publish(own);
         // Assembly can give an implicit document its first map. Carry
@@ -1192,31 +1249,22 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
       }
       const effective = own || owners.get(parent) || fallback;
       owners.set(record, effective);
-      // Carry the nearest generated registration for each spelling through
-      // ordinary descendants. Even a publisher without a generated
-      // ancestor can contain a sibling with the declaration's spelling.
-      if (
-        own &&
-        (own !== path?.registry ||
-          (role === 'Block' && !isGeneratedBinding(record, own)))
-      )
-        path = {registry: own};
-      const token =
-        role === 'Block' &&
-        Object.getOwnPropertyDescriptor(record, generatedOutput)?.value;
-      if (token && effective)
-        path = {registry: effective, parent: path, record, fields, token};
+      path = childPath(record, role, path, fields, own);
       if (path) paths.set(record, path);
       else paths.delete(record);
     },
     // A validation charge can precede this occurrence's registration. Its
     // parent is on the last accepted path, but an intervening sibling may
     // have published a map that was missing when we entered the parent.
-    atCharge(record, parent, last) {
-      const own = referenceFor(record);
+    atCharge(record, parent, last, fields) {
+      for (let frame = last; frame; frame = frame.parent) {
+        if (!frame.type || frame.node !== parent) continue;
+        const path = framePath(frame, fields);
+        const role = references.has(record) ? 'Mixin' : 'Block';
+        return occurrenceSource(record, role, path, fields) || path?.registry;
+      }
+      const own = rootFor(record, 'Mixin');
       if (own) return own;
-      for (let frame = last; frame; frame = frame.parent)
-        if (frame.type && frame.node === parent) return atFailure(frame);
       return owners.get(parent || record);
     },
   };
@@ -1961,6 +2009,7 @@ function trackLocations(
     },
     roots: carriers.roots,
     rootFor: carriers.rootFor,
+    pathFor: carriers.pathFor,
     atFailure: carriers.atFailure,
     sources,
     // Cache invalidation includes rollbacks. Only committed physical writes
@@ -2151,7 +2200,7 @@ function trackLocations(
         if (registryKey in record && !carriers.roots.has(record))
           add(record, read(record, 'type', fields), parent, fields, !prepare);
         const last = prepare?.();
-        const carrier = carriers.atCharge(record, parent, last);
+        const carrier = carriers.atCharge(record, parent, last, fields);
         return {
           carrier,
           coordinates: project ? project(coordinates, carrier) : coordinates,

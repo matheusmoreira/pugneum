@@ -110,17 +110,26 @@ function reserveOccurrenceFilenames(
     );
     if (input) locations.reserve(input.filename, input.carrier);
   }
-  function revisit(entry, carrier) {
+  function revisit(entry, path) {
     const expanded = entry.children ? entry : entry.reusedFrom;
-    if (!expanded || expanded.carrier === carrier) return;
+    if (!expanded || expanded.sourcePath === path) return;
+    const carrier = path?.registry;
     const previous = expanded.carrier;
-    if (compatible.get(previous)?.has(carrier)) return;
+    if (
+      !expanded.hasDeclaration &&
+      (previous === carrier || compatible.get(previous)?.has(carrier))
+    )
+      return;
     if (!seen.has(expanded)) seen.set(expanded, new Set());
     const contexts = seen.get(expanded);
-    if (contexts.has(carrier)) return;
-    contexts.add(carrier);
-    if (locations.mayExposeAuthoredName(previous, carrier))
-      pending.push({expanded, carrier});
+    const context = expanded.hasDeclaration ? path : carrier;
+    if (contexts.has(context)) return;
+    contexts.add(context);
+    if (
+      expanded.hasDeclaration ||
+      locations.mayExposeAuthoredName(previous, carrier)
+    )
+      pending.push({expanded, path});
     else {
       if (!compatible.has(previous)) compatible.set(previous, new Set());
       compatible.get(previous).add(carrier);
@@ -128,20 +137,40 @@ function reserveOccurrenceFilenames(
   }
   for (let index = start; index < entries.length; index++) {
     const entry = entries[index];
-    entry.carrier =
-      locations.rootFor(entry.node, entry.type) || entry.parent?.carrier;
+    entry.sourcePath = locations.pathFor(
+      entry.node,
+      entry.type,
+      entry.parent?.sourcePath,
+      fields,
+    );
+    entry.carrier = entry.sourcePath?.registry;
+    // A shared schema can contain a declaration below ordinary wrappers.
+    // Different registrations can share even the same physical carrier.
+    if (
+      entry.reusedFrom?.hasDeclaration ||
+      (entry.type === 'Mixin' && locations.roots.get(entry.node))
+    ) {
+      for (
+        let outer = entry;
+        outer && !outer.hasDeclaration;
+        outer = outer.parent
+      )
+        outer.hasDeclaration = true;
+    }
     reserve(entry, entry.carrier);
   }
   // A skipped subtree can turn a generated filename into an authored spelling
   // in a different physical source. Only that additional work consumes budget.
   for (let index = start; index < entries.length; index++) {
     const entry = entries[index];
-    if (entry.reused) revisit(entry, entry.carrier);
+    if (entry.reused) revisit(entry, entry.sourcePath);
   }
   while (pending.length) {
-    const {expanded, carrier} = pending.pop();
+    const {expanded, path} = pending.pop();
     function observe(child) {
-      if (locations.rootFor(child.node, child.type)) return;
+      const current = locations.pathFor(child.node, child.type, path, fields);
+      if (current === child.sourcePath) return;
+      const carrier = current?.registry;
       if (compilation)
         compilation.charge(
           'astNodes',
@@ -150,7 +179,7 @@ function reserveOccurrenceFilenames(
           'collecting AST source contexts',
         );
       reserve(child, carrier);
-      revisit(child, carrier);
+      revisit(child, current);
     }
     for (const child of Object.values(expanded.children)) {
       if (Array.isArray(child)) {
@@ -226,10 +255,16 @@ class Compiler {
       const entry = parent?.occurrence;
       const child = (entry?.children || entry?.reusedFrom?.children)?.[field];
       const occurrence = index === undefined ? child : child?.[index];
+      const sourcePath = this.locations.pathFor(
+        node,
+        occurrence?.type,
+        parent?.sourcePath,
+        this.fields,
+      );
       return {
         occurrence,
-        carrier:
-          this.locations.rootFor(node, occurrence?.type) || parent?.carrier,
+        sourcePath,
+        carrier: sourcePath?.registry,
       };
     };
     this.callerSources = new WeakMap();
@@ -260,7 +295,7 @@ class Compiler {
             this.locations.add(record, role, parent, this.fields, false),
           occurrence,
           invalid: (_, frame) => {
-            failedCarrier = this.locations.atFailure(frame);
+            failedCarrier = this.locations.atFailure(frame, this.fields);
           },
         },
         maxDepth: walk.MAX_AST_DEPTH,
@@ -313,7 +348,8 @@ class Compiler {
     this.pendingSurrogateLocation = null;
     this.visit(this.node, undefined, {
       occurrence: this.rootOccurrence,
-      carrier: this.locations.roots.get(this.node),
+      sourcePath: this.rootOccurrence.sourcePath,
+      carrier: this.rootOccurrence.carrier,
     });
     if (this.pendingSurrogateLocation)
       this.chargeOutput(3, this.pendingSurrogateLocation);

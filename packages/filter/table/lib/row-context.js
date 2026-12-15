@@ -7,6 +7,75 @@ const closing = new Set(Object.values(closers));
 const wordBefore = /(?<=[\p{L}\p{M}\p{N}_])$/u;
 const wordAfter = /^[\p{L}\p{M}\p{N}_]/u;
 
+// A verbatim field can neither interrupt marker preparation nor supply
+// punctuation to earlier prose. The same rule recognizes a prospective
+// head during lookahead and an actual head at a cell boundary.
+function headAt(line, start, delimiters) {
+  const match = /^\s*(?:(td|th)|:?(?:-+|─+)|(tr|thead|tbody|tfoot))(?=\()/.exec(
+    line.slice(start),
+  );
+  if (!match) return;
+  const open = start + match[0].length;
+  const [, cell, row] = match;
+  if (cell) {
+    const length = taggedCellHeadLength(line.slice(open - 2), delimiters);
+    if (length > 2) return {open, end: open - 2 + length};
+    return;
+  }
+  const end = lex.scanExpressionGroup(line, open);
+  if (end < 0) return;
+  if (row) {
+    if (start !== 0) return;
+    const rest = line.slice(end).trim();
+    if (row === 'tr' ? !delimiters.has(rest[0]) : rest !== '') return;
+  }
+  return {open, end};
+}
+
+// Keep the original offsets while testing which fields really are heads.
+// If a group crosses a candidate without using any punctuation from it,
+// that candidate is part of the prose. Read it again in its actual role.
+function inlineGroups(line, start, delimiters) {
+  const fields = [];
+  const pieces = [];
+  let copied = start;
+  for (let i = start; i < line.length; i++) {
+    if (line[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (!delimiters.has(line[i])) continue;
+    const field = headAt(line, i + 1, delimiters);
+    if (!field) continue;
+    fields.push({boundary: i, ...field});
+    pieces.push(
+      line.slice(copied, field.open),
+      ' '.repeat(field.end - field.open),
+    );
+    copied = field.end;
+    i = copied - 1;
+  }
+  pieces.push(line.slice(copied));
+  const prose = parse.prepareInlineText(pieces.join(''));
+  let first = 0;
+  return function groupEnd(at) {
+    while (first < fields.length && fields[first].end <= at) first++;
+    const close = prose.scanInlineGroup(at - start);
+    const end = close === -1 ? -1 : start + close;
+    if (first === fields.length || (end !== -1 && end <= fields[first].open))
+      return end;
+    for (let next = first + 1; ; next++) {
+      if (next < fields.length && fields[next].open < end) continue;
+      const limit = fields[next]?.boundary ?? line.length;
+      const group = parse.prepareInlineText(line.slice(at, limit));
+      const length = group.scanInlineGroup(0);
+      if (length !== -1) return at + length;
+      // An unclosed group includes this pipe too.
+      if (limit === line.length) return -1;
+    }
+  };
+}
+
 // Mark payload characters before splitting or normalizing a row. Inline
 // constructs own their grammar; ordinary balanced groups and whole-cell quotes
 // retain the table's grouping rules. Offsets always refer to the input string.
@@ -15,9 +84,9 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
   const groups = [];
   let quote = null;
   let quoteStart;
-  let inline;
+  let groupEnd;
   let emptyCell = true;
-  let cellStart = 0;
+  let head = headAt(line, 0, delimiters);
   function failure(message, index) {
     protectedCharacters.fill(1, index);
     return {protectedCharacters, failure: {message, index}};
@@ -35,8 +104,8 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
     // A whole-cell quote preserves text, including active inline constructs.
     // A child's quotes must not close the containing cell quotation.
     if (lex.isInlineStart(line, i)) {
-      inline ??= parse.prepareInlineText(line);
-      const end = inline.scanInlineGroup(i);
+      groupEnd ??= inlineGroups(line, i, delimiters);
+      const end = groupEnd(i);
       if (end === -1)
         return failure('Unclosed inline construct in table row', i + 1);
       protectedCharacters.fill(1, i, end);
@@ -57,30 +126,11 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
         quote = null;
       continue;
     }
-    if (groups.length === 0 && char === '(') {
-      // Attribute groups must be adjacent to a real head, in a position where
-      // the row parser accepts that head. Whitespace after td/th begins prose.
-      const prefix = line.slice(cellStart, i).trimStart();
-      let end = -1;
-      if (prefix === 'td' || prefix === 'th') {
-        const length = taggedCellHeadLength(line.slice(i - 2), delimiters);
-        if (length > 2) end = i - 2 + length;
-      } else if (/^:?(?:-+|─+)$/.test(prefix)) {
-        end = lex.scanExpressionGroup(line, i);
-      } else if (
-        cellStart === 0 &&
-        ['tr', 'thead', 'tbody', 'tfoot'].includes(prefix)
-      ) {
-        end = lex.scanExpressionGroup(line, i);
-        const rest = end < 0 ? line : line.slice(end).trim();
-        if (prefix === 'tr' ? !delimiters.has(rest[0]) : rest !== '') end = -1;
-      }
-      if (end >= 0) {
-        protectedCharacters.fill(1, i, end);
-        i = end - 1;
-        emptyCell = false;
-        continue;
-      }
+    if (i === head?.open) {
+      protectedCharacters.fill(1, i, head.end);
+      i = head.end - 1;
+      emptyCell = false;
+      continue;
     }
     if (
       (char === '"' || (char === "'" && !followsWord)) &&
@@ -102,7 +152,7 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
       groups.pop();
     } else if (groups.length === 0 && delimiters.has(char)) {
       emptyCell = true;
-      cellStart = i + 1;
+      head = headAt(line, i + 1, delimiters);
       continue;
     }
     if (!/\s/.test(char)) emptyCell = false;

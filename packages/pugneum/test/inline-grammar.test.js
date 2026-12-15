@@ -4060,3 +4060,83 @@ test('committed diagnostics retain marker spans across formatting and label read
     );
   }
 });
+
+test('a disputed reference closing bracket cannot split a complete abbreviation', () => {
+  const defs = 'references\n  r /r\n';
+  const h = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const left of ['@[r \\@[x]', '@[r \\![x]', '@[r \\^[x]'])
+    for (const right of ['?(\\@[)] \\@[x)', '?(\\![)] t)', '?(\\^[)] \\![x)']) {
+      const label = h(left),
+        title = h(right);
+      assert.match(title, /<abbr title=/);
+      const item = left + ' ' + right;
+      assert.equal(parse.scanInlineGroup(item, 0), left.length, item);
+      assert.equal(h(item), label + ' ' + title, item);
+      assert.equal(
+        h('*(' + item + ')'),
+        '<strong>' + label + ' ' + title + '</strong>',
+        item,
+      );
+      const first = '*(' + left + ')';
+      for (const last of [right, '*(' + right + ')']) {
+        const joined = first + ' ' + last;
+        assert.equal(parse.scanInlineGroup(joined, 0), first.length, joined);
+        assert.equal(h(joined), h(first) + ' ' + h(last), joined);
+      }
+      assert.equal(
+        pg.render(defs + ':table\n  | ' + left + ' | ' + right + ' |', {
+          warnings: [],
+        }),
+        '<table><tbody><tr><td>' +
+          label +
+          '</td><td>' +
+          title +
+          '</td></tr></tbody></table>',
+        item,
+      );
+    }
+});
+
+test('a wrapper preserves the closing bracket of a complete rich label', () => {
+  const defs = 'references\n  r /r\n';
+  const h = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const child of ['?(\\@[)]', '*(\\@[)]', '~(\\![)]', '#(i \\^[)]']) {
+    const item = '@[r \\@[x] ' + child;
+    const html = h(item);
+    assert.equal(parse.scanInlineGroup(item, 0), item.length, item);
+    assert.match(html, /<\/a>$/);
+    for (const tail of ['', ' *(q)', ' *(\\@[)])']) {
+      const wrapped = '*(' + item + ')';
+      const s = wrapped + tail;
+      const after = tail ? ' ' + h(tail.slice(1)) : '';
+      assert.equal(parse.scanInlineGroup(s, 0), wrapped.length, s);
+      assert.equal(h(s), '<strong>' + html + '</strong>' + after, s);
+      const raw = lex('p ' + s);
+      assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), s);
+    }
+  }
+});
+
+test('balanced prose keeps the same complete children as a formatting wrapper', () => {
+  const h = (s) => pg.render('p ' + s).slice(3, -4);
+  for (const left of ['*(\\@[)])', '~(q v(\\@[)]))', '?(\\@[)] \\@[x)']) {
+    const right = '?(\\@[)])';
+    const pair = '~(' + left;
+    const whole = pair + ' ' + right;
+    const separate = h(pair) + ' ' + h(right);
+    assert.equal(parse.scanInlineGroup(whole, 0), pair.length, whole);
+    assert.equal(
+      h('*(' + whole + ')'),
+      '<strong>' + separate + '</strong>',
+      whole,
+    );
+    const ordinary = '*(p(' + left + ' ' + right + ')';
+    assert.equal(
+      h(ordinary),
+      '<strong>' +
+        separate.replace('<del>', 'p(').replace('</del> ', ') ') +
+        '</strong>',
+      ordinary,
+    );
+  }
+});

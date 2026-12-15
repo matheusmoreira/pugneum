@@ -6,6 +6,7 @@ const {
   copySourceIdentities,
 } = require('pugneum-error/source-registry');
 const nativeErrorStack = require('./native-error-stack');
+const sourceRegistry = Symbol.for('pugneum.sourceRegistry');
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayName = Object.getOwnPropertyDescriptor(
   typedArrayPrototype,
@@ -235,6 +236,8 @@ module.exports = function cloneGraph(root, options = {}) {
       value,
       options.materialize?.(value),
     );
+    // Preserve the accepted binding before allocation redirects its aliases.
+    const binding = ownDescriptors.get(sourceRegistry)?.value;
     let stackDescriptor;
     let lengthDescriptor;
     for (const [key, descriptor] of ownDescriptors) {
@@ -286,7 +289,12 @@ module.exports = function cloneGraph(root, options = {}) {
     }
     if (stackDescriptor) Object.defineProperty(copy, 'stack', stackDescriptor);
     // An identity can depend on the actual map installed on the owned copy.
-    copySourceIdentities(copy, value, options.sourceRegistries?.has(value));
+    copySourceIdentities(
+      copy,
+      value,
+      options.sourceRegistries?.has(value),
+      binding,
+    );
 
     trackPrototypes(value);
   }

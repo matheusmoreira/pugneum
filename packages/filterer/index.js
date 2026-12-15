@@ -1216,6 +1216,9 @@ function rememberBinaryInput(input, file, node, options, context) {
       rollback.stores.get(store).push([view, owner]);
     }
     rollback.files = null;
+    // Indexing the other attachments can invoke their raw getters. The
+    // rollback budget and the callback both need the current publisher.
+    options[filterLocations].afterCallback();
   }
   const store = backingStore.call(input);
   const views = rollback.stores.get(store) || [];
@@ -1526,7 +1529,8 @@ function createFilterContext(node, options, context, input, serialized) {
 
 function thrownCode(value) {
   try {
-    return value && typeof value.code === 'string' ? value.code : undefined;
+    const code = value?.code;
+    return typeof code === 'string' ? code : undefined;
   } catch (_) {
     return undefined;
   }
@@ -1534,7 +1538,8 @@ function thrownCode(value) {
 
 function thrownDetail(value) {
   try {
-    if (value && typeof value.message === 'string') return value.message;
+    const message = value?.message;
+    if (typeof message === 'string') return message;
   } catch (_) {
     // Fall through to the general coercion path.
   }
@@ -1554,9 +1559,9 @@ function attachCause(diagnostic, cause) {
   return diagnostic;
 }
 
-// Option and descriptor getters can edit published sources even when setup
-// fails. Refresh references before choosing the diagnostic's source.
-function setupErrorLocation(node, options) {
+// Getters can edit published sources during setup. Select the diagnostic's
+// publisher after the last read, including any formatting of a bad value.
+function setupLocation(node, options) {
   options[filterLocations].afterCallback();
   return nodeLocation(node, options);
 }
@@ -1565,7 +1570,7 @@ function descriptorError(name, message, node, options, cause) {
   const diagnostic = error(
     'INVALID_FILTER_DESCRIPTOR',
     `Filter '${name}' ${message}`,
-    setupErrorLocation(node, options),
+    setupLocation(node, options),
   );
   return cause === undefined ? diagnostic : attachCause(diagnostic, cause);
 }
@@ -1653,7 +1658,7 @@ function validateFilterType(resolved, name, node, options) {
       `Filter '${name}' has unknown type '${thrownDetail(
         resolved.type,
       )}' (must be text, html, pugneum, or syntax)`,
-      nodeLocation(node, options),
+      setupLocation(node, options),
     );
   }
 }
@@ -2107,7 +2112,6 @@ function runIncludeFilter(
       name,
       input,
       attrs,
-      node,
       options,
       createFilterContext(node, options).callback,
     );
@@ -2421,7 +2425,6 @@ function applyFilters(ast, filters, options, context) {
             name,
             text,
             attrs,
-            node,
             options,
             callback,
           );
@@ -2488,7 +2491,7 @@ function applyFilters(ast, filters, options, context) {
           context.compilation.assertWithin(
             'filterDepth',
             invocations.length,
-            nodeLocation(node, options),
+            setupLocation(node, options),
             'applying include filter chain',
           );
           for (let index = innermostIndex; index >= 0; index--) {
@@ -2594,7 +2597,7 @@ function validateIncludeFilterType(resolved, name, node, options) {
   }
 }
 
-function runFilter(resolved, name, input, attrs, node, options, context) {
+function runFilter(resolved, name, input, attrs, options, context) {
   let result;
   try {
     result = resolved.filter.call(resolved.receiver, input, attrs, context);
@@ -2603,12 +2606,14 @@ function runFilter(resolved, name, input, attrs, node, options, context) {
     // its intended identity; re-throw it unchanged rather than double-wrapping.
     // Guard ex defensively: a filter may `throw null`/`throw 42`, which has no
     // `.code`/`.message`.
-    if ((thrownCode(ex) || '').startsWith('PUGNEUM:')) throw ex;
+    if (thrownCode(ex)?.startsWith('PUGNEUM:')) throw ex;
+    // This error describes the callback itself. Its invocation snapshot
+    // predates any changes made by the callback or its thrown value.
     throw attachCause(
       error(
         'FILTER_ERROR',
         `Filter '${name}' failed: ${thrownDetail(ex)}`,
-        nodeLocation(node, options),
+        context.invocation,
       ),
       ex,
     );
@@ -2956,7 +2961,7 @@ function invalidFilterOptions(node, options, message, cause) {
   const diagnostic = error(
     'INVALID_FILTER_OPTIONS',
     message,
-    setupErrorLocation(node, options),
+    setupLocation(node, options),
   );
   return cause === undefined ? diagnostic : attachCause(diagnostic, cause);
 }
@@ -2966,10 +2971,23 @@ builtinFilters.verbatim = {type: 'html', filter: (text) => text};
 builtinFilters.text = {type: 'text', filter: (text) => text};
 
 function resolveFilter(name, filters, node, options) {
-  let candidate;
-  if (filters && Object.prototype.hasOwnProperty.call(filters, name)) {
-    candidate = filters[name];
-  } else if (name in builtinFilters) {
+  let supplied, candidate;
+  try {
+    supplied = filters && Object.hasOwn(filters, name);
+    if (supplied) candidate = filters[name];
+  } catch (cause) {
+    if (thrownCode(cause)?.startsWith('PUGNEUM:')) throw cause;
+    throw descriptorError(
+      name,
+      `descriptor could not be read: ${thrownDetail(cause)}`,
+      node,
+      options,
+      cause,
+    );
+  }
+  if (supplied)
+    return normalizeFilterDescriptor(candidate, name, node, options);
+  if (name in builtinFilters) {
     candidate = builtinFilters[name];
   } else {
     // Validate filter name before require() — only allow safe package name
@@ -2978,7 +2996,7 @@ function resolveFilter(name, filters, node, options) {
       throw error(
         'INVALID_FILTER_NAME',
         `Invalid filter name '${name}'`,
-        setupErrorLocation(node, options),
+        setupLocation(node, options),
       );
     }
 
@@ -2995,7 +3013,7 @@ function resolveFilter(name, filters, node, options) {
         throw error(
           'UNKNOWN_FILTER',
           `Unknown filter '${name}'`,
-          setupErrorLocation(node, options),
+          setupLocation(node, options),
         );
       }
       if (ex instanceof Error) throw ex;
@@ -3003,7 +3021,7 @@ function resolveFilter(name, filters, node, options) {
         error(
           'FILTER_LOAD_ERROR',
           `Filter '${name}' failed to resolve: ${thrownDetail(ex)}`,
-          setupErrorLocation(node, options),
+          setupLocation(node, options),
         ),
         ex,
       );
@@ -3017,7 +3035,7 @@ function resolveFilter(name, filters, node, options) {
         error(
           'FILTER_LOAD_ERROR',
           `Filter '${name}' failed to load: ${thrownDetail(ex)}`,
-          setupErrorLocation(node, options),
+          setupLocation(node, options),
         ),
         ex,
       );

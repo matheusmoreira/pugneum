@@ -803,6 +803,60 @@ test('the accepted provider outranks sibling overrides in either order', () => {
   }
 });
 
+test('a restored source and origin outrank other successors in either order', () => {
+  const source = 'img(src=A)';
+  for (const mode of ['override', 'edit', 'origin', 'lazy', 'ambiguous']) {
+    for (const first of mode === 'lazy' ? [false] : [true, false]) {
+      for (const reverse of [false, true]) {
+        const input = make(source);
+        const key = input.nodes[0].filename;
+        let reads = 0;
+        const sources = {
+          get [key]() {
+            assert.equal(this, sources);
+            reads++;
+            return source;
+          },
+        };
+        const options = mode === 'lazy' ? {sources} : {};
+        const root = first ? input : link.assemble(input, options);
+        const item = root.nodes.pop();
+        function project(doc, value, origin) {
+          if (mode === 'edit' || mode === 'origin') {
+            const copy = walk(doc, null, {clone: true});
+            filter.sources(copy)[key] = value;
+            if (mode === 'origin') filter.sources(copy)[origins][key] = origin;
+            return link.assemble(copy);
+          }
+          const overlay =
+            mode === 'lazy' && value === source ? sources : {[key]: value};
+          return link.assemble(doc, {sources: overlay});
+        }
+        const other = project(
+          root,
+          mode === 'origin' ? source : 'p B',
+          'other.pg',
+        );
+        const restored = project(other, source, 'host.pg');
+        const parts = [restored, other];
+        if (mode === 'ambiguous') {
+          // The text matches, but this copy still has a different origin.
+          filter.sources(restored)[origins][key] = 'other.pg';
+          parts.push(project(other, 'p C'));
+        }
+        if (reverse) parts.reverse();
+        const doc = link.assemble(block(...parts));
+        assert.equal(reads, 0);
+        const expected =
+          mode === 'ambiguous'
+            ? [key, '']
+            : [reverse ? key + ' [fragment 2]' : key, source];
+        reuseAllocation(doc, doc, item, expected);
+      }
+    }
+  }
+});
+
 test('reintroduced syntax publishes only its current registry', () => {
   const registry = Symbol.for('pugneum.sourceRegistry');
   for (const split of [true, false]) {

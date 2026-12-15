@@ -196,21 +196,36 @@ test('reference labels decode authored escapes once in their own contexts', () =
     );
   }
   for (const sigil of ['@', '!', '^']) {
-    const payload = `${sigil}[missing]`;
+    const open = sigil + '[missing';
     for (let count = 0; count <= 5; count++) {
-      const source =
-        definitions + 'p @[r ' + '\\'.repeat(count) + payload + '] tail';
-      assert.strictEqual(
-        render(source),
-        '<p><a href="/url">' +
-          '\\'.repeat(Math.floor(count / 2)) +
-          payload +
-          '</a> tail</p>',
-      );
-      assert.deepStrictEqual(expandedTokens(source).at(-1).loc.end, {
-        line: 3,
-        column: source.split('\n').at(-1).length + 1,
-      });
+      // Even runs leave a nested reference spelling that balances its own
+      // brackets. Odd runs print the opener and leave the next ] to the link.
+      const prefix = 'p @[r ' + '\\'.repeat(count) + open;
+      const label = '\\'.repeat(Math.floor(count / 2)) + open;
+      const escaped = count % 2 === 1;
+      for (const close of escaped ? [']', '\\]'] : [']']) {
+        const source = definitions + prefix + close + '] tail';
+        const short = escaped && close === ']';
+        assert.strictEqual(
+          render(source),
+          '<p><a href="/url">' +
+            label +
+            (short ? '</a>]' : ']</a>') +
+            ' tail</p>',
+        );
+        const tokens = expandedTokens(source);
+        assert.deepStrictEqual(
+          tokens.find((t) => t.type === 'end-ref-link').loc.start,
+          {
+            line: 3,
+            column: prefix.length + (short ? 0 : close.length) + 1,
+          },
+        );
+        assert.deepStrictEqual(tokens.at(-1).loc.end, {
+          line: 3,
+          column: source.split('\n').at(-1).length + 1,
+        });
+      }
     }
   }
   assert.strictEqual(
@@ -406,7 +421,7 @@ test('reference suppression follows rich children through folding and table scan
       '<strong><i>Read ^[draft ) example] here</i></strong>',
     ],
     [
-      '#(i Read \\![draft ) example] here)',
+      '#(i Read \\![draft \\) example] here)',
       '<i>Read ![draft ) example] here</i>',
     ],
     [
@@ -433,6 +448,13 @@ test('reference suppression follows rich children through folding and table scan
         '</td><td>next</td></tr></tbody></table>',
     );
   }
+  const short = '@[x #(i Read \\![draft ) example]';
+  const source = short + ' here)]';
+  assert.equal(parse.scanInlineGroup(source, 0), short.length);
+  assert.equal(
+    pg.render(definitions + 'p ' + source),
+    '<p><a href="/x"><i>Read ![draft </i> example</a> here)]</p>',
+  );
   const active = '#(b Read ![x](title=")") here)';
   assert.equal(
     pg.render(definitions + 'p ' + active),

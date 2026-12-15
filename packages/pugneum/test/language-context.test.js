@@ -54,28 +54,42 @@ test('reference labels allow standalone escaped openers before their own closing
   });
 });
 
-test('adjacent reference labels keep paired, standalone and nested escapes in their own elements', () => {
+test('adjacent reference labels distinguish escaped closers from nested brackets', () => {
   const refs = 'references\n  r /r\n';
   const cases = [
     ...Array(32).fill(['@[r \\![ here]', '![ here']),
-    ['@[r \\![first] \\@[ here]', '![first] @[ here'],
+    ['@[r \\![first] \\@[ here]', '![first', ' @[ here]'],
+    ['@[r \\![first\\] \\@[ here]', '![first] @[ here'],
     ['@[r \\![ first \\@[ second]', '![ first @[ second'],
     ['@[r @[nested \\![ here] end]', '@[nested ![ here] end'],
-    ['@[r \\@[label] and #(kbd \\![ here)]', '@[label] and <kbd>![ here</kbd>'],
-    ['@[r \\^[pair ) done] end]', '^[pair ) done] end'],
+    [
+      '@[r \\@[label] and #(kbd \\![ here)]',
+      '@[label',
+      ' and <kbd>![ here</kbd>]',
+    ],
+    [
+      '@[r \\@[label\\] and #(kbd \\![ here)]',
+      '@[label] and <kbd>![ here</kbd>',
+    ],
+    ['@[r \\^[pair ) done] end]', '^[pair ) done', ' end]'],
+    ['@[r \\^[pair ) done\\] end]', '^[pair ) done] end'],
   ];
   for (const folded of [true, false]) {
     const source =
       (folded ? 'p.\n  ' : 'p ') +
       cases.map(([item]) => item).join(folded ? '\n  ' : ' ');
     const html = cases
-      .map(([, label]) => '<a href="/r">' + label + '</a>')
+      .map(([, label, tail = '']) => '<a href="/r">' + label + '</a>' + tail)
       .join(folded ? '\n' : ' ');
     assert.equal(pg.render(refs + source), '<p>' + html + '</p>');
   }
   assert.equal(
     pg.render(refs + 'p ![r \\![paired] alt]'),
-    '<p><img src="/r" alt="\\![paired] alt"></p>',
+    '<p><img src="/r" alt="![paired"> alt]</p>',
+  );
+  assert.equal(
+    pg.render(refs + 'p ![r \\![paired\\] alt]'),
+    '<p><img src="/r" alt="![paired] alt"></p>',
   );
 });
 

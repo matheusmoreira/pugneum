@@ -219,6 +219,14 @@ function localRegistration(registry, scope, key, identify) {
   return match;
 }
 
+// Before the first projection the generation itself assigned the name.
+// A later projection may only move that occurrence from its assigned name.
+function assignedName(location, token) {
+  return location?.token === token && location.allocation
+    ? location.filename
+    : generatedProviders.get(token)?.filename;
+}
+
 // A Block can be off-tree while its registry acquires a local name. Index
 // registrations in both directions. Entries can still be masked or edited
 // through a public registry, so check the descriptors at acceptance time.
@@ -230,9 +238,7 @@ function generatedAllocation(block, registry, token, filename) {
   const allocation = location?.token === token && location.allocation;
   // The receiving registry may never have seen this occurrence's local
   // name. Trust the assigned spelling only while the field still has it.
-  const assigned = allocation
-    ? location.filename
-    : generatedProviders.get(token)?.filename;
+  const assigned = assignedName(location, token);
   if (assigned && assigned !== filename) return;
   const candidates = [];
   for (const name of registrationNames(registry, token)) {
@@ -336,11 +342,20 @@ function isGeneratedBinding(block, registry) {
 // A concrete occurrence already projected into this allocation has stronger
 // evidence than the provider it had when first generated. Keep that evidence
 // even for an unchanged spelling, without keeping the source graph alive.
-function acceptGeneratedAllocation(block, registry, filename, remember) {
+function acceptGeneratedAllocation(
+  block,
+  registry,
+  filename,
+  remember,
+  original,
+) {
   const identities = allocationRecords(registry)?.get(filename)?.identities;
   if (!identities && !generatedLocations.get(block)?.allocation) return;
   const token = Object.getOwnPropertyDescriptor(block, generatedOutput)?.value;
   if (!token || !hasGeneratedToken(registry, filename, token)) return;
+  // Divergent copies of one registration can have different names in
+  // this same map. A caller edit to another copy's name is not a projection.
+  if (assignedName(generatedLocations.get(block), token) !== original) return;
   const location = generatedLocation(block, token, remember);
   // Returning to the unprojected publisher also restores its local name.
   location.filename = filename;
@@ -1487,6 +1502,7 @@ function trackLocations(
           carrier,
           publisher,
           reference,
+          original: key,
           verified,
           directBody: body && role !== 'Block',
         });
@@ -1764,6 +1780,7 @@ function trackLocations(
             scope.local,
             scope.verified,
             remember,
+            scope.original,
           );
       }
       for (const [record, scope] of owners) {

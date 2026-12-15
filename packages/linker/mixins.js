@@ -136,7 +136,13 @@ class MixinExpander {
     if (location !== node) node.filename = location.filename;
     if (!this.ownership.sharedFilenames?.has(node)) return;
     if (role === 'Block')
-      acceptGeneratedAllocation(node, this.ownership.sources, node.filename);
+      acceptGeneratedAllocation(
+        node,
+        this.ownership.sources,
+        node.filename,
+        undefined,
+        this.ownership.sharedFilenames.get(node),
+      );
     if (role === 'Text' && site) remapScalarBody(node, site);
   }
 

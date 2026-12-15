@@ -536,7 +536,10 @@ function cloneAst(
         nodeTypes.get(source) === 'Block' &&
         Object.hasOwn(source, generatedOutput)
       )
-        generated.push(copy);
+        generated.push([
+          copy,
+          cloneGraph.readField(source, 'filename', fields),
+        ]);
       if (ownership.shared.has(source)) ownership.shared.add(copy);
       if (
         carriers &&
@@ -622,9 +625,15 @@ function cloneAst(
   }
   // Distinguish occurrences only after their actual carrier has projected
   // the filename. A shared template receives that projection when it runs.
-  for (const block of generated)
+  for (const [block, original] of generated)
     if (!ownership.sharedFilenames?.has(block))
-      acceptGeneratedAllocation(block, ownership.sources, block.filename);
+      acceptGeneratedAllocation(
+        block,
+        ownership.sources,
+        block.filename,
+        undefined,
+        original,
+      );
   // Shared records may still receive a location when a slot runs. Restore
   // those descriptors together with their materialized copies after expansion.
   for (const record of fixedCoordinates) {

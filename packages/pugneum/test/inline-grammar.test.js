@@ -4754,3 +4754,29 @@ test('an optional title in a link cannot consume a later paired example', () => 
         }
       }
 });
+
+test('an escaped example cannot take a bracket from a complete child link', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  for (const sigil of ['*', '?', '~', '#'])
+    for (const count of [1, 2, 4]) {
+      const word =
+        (sigil === '#' ? '#(i ' : sigil + '(') +
+        '\\@[)]' +
+        '\\!['.repeat(count) +
+        ')';
+      const close = ']'.repeat(count);
+      const title = '(title="' + close + '")';
+      const link = '@[r ' + word + ']' + title;
+      assert.equal(
+        h(link),
+        '<a href="/r" title="' + close + '">' + h(word) + '</a>',
+        link,
+      );
+      const full = '@[r ' + (sigil === '#' ? '#(i ' : sigil + '(') + '\\@[)])]';
+      for (const gap of ['', ' ', ' | ']) {
+        const s = '*(\\@[x' + gap + full + ')';
+        assert.equal(h(s), '<strong>@[x' + gap + h(full) + '</strong>', s);
+      }
+    }
+});

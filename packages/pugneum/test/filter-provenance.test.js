@@ -3009,6 +3009,7 @@ for (const stage of ['assembly', 'syntax']) {
           const prototype = Object.freeze({
             [key]: meta.registry,
             origins: meta.origins,
+            view: Object.create(Object.create(meta.origins)),
             shared: second.nodes.common,
           });
           Object.setPrototypeOf(first, prototype);
@@ -3016,6 +3017,7 @@ for (const stage of ['assembly', 'syntax']) {
           Object.defineProperties(first, {
             [key]: {value: null},
             origins: {get: () => assert.fail('read shadowing accessor')},
+            view: {value: null},
           });
         },
       );
@@ -3029,6 +3031,10 @@ for (const stage of ['assembly', 'syntax']) {
       assert.equal(Object.hasOwn(waiting, key), false);
       assert.equal(waiting[key], waiting.nodes.meta.registry);
       assert.equal(waiting.origins, waiting.nodes.meta.origins);
+      assert.equal(
+        Object.getPrototypeOf(Object.getPrototypeOf(waiting.view)),
+        waiting.origins,
+      );
     },
   );
 

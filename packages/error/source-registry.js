@@ -417,7 +417,7 @@ function acceptGeneratedAllocation(
   else location.allocation = identities.values().next().value;
 }
 
-function copySourceIdentities(copy, original, isRegistry) {
+function copySourceIdentities(copy, original, isRegistry, binding) {
   copyScalarInputs(copy, original);
   const implicit = implicitInputs.get(original);
   if (implicit && !Object.getOwnPropertyDescriptor(copy, registryKey)?.value)
@@ -429,12 +429,11 @@ function copySourceIdentities(copy, original, isRegistry) {
   if (generatedLocations.has(original)) {
     const copied = {...generatedLocations.get(original)};
     if (copied.binding) {
-      const before = Object.getOwnPropertyDescriptor(
-        original,
-        registryKey,
-      )?.value;
+      // Check the map accepted by preflight. A later getter can replace
+      // it on the input, and ownership can substitute a different map on
+      // the copy. Only the latter inherits the accepted restriction.
       const after = Object.getOwnPropertyDescriptor(copy, registryKey)?.value;
-      if (after && isGeneratedBinding(original, before))
+      if (after && isGeneratedBinding(original, binding))
         copied.binding = new WeakSet([after]);
       else delete copied.binding;
     }

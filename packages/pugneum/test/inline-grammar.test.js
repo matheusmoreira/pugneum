@@ -4652,3 +4652,58 @@ test('an unchanged abbreviation word keeps its boundary before more prose', () =
     }
   }
 });
+
+test('a later nested escape releases its closer before shortening an earlier child', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  for (const count of [1, 2, 4]) {
+    const term = '?(\\@[)]' + '\\!['.repeat(count) + ')';
+    assert.equal(h(term), '<abbr>@[)]' + '!['.repeat(count) + '</abbr>');
+    for (const tail of ['', ' y']) {
+      const s = '@[r ' + term + tail + '](title="' + ']'.repeat(count) + '")';
+      assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
+      assert.equal(
+        h(s),
+        '<a href="/r" title="' +
+          ']'.repeat(count) +
+          '">' +
+          h(term) +
+          tail +
+          '</a>',
+        s,
+      );
+    }
+    const prefix = '*(@[r ~((~(\\@[)]) ';
+    const s = prefix + term + '))])';
+    assert.equal(
+      h(s),
+      '<strong><a href="/r"><del>(<del>@[)]</del> ' +
+        h(term) +
+        ')</del></a></strong>',
+      s,
+    );
+  }
+});
+
+test('all titles share the same mandatory closing bracket while scanning a label', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  const first = '?(\\@[)] t)';
+  for (const next of ['?(*(\\@[)]) \\@[)', '?(\\@[)] \\@[)'])
+    for (const tail of [' y', '']) {
+      const pair = first + ' ' + next + tail;
+      const expected = h(first) + ' ' + h(next) + tail;
+      for (const [a, b, start, end] of [
+        ['', '', '', ''],
+        ['*(', ')', '<strong>', '</strong>'],
+        ['~((', '))', '<del>(', ')</del>'],
+      ]) {
+        const s = '@[r ' + a + pair + b + ']';
+        assert.equal(
+          h(s),
+          '<a href="/r">' + start + expected + end + '</a>',
+          s,
+        );
+      }
+    }
+});

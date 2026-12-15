@@ -1597,8 +1597,46 @@ test('a detached generated Block cannot lend its declaration a source', () => {
     if (!fresh) {
       doc.nodes.push(donor);
       const [[name, frame]] = imageWarnings(doc);
-      assert.notEqual(name, key);
+      // Assembly may already have moved the unrelated publisher.
+      assert.notEqual(name, doc.nodes[0].filename, mode);
       assert.equal(frame, source, mode);
+    }
+  }
+});
+
+test('syntax preserves a failed registration on either side of a callback', () => {
+  const source = 'mixin card\n  img(src=x)';
+  for (const reverse of [false, true]) {
+    for (const nested of [false, true]) {
+      for (const local of [false, true]) {
+        const donor = link.assemble(generate(source));
+        const target = link.assemble(generate(source));
+        const original = donor.nodes.pop();
+        target.nodes.pop();
+        const key = original.filename;
+        const [card] = original.nodes;
+        const nodes = reverse ? [target, donor] : [donor, target];
+        const doc = link.assemble({type: 'Block', nodes});
+        // The third generation shares a spelling and text with the merged
+        // entry. Neither contributor published this enclosing Block.
+        const holder = generate(source).nodes.pop();
+        const [reuse] = parseAt(':reuse', local ? key : 'host.pg').nodes;
+        holder.nodes = [nested ? reuse : card];
+        doc.nodes.push(nested ? holder : reuse, ...parseAt('+card').nodes);
+        card.block.nodes.push(...parseAt(':probe', key).nodes);
+        const seen = [];
+        filter(doc, {
+          reuse: {type: 'syntax', filter: () => [nested ? card : holder]},
+          probe: probeSource(seen),
+        });
+        assert.deepEqual(seen, [[key, '']]);
+        assert.deepEqual(imageWarnings(doc), seen);
+        doc.nodes.push(donor);
+        assert.deepEqual(
+          imageWarnings(doc).map(([, source]) => source),
+          [source],
+        );
+      }
     }
   }
 });

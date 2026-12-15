@@ -439,3 +439,58 @@ test('pending literal punctuation cannot replace an element error with a row err
       }
     }
 });
+
+test('table argument quoting preserves a quoted abbreviation term', () => {
+  const define = 'mixin show(x)\n  b #{x}\n';
+  for (const quote of ["'", '"'])
+    for (const [before, after, tag] of [
+      ['', '', ''],
+      ['*(', ')', 'strong'],
+      ['#(i ', ')', 'i'],
+    ])
+      for (const count of [0, 1, 2, 3]) {
+        const value = 'a' + '\\'.repeat(count) + '#{x}';
+        const visible = 'a' + '\\'.repeat(Math.floor(count / 2)) + '#{x}';
+        const item =
+          '?(' +
+          quote +
+          before +
+          '#(+show(' +
+          value +
+          '))' +
+          after +
+          quote +
+          ' title|end)';
+        const child = '<b>' + visible + '</b>';
+        const html =
+          '<abbr title="title|end">' +
+          (tag ? '<' + tag + '>' + child + '</' + tag + '>' : child) +
+          '</abbr>';
+        assert.equal(parse.scanInlineGroup(item, 0), item.length, item);
+        const view = parse.prepareInlineText(item);
+        assert.equal(view.scanInlineGroup(0), item.length, item);
+        assert.equal(parse.prepareInlineText(view.text).text, view.text, item);
+        const raw = lex(define + 'p ' + view.text);
+        assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
+        assert.equal(
+          pg.render(define + 'p ' + view.text),
+          '<p>' + html + '</p>',
+          item,
+        );
+        const table =
+          ':table\n  caption ' + item + '\n  | ' + item + ' | next |';
+        const expected =
+          '<table><caption>' +
+          html +
+          '</caption><tbody><tr><td>' +
+          html +
+          '</td><td>next</td></tr></tbody></table>';
+        for (const source of [
+          table,
+          'mixin outer(x)\n  ' +
+            table.replaceAll('\n', '\n  ') +
+            '\n+outer(Bound)',
+        ])
+          assert.equal(pg.render(define + source), expected, source);
+      }
+});

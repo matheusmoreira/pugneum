@@ -157,13 +157,24 @@ describe('README examples', () => {
   });
 
   test('every Pugneum fence compiles', () => {
-    assert.strictEqual(pugneumExamples.length, 43);
+    assert.strictEqual(pugneumExamples.length, 44);
     for (const example of pugneumExamples) {
       assert.doesNotThrow(
         () => renderExample(example),
         `${example.heading} example at README.md:${example.line}`,
       );
     }
+  });
+
+  test('the documented bracket escape selects the full name', () => {
+    const example = pugneumExamples.find((entry) =>
+      entry.source.includes('doc@[x] /full'),
+    );
+    assert.ok(example);
+    assert.strictEqual(
+      renderExample(example),
+      '<p><a href="/short">doc@[x</a> or <a href="/full">Read more</a></p>',
+    );
   });
 
   test('corrected cross-feature examples reach their advertised behavior', () => {

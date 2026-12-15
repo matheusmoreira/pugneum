@@ -840,6 +840,20 @@ test('typed arrays stop numeric lookup through ordinary records', () => {
   }
 });
 
+test('typed arrays retain digit names that are not canonical indices', () => {
+  const item = {};
+  const bytes = new Uint8Array([7]);
+  const names = ['01', '9007199254740993', '1000000000000000000000'];
+  for (const key of names) bytes[key] = item;
+  const view = Object.create(bytes);
+  const copy = walk({...block(), bytes, item, view}, null, {clone: true});
+  assert.equal(Object.getPrototypeOf(copy.view), copy.bytes);
+  for (const key of names) {
+    assert.equal(copy.bytes[key], copy.item);
+    assert.equal(copy.view[key], copy.item);
+  }
+});
+
 test('replacement ownership ignores aliases hidden behind a typed array', () => {
   const original = {...block(), item: {}};
   const parent = Object.create(Uint8Array.prototype, {

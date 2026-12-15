@@ -3183,6 +3183,181 @@ test('a declaration compares live publishers with its accepted origins', () => {
   }
 });
 
+for (const stage of ['filter', 'syntax']) {
+  test(stage + ' compares origin tables without forcing their entries', () => {
+    const source = 'mixin card\n  img(src=x)';
+    const origins = Symbol.for('pugneum.generatedSourceOrigins');
+    for (const side of ['data', 'publisher', 'declaration', 'both']) {
+      for (const change of [
+        'none',
+        'origin',
+        'source receiver',
+        'origin receiver',
+      ]) {
+        const donor = link.assemble(generate(source));
+        const [card] = donor.nodes.pop().nodes;
+        const key = card.filename;
+        const registry = filter.sources(card);
+        const table = registry[origins];
+        let reads = 0;
+        function text() {
+          assert.equal(this, registry);
+          reads++;
+          return source;
+        }
+        function origin() {
+          assert.fail('compared a filename by calling its origin getter');
+        }
+        Object.defineProperty(registry, key, {get: text});
+        Object.defineProperty(table, key, {get: origin});
+        const live = walk(donor, null, {clone: true});
+        const published = filter.sources(live);
+        const other = published[origins];
+        if (change === 'origin')
+          Object.defineProperty(other, key, {value: 'other.pg'});
+        if (change === 'source receiver')
+          Object.defineProperty(published, key, {get: text});
+        if (change === 'origin receiver')
+          Object.defineProperty(other, key, {get: origin});
+        for (const [name, map] of [
+          ['publisher', published],
+          ['declaration', registry],
+        ]) {
+          if (side !== name && side !== 'both') continue;
+          const accepted = map[origins];
+          Object.defineProperty(map, origins, {
+            get() {
+              assert.equal(this, map);
+              return accepted;
+            },
+          });
+        }
+        card.meta = Object.freeze({registry, table});
+        card.block.nodes.push(...parseAt(':probe', key).nodes);
+        const doc = parseAt('+card');
+        const [reuse] = parseAt(':reuse').nodes;
+        doc.nodes.unshift(live, stage === 'syntax' ? reuse : card);
+        const seen = [];
+        filter(doc, {
+          reuse: {type: 'syntax', filter: () => [card]},
+          probe: probeSource(seen),
+        });
+        const match = change === 'none';
+        assert.equal(reads, Number(match));
+        assert.deepEqual(seen, [[key, match ? source : '']], side);
+        if (stage === 'syntax') {
+          const [accepted] = reuse.nodes;
+          const retained = filter.sources(accepted);
+          assert.equal(retained === published, match);
+          assert.equal(accepted.meta.registry, retained);
+          assert.equal(accepted.meta.table, retained[origins]);
+        }
+        assert.deepEqual(imageWarnings(doc), seen);
+        assert.equal(
+          render(doc),
+          '<img src="x">' + (match ? 'found' : 'missing'),
+        );
+      }
+    }
+  });
+}
+
+test('a declaration compares the origin tables accepted during linking and rendering', () => {
+  const source = 'mixin card\n  img(src=x)';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const stage of [link, link.resolve, link.assemble, walk, render]) {
+    for (const side of ['publisher', 'declaration']) {
+      for (const edit of ['getter', 'delete', 'replace']) {
+        const donor = link.assemble(generate(source));
+        const [card] = donor.nodes.pop().nodes;
+        const key = card.filename;
+        const live = walk(donor, null, {clone: true});
+        const registry = filter.sources(side === 'publisher' ? live : card);
+        const table = registry[origins];
+        let reads = 0;
+        if (edit === 'getter')
+          Object.defineProperty(registry, origins, {
+            get() {
+              assert.equal(++reads, 1);
+              return table;
+            },
+          });
+        else
+          Object.defineProperty(card.block.nodes[0], 'filename', {
+            get() {
+              if (edit === 'delete') delete registry[origins];
+              else Object.defineProperty(registry, origins, {value: {}});
+              return key;
+            },
+          });
+        const doc = parseAt('+card');
+        doc.nodes.unshift(live, card);
+        if (stage === render) {
+          assert.throws(
+            () => render(doc, {compilationLimits: {outputBytes: 0}}),
+            {
+              code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+              filename: key,
+              source,
+            },
+          );
+        } else {
+          const copy =
+            stage === walk
+              ? walk(doc, null, {clone: true})
+              : stage === link.assemble
+              ? link.assemble(doc)
+              : doc;
+          assert.deepEqual(
+            imageWarnings(copy, stage === link ? link : link.resolve),
+            [[key, source]],
+            side,
+          );
+        }
+        assert.equal(reads, Number(edit === 'getter'));
+      }
+    }
+  }
+});
+
+test('a callback can revoke or restore an origin table match', () => {
+  const source = 'mixin card\n  img(src=x)';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const side of ['publisher', 'declaration']) {
+    for (const restore of [false, true]) {
+      const donor = link.assemble(generate(source));
+      const [card] = donor.nodes.pop().nodes;
+      const key = card.filename;
+      const live = walk(donor, null, {clone: true});
+      const registry = filter.sources(side === 'publisher' ? live : card);
+      const table = registry[origins];
+      const other = {[key]: 'other.pg'};
+      let current = restore ? other : table;
+      Object.defineProperty(registry, origins, {get: () => current});
+      card.block.nodes.push(...parseAt(':probe\n:edit\n:probe', key).nodes);
+      const doc = parseAt('+card');
+      doc.nodes.unshift(live, card);
+      const seen = [];
+      filter(doc, {
+        probe: probeSource(seen),
+        edit: {
+          type: 'text',
+          filter() {
+            assert.equal(seen.length, 1);
+            current = restore ? table : other;
+            return '';
+          },
+        },
+      });
+      assert.deepEqual(seen, [
+        [key, restore ? '' : source],
+        [key, restore ? source : ''],
+      ]);
+      assert.deepEqual(imageWarnings(doc), [seen[1]]);
+    }
+  }
+});
+
 test('a later syntax getter cannot supply an absent registration', () => {
   const source = 'mixin card\n  img(src=x)';
   const binding = Symbol.for('pugneum.sourceRegistry');

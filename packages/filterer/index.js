@@ -185,6 +185,7 @@ function validateGeneratedAst(
   const accepted = {
     fields: fields || new WeakMap(),
     attachments: fields ? syntax.attachments : syntaxAttachments(),
+    inBody: context.inBody,
   };
   const input = context.inputs.view(invocation);
   const root = Array.isArray(ast)
@@ -371,10 +372,29 @@ function filterInputs(fields) {
     return view(record, tree);
   }
 
+  // The validated list may move to a rewritten invocation or through a
+  // compiler-created wrapper. Keep its accepted slots and descendants on
+  // the new Block edge without reviving attachments of the old Filter.
+  function bindBlock(record, accepted) {
+    live.set(record, accepted);
+    accepted.attachments.add(record, 'nodes');
+    cloneGraph.readField(record, 'nodes', accepted.fields);
+  }
+
   return {
     add(record, role, parent, accepted = initial) {
-      if (filterFields[role]?.outputs || live.has(parent))
+      // A generated tree starts a new validation. Only an enclosing filter
+      // consumes its whole result. Otherwise retain each filter's own inputs.
+      if (
+        accepted.inBody ||
+        filterFields[role]?.outputs ||
+        live.get(parent) === accepted
+      )
         live.set(record, accepted);
+    },
+    wrap(record, parent) {
+      const accepted = live.get(parent);
+      if (accepted) bindBlock(record, accepted);
     },
     attachment(record, key) {
       if (live.has(record)) initial.attachments.add(record, key);
@@ -391,17 +411,19 @@ function filterInputs(fields) {
       live.delete(record);
       output.delete(record);
     },
-    // Rewrites have fresh values and children. Keep only the coordinates
-    // that the new role inherited from the invocation.
-    rewritten(record, location) {
+    // Inherit only the invocation coordinates that survived the rewrite.
+    rewritten(record, location, accepted) {
       const active = live.get(record);
-      if (!live.delete(record) || location) return;
+      if (!live.delete(record)) return;
+      if (accepted?.inBody) bindBlock(record, accepted);
+      if (location) return;
       const captured = active.fields.get(record);
       if (!captured) return;
       const retained = new Map();
       for (const key of locationFields)
         if (captured.has(key)) retained.set(key, captured.get(key));
-      if (retained.size) {
+      if (accepted?.inBody) accepted.fields.set(record, retained);
+      else if (retained.size) {
         output.set(record, retained);
         retainedCoordinates = true;
       }
@@ -705,14 +727,7 @@ function acceptGeneratedOutput(
     if (parents) {
       const parent = parents.get(record);
       ownRecord(context.ownedNodes, record, parent);
-      // The top level replaces the invocation's body. Start a new input
-      // lifetime only at a filter inside the accepted result.
-      context.inputs.add(
-        record,
-        role,
-        parent === invocation ? undefined : parent,
-        accepted,
-      );
+      context.inputs.add(record, role, parent, accepted);
     }
     // A mutable syntax result transfers the invocation itself. Its metadata
     // can still belong to a private graph from an earlier public pass.
@@ -724,7 +739,7 @@ function acceptGeneratedOutput(
     if (validateCopy && !(role === 'Text' && Object.hasOwn(record, scalarBody)))
       context.inputOrigins.set(record, null);
   }
-  return {ast, records, inheritLocation};
+  return {ast, records, inheritLocation, accepted};
 }
 
 function createSourceState(options, root, ownedRegistries) {
@@ -1010,6 +1025,7 @@ function syntaxSources(node, records, parents, locations, context) {
           rememberNode(declaration, context);
           writeFilterField(declaration, 'block', block);
           context.inputs.project(declaration, 'block', block);
+          context.inputs.wrap(block, declaration);
           const children = context.ownedNodes.get(declaration);
           children[children.indexOf(record)] = block;
           context.ownedNodes.set(block, [record]);
@@ -1723,7 +1739,7 @@ function writeFilterField(node, key, value) {
     });
 }
 
-function rewriteFilter(node, type, value, context, location) {
+function rewriteFilter(node, type, value, context, {location, accepted} = {}) {
   const role = context.inputs.view(node).type;
   const {remove, lineFlag} = filterFields[role].outputs[type];
   const scalar = type === 'text' || type === 'html';
@@ -1745,7 +1761,7 @@ function rewriteFilter(node, type, value, context, location) {
     for (const field of locationFields)
       writeFilterField(node, field, location[field]);
   if (scalar) setFilterOutputType(node, type, context);
-  context.inputs.rewritten(node, location);
+  context.inputs.rewritten(node, location, accepted);
 }
 
 function applyFilterResult(
@@ -1820,13 +1836,10 @@ function applyFilterResult(
       // A newly parsed source belongs to this pass's registry, even inside
       // independently retained syntax. Keep the carrier on the rewritten
       // Block, or on the parser's own Block if the invocation cannot hold it.
-      rewriteFilter(
-        node,
-        type,
-        wrap ? [ast] : ast.nodes,
-        context,
-        wrap ? undefined : generatedLocation,
-      );
+      rewriteFilter(node, type, wrap ? [ast] : ast.nodes, context, {
+        location: wrap ? undefined : generatedLocation,
+        accepted: candidate.accepted,
+      });
       Object.defineProperty(wrap ? ast : node, generatedOutput, {
         configurable: true,
         value: generated.token,
@@ -1901,7 +1914,7 @@ function applyFilterResult(
         nodeLocation(node, options),
         `accepting AST output from filter '${name}'`,
       );
-      const {ast, records, inheritLocation} = acceptGeneratedOutput(
+      const {ast, records, inheritLocation, accepted} = acceptGeneratedOutput(
         result,
         candidate,
         node,
@@ -1930,7 +1943,8 @@ function applyFilterResult(
           }
         : node;
       if (wrap) ownRecord(context.ownedNodes, block, node);
-      rewriteFilter(node, type, wrap ? [block] : ast, context);
+      rewriteFilter(node, type, wrap ? [block] : ast, context, {accepted});
+      if (wrap) context.inputs.wrap(block, node);
       if (sources) {
         retainBlockSources(block, sources, locations, wrap ? node : undefined);
         sourceRegistries.bindGeneratedSource(block, sources, (location) =>
@@ -2539,6 +2553,7 @@ function handleNestedFilters(
   ) {
     applyFilters(node.block, filters, options, {
       ...context,
+      inBody: true,
       baseDepth: nodeDepth + 1,
       mixinContext,
     });

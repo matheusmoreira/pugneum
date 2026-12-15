@@ -570,10 +570,10 @@ function cloneAst(
         carriers?.set(copy, undefined);
       } else if (
         carriers &&
-        (nodeTypes.get(source) === 'Block' ||
-          nodeTypes.get(source) === 'Mixin') &&
-        retainedSources in source
+        (nodeTypes.get(source) === 'Block' || nodeTypes.get(source) === 'Mixin')
       ) {
+        // Use the binding accepted for name allocation even if a later
+        // getter removed it from the record or its prototype.
         const carrier = cloneGraph.readField(source, retainedSources, fields);
         // A declaration waiting for its own publisher also stops an
         // enclosing rename, even when it has no projection of its own.

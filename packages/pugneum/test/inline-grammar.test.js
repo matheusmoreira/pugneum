@@ -4631,3 +4631,24 @@ test('following words cannot take the closing bracket of the label being scanned
     );
   }
 });
+
+test('an unchanged abbreviation word keeps its boundary before more prose', () => {
+  const h = (s) => pg.render('p ' + s, {warnings: []}).slice(3, -4);
+  for (const word of ['?(\\@[)]\\@[)', '?(\\^[)]\\![x)', '?(*(\\@[)])\\^[)']) {
+    const visible = h(word);
+    for (const tail of ['] q', ' y]', '] q *(t)', ' *(x])', '] *(y)']) {
+      assert.equal(
+        parse.scanInlineGroup(word + tail, 0),
+        word.length,
+        word + tail,
+      );
+      assert.equal(
+        h(word + tail),
+        visible +
+          (tail[0] === ']' ? '] ' : ' ') +
+          h(tail.slice(tail[0] === ']' ? 2 : 1)),
+        word + tail,
+      );
+    }
+  }
+});

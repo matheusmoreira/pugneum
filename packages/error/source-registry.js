@@ -1614,6 +1614,10 @@ function trackLocations(
         } else if (parent && !scope.verified && !scope.carrier) {
           scope.local = parent.local;
         }
+        // A waiting declaration changes the carrier just like a private
+        // Block, but has no source map to publish in a preflight preview.
+        scope.isolated =
+          scope.local !== registry || scope.local === independentInput;
       }
     }
     return {outer, scopes, owners, select, localize};
@@ -1717,9 +1721,10 @@ function trackLocations(
         // and leave the caller's bindings unpublished.
         let preview;
         for (const [node, owner] of owners) {
-          if (owner.local === owner.registry) continue;
+          if (!owner.isolated) continue;
           carriers.owners.set(node, owner.local);
-          (preview ??= new Set(carriers.registries)).add(owner.local);
+          if (owner.local !== independentInput)
+            (preview ??= new Set(carriers.registries)).add(owner.local);
         }
         if (preview) {
           for (const [registry, blocks] of publishers) {
@@ -1737,7 +1742,7 @@ function trackLocations(
         return {
           coordinates: current,
           preview,
-          carrier: scope.local === scope.registry ? carrier : scope.local,
+          carrier: scope.isolated ? scope.local : carrier,
         };
       });
     },
@@ -1858,8 +1863,7 @@ function trackLocations(
           );
       }
       for (const [record, scope] of owners) {
-        if (scope.local === scope.registry && scope.local !== independentInput)
-          continue;
+        if (!scope.isolated) continue;
         const edge = edges.get(record);
         if (edge.parent === invocation) edge.local = scope.local;
         carriers.owners.set(record, scope.local);

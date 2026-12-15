@@ -333,6 +333,99 @@ test('layout substitution preserves the authored inputs of each root', () => {
   }
 });
 
+test('included documents contribute their authored inputs to the host', () => {
+  for (const extendsLayout of [false, true]) {
+    for (const mode of [
+      'implicit',
+      'nested',
+      'host',
+      'child',
+      'sibling',
+      'later',
+    ]) {
+      let reads = 0;
+      const sources = Object.freeze({
+        get 'child.pg'() {
+          assert.equal(this, sources);
+          return 'frame ' + ++reads;
+        },
+      });
+      function publish(root) {
+        const pending = root.nodes;
+        root.nodes = parseAt(':gen').nodes;
+        filter(
+          root,
+          {gen: {type: 'pugneum', filter: () => 'p Other'}},
+          {sources},
+        );
+        root.nodes = pending;
+      }
+      function prepare(value) {
+        const root = parseAt(
+          extendsLayout ? 'extends layout.pg\nblock content' : '',
+          'child.pg',
+        );
+        const slot = extendsLayout ? root.nodes[1] : root;
+        const [outer] = parseAt(':outer:text\n  ' + value, 'child.pg').nodes;
+        slot.nodes = [outer.block];
+        filter(root, {}, {sources});
+        slot.nodes = [outer];
+        return root;
+      }
+      const child = prepare('included');
+      if (mode === 'child') publish(child);
+      if (extendsLayout)
+        child.nodes[0].file.ast = parseAt('block content', 'layout.pg');
+      const host = parseAt('include child.pg');
+      if (mode === 'host') publish(host);
+      if (mode === 'sibling') host.nodes.push(make('p Other'));
+      host.nodes[0].file.ast = child;
+      let entry = host;
+      if (mode === 'nested') {
+        entry = parseAt(
+          'extends page.pg\nblock main\n  include host.pg',
+          'entry.pg',
+        );
+        entry.nodes[0].file.ast = parseAt('block main', 'page.pg');
+        entry.nodes[1].nodes[0].file.ast = host;
+      }
+      const assembled = link.assemble(entry, {sources});
+      assert.equal(
+        !!filter.sources(assembled),
+        ['host', 'child', 'sibling'].includes(mode),
+      );
+      for (const doc of [walk(assembled, null, {clone: true}), assembled]) {
+        if (mode === 'later') publish(doc);
+        const foreign = prepare('foreign');
+        doc.nodes.push((extendsLayout ? foreign.nodes[1] : foreign).nodes[0]);
+        const seen = [];
+        reads = 0;
+        filter(
+          doc,
+          {
+            outer: {
+              type: 'text',
+              filter(value, attrs, {invocation, body}) {
+                seen.push([value, invocation.source, body.source, reads]);
+                return value;
+              },
+            },
+          },
+          {sources},
+        );
+        assert.deepEqual(
+          seen,
+          [
+            ['included', 'frame 1', 'frame 1', 1],
+            ['foreign', 'frame 2', 'frame 3', 3],
+          ],
+          mode,
+        );
+      }
+    }
+  }
+});
+
 test('an include reserves its visible data path while the edge is live', () => {
   for (const first of [true, false]) {
     for (const mode of ['own', 'shadow', 'accessor', 'inherited']) {

@@ -3609,11 +3609,15 @@ test('committed diagnostics retain marker spans across formatting and label read
   }
 });
 
-test('a disputed reference closing bracket cannot split a complete abbreviation', () => {
+test('a reference closing bracket cannot split a complete abbreviation', () => {
   const defs = 'references\n  r /r\n';
   const h = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
   for (const left of ['@[r \\@[x]', '@[r \\![x]', '@[r \\^[x]'])
-    for (const right of ['?(\\@[)] \\@[x)', '?(\\![)] t)', '?(\\^[)] \\![x)']) {
+    for (const right of [
+      '?(\\@[\\)] \\@[x)',
+      '?(\\![\\)] t)',
+      '?(\\^[\\)] \\![x)',
+    ]) {
       const label = h(left),
         title = h(right);
       assert.match(title, /<abbr title=/);
@@ -3649,11 +3653,11 @@ test('a wrapper preserves the closing bracket of a complete rich label', () => {
   const defs = 'references\n  r /r\n';
   const h = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
   for (const child of ['?(\\@[)]', '*(\\@[)]', '~(\\![)]', '#(i \\^[)]']) {
-    const item = '@[r \\@[x] ' + child;
+    const item = '@[r \\@[x\\] ' + child;
     const html = h(item);
     assert.equal(parse.scanInlineGroup(item, 0), item.length, item);
     assert.match(html, /<\/a>$/);
-    for (const tail of ['', ' *(q)', ' *(\\@[)])']) {
+    for (const tail of ['', ' *(q)', ' *(\\@[\\)])']) {
       const wrapped = '*(' + item + ')';
       const s = wrapped + tail;
       const after = tail ? ' ' + h(tail.slice(1)) : '';
@@ -3667,9 +3671,9 @@ test('a wrapper preserves the closing bracket of a complete rich label', () => {
 
 test('balanced prose keeps the same complete children as a formatting wrapper', () => {
   const h = (s) => pg.render('p ' + s).slice(3, -4);
-  for (const left of ['*(\\@[)])', '~(q v(\\@[)]))', '?(\\@[)] \\@[x)']) {
-    const right = '?(\\@[)])';
-    const pair = '~(' + left;
+  for (const left of ['*(\\@[\\)])', '~(q v(\\@[\\)]))', '?(\\@[\\)] \\@[x)']) {
+    const right = '?(\\@[\\)])';
+    const pair = '~(' + left + ')';
     const whole = pair + ' ' + right;
     const separate = h(pair) + ' ' + h(right);
     assert.equal(parse.scanInlineGroup(whole, 0), pair.length, whole);
@@ -3678,19 +3682,17 @@ test('balanced prose keeps the same complete children as a formatting wrapper', 
       '<strong>' + separate + '</strong>',
       whole,
     );
-    const ordinary = '*(p(' + left + ' ' + right + ')';
+    const ordinary = '*(p(' + left + ' ' + right + '))';
     assert.equal(
       h(ordinary),
-      '<strong>' +
-        separate.replace('<del>', 'p(').replace('</del> ', ') ') +
-        '</strong>',
+      '<strong>' + 'p(' + h(left) + ' ' + h(right) + ')' + '</strong>',
       ordinary,
     );
   }
 });
 
 test('an earlier escape cannot shorten a complete following abbreviation', () => {
-  const title = '?(\\@[)] t)';
+  const title = '?(\\@[\\)] t)';
   const full = '<abbr title="t">@[)]</abbr>';
   const render = (s) => pg.render('references\n  r /r\n' + s, {warnings: []});
   for (const left of [
@@ -3699,7 +3701,7 @@ test('an earlier escape cannot shorten a complete following abbreviation', () =>
     '@(/ \\^[x)',
     '*(\\@[*(a)x)',
     '*(~(\\@[)])',
-    '@[r \\@[x] *(\\@[)]',
+    '@[r \\@[x\\] *(\\@[)]',
   ]) {
     const first = render('p ' + left).slice(3, -4);
     assert.equal(parse.scanInlineGroup(left, 0), left.length, left);
@@ -3744,34 +3746,36 @@ test('an earlier escape cannot shorten a complete following abbreviation', () =>
       pair,
     );
   }
-  const nested = '*(\\@[x) ' + title + '])';
+  const nested = '*(\\@[x\\) ' + title + '])';
   assert.equal(parse.scanInlineGroup(nested, 0), nested.length);
   assert.equal(
     render('p ' + nested),
     '<p><strong>@[x) ' + full + ']</strong></p>',
   );
-  // No earlier close is available here. The abbreviation must leave
-  // the final parenthesis for the outer element.
+  // A complete title cannot supply a missing outer close.
+  assert.throws(() => render('p *(\\@[x] ' + title), {
+    code: 'PUGNEUM:NO_END_BRACKET',
+  });
   assert.equal(
-    render('p *(\\@[x] ' + title),
+    render('p *(\\@[x] ?(\\@[)] t)'),
     '<p><strong>@[x] <abbr>@[</abbr>] t</strong></p>',
   );
 });
 
-test('a rich label recovers its child before splitting a later group', () => {
+test('a rich label keeps its child before a later group', () => {
   const render = (s) =>
     pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
   for (const child of ['*(\\@[)]', '#(i \\^[)]', '~(\\![q)]']) {
-    const left = '@[r \\@[x] ' + child,
+    const left = '@[r \\@[x\\] ' + child,
       first = render(left);
     assert.match(first, /<\/a>$/);
     for (const next of [
-      '*(\\@[)])',
-      '?(\\@[)])',
-      '?(\\@[)] t)',
-      '*(?(\\@[)] t))',
-      '@(url \\@[)])',
-      '#(i \\^[)])',
+      '*(\\@[\\)])',
+      '?(\\@[\\)])',
+      '?(\\@[\\)] t)',
+      '*(?(\\@[\\)] t))',
+      '@(url \\@[\\)])',
+      '#(i \\^[\\)])',
     ]) {
       assert.equal(parse.scanInlineGroup(next, 0), next.length, next);
       const pair = left + ' ' + next,
@@ -3795,18 +3799,18 @@ test('a rich label recovers its child before splitting a later group', () => {
   }
 });
 
-test('a complete following group can start inside a disputed term', () => {
+test('an adjacent group starts at the first unescaped term closer', () => {
   const h = (s) =>
     pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
-  for (const first of ['?(*(\\@[)])', '@[r \\@[x] ?(\\@[)]']) {
+  for (const first of ['?(*(\\@[)])', '@[r \\@[x\\] ?(\\@[)]']) {
     const left = h(first);
     assert.equal(parse.scanInlineGroup(first, 0), first.length, first);
     for (const second of [
-      '?(\\@[)] t)',
-      '?(*(\\@[)]) t)',
+      '?(\\@[\\)] t)',
+      '?(*(\\@[\\)]) t)',
       '?(word title)',
-      '?(\\@[)])',
-      '*(\\@[)])',
+      '?(\\@[\\)])',
+      '*(\\@[\\)])',
     ]) {
       const s = first + second,
         right = h(second);
@@ -3818,7 +3822,7 @@ test('a complete following group can start inside a disputed term', () => {
       assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), s);
     }
   }
-  const nested = '?(\\@[)]*(a) title)';
+  const nested = '?(\\@[\\)]*(a) title)';
   assert.equal(parse.scanInlineGroup(nested, 0), nested.length);
   assert.equal(h(nested), '<abbr title="title">@[)]<strong>a</strong></abbr>');
 });
@@ -3853,13 +3857,13 @@ test('a complete link between two wrappers cannot combine them', () => {
 test('a following title protects its word as well as its final closer', () => {
   const h = (s) =>
     pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
-  const left = '@[r \\![x] ?(\\![)]';
+  const left = '@[r \\![x\\] ?(\\![)]';
   for (const depth of [1, 2, 4]) {
     const nested =
       '*(' +
       '('.repeat(depth) +
       '\\@[' +
-      ')'.repeat(depth + 1) +
+      '\\)'.repeat(depth + 1) +
       ']' +
       ')'.repeat(depth + 1);
     const right = '?(' + nested + ' title)';

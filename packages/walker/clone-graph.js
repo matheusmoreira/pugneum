@@ -522,7 +522,15 @@ module.exports.objectReferences = objectReferences;
 // Scope replacements to one structural subtree. Metadata reached from
 // conflicting scopes retains its common copy.
 // Propagate a conflict at most once per object, including through cycles.
-function scopedAliases(scoped, records, parents, registries, fields, boundary) {
+function scopedAliases(
+  scoped,
+  records,
+  parents,
+  registries,
+  fields,
+  boundary,
+  select,
+) {
   const pending = [];
   for (const [record, role] of records) {
     if (!boundary(record, role))
@@ -564,7 +572,12 @@ function scopedAliases(scoped, records, parents, registries, fields, boundary) {
     // own data. Keep its scope until a data edge or an owned ancestor
     // establishes that identity, in either discovery order.
     if (owned.has(value)) {
-      for (const child of objectReferences(value, inherited, materialize))
+      for (const child of objectReferences(
+        value,
+        inherited,
+        materialize,
+        select,
+      ))
         follow(child, plan, true);
       trackPrototypes(value);
     }

@@ -522,6 +522,12 @@ function syntaxProjection(ast, records, fields, attachments) {
   return requiresCopy || fields.size ? fields : undefined;
 }
 
+// A consumed invocation can be a prototype in a later syntax result.
+// Its pending deletions affect inherited lookup before physical cleanup.
+function retainedProperties(changes) {
+  return (record, key) => !changes.get(record)?.remove.includes(key);
+}
+
 function acceptGeneratedOutput(
   ast,
   {records, accepted},
@@ -624,9 +630,11 @@ function acceptGeneratedOutput(
   }
   if (scoped) fields ||= schemaFields;
   if (fields) {
+    const select = retainedProperties(changes);
     copies = new Map();
     ast = cloneGraph(ast, {
       copies,
+      select,
       // An incoming publisher belongs to this same copy. Its aliases can
       // occur before the publishing Block, even in a frozen container.
       prepareAliases(allocate) {
@@ -643,6 +651,7 @@ function acceptGeneratedOutput(
           registries,
           fields,
           (record, role) => role === 'Mixin' && roots.has(record),
+          select,
         ),
       sharedCopies: aliases
         ? {
@@ -663,7 +672,6 @@ function acceptGeneratedOutput(
       extensible: (record) => records.has(record),
       materialize: (record) => cloneGraph.materializedFields(record, fields),
       property(record, key, descriptor) {
-        if (changes.get(record)?.remove.includes(key)) return false;
         if (
           (records.get(record) === 'Filter' &&
             filterFields.Filter.destinations.has(key)) ||
@@ -829,12 +837,11 @@ function rootSourceProjection(root, retained, options, fields) {
     // Work backwards from the substituted maps. Copy only the parts of
     // the private graph that lead to one, keeping unrelated data intact.
     // Roots and rewritten invocations stay in place even in metadata cycles.
-    const changes = context.rollback.changes;
     // Discover references through the same accepted fields, list bounds and
     // pending input deletions that the published graph will expose.
     const materialize = (record) =>
       cloneGraph.materializedFields(record, fields);
-    const select = (record, key) => !changes.get(record)?.remove.includes(key);
+    const select = retainedProperties(context.rollback.changes);
     const parents = new Map();
     const owns = (value) => syntaxOwners.has(value) || aliases.has(value);
     function follow(parent, value, key, stack) {

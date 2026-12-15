@@ -214,8 +214,8 @@ function localRegistration(registry, scope, key, identify, readOrigins) {
     for (const name of registrationNames(registry, token)) {
       if (match?.name !== name) {
         if (
-          !isGeneratedFilename(registry, name, readOrigins) ||
           identify(registry, name) !== source ||
+          !isGeneratedFilename(registry, name, readOrigins) ||
           registrationOrigin(registry, name, identify, readOrigins) !== origin
         )
           continue;
@@ -986,7 +986,12 @@ function markDeclarationPath(entry) {
 // identify that registry after moving, but cannot republish a removed map.
 function trackCarriers(
   read = (record, key) => record[key],
-  {fallback, refresh, readOrigins = originsOf} = {},
+  {
+    fallback,
+    refresh,
+    readOrigins = originsOf,
+    observe = (select) => select(),
+  } = {},
 ) {
   const roots = new WeakMap();
   const owners = new Map();
@@ -998,16 +1003,18 @@ function trackCarriers(
   let checked = revisions.current;
   function match(registry, family, restricted, candidate) {
     const cache = candidate?.aliases || aliases;
-    const selected = family
-      .values()
-      .find((published) =>
-        equivalentSources(
-          registry,
-          published,
-          restricted,
-          candidate?.readOrigins || readOrigins,
+    const selected = observe(() =>
+      family
+        .values()
+        .find((published) =>
+          equivalentSources(
+            registry,
+            published,
+            restricted,
+            candidate?.readOrigins || readOrigins,
+          ),
         ),
-      );
+    );
     if (!cache.has(registry)) {
       if (!candidate) queries.add(syntaxFamily(registry), registry);
       cache.set(registry, new Map());
@@ -1030,6 +1037,14 @@ function trackCarriers(
       (!recheck && checked >= (revisions.lastFamilyChange || 0))
     )
       return;
+    // Include prior misses and local fallbacks in the same batch. A
+    // provider reached by a revisioned write can also edit other families.
+    observe(() => {
+      compare(recheck);
+      recheck = true;
+    });
+  }
+  function compare(recheck) {
     const previous = checked;
     checked = revisions.current;
     const changed = new Set();
@@ -1457,6 +1472,18 @@ function trackLocations(
   // live and are compared by descriptor. A callback or compiler write can
   // replace the table before the next observation.
   let tables, previewFields;
+  let originReads = 0;
+  // The first required table read can edit either map, an earlier
+  // candidate, or even an unrelated declaration. Repeat a selection
+  // against the same accepted tables until no new getter was needed.
+  function observe(select) {
+    let before, result;
+    do {
+      before = originReads;
+      result = select();
+    } while (before !== originReads);
+    return result;
+  }
   function captureOrigins(registry) {
     if (!registry) return;
     const revision = revisions.byRegistry.get(registry);
@@ -1485,6 +1512,7 @@ function trackLocations(
     const entry = captureOrigins(registry);
     if (entry?.getter && !Object.hasOwn(entry, 'table')) {
       entry.table = Reflect.apply(entry.getter, registry, []);
+      originReads++;
       if (entry.table) onOrigins?.(registry, entry.table);
     }
     return entry?.table;
@@ -1509,7 +1537,7 @@ function trackLocations(
     if (descriptor && !descriptor.get) table = descriptor.value;
     return {descriptor, table};
   }
-  const carriers = trackCarriers(read, {refresh, readOrigins});
+  const carriers = trackCarriers(read, {refresh, readOrigins, observe});
   const initialSources = options.sources;
   const pending = new Set();
   const ownersByName = new Map();
@@ -2143,48 +2171,53 @@ function trackLocations(
       {incoming, roots},
       completed,
     ) {
-      const {select, declarationPublisher, tableOf} = syntaxScopes(
-        invocation,
-        completed,
-        fields,
-      );
-      const declarations = new Map();
-      const isolated = new Map();
-      const identify = sourceEntryIdentities();
-      for (const [record, role] of records) {
-        if (role === 'MixinParameter') continue;
-        const registry = roots.get(record);
-        const key = read(record, 'filename', fields);
-        const parent = parents.get(record);
-        const carrier =
-          registry &&
-          (incoming.has(registry)
-            ? registry
-            : declarationPublisher(record, registry, parent, key));
-        const scope = select(record, role, parent, key, registry, carrier);
-        if (role !== 'Mixin' || !registry || carrier === registry) continue;
-        const name = scope.names?.get(key) ?? key;
-        let target = carrier === independentInput ? undefined : carrier;
-        if (scope.separate && target) {
-          if (!isolated.has(registry))
-            isolated.set(registry, privateReference(registry, tableOf));
-          target = isolated.get(registry);
-        } else if (
-          !carrier &&
-          (carriers.registries.has(scope.registry) ||
-            incoming.has(scope.registry)) &&
-          localRegistration(registry, scope, name, identify, tableOf)?.name ===
-            key
-        )
-          target = scope.registry;
-        // A missing match is also a decision. Preserve each occurrence
-        // until we know whether every reference agrees on the same map.
-        if (!declarations.has(registry)) declarations.set(registry, new Map());
-        const groups = declarations.get(registry);
-        if (!groups.has(target)) groups.set(target, []);
-        groups.get(target).push(record);
-      }
-      return declarations;
+      // Admission keeps its own matches and scope decisions. Rebuild them
+      // together if a publisher was first observed during this plan.
+      return observe(() => {
+        const {select, declarationPublisher, tableOf} = syntaxScopes(
+          invocation,
+          completed,
+          fields,
+        );
+        const declarations = new Map();
+        const isolated = new Map();
+        const identify = sourceEntryIdentities();
+        for (const [record, role] of records) {
+          if (role === 'MixinParameter') continue;
+          const registry = roots.get(record);
+          const key = read(record, 'filename', fields);
+          const parent = parents.get(record);
+          const carrier =
+            registry &&
+            (incoming.has(registry)
+              ? registry
+              : declarationPublisher(record, registry, parent, key));
+          const scope = select(record, role, parent, key, registry, carrier);
+          if (role !== 'Mixin' || !registry || carrier === registry) continue;
+          const name = scope.names?.get(key) ?? key;
+          let target = carrier === independentInput ? undefined : carrier;
+          if (scope.separate && target) {
+            if (!isolated.has(registry))
+              isolated.set(registry, privateReference(registry, tableOf));
+            target = isolated.get(registry);
+          } else if (
+            !carrier &&
+            (carriers.registries.has(scope.registry) ||
+              incoming.has(scope.registry)) &&
+            localRegistration(registry, scope, name, identify, tableOf)
+              ?.name === key
+          )
+            target = scope.registry;
+          // A missing match is also a decision. Preserve each occurrence
+          // until we know whether every reference agrees on the same map.
+          if (!declarations.has(registry))
+            declarations.set(registry, new Map());
+          const groups = declarations.get(registry);
+          if (!groups.has(target)) groups.set(target, []);
+          groups.get(target).push(record);
+        }
+        return declarations;
+      });
     },
     addSyntax(records, parents, fields) {
       for (const [record, role] of records)
@@ -2201,6 +2234,7 @@ function trackLocations(
         // prefix for carrier indexing, declaration selection and display.
         candidate.retain();
         afterCallback(fields);
+        const before = originReads;
         this.addSyntax(records, parents, fields);
         let role = records.get(record);
         if (
@@ -2210,6 +2244,9 @@ function trackLocations(
           role = read(record, 'type', fields);
           add(record, role, parent, fields, false);
         }
+        // Indexing a later reference can change whether this child inherits
+        // the invocation's coordinates. Resolve that before projecting it.
+        if (before !== originReads) refreshEntries();
         const carrier = carriers.atCharge(record, parent);
         const current = project(coordinates, carrier);
         const {owners, select, localize} = syntaxScopes(
@@ -2300,6 +2337,17 @@ function trackLocations(
       return carriers.atFailure(frame, fields);
     },
     sources,
+    publicationSources(retained) {
+      // Composition needs every publisher's table. Resolve those edges
+      // before allocating names or committing declaration matches, since
+      // even an unrelated publisher can edit an earlier map. References
+      // that failed the source comparison still need no origin lookup.
+      readOrigins(overlay);
+      if (generated.size) readOrigins(options.sources);
+      for (const registry of carriers.registries) readOrigins(registry);
+      refreshEntries();
+      return sources(undefined, retained);
+    },
     // Cache invalidation includes rollbacks. Only committed physical writes
     // and clears require a retained root to adopt a new overlay.
     physicalOverlayChanged() {

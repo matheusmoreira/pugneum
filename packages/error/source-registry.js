@@ -826,14 +826,14 @@ function privateReference(registry) {
 // Related copies can be edited independently. Compare source and origin
 // descriptors without reading either provider, including a copied reader's
 // original receiver. Physical refreshes can also remove the text entirely.
-function equivalentSources(left, right) {
+function equivalentSources(left, right, restricted) {
   const identify = sourceEntryIdentities();
   const family = syntaxCopies.get(left);
   const sameFamily = family === syntaxCopies.get(right);
   function sameRegistration(name) {
     const token = generatedEntry(left, name);
     if (token !== generatedEntry(right, name)) return false;
-    if (!family?.privateReference) return true;
+    if (!restricted && !family?.privateReference) return true;
     const a = allocationRecords(left)?.get(name)?.registrations;
     const b = allocationRecords(right)?.get(name)?.registrations;
     if ((a?.size ?? 1) !== (b?.size ?? 1)) return false;
@@ -892,13 +892,15 @@ function trackCarriers(
   const queries = familyIndex();
   const aliases = new Map();
   let checked = revisions.current;
-  function match(registry, family) {
+  function match(registry, family, restricted) {
     const selected = family
       .values()
-      .find((candidate) => equivalentSources(registry, candidate));
-    if (!aliases.has(registry)) queries.add(syntaxFamily(registry), registry);
-    aliases.set(registry, selected);
-    if (selected) publishedAliases.set(registries, aliases);
+      .find((candidate) => equivalentSources(registry, candidate, restricted));
+    if (!aliases.has(registry)) {
+      queries.add(syntaxFamily(registry), registry);
+      aliases.set(registry, new Map());
+    }
+    aliases.get(registry).set(restricted, selected);
     return selected;
   }
   function invalidate(family) {
@@ -928,17 +930,20 @@ function trackCarriers(
         )
       )
         continue;
-      if (match(alias, families.get(family)) !== prior) changed.add(family);
+      for (const [restricted, selected] of prior)
+        if (match(alias, families.get(family), restricted) !== selected)
+          changed.add(family);
     }
     for (const family of changed) refresh?.(family);
   }
-  function publisher(registry) {
+  function publisher(registry, restricted = false) {
     synchronize();
     if (registries.has(registry)) return registry;
-    if (aliases.has(registry)) return aliases.get(registry);
+    const matches = aliases.get(registry);
+    if (matches?.has(restricted)) return matches.get(restricted);
     const family = families.get(syntaxCopies.get(registry));
     if (!family) return;
-    return match(registry, family);
+    return match(registry, family, restricted);
   }
   function publish(registry) {
     if (registries.has(registry)) return;
@@ -959,9 +964,12 @@ function trackCarriers(
   // a real publisher appears. Its parent keeps its own generated source.
   function referenceFor(record) {
     const registry = roots.get(record);
+    // A missed lookup can become a whole-map alias after a descriptor
+    // edit. A waiting reference still needs its own registration set.
+    const restricted = isGeneratedBinding(record, registry);
     return (
-      publisher(registry) ||
-      (isGeneratedBinding(record, registry) ? independentInput : undefined)
+      publisher(registry, restricted) ||
+      (restricted ? independentInput : undefined)
     );
   }
   // Resolve by occurrence, since a node can double as an attribute. At
@@ -1009,10 +1017,15 @@ function trackCarriers(
     },
     *occurrences() {
       const seen = new WeakMap();
+      const published = new Map();
+      publishedAliases.set(registries, published);
       const pending = entries.map((entry) => ({entry, carrier: fallback}));
       while (pending.length) {
         const {entry, carrier: inherited} = pending.pop();
-        const carrier = rootFor(entry.node, entry.type) || inherited;
+        const own = rootFor(entry.node, entry.type);
+        const carrier = own || inherited;
+        if (entry.type === 'Mixin' && own && own !== independentInput)
+          published.set(roots.get(entry.node), own);
         yield [entry, carrier];
         const children = entry.reused ? entry.previousChildren : entry.children;
         if (!children) continue;
@@ -1679,7 +1692,12 @@ function trackLocations(
           (reference || role === 'Block') && read(record, registryKey, fields);
         const carrier =
           registry &&
-          (incoming.has(registry) ? registry : carriers.publisher(registry));
+          (incoming.has(registry)
+            ? registry
+            : carriers.publisher(
+                registry,
+                isGeneratedBinding(record, registry),
+              ));
         const key = read(record, 'filename', fields);
         const scope = select(
           record,

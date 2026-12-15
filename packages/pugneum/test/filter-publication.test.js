@@ -37,8 +37,9 @@ function capture(record, frames, key = 'stack') {
   return descriptor;
 }
 
-function ownBlock(donor) {
-  Object.freeze(donor.nodes[0]);
+function ownBlock(donor, transfer = 'copied') {
+  if (transfer === 'direct') return donor;
+  if (transfer === 'copied') Object.freeze(donor.nodes[0]);
   const parent = filter(parseAt(':bring'), {
     bring: {type: 'syntax', filter: () => [donor]},
   });
@@ -922,14 +923,7 @@ test('retained roots publish direct aliases across syntax transfers', () => {
           assert.fail('unrelated getter was read');
         },
       });
-      const root =
-        transfer === 'copied'
-          ? ownBlock(donor)
-          : transfer === 'direct'
-          ? donor
-          : filter(parseAt(':bring'), {
-              bring: {type: 'syntax', filter: () => [donor]},
-            }).nodes[0].nodes[0];
+      const root = ownBlock(donor, transfer);
       assert.equal(root === donor, transfer !== 'copied');
       const external = (root.external = Object.freeze({frames}));
       for (let pass = 0; pass < 2; pass++) {
@@ -1128,4 +1122,118 @@ test('private origin aliases follow each declaration through final validation', 
     for (const reverse of [false, true])
       for (const edit of ['restore', 'final'])
         publishPair(together, reverse, 'registry', edit, 'origin');
+});
+
+function generateSequence(transfer, freezeMap, freezeTable, rollback = false) {
+  const donor = generate('mixin locked\n  p Local');
+  const original = filter.sources(donor);
+  donor.alias = original;
+  capture(donor, original[origins]);
+  donor.data = Object.freeze({registry: original, table: original[origins]});
+  const root = ownBlock(donor, transfer);
+  const registry = filter.sources(root);
+  const table = registry[origins];
+  const prior = root.data;
+  const locked = Object.freeze(root.nodes[0].nodes.pop());
+  const [a, b, c] = parseAt(':a\n:b\n:c').nodes;
+  root.nodes.push(a, b, c);
+  if (freezeTable === 'entry') Object.freeze(table);
+  const sources = {
+    a: 'mixin a\n  img(src=a)',
+    b: 'mixin b\n  img(src=b)',
+    c: 'p C',
+  };
+  function generator(name) {
+    return {
+      type: 'pugneum',
+      filter() {
+        if (name === freezeTable) {
+          const destination =
+            name === 'a' ? registry : filter.sources(a.nodes[0]);
+          Object.freeze(destination[origins]);
+        }
+        if (name === freezeMap) {
+          // A late copy can still roll back its earlier writable entries.
+          if (rollback) Object.preventExtensions(registry);
+          else Object.freeze(registry);
+        }
+        return sources[name];
+      },
+    };
+  }
+  const run = () =>
+    filter(root, {a: generator('a'), b: generator('b'), c: generator('c')});
+  if (rollback) {
+    root.nodes.push(locked);
+    assert.throws(run, {
+      code: 'PUGNEUM:INVALID_AST',
+      filename: locked.filename,
+    });
+    assert.equal(filter.sources(root), registry);
+    assert.equal(registry[origins], table);
+    assert.equal(root.alias, registry);
+    assert.equal(root.stack, table);
+    assert.equal(root.data, prior);
+    assert.deepEqual(Object.keys(registry), [locked.filename]);
+    assert.deepEqual(Object.keys(table), [locked.filename]);
+    for (const invocation of [a, b, c]) assert.equal(invocation.type, 'Filter');
+    root.nodes.pop();
+  }
+  run();
+  return {root, a, b, c, sources};
+}
+
+test('a registry replacement preserves every earlier origin substitution', () => {
+  for (const transfer of ['direct', 'mutable', 'copied'])
+    for (const [map, table] of [
+      ['a', 'c'],
+      ['b', 'entry'],
+      ['c', 'a'],
+      ['c', 'b'],
+    ]) {
+      const {root, a, b, c} = generateSequence(transfer, map, table);
+      const registry = filter.sources(root);
+      assert.equal(root.alias, registry);
+      assert.equal(root.stack, registry[origins]);
+      if (transfer === 'copied') {
+        assert.equal(root.data.registry, registry);
+        assert.equal(root.data.table, root.stack);
+      }
+      for (const part of [a, b, c])
+        assert.equal(root.stack[part.filename], 'host.pg');
+    }
+});
+
+test('declarations generated before a later registry copy keep their sources when moved', () => {
+  for (const at of ['a', 'b', 'c']) {
+    const {root, a, b, sources} = generateSequence('direct', at);
+    const cards = [a.nodes.pop(), b.nodes.pop()];
+    root.nodes.push(...cards, ...parseAt('+a\n+b').nodes);
+    const warnings = [];
+    link.resolve(root, {warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.filename, w.source]),
+      [
+        [a.filename, sources.a],
+        [b.filename, sources.b],
+      ],
+    );
+    for (const [index, part] of [a, b].entries())
+      assert.equal(
+        filter.sources(cards[index]),
+        filter.sources(part) || filter.sources(root),
+      );
+  }
+});
+
+test('a failed sequence of source replacements restores the prior aliases', () => {
+  for (const [map, table] of [
+    ['a', 'c'],
+    ['c', 'a'],
+  ]) {
+    const {root, c} = generateSequence('copied', map, table, true);
+    assert.equal(root.data.registry, filter.sources(root));
+    assert.equal(root.data.table, root.stack);
+    assert.equal(root.stack[c.filename], 'host.pg');
+  }
 });

@@ -1476,6 +1476,53 @@ test('a transplanted declaration can rejoin its own publisher', () => {
   }
 });
 
+test('a waiting declaration still requires its donor after source or origin restoration', () => {
+  const source = 'mixin card\n  img(src=x)';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const field of ['source', 'origin']) {
+    const table = (node) =>
+      field === 'source' ? filter.sources(node) : filter.sources(node)[origins];
+    for (const reverse of [false, true]) {
+      for (const when of ['after', 'before', 'callback']) {
+        const donor = link.assemble(generate(source));
+        const target = link.assemble(generate(source));
+        const item = target.nodes.pop();
+        const key = item.filename;
+        item.nodes = donor.nodes.pop().nodes;
+        const nodes = reverse ? [target, donor] : [donor, target];
+        const doc = link.assemble({type: 'Block', nodes});
+        const original = table(donor)[key];
+        table(donor)[key] = 'other';
+        if (when === 'before') table(donor)[key] = original;
+        const [reuse, call] = parseAt(':reuse\n+card').nodes;
+        doc.nodes.push(reuse, call);
+        filter(doc, {reuse: {type: 'syntax', filter: () => [item]}});
+        const declaration = reuse.nodes[0].nodes[0];
+        const restore = () => {
+          table(declaration)[key] = original;
+          return '';
+        };
+        if (when === 'after') restore();
+        if (when === 'callback')
+          doc.nodes.unshift(...parseAt(':restore').nodes);
+        declaration.block.nodes.push(...parseAt(':probe', key).nodes);
+        const seen = [];
+        filter(doc, {
+          restore: {type: 'text', filter: restore},
+          probe: probeSource(seen),
+        });
+        assert.deepEqual(seen, [[key, '']]);
+        const copy = walk(doc, null, {clone: true});
+        for (const tree of [doc, copy, link.assemble(copy)])
+          assert.deepEqual(imageWarnings(tree), [[key, '']]);
+        table(donor)[key] = original;
+        copy.nodes.push(donor);
+        assert.deepEqual(imageWarnings(copy), [[key, source]]);
+      }
+    }
+  }
+});
+
 test('a declaration keeps its own spelling across a different enclosing rename', () => {
   for (const mode of ['unrelated', 'edited', 'override']) {
     for (const late of [false, true]) {

@@ -1372,6 +1372,39 @@ for (const mode of [
   );
 }
 
+test('a foreign declaration leaves its enclosing source available', () => {
+  const source = 'img(src=parent)';
+  for (const conflict of [true, false]) {
+    const parent = link.assemble(generate(source));
+    const child = link.assemble(generate('mixin card\n  img(src=child)'));
+    const item = parent.nodes.pop();
+    const key = item.filename;
+    const declaration = child.nodes.pop().nodes.pop();
+    declaration.block.nodes.push(...parseAt(':probe', key).nodes);
+    item.nodes.push(...parseAt(':probe', key).nodes, declaration);
+    const doc = link.assemble(
+      conflict ? {type: 'Block', nodes: [generate('p First'), parent]} : parent,
+    );
+    doc.nodes.push(...parseAt(':reuse\n+card').nodes);
+    const seen = [];
+    filter(doc, {
+      reuse: {type: 'syntax', filter: () => [item]},
+      probe: probeSource(seen),
+    });
+    const expected = [
+      [key + ' [fragment 2]', source],
+      [key, ''],
+    ];
+    assert.deepEqual(seen, expected);
+    for (const tree of [
+      doc,
+      walk(doc, null, {clone: true}),
+      link.assemble(doc),
+    ])
+      assert.deepEqual(imageWarnings(tree), expected);
+  }
+});
+
 test('a transplanted declaration can rejoin its own publisher', () => {
   const source = 'mixin card\n  img(src=x)';
   for (const index of [1, 0]) {

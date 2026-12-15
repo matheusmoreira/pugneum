@@ -1,6 +1,7 @@
 const walk = require('pugneum-walker');
 const {
   acceptGeneratedAllocation,
+  bindGeneratedSource,
   isGeneratedBinding,
   remapScalarBody,
 } = require('pugneum-error/source-registry');
@@ -474,8 +475,10 @@ function cloneAst(
   const copies = new Map();
   const fixedCoordinates = new Set();
   const generated = [];
+  const isolated = [];
   const result = cloneGraph(value, {
     copies,
+    edgeCopies: ownership.edgeCopies,
     sharedCopies: ownership.registryCopies,
     sourceRegistries: ownership.sourceRegistries,
     compilationContext: compilation,
@@ -542,7 +545,10 @@ function cloneAst(
           cloneGraph.readField(source, 'filename', fields),
         ]);
       if (ownership.shared.has(source)) ownership.shared.add(copy);
-      if (
+      if (ownership.isolatedDeclarations?.has(source)) {
+        isolated.push(copy);
+        carriers?.set(copy, undefined);
+      } else if (
         carriers &&
         (nodeTypes.get(source) === 'Block' ||
           nodeTypes.get(source) === 'Mixin') &&
@@ -588,6 +594,8 @@ function cloneAst(
       }
     },
   });
+  for (const declaration of isolated)
+    bindGeneratedSource(declaration, declaration[retainedSources]);
   if (remap) {
     // The same source record can be a declaration in one include and an
     // attribute in another. Only a validated carrier edge changes sources.

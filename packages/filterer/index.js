@@ -2330,9 +2330,7 @@ function applyFilters(ast, filters, options, context) {
             record,
             remapRoot && record === ast ? 'Block' : role,
             parent,
-            role === 'Text' && Object.hasOwn(record, scalarBody)
-              ? fields
-              : undefined,
+            fields,
           );
           const registry = locations.roots.get(record);
           if (registry && !ownedRegistries.has(registry)) {

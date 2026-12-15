@@ -8,7 +8,7 @@ const {
   isFootnoteSeparator,
   sanitizeCommentContent,
 } = require('pugneum-renderer/markup');
-const {readField} = require('pugneum-walker/clone-graph');
+const {readField, scopedAliases} = require('pugneum-walker/clone-graph');
 const walk = require('pugneum-walker');
 const makeError = require('pugneum-error');
 const assemble = require('./assembly');
@@ -386,12 +386,13 @@ function prepareLink(ast, options) {
   normalized.compilationContext = compilation;
   normalized.warnings = compilation.wrapWarnings(options.warnings);
   const roles = new Map();
+  const parents = new WeakMap();
   // A detached declaration refers to a source map without publishing it.
   // Retain its registry and origin table even when composition has no work.
   const sourceRegistries = new WeakSet();
   const shared = new WeakSet();
-  const carriers = sourceRegistry.trackCarriers((record) =>
-    readField(record, retainedSources, fields),
+  const carriers = sourceRegistry.trackCarriers((record, key) =>
+    readField(record, key, fields),
   );
   carriers.add(ast, 'Block');
   let failedCarrier, lastOccurrence;
@@ -526,6 +527,7 @@ function prepareLink(ast, options) {
         },
         add(record, role, parent) {
           carriers.add(record, role, parent);
+          parents.set(record, parent);
           const previous = roles.get(record);
           if (previous === undefined) roles.set(record, role);
           else if (previous instanceof Set) previous.add(role);
@@ -549,6 +551,16 @@ function prepareLink(ast, options) {
         composed.carrierNames,
       );
       ownership.registryCopies = composed.registryCopies;
+      ownership.isolatedDeclarations = carriers.isolated;
+      const scoped = carriers.isolatedCopies(composed.registryCopies);
+      if (scoped)
+        ownership.edgeCopies = scopedAliases(
+          scoped,
+          roles,
+          parents,
+          sourceRegistries,
+          (record) => !!carriers.roots.get(record),
+        );
       ownership.sources = composed.sources;
       for (const registry of composed.registryCopies.values())
         sourceRegistries.add(registry);

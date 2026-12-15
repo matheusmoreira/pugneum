@@ -102,7 +102,7 @@ function syntaxOwnership(roles, fields, shared, sourceRegistries) {
     if (typeof role === 'string') collect(record, role);
     else for (const item of role) collect(record, item);
   }
-  return {
+  const ownership = {
     types,
     fields,
     structuredFiles,
@@ -111,6 +111,8 @@ function syntaxOwnership(roles, fields, shared, sourceRegistries) {
     recordCopy(source, copy) {
       if (types.has(source)) types.set(copy, types.get(source));
       if (sourceRegistries.has(source)) sourceRegistries.add(copy);
+      const template = ownership.templates?.get(source);
+      if (template) ownership.templates.set(copy, template);
     },
     sharedContainers: new WeakSet(),
     mixinIdentities: new WeakMap(),
@@ -118,6 +120,7 @@ function syntaxOwnership(roles, fields, shared, sourceRegistries) {
     fixedCoordinates: new Set(),
     dependencies: new WeakMap(),
   };
+  return ownership;
 }
 
 function assemble(ast, options) {

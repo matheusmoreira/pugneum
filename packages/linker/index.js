@@ -357,7 +357,7 @@ function resolveDocument(ast, options) {
   return ast;
 }
 link.resolve = function (ast, options) {
-  options = prepareLink(ast, options);
+  options = prepareLink(ast, options, true);
   return resolveDocument(
     assemble.cloneAst(
       ast,
@@ -375,7 +375,7 @@ link.resolve = function (ast, options) {
   );
 };
 
-function prepareLink(ast, options) {
+function prepareLink(ast, options, resolveOnly = false) {
   options = validateOptions(options);
   const fields = new WeakMap();
   assemble.validateRoot(ast, diagnosticSources(options), fields);
@@ -391,6 +391,7 @@ function prepareLink(ast, options) {
   // Retain its registry and origin table even when composition has no work.
   const sourceRegistries = new WeakSet();
   const shared = new WeakSet();
+  let templates;
   const carriers = sourceRegistry.trackCarriers((record, key) =>
     readField(record, key, fields),
   );
@@ -422,7 +423,7 @@ function prepareLink(ast, options) {
         reserve(entry.coordinates?.filename, registry);
     }
     reserve(options.filename, carriers.owners.get(ast));
-    const occurrences = carriers.occurrences();
+    const occurrences = carriers.occurrences(templates);
     for (const [entry, registry] of occurrences) {
       reserveOccurrence(entry, registry);
       if (charge) {
@@ -519,7 +520,10 @@ function prepareLink(ast, options) {
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         occurrence(entry, role) {
           lastOccurrence = entry;
-          if (roles.has(entry.node)) shared.add(entry.node);
+          if (roles.has(entry.node)) {
+            shared.add(entry.node);
+            if (resolveOnly) templates ??= new WeakMap();
+          }
           carriers.occurrence(entry, role);
         },
         invalid(failure, entry) {
@@ -554,10 +558,14 @@ function prepareLink(ast, options) {
       ownership.isolatedDeclarations = carriers.isolated;
       ownership.document = carriers.document;
       ownership.conditionalCopies = carriers.conditionalCopies;
-      const scoped = carriers.isolatedCopies(composed.registryCopies);
-      if (scoped)
+      const copies = carriers.isolatedCopies(
+        composed.registryCopies,
+        templates,
+      );
+      ownership.templates = copies.templates;
+      if (copies.scoped)
         ownership.edgeCopies = scopedAliases(
-          scoped,
+          copies.scoped,
           roles,
           parents,
           sourceRegistries,

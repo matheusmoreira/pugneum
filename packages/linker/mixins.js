@@ -3,6 +3,7 @@
 const makeError = require('pugneum-error');
 const {
   acceptGeneratedAllocation,
+  declarationUse,
   sourceOrigin,
   remapScalarBody,
 } = require('pugneum-error/source-registry');
@@ -96,10 +97,13 @@ class MixinExpander {
     this.mixinIdentities = ownership.mixinIdentities;
     this.fixedCoordinates = ownership.fixedCoordinates;
     this.callerSources = new WeakMap();
-    this.childSite = (node, parent) =>
-      ownership.sourceRoots.has(node)
+    this.childSite = (node, parent) => {
+      const template = ownership.templates?.get(node);
+      if (template) return template.paths.get(parent) ?? parent;
+      return ownership.sourceRoots.has(node)
         ? ownership.sourceRoots.get(node)
         : parent;
+    };
     this.callerWrapper = (wrapper, block, site) => {
       ownership.sourceRoots.set(wrapper, site);
       const filename = this.at(block, site).filename;
@@ -119,13 +123,19 @@ class MixinExpander {
     this.finished = false;
   }
 
+  names(site) {
+    return this.ownership.templates
+      ? this.ownership.carrierNames?.get(site?.registry)
+      : site;
+  }
+
   // The incoming source follows execution, including when the same template
   // appears more than once under a single declaration or call. Diagnostics
   // can inspect a template without changing a record that survives elsewhere.
   at(node, site) {
     const original = this.ownership.sharedFilenames?.get(node);
     if (original === undefined) return node;
-    const filename = site?.get(original) ?? original;
+    const filename = this.names(site)?.get(original) ?? original;
     return filename === node.filename
       ? node
       : {line: node.line, column: node.column, filename};
@@ -143,7 +153,7 @@ class MixinExpander {
         undefined,
         this.ownership.sharedFilenames.get(node),
       );
-    if (role === 'Text' && site) remapScalarBody(node, site);
+    if (role === 'Text' && site) remapScalarBody(node, this.names(site));
   }
 
   // A retained, opaque body needs the same source mapping as an executed
@@ -475,8 +485,9 @@ class MixinExpander {
 
   declareMixin(mixin, site) {
     const identity = mixinIdentity(this.mixinIdentities, mixin);
-    if (!this.mixinDeclarations.has(identity)) {
-      this.mixinDeclarations.set(identity, {mixin, site});
+    const use = declarationUse(identity, site?.registry);
+    if (!this.mixinDeclarations.has(use)) {
+      this.mixinDeclarations.set(use, {mixin, site});
     }
     let bindings = this.mixinScope.bindings;
     if (this.noteBindings) {
@@ -492,6 +503,7 @@ class MixinExpander {
       declaration: mixin,
       site,
       identity,
+      use,
       scope: this.mixinScope,
       slots: new Map(),
     };
@@ -514,7 +526,7 @@ class MixinExpander {
       );
     }
     const declared = binding.declaration;
-    this.usedMixinDeclarations.add(binding.identity);
+    this.usedMixinDeclarations.add(binding.use);
 
     if (
       (mixin.attrs && mixin.attrs.length > 0) ||
@@ -699,6 +711,7 @@ class MixinExpander {
           declared.block,
           location,
           "materializing mixin '" + mixin.name + "'",
+          this.ownership.templates?.get(declared)?.aliases?.get(binding.site),
         ),
         binding.site,
       );
@@ -709,7 +722,7 @@ class MixinExpander {
     }
   }
 
-  cloneAst(value, node, detail) {
+  cloneAst(value, node, detail, substitutions) {
     const {
       types,
       sourceRegistries,
@@ -724,6 +737,7 @@ class MixinExpander {
     if (!Array.isArray(value) && consumesTemplate(value, frame)) return value;
     return cloneGraph(value, {
       sourceRegistries,
+      substitutions,
       compilationContext: this.compilation,
       location: this.locate(node),
       detail,

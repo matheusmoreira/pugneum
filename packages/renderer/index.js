@@ -899,7 +899,7 @@ class Compiler {
         this.error('UNDEFINED_MIXIN', `Undefined mixin '${name}'`);
       }
       const declared = binding.declaration;
-      this.usedMixinDeclarations.add(binding.identity);
+      this.usedMixinDeclarations.add(binding.use);
       const block = this.read(mixin, 'block');
       const blockSite =
         block && this.childSite(block, this.currentSite, 'block');
@@ -1099,8 +1099,12 @@ class Compiler {
       }
     } else {
       const identity = mixinIdentity(this.mixinIdentities, mixin);
-      if (!this.mixinDeclarations.has(identity)) {
-        this.mixinDeclarations.set(identity, {
+      const use = sourceRegistry.declarationUse(
+        identity,
+        this.currentSite.carrier,
+      );
+      if (!this.mixinDeclarations.has(use)) {
+        this.mixinDeclarations.set(use, {
           mixin,
           site: this.currentSite,
         });
@@ -1112,6 +1116,7 @@ class Compiler {
         declaration: mixin,
         site: this.currentSite,
         identity,
+        use,
         scope: this.mixinScope,
         slots: null,
       };

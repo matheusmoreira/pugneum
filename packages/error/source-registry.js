@@ -716,6 +716,16 @@ function rememberFilterInput(record, filename, registry) {
 // longer part of the surrounding carrier. Reserve its spelling there like
 // an authored name, even if the receiving tree uses it for generated text.
 const independentInput = Object.freeze(Object.create(null));
+
+// Recursion follows the template's identity. Usage follows its declaration
+// in a particular source, including when that declaration is still waiting.
+function declarationUse(identity, carrier) {
+  if (!carrier) return identity;
+  const uses = (identity.uses ??= new WeakMap());
+  if (!uses.has(carrier)) uses.set(carrier, {});
+  return uses.get(carrier);
+}
+
 // Authored inputs can share a publisher across copies without claiming
 // any particular generated registration. Keep this proof off string keys.
 const authoredInputs = Symbol.for('pugneum.authoredInputs');
@@ -1139,28 +1149,43 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
     conditionalCopies,
     // When another declaration projects this same registry, keep a
     // separate copy on the waiting edge and its private metadata.
-    isolatedCopies(registryCopies) {
+    isolatedCopies(registryCopies, templates) {
       const plans = new Map();
-      let scoped;
+      let scoped, activeTemplates;
       for (const [record, registry] of isolated) {
         if (!registryCopies.has(registry)) continue;
-        if (!plans.has(registry)) {
+        // A mixed declaration's private map can be projected independently
+        // of another declaration using the same registry in its body.
+        const key = projected.has(record) ? record : registry;
+        if (!plans.has(key)) {
           const copy = privateReference(registry);
           const plan = new Map([[registry, copy]]);
           const origins = originsOf(registry);
           if (origins) plan.set(origins, originsOf(copy));
-          plans.set(registry, plan);
+          plans.set(key, plan);
         }
-        let plan = plans.get(registry);
+        const plan = plans.get(key);
         // A shared declaration can be waiting in just one physical copy.
         // Route its private aliases together, including frozen metadata.
         if (projected.has(record)) {
-          plan = new Map(plan);
           conditionalCopies.set(plan, record);
+          // Direct resolution keeps one shared template until a call runs.
+          // Its owned body must copy the active map and its origin table.
+          if (templates) {
+            const aliases = new Map();
+            for (const [original, local] of plan)
+              aliases.set(local, registryCopies.get(original));
+            const template = templates.get(record);
+            template.aliases = new WeakMap();
+            for (const path of template.paths.values())
+              if (path.registry !== independentInput)
+                template.aliases.set(path, aliases);
+            activeTemplates = templates;
+          }
         }
         (scoped ??= new Map()).set(record, plan);
       }
-      return scoped;
+      return {scoped, templates: activeTemplates};
     },
     publisher,
     declarationPublisher,
@@ -1198,7 +1223,7 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
       }
       parent.children.push(entry);
     },
-    *occurrences() {
+    *occurrences(templates) {
       const files = new WeakMap();
       const published = new Map();
       publishedAliases.set(registries, published);
@@ -1208,6 +1233,11 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
         const own = occurrenceSource(entry.node, entry.type, parent);
         const path = childPath(entry.node, entry.type, parent, undefined, own);
         const carrier = path?.registry || fallback;
+        if (templates && (own || path !== parent)) {
+          if (!templates.has(entry.node))
+            templates.set(entry.node, {paths: new Map()});
+          templates.get(entry.node).paths.set(parent, path);
+        }
         // Materialization follows each dependency separately. Remember the
         // decision under that file edge, including a reused dependency AST.
         if (entry.dependencyFile) {
@@ -2747,6 +2777,7 @@ module.exports = {
   compose,
   copyEntries,
   copySourceIdentities,
+  declarationUse,
   syntaxOwners,
   isTerminal,
   rememberTerminal,

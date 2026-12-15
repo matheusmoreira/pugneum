@@ -72,6 +72,14 @@ module.exports = function cloneGraph(root, options = {}) {
 
   function allocate(value, parent) {
     if (value === null || typeof value !== 'object') return value;
+    // A shared template can select a different provider for this instance.
+    // Copy the selected value through the ordinary graph, preserving aliases.
+    const selected = options.substitutions?.get(value);
+    if (selected) {
+      const copy = allocate(selected, parent);
+      copies.set(value, copy);
+      return copy;
+    }
     // A substitution scoped to one incoming edge need not redirect
     // references to the same value elsewhere in the copied graph.
     const replacement = options.edgeCopies?.get(parent)?.get(value);

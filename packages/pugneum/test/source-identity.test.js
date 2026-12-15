@@ -1357,6 +1357,28 @@ test('independent registrations follow their shared provider through a split', (
   }
 });
 
+test('a manual rename cannot claim a new or former allocation', () => {
+  const source = 'img(src=x)';
+  for (const reserve of [false, true]) {
+    for (const manual of [false, true]) {
+      const original = make(source);
+      const item = original.nodes.pop();
+      const key = item.filename;
+      const suffix = key + ' [fragment 2]';
+      const first = link.assemble(block(make('p First'), original));
+      const doc = reserve
+        ? link.assemble(block(first, parseAt('p Reserve', suffix)))
+        : first;
+      if (manual) {
+        item.filename = suffix;
+        item.nodes = parseAt(source, suffix).nodes;
+      }
+      const name = reserve ? key + ' [fragment 3]' : suffix;
+      reuseAllocation(doc, doc, item, manual ? [suffix, ''] : [name, source]);
+    }
+  }
+});
+
 test('a projected Block can return to its verified original publisher', () => {
   const source = 'img(src=x)';
   for (const renamed of [true, false]) {

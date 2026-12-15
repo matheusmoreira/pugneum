@@ -27,7 +27,7 @@ const {
   parseTextUntil,
   scanInlineGroupAt,
   readHead,
-} = require('./inline-boundaries')(assessGroup);
+} = require('./inline-boundaries');
 
 const {MAX_PARSE_DEPTH, Parser} = require('./parser');
 const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
@@ -373,10 +373,13 @@ const inlineShorthandByKind = {
 const literalText = Symbol.for('pugneum.literalText');
 function referenceFields(content) {
   const separator = content.search(horizontalWhitespaceRe);
+  const name = (
+    separator === -1 ? content : content.slice(0, separator)
+  ).replace(/\\([\\\]])/g, '$1');
   return separator === -1
-    ? {name: content, payload: null, payloadStart: content.length}
+    ? {name, payload: null, payloadStart: content.length}
     : {
-        name: content.slice(0, separator),
+        name,
         payload: content.slice(separator + 1),
         payloadStart: separator + 1,
       };
@@ -628,11 +631,7 @@ class InlineReader extends Lexer {
               parenDepth,
             };
           }
-          if (
-            !this.literalBindings &&
-            after === '[' &&
-            bracketShorthandBySigil[next] !== undefined
-          ) {
+          if (after === '[' && bracketShorthandBySigil[next] !== undefined) {
             return {
               pos: i,
               kind: 'escaped',

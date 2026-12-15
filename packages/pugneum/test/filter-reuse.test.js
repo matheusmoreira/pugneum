@@ -2811,9 +2811,10 @@ test('a syntax declaration follows an incoming or resident allocation', () => {
 
 test('declaration transfers use the accepted origin tables', () => {
   const source = 'mixin card\n  img(src=x)';
+  const binding = Symbol.for('pugneum.sourceRegistry');
   const origins = Symbol.for('pugneum.generatedSourceOrigins');
   for (const side of ['publisher', 'declaration']) {
-    for (const replace of [false, true]) {
+    for (const change of ['getter', 'replace', 'delete table', 'delete map']) {
       const donor = link.assemble(generate(source));
       const item = donor.nodes.pop();
       const [card] = item.nodes;
@@ -2821,19 +2822,27 @@ test('declaration transfers use the accepted origin tables', () => {
         type: 'Block',
         nodes: [generate('p First'), donor],
       });
-      host.nodes.push(item);
-      const registry = filter.sources(side === 'publisher' ? host : card);
+      // Leave exactly one publisher in the candidate.
+      host.nodes = [item];
+      const record = side === 'publisher' ? host : card;
+      const registry = filter.sources(record);
       const table = registry[origins];
       const key = item.filename;
-      card.metadata = Object.freeze({table});
+      card.metadata = Object.freeze({
+        table,
+        registry: filter.sources(card),
+        origins: filter.sources(card)[origins],
+      });
       let reads = 0;
       const [probe] = parseAt(':probe', key).nodes;
-      if (replace) {
-        // A later field can replace an earlier accepted data property.
+      if (change !== 'getter') {
+        // A later field can supersede an earlier accepted data property.
         Object.defineProperty(probe, 'filename', {
           get() {
             reads++;
-            Object.defineProperty(registry, origins, {value: {}});
+            if (change === 'delete table') delete registry[origins];
+            else if (change === 'delete map') delete record[binding];
+            else Object.defineProperty(registry, origins, {value: {}});
             return key;
           },
         });
@@ -2857,6 +2866,8 @@ test('declaration transfers use the accepted origin tables', () => {
       const retained = filter.sources(accepted);
       assert.equal(filter.sources(declaration), retained);
       assert.equal(declaration.metadata.table, retained[origins]);
+      assert.equal(declaration.metadata.registry, retained);
+      assert.equal(declaration.metadata.origins, retained[origins]);
       assert.deepEqual(seen, [[key + ' [fragment 2]', source]]);
       assert.deepEqual(imageWarnings(doc), seen);
     }

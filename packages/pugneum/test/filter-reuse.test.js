@@ -1372,6 +1372,41 @@ for (const mode of [
   );
 }
 
+test('a transplanted declaration can rejoin its own publisher', () => {
+  const source = 'mixin card\n  img(src=x)';
+  for (const index of [1, 0]) {
+    for (const order of ['before', 'after', 'later']) {
+      const parts = [0, 1].map(() => link.assemble(generate(source)));
+      const items = parts.map((part) => part.nodes.pop());
+      const item = items[index];
+      const donor = parts[1 - index];
+      item.nodes = items[1 - index].nodes;
+      const joined = link.assemble({type: 'Block', nodes: parts});
+      const [reuse, publish, call] = parseAt(':reuse\n:publish\n+card').nodes;
+      if (order === 'before') joined.nodes.push(publish);
+      joined.nodes.push(reuse);
+      if (order === 'after') joined.nodes.push(publish);
+      joined.nodes.push(call);
+      filter(joined, {
+        reuse: {type: 'syntax', filter: () => [item]},
+        publish: {type: 'syntax', filter: () => [donor]},
+      });
+      const copy = walk(joined, null, {clone: true});
+      if (order === 'later') {
+        assert.deepEqual(imageWarnings(copy), [[item.filename, '']]);
+        copy.nodes.push(donor);
+      }
+      const saved = copy.nodes[joined.nodes.indexOf(reuse)].nodes[0].nodes[0];
+      saved.block.nodes.push(...parseAt(':probe', saved.filename).nodes);
+      const seen = [];
+      filter(copy, {probe: probeSource(seen)});
+      assert.deepEqual(seen, [[item.filename, source]]);
+      assert.deepEqual(imageWarnings(copy), seen);
+      assert.equal(render(copy), '<img src="x">found');
+    }
+  }
+});
+
 test('a declaration keeps its own spelling across a different enclosing rename', () => {
   for (const mode of ['unrelated', 'edited', 'override']) {
     for (const late of [false, true]) {

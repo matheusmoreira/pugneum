@@ -1101,7 +1101,8 @@ module.exports = function createBoundaries(assessGroup) {
       if (frame.swallowedParen) hiddenParen = frame.escapedOpener;
       else if (frame.kind !== 'bracket')
         hiddenParen = frame.directEscape ?? hiddenParen;
-      if (hiddenParen !== undefined) parent.innerParen ??= hiddenParen;
+      if (hiddenParen !== undefined)
+        parent.innerParen ??= {key: hiddenParen.key, after};
     }
     if (frame.stop) return {end: index};
     if (str[index + 1] === '(') {
@@ -1676,21 +1677,27 @@ module.exports = function createBoundaries(assessGroup) {
     for (let i = stack.length - 1; i > 0; i--) {
       if (stack[i].afterEscape !== undefined) break;
       const parent = stack[i - 1];
-      if (parent.kind !== 'bracket') continue;
-      // This reference can finish before the child. If a wrapper
-      // also ends there, only intervening prose still needs closers.
-      if (parent.directEscape || parent.innerBracket) {
-        if (followsClosedWrapper(str, parent, state.end - stack[i].position))
-          return (
-            outsideClosingParen(
-              str,
-              state,
-              start,
-              required - parent.requiredParens,
-            ) !== -1
-          );
-        continue;
-      }
+      // A tentative pair can already hide the wrapper's closer,
+      // even in a completed child. Preserve the following element
+      // while the earlier escape can still give that closer back.
+      const reference =
+        parent.kind === 'bracket' &&
+        (parent.directEscape || parent.innerBracket);
+      if (
+        parent.swallowedParen ||
+        parent.innerParen ||
+        (reference &&
+          followsClosedWrapper(str, parent, state.end - stack[i].position))
+      )
+        return (
+          outsideClosingParen(
+            str,
+            state,
+            start,
+            required - parent.requiredParens,
+          ) !== -1
+        );
+      if (parent.kind !== 'bracket' || reference) continue;
       const prose = outsideClosingParen(
         str,
         state,
@@ -1714,11 +1721,18 @@ module.exports = function createBoundaries(assessGroup) {
     const term = parenFrame('*', false, referenceText);
     term.stop = true;
     let deferred;
-    // A separator can fall after the closing parenthesis, including
-    // after another group's closer. Both the word and the literal title
-    // must check their candidate against the full enclosing input.
+    // A following group can start in the word and finish in what
+    // looks like the title. Check either proposed ending in the full
+    // input, starting after the child that hid the earlier closer.
     term.acceptEnd = (word, end) => {
-      if (leavesEnclosingDelimiters(str, state, end + 1)) return true;
+      if (
+        outsideClosingParen(str, state, word.innerParen.after, 1, {
+          minimum: end,
+          literal: ')',
+        }) === end &&
+        leavesEnclosingDelimiters(str, state, end + 1)
+      )
+        return true;
       deferred ??= {end, reading: word.reading};
       return false;
     };
@@ -1729,22 +1743,8 @@ module.exports = function createBoundaries(assessGroup) {
       title.stop = true;
       title.depth = word.depth;
       const end = scanCompleteInline(str, separator, title);
-      // A paired example may hide a closer in the term. If the title
-      // would borrow punctuation from a sibling or an ancestor, first
-      // let the word recover that closer. Keep the entire reading in
-      // case the word cannot finish independently.
-      if (
-        end !== -1 &&
-        word.innerParen !== undefined &&
-        (outsideClosingParen(str, state, separator, 1, {
-          minimum: end,
-          literal: ')',
-        }) !== end ||
-          !leavesEnclosingDelimiters(str, state, end + 1))
-      ) {
-        deferred = {end, reading: word.reading};
+      if (end !== -1 && word.innerParen && !term.acceptEnd(word, end))
         return -1;
-      }
       return end;
     };
     const end = scanCompleteInline(str.slice(0, separator), start, term);

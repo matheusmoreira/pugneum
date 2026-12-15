@@ -2026,6 +2026,56 @@ test('a syntax helper follows publication within its own body', () => {
   }
 });
 
+test('an intervening helper preserves each outstanding registration', () => {
+  const source =
+    'mixin card\n  img(src=a)\n  mixin row\n    img(src=c)\n  +row';
+  const other = 'mixin middle\n  img(src=b)';
+  for (const reverse of [false, true]) {
+    for (const syntax of [false, true]) {
+      for (const publish of ['neither', 'card', 'middle', 'both']) {
+        const donor = link.assemble(generate(source));
+        const target = link.assemble(generate(source));
+        const [card] = donor.nodes.pop().nodes;
+        const row = walk(card.block.nodes[1], null, {clone: true});
+        const holder = target.nodes.pop();
+        const key = card.filename;
+        // The middle declaration is already waiting for a different donor.
+        const library = generate(other);
+        const host = generate('p Other');
+        host.nodes.push(library.nodes[0].nodes.pop());
+        const middle = link.assemble(host).nodes.pop();
+        middle.block.nodes.push(row, ...parseAt('+row', key).nodes);
+        card.block.nodes.splice(1, 2, middle, ...parseAt('+middle', key).nodes);
+        holder.nodes = [card];
+        for (const declaration of [card, middle, row])
+          declaration.block.nodes.unshift(...parseAt(':probe', key).nodes);
+        const nodes = reverse ? [target, donor] : [donor, target];
+        const doc = link.assemble({type: 'Block', nodes});
+        doc.nodes.push(
+          syntax ? parseAt(':reuse').nodes[0] : holder,
+          ...parseAt('+card').nodes,
+        );
+        const a = publish === 'both' || publish === 'card';
+        const b = publish === 'both' || publish === 'middle';
+        if (a) doc.nodes.push(donor);
+        if (b) doc.nodes.push(library);
+        const seen = [];
+        filter(doc, {
+          probe: probeSource(seen),
+          reuse: {type: 'syntax', filter: () => [holder]},
+        });
+        const expected = [a ? source : '', b ? other : '', a ? source : ''];
+        assert.deepEqual(
+          seen.map(([, frame]) => frame),
+          expected,
+          publish,
+        );
+        assert.deepEqual(imageWarnings(doc), seen, publish);
+      }
+    }
+  }
+});
+
 test('two references to the same declaration map check their own enclosing Blocks', () => {
   const source = 'mixin a\n  img(src=a)\nmixin b\n  img(src=b)';
   for (const reverse of [false, true]) {

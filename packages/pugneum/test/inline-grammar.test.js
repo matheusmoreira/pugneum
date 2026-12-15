@@ -3444,12 +3444,12 @@ test('calls newly exposed in a generated label keep their own arguments', () => 
 
 test('brackets in a complete following group cannot erase a literal title', () => {
   for (const example of ['\\@[x', '\\![x', '\\^[x', '\\@[q *(x]) t']) {
-    const first = '?(\\@[)] ' + example + ')';
+    const first = '?(\\@[\\)] ' + example + ')';
     const left = pg.render('p ' + first).slice(3, -4);
     assert.match(left, /<abbr title=/);
     for (const second of [
       '*(x])',
-      '*(\\@[)])',
+      '*(\\@[\\)])',
       '#(i(t="]"))',
       '!(p)(title="]")',
       '*(x)',
@@ -3489,7 +3489,7 @@ test('brackets in a complete following group cannot erase a literal title', () =
   }
 });
 
-test('an optional abbreviation title leaves every enclosing delimiter available', () => {
+test('an explicit term closer leaves every enclosing delimiter available', () => {
   const defs = 'references\n  r /r\n';
   const first = '?(\\@[)]';
   const left = '<abbr>@[</abbr>]';
@@ -3521,7 +3521,7 @@ test('an optional abbreviation title leaves every enclosing delimiter available'
           '</td><td>next</td></tr></tbody></table>',
         item,
       );
-      const longer = before + first + ' ' + right + ')' + after;
+      const longer = before + '?(\\@[\\)]' + ' ' + right + ')' + after;
       assert.equal(parse.scanInlineGroup(longer, 0), longer.length, longer);
       assert.equal(
         html('p ' + longer),
@@ -3537,11 +3537,11 @@ test('an optional abbreviation title leaves every enclosing delimiter available'
     }
 });
 
-test('restoring a wrapper closer preserves the next child and its errors', () => {
+test('a literal opener before a wrapper closer preserves the next child and its errors', () => {
   const prefix = '*(?(\\@[)] ';
   const first = prefix + '*(x))';
   for (const [tail, right] of [
-    ['*(\\@[)])', '<strong>@[)]</strong>'],
+    ['*(\\@[\\)])', '<strong>@[)]</strong>'],
     ['#(i(t=")"))', '<i t=")"></i>'],
   ]) {
     const input = first + ' ' + tail;

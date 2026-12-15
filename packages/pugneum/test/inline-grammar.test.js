@@ -4446,3 +4446,82 @@ test('a bounded term keeps paired and unpaired examples inside a rich label', ()
     '<p><a href="/r" title="T"><abbr>@[)]@[</abbr>\ny</a></p>',
   );
 });
+
+test('a hidden closer can release only its own part of a shared wrapper', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  for (const depth of [1, 2, 3, 5]) {
+    const right =
+      '@[r \\@[]*(' + '('.repeat(depth - 1) + '\\@[' + ')'.repeat(depth) + ']';
+    assert.equal(parse.scanInlineGroup(right, 0), right.length, right);
+    const rightHtml = h(right);
+    for (const hidden of [0, 1, 2, 3]) {
+      if (hidden >= depth) continue;
+      const left = '~(\\@[' + ')'.repeat(hidden) + '])';
+      const closers = ')'.repeat(depth);
+      for (const nested of [false, true]) {
+        const start = nested
+          ? '*('.repeat(depth)
+          : '*(' + '('.repeat(depth - 1);
+        const open = nested
+          ? '<strong>'.repeat(depth)
+          : '<strong>' + '('.repeat(depth - 1);
+        const close = nested
+          ? '</strong>'.repeat(depth)
+          : ')'.repeat(depth - 1) + '</strong>';
+        const prefix = start + left;
+        assert.equal(parse.scanInlineGroup(prefix, 0), -1, prefix);
+        for (const sep of ['', ' ', ' | ']) {
+          const s = prefix + sep + right + closers;
+          const expected = open + h(left) + sep + rightHtml + close;
+          assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
+          assert.equal(
+            parse.prepareInlineText(s).scanInlineGroup(0),
+            s.length,
+            s,
+          );
+          assert.equal(h(s), expected, s);
+          const raw = lex('p ' + s);
+          assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), s);
+        }
+      }
+    }
+  }
+  // With enough closers hidden, two complete groups can follow the
+  // earlier exit. Keep the independent reading at every depth.
+  for (const depth of [1, 2, 4]) {
+    const closers = ')'.repeat(depth);
+    const first = '*('.repeat(depth) + '~(\\@[' + closers + '])';
+    const rest =
+      '@[r \\@[]*(' + '('.repeat(depth - 1) + '\\@[' + closers + ']' + closers;
+    const end = parse.scanInlineGroup(rest, 0);
+    assert.equal(parse.scanInlineGroup(first, 0), first.length, first);
+    assert.equal(parse.scanInlineGroup(rest, end), rest.length, rest);
+    assert.equal(
+      parse.scanInlineGroup(first + rest, 0),
+      first.length,
+      first + rest,
+    );
+    assert.equal(h(first + rest), h(first) + h(rest), first + rest);
+  }
+  const first = '~(\\@[)])',
+    second = '@[r \\@[]*((\\@[))]';
+  const prefix = '*((' + first;
+  const pair = prefix + second + '))';
+  const html = '<strong>(' + h(first) + h(second) + ')</strong>';
+  assert.equal(
+    pg.render('references\n  r /r\n:table\n  | ' + pair + ' |'),
+    '<table><tbody><tr><td>' + html + '</td></tr></tbody></table>',
+  );
+  assert.equal(
+    pg.render(
+      'references\n  r /r\np.\r\n  ' + prefix + '\r\n  ' + second + '))',
+    ),
+    '<p>' + html.replace('</del>', '</del>\n') + '</p>',
+  );
+  // Without that spare closer the earlier child does have to release one.
+  assert.equal(
+    h(prefix + second + ')'),
+    '<strong>(<del>@[</del>])' + h(second) + '</strong>',
+  );
+});

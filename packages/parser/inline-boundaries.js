@@ -1288,7 +1288,7 @@ module.exports = function createBoundaries(assessGroup) {
       ) {
         // The term has completed all mandatory children. Try the literal
         // title before recovering any parentheses inside those children.
-        end = frame.continueInTitle(primary.depth);
+        end = frame.continueInTitle(primary);
       }
       if (frame.competing) frame.headEnd = primary.headEnd;
       if (frame.competing || frame.continueInTitle)
@@ -1664,6 +1664,41 @@ module.exports = function createBoundaries(assessGroup) {
     if (scanCompleteInline(name, 0, prose) === -1) return length;
   }
 
+  // Use a private suffix cache for the word. Keep all child and field
+  // positions in the enclosing reading's coordinate system.
+  function abbreviationTerm(str, start, separator, referenceText, state) {
+    const term = parenFrame('*', false, referenceText);
+    term.stop = true;
+    let deferred;
+    term.continueInTitle = (word) => {
+      if (deferred) return -1;
+      const title = parenFrame('?', false);
+      title.resource = null;
+      title.stop = true;
+      title.depth = word.depth;
+      const end = scanCompleteInline(str, separator, title);
+      // A paired example may hide a closer in the term. If the title
+      // needs a complete following element's punctuation, first let the
+      // word recover that closer. Keep this entire reading in case the
+      // word cannot finish independently.
+      if (
+        end !== -1 &&
+        word.innerParen !== undefined &&
+        outsideClosingParen(str, state, separator, 1, {
+          minimum: end,
+          literal: ')',
+        }) !== end
+      ) {
+        deferred = {end, reading: word.reading};
+        return -1;
+      }
+      return end;
+    };
+    const end = scanCompleteInline(str.slice(0, separator), start, term);
+    if (end === -1 && deferred) return deferred;
+    return {end, reading: term.reading, remainingDepth: term.remainingDepth};
+  }
+
   function scanInlineContexts(str, state, start) {
     let i = state.resume ?? start;
     state.resume = undefined;
@@ -1832,23 +1867,17 @@ module.exports = function createBoundaries(assessGroup) {
             // Already bounded. Nested terms in this word share this scan.
             frame.rich = true;
           } else if (field.end) {
-            // Use a private suffix cache, but retain child locations and
-            // quoted fields in the enclosing reading's coordinate system.
-            const term = parenFrame('*', false, frame.referenceText);
-            term.stop = true;
-            const separator = i + field.end;
-            term.continueInTitle = (depth) => {
-              const title = parenFrame('?', false);
-              title.resource = null;
-              title.stop = true;
-              title.depth = depth;
-              return scanCompleteInline(str, separator, title);
-            };
-            const close = scanCompleteInline(str.slice(0, separator), i, term);
+            const term = abbreviationTerm(
+              str,
+              i,
+              i + field.end,
+              frame.referenceText,
+              state,
+            );
             frame.reading?.include(term.reading);
-            if (close !== -1) {
+            if (term.end !== -1) {
               // This may be a close in the word or in its literal title.
-              i = close;
+              i = term.end;
             } else {
               // Only ordinary prose parentheses may span the separator.
               frame.depth = term.remainingDepth;

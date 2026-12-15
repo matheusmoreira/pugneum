@@ -1599,6 +1599,73 @@ test('two references to the same declaration map check their own enclosing Block
   }
 });
 
+for (const stage of ['assembly', 'syntax']) {
+  test(stage + ' preserves source aliases on accepted child lists', () => {
+    const source = 'mixin a\n  img(src=a)\nmixin b\n  img(src=b)';
+    const origins = Symbol.for('pugneum.generatedSourceOrigins');
+    for (const mode of ['data', 'inherited', 'accessor', 'inherited getter']) {
+      const donor = link.assemble(generate(source));
+      const target = link.assemble(generate(source));
+      const first = donor.nodes.pop();
+      const second = target.nodes.pop();
+      second.nodes = [first.nodes.pop()];
+      const doc = link.assemble({type: 'Block', nodes: [donor, target]});
+      const {block} = second.nodes[0];
+      const list = block.nodes;
+      const registry = filter.sources(donor);
+      let reads = 0;
+      list.meta = Object.freeze({
+        registry,
+        origins: registry[origins],
+        get opaque() {
+          assert.fail('application accessors must stay lazy');
+        },
+      });
+      const common = Object.freeze({registry});
+      list.common = first.nodes[0].block.nodes.common = common;
+      let owner = block;
+      if (mode.startsWith('inherited')) {
+        delete block.nodes;
+        owner = {nodes: list};
+        Object.setPrototypeOf(block, owner);
+      }
+      const getter = mode === 'accessor' || mode === 'inherited getter';
+      if (getter)
+        Object.defineProperty(owner, 'nodes', {
+          configurable: true,
+          get() {
+            reads++;
+            return list;
+          },
+        });
+      let output, pair;
+      if (stage === 'assembly') {
+        doc.nodes.push(first, second);
+        output = link.assemble(doc);
+        pair = output.nodes.slice(2);
+      } else {
+        const [reuse] = parseAt(':reuse').nodes;
+        doc.nodes.push(reuse);
+        output = filter(doc, {
+          reuse: {type: 'syntax', filter: () => [first, second]},
+        });
+        pair = reuse.nodes;
+      }
+      const declaration = pair[1].nodes[0];
+      const retained = filter.sources(declaration);
+      const copy = declaration.block.nodes;
+      assert.equal(reads, Number(getter), mode);
+      assert.notEqual(copy, list);
+      assert.equal(copy.common, pair[0].nodes[0].block.nodes.common);
+      assert.ok(Object.isFrozen(copy.meta));
+      assert.notEqual(retained, filter.sources(output));
+      assert.equal(copy.meta.registry, retained, mode);
+      assert.equal(copy.meta.origins, retained[origins], mode);
+      assert.equal(list.meta.registry, registry);
+    }
+  });
+}
+
 test('a transplanted declaration can rejoin its own publisher', () => {
   const source = 'mixin card\n  img(src=x)';
   for (const index of [1, 0]) {

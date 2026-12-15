@@ -727,3 +727,106 @@ test('source publication uses accepted array bounds for inherited native stacks'
     assert.equal(render(root), '<p>Base</p>' + img + 'late<p>More</p>');
   }
 });
+
+test('a moved declaration follows a registry frozen during generation', () => {
+  const source = 'mixin local\n  img(src=x)';
+  for (const timing of ['before', 'during']) {
+    const root = generate(source);
+    const registry = filter.sources(root);
+    const declaration = root.nodes[0].nodes.pop();
+    root.nodes.push(declaration, ...parseAt(':more\n+local').nodes);
+    if (timing === 'before') Object.freeze(registry);
+    filter(root, {
+      more: {
+        type: 'pugneum',
+        filter() {
+          if (timing === 'during') Object.freeze(registry);
+          return 'p More';
+        },
+      },
+    });
+    const current = filter.sources(root);
+    assert.notEqual(current, registry);
+    assert.equal(filter.sources(declaration), current, timing);
+    const warnings = [];
+    link.resolve(root, {warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.filename, w.source]),
+      [['PUGNEUM:IMG_WITHOUT_ALT', declaration.filename, source]],
+    );
+    assert.equal(render(root), '<p>More</p><img src="x">');
+  }
+});
+
+test('owned aliases follow tables frozen during generation', () => {
+  for (const replacement of ['neither', 'origins', 'registry']) {
+    for (const timing of ['before', 'during']) {
+      const donor = generate('mixin card\n  p Card\n+card');
+      const original = filter.sources(donor);
+      donor.data = Object.freeze({
+        registry: original,
+        table: original[origins],
+      });
+      capture(donor, donor.data);
+      const root = ownBlock(donor);
+      const {data} = root;
+      const {registry, table} = data;
+      const [next] = parseAt(':more').nodes;
+      root.nodes.push(next);
+      function freeze() {
+        if (replacement === 'registry') Object.freeze(registry);
+        if (replacement === 'origins') Object.freeze(table);
+      }
+      if (timing === 'before') freeze();
+      filter(root, {
+        more: {
+          type: 'pugneum',
+          filter() {
+            if (timing === 'during') freeze();
+            return 'p More';
+          },
+        },
+      });
+      const current = filter.sources(root);
+      const [card] = root.nodes[0].nodes;
+      assert.equal(current === registry, replacement !== 'registry');
+      assert.equal(current[origins] === table, replacement === 'neither');
+      assert.equal(filter.sources(card), current);
+      assert.equal(root.stack, root.data);
+      assert.equal(root.data === data, replacement === 'neither');
+      assert.equal(root.data.registry, current);
+      assert.equal(root.data.table, current[origins]);
+      assert.equal(root.data.table[next.filename], 'host.pg');
+      assert.equal(root.data.registry[next.filename], 'p More');
+      assert.equal(render(root), '<p>Card</p><p>More</p>');
+    }
+  }
+});
+
+test('failed publication after a callback freezes the map can be retried', () => {
+  const root = generate('mixin locked\n  p Local');
+  const registry = filter.sources(root);
+  const locked = Object.freeze(root.nodes[0].nodes.pop());
+  const [next] = parseAt(':more').nodes;
+  root.nodes.push(next, locked);
+  const before = Object.getOwnPropertyDescriptors(next);
+  assert.throws(
+    () =>
+      filter(root, {
+        more: {
+          type: 'pugneum',
+          filter() {
+            Object.freeze(registry);
+            return 'p More';
+          },
+        },
+      }),
+    {code: 'PUGNEUM:INVALID_AST', filename: locked.filename},
+  );
+  assert.equal(filter.sources(root), registry);
+  assert.deepEqual(Object.getOwnPropertyDescriptors(next), before);
+  root.nodes.pop();
+  filter(root, {more});
+  assert.equal(filter.sources(root)[next.filename], 'p More');
+  assert.equal(registry[next.filename], undefined);
+});

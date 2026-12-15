@@ -4918,6 +4918,54 @@ test('syntax with its invocation filename retains a generated ancestor', () => {
   }
 });
 
+test('syntax inherits the accepted origin even when its getter removes itself', () => {
+  const link = require('pugneum-linker');
+  const walk = require('pugneum-walker');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = 'mixin card\n  p Card\n+card\nimg(src=x)';
+  for (const remove of [false, true]) {
+    const root = make(source);
+    const [card] = walk(root.nodes.pop(), null, {clone: true}).nodes;
+    const registry = filter.sources(root);
+    const table = registry[origins];
+    const key = card.filename;
+    const [emit, call] = parseAt(':emit\n+card', key).nodes;
+    root.nodes.push(card, emit, call);
+    const result = parseAt(
+      'mixin row(x)\n  p #{x}\n+row(Hi)\nimg(src=x)',
+      key,
+    ).nodes;
+    const [parameter] = result[0].args;
+    const line = parameter.line;
+    let reads = 0;
+    // The filterer reads this annotation while taking ownership. The moved
+    // declaration then consults the new table before syntax selects its scope.
+    Object.defineProperty(parameter, 'line', {
+      get() {
+        Object.defineProperty(registry, origins, {
+          get() {
+            reads++;
+            if (remove) delete registry[origins];
+            return table;
+          },
+        });
+        return line;
+      },
+    });
+    filter(root, {emit: {type: 'syntax', filter: () => result}});
+    assert.equal(reads, 1);
+    // Give both linker calls identical inputs apart from filterer decisions.
+    Object.defineProperty(registry, origins, {value: table});
+    const warnings = [];
+    link.resolve(root, {warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.filename, w.line, w.source]),
+      [[key, 4, source]],
+    );
+    assert.equal(filter.sources(emit), undefined);
+  }
+});
+
 test('syntax can return the projected invocation filename under a colliding publisher', () => {
   const link = require('pugneum-linker');
   const render = require('pugneum-renderer');

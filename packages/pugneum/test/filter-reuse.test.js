@@ -1995,6 +1995,37 @@ test('a separately copied helper rechecks its donor with the outer declaration',
   }
 });
 
+test('a syntax helper follows publication within its own body', () => {
+  const source = 'mixin card\n  mixin row\n    img(src=x)\n  +row';
+  for (const fresh of [false, true]) {
+    const donor = link.assemble(generate(source));
+    const target = link.assemble(generate(source));
+    const holder = target.nodes.pop();
+    const [card] = donor.nodes.pop().nodes;
+    const key = card.filename;
+    const [row] = fresh
+      ? parseAt('mixin row\n  img(src=x)', key).nodes
+      : card.block.nodes;
+    row.block.nodes.push(...parseAt(':probe\n:publish\n:probe', key).nodes);
+    card.block.nodes[0] = parseAt(':reuse', key).nodes[0];
+    holder.nodes = [card];
+    const doc = link.assemble({type: 'Block', nodes: [donor, target]});
+    doc.nodes.push(holder, ...parseAt('+card').nodes);
+    const seen = [];
+    filter(doc, {
+      probe: probeSource(seen),
+      reuse: {type: 'syntax', filter: () => [row]},
+      publish: {type: 'syntax', filter: () => [donor]},
+    });
+    assert.deepEqual(seen, [
+      [key, ''],
+      [key, source],
+    ]);
+    assert.deepEqual(imageWarnings(doc), [[key, source]]);
+    assert.equal(render(doc), '<img src="x">missingfound');
+  }
+});
+
 test('two references to the same declaration map check their own enclosing Blocks', () => {
   const source = 'mixin a\n  img(src=a)\nmixin b\n  img(src=b)';
   for (const reverse of [false, true]) {

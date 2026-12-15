@@ -80,6 +80,114 @@ test('ordinary filtering and rendering leave unused origin metadata lazy', () =>
   }
 });
 
+test('admitting a publisher or declaration leaves unused origin getters lazy', () => {
+  const render = require('pugneum-renderer');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const publisher of [true, false]) {
+    const donor = make('mixin card\n  p Card');
+    const [card] = donor.nodes.pop().nodes;
+    const first = publisher ? donor : card;
+    Object.defineProperty(filter.sources(first), origins, {
+      get() {
+        assert.fail('unused origin table read');
+      },
+    });
+    const doc = parseAt(publisher ? 'p Card' : '+card', 'host.pg');
+    doc.nodes.unshift(first);
+    filter(doc, {});
+    assert.equal(render(doc), '<p>Card</p>');
+  }
+});
+
+test('a later child preserves the accepted origin table until the first comparison', () => {
+  const link = require('pugneum-linker');
+  const render = require('pugneum-renderer');
+  const walk = require('pugneum-walker');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = 'mixin card\n  img(src=x)';
+  for (const publisher of [true, false]) {
+    const stages = ['link', 'clone', 'render', 'filter'];
+    // A failed validation sees only the prefix preceding the image.
+    if (publisher) stages.push('preflight', 'invalid');
+    for (const stage of stages) {
+      for (const edit of ['replace', 'getter', 'install', 'entry', 'restore']) {
+        const donor = link.assemble(make(source));
+        const [card] = donor.nodes.pop().nodes;
+        const key = card.filename;
+        const live = walk(donor, null, {clone: true});
+        const registry = filter.sources(publisher ? live : card);
+        const table = registry[origins];
+        let reads = 0;
+        const getter = {
+          get() {
+            assert.equal(this, registry);
+            reads++;
+            return table;
+          },
+        };
+        if (edit === 'getter') Object.defineProperty(registry, origins, getter);
+        if (edit === 'install') delete registry[origins];
+        if (edit === 'restore') table[key] = 'other.pg';
+        const middle = {
+          type: 'Text',
+          val: '',
+          get filename() {
+            if (edit === 'entry') table[key] = 'other.pg';
+            else if (edit === 'restore') table[key] = 'host.pg';
+            else if (edit === 'install')
+              Object.defineProperty(registry, origins, getter);
+            else
+              Object.defineProperty(registry, origins, {
+                value: {[key]: 'other.pg'},
+              });
+            return 'mid.pg';
+          },
+        };
+        const doc = parseAt('+card', 'host.pg');
+        if (publisher) {
+          live.nodes.push(middle);
+          doc.nodes.unshift(live, card);
+        } else doc.nodes.unshift(card, middle, live);
+        // Without a generated origin the publisher's own text is authored.
+        // An unregistered declaration cannot supply a generated frame.
+        const missing = edit === 'entry' || (edit === 'install' && !publisher);
+        const location = {
+          filename: key,
+          line: 2,
+          column: 3,
+          source: missing ? '' : source,
+        };
+        if (stage === 'link') {
+          const warnings = [];
+          link.resolve(doc, {warnings});
+          assert.equal(warnings.length, 1);
+          const [{code, filename, line, column, source: frame}] = warnings;
+          assert.equal(code, 'PUGNEUM:IMG_WITHOUT_ALT');
+          assert.deepEqual({filename, line, column, source: frame}, location);
+        } else if (stage === 'invalid') {
+          card.block.nodes[0].name = '9';
+          assert.throws(() => render(doc), {
+            ...location,
+            code: 'PUGNEUM:INVALID_TAG_NAME',
+          });
+        } else {
+          const copy = stage === 'clone' ? walk(doc, null, {clone: true}) : doc;
+          const astNodes = stage === 'preflight' ? 10 : publisher ? 19 : 17;
+          assert.throws(
+            () =>
+              stage === 'filter' || stage === 'preflight'
+                ? filter(copy, {}, {compilationLimits: {astNodes}})
+                : render(copy, {compilationLimits: {outputBytes: 0}}),
+            {...location, code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED'},
+            stage + ' ' + edit,
+          );
+        }
+        assert.equal(reads, Number(edit === 'getter'));
+      }
+    }
+  }
+});
+
 test('source-map copies and mixin warnings use only the child map’s origin table', () => {
   const link = require('pugneum-linker');
   const render = require('pugneum-renderer');
@@ -3394,6 +3502,57 @@ test('final validation decides which declarations follow source publication', ()
         );
       }
     }
+  }
+});
+
+test('final validation compares a restored source with the table left by the callback', () => {
+  const walk = require('pugneum-walker');
+  const link = require('pugneum-linker');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = 'mixin card\n  img(src=x)';
+  for (const restore of [true, false]) {
+    const root = make(source);
+    const [card] = walk(root.nodes.pop(), null, {clone: true}).nodes;
+    const key = card.filename;
+    const registry = filter.sources(card);
+    const table = registry[origins];
+    const other = {[key]: 'other.pg'};
+    const setTable = (value) =>
+      Object.defineProperty(registry, origins, {value});
+    setTable(restore ? other : table);
+    // A source mismatch can short-circuit comparison of the origin tables.
+    registry[key] = 'other';
+    Object.freeze(filter.sources(root));
+    const [more, call] = parseAt(':more\n+card', 'host.pg').nodes;
+    Object.defineProperty(card.block.nodes[0], 'filename', {
+      get() {
+        if (more.type === 'Block') {
+          registry[key] = source;
+          setTable(restore ? other : table);
+        }
+        return key;
+      },
+    });
+    root.nodes.push(card, more, call);
+    filter(root, {
+      more: {
+        type: 'pugneum',
+        filter() {
+          setTable(restore ? table : other);
+          return 'p More';
+        },
+      },
+    });
+    assert.equal(
+      filter.sources(card),
+      restore ? filter.sources(root) : registry,
+    );
+    const warnings = [];
+    link.resolve(root, {warnings});
+    assert.deepEqual(
+      warnings.map((w) => w.source),
+      [restore ? source : ''],
+    );
   }
 });
 

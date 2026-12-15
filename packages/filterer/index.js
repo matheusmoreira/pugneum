@@ -787,6 +787,7 @@ function rootSourceProjection(root, retained, options, fields) {
   const occurrences = [];
   const attachments = syntaxAttachments();
   const references = new Map();
+  const replacedTables = new Set();
   const prototype = Symbol('prototype');
   const fixed = new WeakSet([root]);
   function remap(node, key, value, context) {
@@ -816,7 +817,7 @@ function rootSourceProjection(root, retained, options, fields) {
   // A frozen metadata property, a Map key or a cycle can all refer to the
   // map through the same graph as the declaration. Project that graph once
   // with the final substitutions. Keep separately accepted children shared.
-  function projectSyntax(context, sources, priorOrigins) {
+  function projectSyntax(context, sources) {
     const owned = new Set();
     const edges = [];
     const lists = new Set();
@@ -840,12 +841,13 @@ function rootSourceProjection(root, retained, options, fields) {
     const publishedOrigins = locations.readOrigins(sources);
     function alias(plan, registry) {
       plan.set(registry, sources);
-      const origins =
-        (registry === retained && priorOrigins) ||
-        locations.readOrigins(registry);
+      const origins = locations.readOrigins(registry);
       if (origins) plan.set(origins, publishedOrigins);
     }
     alias(aliases, retained);
+    // Earlier writes can replace a table before the registry itself moves.
+    // Redirect every displaced table to the final one in this same copy.
+    for (const table of replacedTables) aliases.set(table, publishedOrigins);
     const plans = {shared: aliases};
     for (const [registry, groups] of references)
       planDeclarationAliases(plans, registry, groups, alias);
@@ -994,13 +996,10 @@ function rootSourceProjection(root, retained, options, fields) {
     fixed,
     // A callback may freeze a previously writable map or table. Registration
     // has now selected its actual destination and recorded replaced tables.
-    needed(state) {
-      return (
-        options.sources !== retained ||
-        state.originDescriptors.some(
-          ({sources, previous}) => sources === retained && previous,
-        )
-      );
+    forChanges(state) {
+      for (const {sources, previous} of state.originDescriptors)
+        if (sources === retained && previous) replacedTables.add(previous);
+      if (options.sources !== retained || replacedTables.size) return this;
     },
     // The validator captures coordinates and incoming fields on occurrences.
     add() {},
@@ -1088,9 +1087,7 @@ function rootSourceProjection(root, retained, options, fields) {
     },
     publishOrigins(context) {
       // A writable registry can replace a frozen origin table in place.
-      for (const {sources, previous} of context.sourceState.originDescriptors)
-        if (sources === retained && previous)
-          projectSyntax(context, retained, previous);
+      if (replacedTables.size) projectSyntax(context, retained);
     },
   };
 }
@@ -2030,6 +2027,9 @@ function applyFilterResult(
           configurable: true,
           value: options.sources,
         });
+        // This binding was installed after preflight. A later callback can
+        // still move the registry before the declaration leaves this pass.
+        locations.roots.set(record, options.sources);
         sourceRegistries.rememberFilterInput(
           record,
           generated.authoredOrigin,
@@ -2409,9 +2409,7 @@ function transformFilterTree(
     for (const node of context.typedOutputs)
       finalizeTypedFilterOutput(node, context);
   const projection =
-    rootCall &&
-    context.rootProjection?.needed(context.sourceState) &&
-    context.rootProjection;
+    rootCall && context.rootProjection?.forChanges(context.sourceState);
   if (projection) {
     validation[Symbol.for('pugneum.collectValidatedObjects')] = projection;
     // A read-only root can finish without publishing a new map. Capture

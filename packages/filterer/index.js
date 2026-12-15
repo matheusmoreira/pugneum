@@ -168,6 +168,18 @@ function consumeFilterInputs(node, options, context) {
   }
 }
 
+function invalidGeneratedAst(validationError, name, type, invocation, options) {
+  if (thrownCode(validationError) === 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED') {
+    return validationError;
+  }
+  const detail = thrownDetail(validationError);
+  return error(
+    'INVALID_FILTER_OUTPUT',
+    `Filter '${name}' (type ${type}) returned invalid AST: ${detail}`,
+    setupLocation(invocation, options),
+  );
+}
+
 function validateGeneratedAst(
   ast,
   name,
@@ -277,15 +289,7 @@ function validateGeneratedAst(
         locate,
       );
   } catch (validationError) {
-    if (thrownCode(validationError) === 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED') {
-      throw validationError;
-    }
-    const detail = thrownDetail(validationError);
-    throw error(
-      'INVALID_FILTER_OUTPUT',
-      `Filter '${name}' (type ${type}) returned invalid AST: ${detail}`,
-      setupLocation(invocation, options),
-    );
+    throw invalidGeneratedAst(validationError, name, type, invocation, options);
   }
 
   if (unsupported) {
@@ -519,11 +523,15 @@ function acceptGeneratedOutput(
   invocation,
   context,
   validateCopy,
-  {fields: schemaFields, registries, bindings, attachments, parents} = {},
+  {
+    fields: schemaFields,
+    registries,
+    bindings,
+    projection: fields,
+    parents,
+  } = {},
 ) {
   let copies;
-  let fields =
-    validateCopy && syntaxProjection(ast, records, schemaFields, attachments);
   const changes = context.rollback.changes;
   // A callback may rebuild a consumed output for a different schema role.
   // Its old input fields can now be live attachments of the new record.
@@ -1937,6 +1945,20 @@ function applyFilterResult(
         nodeLocation(node, options),
         `accepting AST output from filter '${name}'`,
       );
+      // Annotation fields such as a mixin parameter's coordinates are
+      // first read when planning the owned copy. They are still supplied
+      // by the syntax callback and can change the invocation's provider.
+      try {
+        syntax.projection = syntaxProjection(
+          result,
+          candidate.records,
+          fields,
+          syntax.attachments,
+        );
+      } catch (cause) {
+        throw invalidGeneratedAst(cause, name, type, node, options);
+      }
+      locations.afterCallback();
       const {ast, records, inheritLocation, accepted} = acceptGeneratedOutput(
         result,
         candidate,

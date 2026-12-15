@@ -559,6 +559,7 @@ function prepareLink(ast, options) {
           roles,
           parents,
           sourceRegistries,
+          fields,
           (record) => !!carriers.roots.get(record),
         );
       ownership.sources = composed.sources;

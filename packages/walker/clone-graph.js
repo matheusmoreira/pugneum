@@ -379,9 +379,13 @@ function inheritedObjects(value, cache) {
   return entries;
 }
 
-function* objectReferences(value, inherited) {
+function* objectReferences(value, inherited, materialized) {
+  // Follow the same accepted edges as copyRecord. An inherited list or
+  // getter result can replace a data property that has since changed.
+  if (materialized) yield* materialized.values();
   for (const [key, descriptor] of inheritedObjects(value, inherited))
-    if (!Object.hasOwn(value, key)) yield descriptor.value;
+    if (!Object.hasOwn(value, key) && !materialized?.has(key))
+      yield descriptor.value;
   if (types.isMap(value))
     for (const [key, item] of Map.prototype.entries.call(value)) {
       yield key;
@@ -393,6 +397,7 @@ function* objectReferences(value, inherited) {
       value,
     );
   for (const key of Reflect.ownKeys(value)) {
+    if (materialized?.has(key)) continue;
     if (
       types.isTypedArray(value) &&
       typeof key === 'string' &&
@@ -410,7 +415,7 @@ module.exports.objectReferences = objectReferences;
 // Scope replacements to one structural subtree. Metadata reached from
 // conflicting scopes retains its common copy.
 // Propagate a conflict at most once per object, including through cycles.
-function scopedAliases(scoped, records, parents, registries, boundary) {
+function scopedAliases(scoped, records, parents, registries, fields, boundary) {
   const pending = [];
   for (const [record, role] of records) {
     if (!boundary(record, role))
@@ -436,7 +441,8 @@ function scopedAliases(scoped, records, parents, registries, boundary) {
   while (pending.length) {
     const value = pending.pop();
     const plan = scoped.get(value);
-    for (const child of objectReferences(value, prototypes))
+    const accepted = materializedFields(value, fields);
+    for (const child of objectReferences(value, prototypes, accepted))
       follow(child, plan);
     // Inherited aliases are installed on a decorator per prototype.
     const prototype = Object.getPrototypeOf(value);

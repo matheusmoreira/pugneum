@@ -630,6 +630,7 @@ function acceptGeneratedOutput(
           records,
           parents,
           registries,
+          fields,
           (record, role) =>
             role === 'Mixin' && Object.hasOwn(record, sourceRegistry),
         ),

@@ -813,7 +813,9 @@ function rootSourceProjection(root, retained, options, fields) {
     const edges = [];
     const lists = new Set();
     for (const {node} of occurrences) {
-      if (syntaxOwners.has(node)) owned.add(node);
+      // A root or transferred invocation keeps its own data and native
+      // stack edges even when admission never needed to make a copy.
+      if (fixed.has(node) || syntaxOwners.has(node)) owned.add(node);
       // Even an empty list may carry its own metadata and appear in more
       // than one field. Use every validated attachment, including new lists
       // inserted between passes and accessor-backed structural fields.
@@ -826,7 +828,6 @@ function rootSourceProjection(root, retained, options, fields) {
         edges.push({parent: node, key, value});
       }
     }
-    if (!owned.size) return;
     const aliases = new Map();
     const publishedOrigins = locations.readOrigins(sources);
     for (const registry of references) {

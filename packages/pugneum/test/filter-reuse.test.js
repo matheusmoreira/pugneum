@@ -1857,6 +1857,79 @@ for (const stage of ['resolution', 'includes', 'nested includes']) {
   });
 }
 
+test('expanded image metadata follows the declaration used by that call', () => {
+  const source = 'mixin card\n  img(src=x)';
+  for (const reverse of [false, true]) {
+    for (const shared of [false, true]) {
+      const donor = link.assemble(generate(source));
+      const target = link.assemble(generate(source));
+      const first = donor.nodes.pop();
+      const second = target.nodes.pop();
+      const key = first.filename;
+      const declaration = first.nodes[0];
+      const registry = filter.sources(donor);
+      const origins = Symbol.for('pugneum.generatedSourceOrigins');
+      declaration.block.nodes[0].meta = Object.freeze({
+        registry,
+        origins: registry[origins],
+      });
+      second.nodes = [
+        shared ? declaration : walk(declaration, null, {clone: true}),
+      ];
+      const doc = link.assemble({type: 'Block', nodes: [donor, target]});
+      const parts = reverse ? [second, first] : [first, second];
+      for (const part of parts) doc.nodes.push(part, ...parseAt('+card').nodes);
+      const result = link.resolve(doc);
+      const images = [];
+      walk(result, (node) => {
+        if (node.type === 'Tag') images.push(node);
+      });
+      assert.equal(images.length, 2);
+      for (const [i, image] of images.entries()) {
+        const name = parts[i] === first ? key + ' [fragment 2]' : key;
+        assert.equal(image.meta.registry[name], source);
+        assert.equal(image.meta.origins, image.meta.registry[origins]);
+        assert.notEqual(image.meta.registry, filter.sources(result));
+        assert.equal(image.filename, name);
+      }
+    }
+  }
+});
+
+for (const [stage, run] of [
+  ['renderer', render],
+  ['resolver', link.resolve],
+]) {
+  test(stage + ' tracks use of a shared declaration by source', () => {
+    const source = 'mixin card\n  img(src=x)';
+    for (const reverse of [false, true]) {
+      for (const used of ['owner', 'foreign', 'neither']) {
+        const donor = link.assemble(generate(source));
+        const target = link.assemble(generate(source));
+        const owner = donor.nodes.pop();
+        const foreign = target.nodes.pop();
+        foreign.nodes = [owner.nodes[0]];
+        const doc = link.assemble({type: 'Block', nodes: [donor, target]});
+        for (const part of reverse ? [foreign, owner] : [owner, foreign]) {
+          doc.nodes.push(part);
+          if (used === (part === owner ? 'owner' : 'foreign'))
+            doc.nodes.push(...parseAt('+card').nodes);
+        }
+        const warnings = [];
+        run(doc, {filename: 'host.pg', warnings});
+        const unused = warnings.filter(
+          (w) => w.code === 'PUGNEUM:UNUSED_MIXIN',
+        );
+        assert.deepEqual(
+          unused.map(({filename, source}) => [filename, source]),
+          used === 'owner' ? [] : [[owner.filename + ' [fragment 2]', source]],
+          used,
+        );
+      }
+    }
+  });
+}
+
 for (const stage of ['assembly', 'syntax']) {
   test(stage + ' preserves source aliases on accepted child lists', () => {
     const source = 'mixin a\n  img(src=a)\nmixin b\n  img(src=b)';

@@ -3822,6 +3822,59 @@ for (const provider of ['no provider', 'data', 'a getter']) {
   });
 }
 
+for (const stage of ['walker', 'syntax']) {
+  test(`a ${stage} copy keeps a later Block's accepted registry lookup`, () => {
+    const walk = require('pugneum-walker');
+    const render = require('pugneum-renderer');
+    const binding = Symbol.for('pugneum.sourceRegistry');
+    for (const indirect of [false, true]) {
+      for (const mode of ['inherited', 'undefined', 'absent']) {
+        const first = make('p hello');
+        const key = first.nodes.pop().filename;
+        const prototype = indirect ? Object.create(first) : first;
+        const last = Object.setPrototypeOf(parseAt(':probe', key), prototype);
+        if (mode === 'undefined')
+          Object.defineProperty(last, binding, {value: undefined});
+        let reads = 0;
+        const mid = {
+          type: 'Text',
+          val: 'x',
+          get filename() {
+            reads++;
+            if (mode !== 'inherited') delete first[binding];
+            return 'mid.pg';
+          },
+        };
+        const nodes = [first, mid, last];
+        const syntax = stage === 'syntax';
+        const doc = syntax
+          ? parseAt(':reuse', 'host.pg')
+          : walk({type: 'Block', nodes}, null, {clone: true});
+        const seen = [];
+        filter(doc, {
+          reuse: {type: 'syntax', filter: () => nodes},
+          probe: probeSource(seen),
+        });
+        const [publisher, , receiver] = syntax ? doc.nodes[0].nodes : doc.nodes;
+        const inherited = mode === 'inherited';
+        assert.equal(reads, 1);
+        assert.deepEqual(seen, [[key, inherited ? 'p hello' : '']], mode);
+        assert.equal(render(doc), inherited ? 'xfound' : 'xmissing');
+        assert.equal(filter.sources(publisher)[key], 'p hello');
+        assert.equal(
+          filter.sources(receiver),
+          inherited ? filter.sources(publisher) : undefined,
+        );
+        const parent = Object.getPrototypeOf(receiver);
+        assert.equal(
+          indirect ? Object.getPrototypeOf(parent) : parent,
+          publisher,
+        );
+      }
+    }
+  });
+}
+
 test('a newly accepted publisher supplies its own current text and origin', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

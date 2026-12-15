@@ -1124,6 +1124,72 @@ test('typed array ancestors hide only numeric native stack accessors', () => {
   }
 });
 
+test('an absent comment flag stays unbuffered when its prototype is restored', () => {
+  const metadata = Symbol('metadata');
+  for (const indirect of [false, true]) {
+    for (const frozen of [false, true]) {
+      for (const mode of ['missing', 'undefined', 'restored']) {
+        const first = {type: 'Comment', val: 'a', [metadata]: {}};
+        if (mode !== 'missing')
+          first.buffer = mode === 'restored' ? true : undefined;
+        const layer = indirect ? Object.create(first) : first;
+        Object.defineProperty(layer, 'lazy', {
+          get: () => assert.fail('unrelated getter read'),
+        });
+        const last = Object.setPrototypeOf({type: 'Comment', val: 'b'}, layer);
+        if (frozen) Object.freeze(last);
+        const mid = Object.defineProperty(text('x'), 'filename', {
+          get() {
+            delete first.buffer;
+            assert.equal('buffer' in last, false);
+            return 'mid.pg';
+          },
+        });
+        const copy = walk(block(first, mid, last), null, {clone: true});
+        const [base, , receiver] = copy.nodes;
+        assert.equal(Object.hasOwn(base, 'buffer'), mode !== 'missing');
+        assert.equal(base.buffer, mode === 'restored' ? true : undefined);
+        assert.equal(receiver.buffer, undefined);
+        assert.equal(Object.hasOwn(receiver, 'buffer'), mode === 'restored');
+        assert.equal(Object.isFrozen(receiver), frozen);
+        assert.equal(receiver[metadata], base[metadata]);
+        assert.notEqual(receiver[metadata], first[metadata]);
+        assert.equal(Object.hasOwn(receiver, metadata), false);
+        assert.equal(Object.hasOwn(receiver, 'line'), false);
+      }
+    }
+  }
+});
+
+test('omitted fields follow the installed prototype and its selected keys', () => {
+  const key = Symbol('field');
+  for (const mode of ['omit', 'shadow', 'shared', 'edge']) {
+    const prototype = {};
+    const receiver = Object.create(prototype);
+    const fields = new Map();
+    assert.equal(cloneGraph.readField(receiver, key, fields), undefined);
+    if (mode === 'omit' || mode === 'shadow') prototype[key] = 'late';
+    const replacement = Object.defineProperty({}, key, {
+      get: () => assert.fail('inherited provider read'),
+    });
+    const aliases = new Map([[prototype, replacement]]);
+    const copy = cloneGraph(
+      {receiver, prototype},
+      {
+        select: (owner, field) =>
+          mode !== 'omit' || owner !== prototype || field !== key,
+        materialize: (record) => cloneGraph.materializedFields(record, fields),
+        sharedCopies: mode === 'shared' ? aliases : undefined,
+        edgeCopies:
+          mode === 'edge' ? new Map([[receiver, aliases]]) : undefined,
+      },
+    );
+    assert.equal(Object.hasOwn(copy.receiver, key), mode !== 'omit', mode);
+    assert.equal(copy.receiver[key], undefined);
+    assert.equal(Object.hasOwn(receiver, key), false);
+  }
+});
+
 test('native stacks follow accepted list bounds on a prototype', () => {
   const attrs = [{name: 'src', val: 'x'}];
   const first = {type: 'Tag', name: 'img', attrs, block: block()};

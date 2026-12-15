@@ -305,14 +305,18 @@ function scanFrames(str, start, outer, children, scan = {}) {
     }
     if (bracket ? ch === ']' : ch === ')' && --frame.depth === 0) {
       if (stack.length === 1) return i;
+      const end = afterGroup(str, i, frame);
+      if (end === -1) return -1;
+      // Token readers stop at the closer. The child owns any attached
+      // attributes as well, including quotes inside their values.
       if (frame.start !== undefined)
         children?.set(frame.start, {
-          width: i - frame.start,
+          closeOffset: i - frame.start,
+          length: end - frame.start,
           termEnd: frame.termEnd,
         });
       stack.pop();
-      i = afterGroup(str, i, frame);
-      if (i === -1) return -1;
+      i = end;
       continue;
     }
     if (!bracket && ch === '(') frame.depth++;
@@ -325,7 +329,7 @@ function scanCompleteInline(str, start, frame, cache) {
   const span = cache?.childSpan?.(str.length - start + 2);
   if (span) {
     frame.termEnd = span.termEnd;
-    return start + span.width - 2;
+    return start + span.closeOffset - 2;
   }
   const children = cache?.commitReading ? new Map() : undefined;
   const close = scanFrames(str, start, frame, children, cache);

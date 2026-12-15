@@ -33,7 +33,6 @@ const {
 const {MAX_PARSE_DEPTH, Parser} = require('./parser');
 const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
 
-// Read authored expressions with invalid variable spellings kept whole.
 // A diagnostic can belong to any element, including a shorthand with
 // attached attributes. Validate one complete outer expression at a time.
 function invalidExpression(reader, from) {
@@ -48,44 +47,88 @@ function invalidExpression(reader, from) {
   }
 }
 
-function preserveDiagnostics({line, opaque}, ends) {
+// Only trials can continue after an error, and only across complete groups.
+function readExpressions(line, visit) {
   const evidence = {variables: new Map(), invalid: false};
   const reader = new InlineReader('', {}, {originalInput: line, evidence});
-  // A marker in prose can introduce a new group that hides the next
-  // expression. Only keep pending markers since the last completed group
-  // in the generated reading. An opener alone is insufficient because a
-  // marker can still leave an unmatched group in the surrounding row.
-  const prose = new Map();
-  let next = 0;
-  reader.onElement = (start, from) => {
-    while (next < ends.length && ends[next] <= start) next++;
-    const through = ends[next - 1] ?? 0;
-    for (const [index, marker] of evidence.variables) {
-      if (index >= start) break;
-      prose.set(index, marker);
-      evidence.variables.delete(index);
-    }
-    for (const index of prose.keys()) {
-      if (index >= through) break;
-      prose.delete(index);
-    }
-    if (
-      (prose.size || evidence.variables.size) &&
-      (evidence.invalid || invalidExpression(reader, from))
-    ) {
-      for (const [index, marker] of prose) opaque.set(index, marker);
-      for (const [index, marker] of evidence.variables)
-        opaque.set(index, marker);
-      prose.clear();
-    }
+  reader.onElement = (start, from, unfinished) => {
+    visit(reader, {
+      start,
+      from,
+      end: unfinished ? undefined : reader.colno - 1,
+    });
     evidence.invalid = false;
-    evidence.variables.clear();
   };
   try {
     reader.addText('text', line);
   } catch (failure) {
-    // No complete element remains. Keep earlier decisions.
     if (!failure.code?.startsWith('PUGNEUM:')) throw failure;
+  }
+}
+
+// In the authored reading a closed invalid variable remains one text token.
+// Keep it until we know which generated groups have actually finished before
+// the next diagnostic. A successful authored group alone proves nothing
+// about the reach of an opener introduced by escaping its contents.
+function diagnosticMarkers(source) {
+  const {line, offset} = foldedSource(source);
+  const markers = [];
+  readExpressions(line, (reader, {start, from}) => {
+    const {variables, invalid} = reader.evidence;
+    if (!variables.size || (!invalid && !invalidExpression(reader, from)))
+      return;
+    for (const [index, {length, prefix}] of variables) {
+      const end = index + length;
+      const escapes = [];
+      // A child already used to find the field's boundary must keep its
+      // own delimiters. In particular, its quotes cannot close the field.
+      for (let i = index + 2; i < end - 1; i++) {
+        const child = reader.committed.get(i);
+        if (child && i + child.length <= end - 1) {
+          i += child.length - 1;
+        } else if ('()[]\\'.includes(line[i]) || line.startsWith('#{', i)) {
+          escapes.push(offset(i));
+        }
+      }
+      if (!escapes.length) continue;
+      markers.push({
+        start: offset(index),
+        end: offset(end),
+        prefix,
+        escapes,
+        errorStart: offset(start),
+      });
+    }
+    variables.clear();
+  });
+  return markers;
+}
+
+function preserveDiagnostics(projection, markers, view) {
+  const {line, offset} = foldedSource(view.text);
+  const spans = [];
+  readExpressions(line, (reader, {start, end}) => {
+    if (end !== undefined)
+      spans.push({
+        start: view.authored(offset(start)),
+        end: view.authored(offset(end)),
+      });
+  });
+  let next = 0;
+  for (const {start, end, prefix, escapes, errorStart} of markers) {
+    if (projection.markers.has(start)) continue;
+    // Only a group containing this punctuation can settle it. An
+    // unrelated sibling can finish while an earlier opener stays live.
+    const loose = [];
+    for (const at of escapes) {
+      while (next < spans.length && spans[next].end <= at) next++;
+      const group = spans[next];
+      if (!group || group.start > at || group.end > errorStart) loose.push(at);
+    }
+    if (!loose.length) continue;
+    projection.protect(start, prefix);
+    projection.markers.set(start, end);
+    for (const at of loose) projection.protect(at, '\\');
   }
 }
 
@@ -127,8 +170,10 @@ function scanInlineGroup(source, start) {
 // Retain their positions so a caller can split the authored text at the
 // boundaries of the exact spelling that will be parsed.
 class InlineProjection {
-  insertions = new Map();
-  markers = new Map();
+  constructor(base) {
+    this.insertions = new Map(base?.insertions);
+    this.markers = new Map(base?.markers);
+  }
 
   // A syntax change belongs to one authored position even when a
   // reader revisits that position through an enclosing diagnostic.
@@ -195,7 +240,6 @@ function inlineFields(view) {
   const inlineMarkers = {
     line,
     replacements: new Map(),
-    opaque: new Map(),
     calls: [],
     through: 0,
   };
@@ -204,8 +248,6 @@ function inlineFields(view) {
     {},
     {originalInput: line, inlineMarkers},
   );
-  const ends = [];
-  reader.onElement = () => ends.push(reader.colno - 1);
   try {
     reader.addText('text', line);
   } catch (failure) {
@@ -220,7 +262,6 @@ function inlineFields(view) {
     }
   }
 
-  preserveDiagnostics(inlineMarkers, ends);
   return {
     ...inlineMarkers,
     line,
@@ -228,43 +269,36 @@ function inlineFields(view) {
   };
 }
 
-// A committed diagnostic owns the entire spelling of each malformed
-// variable. Its contents can fool the ordinary prose reader into entering
-// a different child before it reaches the remaining markers.
-function protectDiagnostic(projection, fields) {
-  const {line, offset, opaque} = fields;
-  for (const [start, {length, prefix}] of opaque) {
-    projection.markers.set(offset(start), offset(start + length));
-    projection.protect(offset(start), prefix);
-    for (let i = start + 2; i < start + length - 1; i++) {
-      if ('()[]\\'.includes(line[i]) || line.startsWith('#{', i))
-        projection.protect(offset(i), '\\');
-    }
+function prepareInlineText(source) {
+  assertInterpolationSource(source);
+  const diagnostics = new InlineProjection();
+  if (!source.includes('#{')) return diagnostics.apply(source);
+
+  const markers = diagnosticMarkers(source);
+  for (;;) {
+    // Adding protection changes which fields own the following text.
+    // Keep only confirmed escapes between passes. Each retry protects
+    // at least one more marker at its original source position.
+    const projection = new InlineProjection(diagnostics);
+    generateInlineText(source, projection);
+    if (markers.length)
+      preserveDiagnostics(diagnostics, markers, projection.view(source));
+    if (projection.markers.size === diagnostics.markers.size)
+      return projection.apply(source);
   }
 }
 
-function prepareInlineText(source) {
-  assertInterpolationSource(source);
-  const projection = new InlineProjection();
-  if (!source.includes('#{')) return projection.apply(source);
-
-  // Making punctuation literal can change which reader owns a later field.
-  // Resolve syntax first. Each pass protects at least one live opener and
-  // every edit stays anchored to the original, unfolded source.
+function generateInlineText(source, projection) {
+  // Literal punctuation can change which reader owns a later field.
   let fields;
   for (;;) {
     fields = inlineFields(projection.view(source));
     const before = projection.insertions.size;
-    if (fields.opaque.size) {
-      protectDiagnostic(projection, fields);
-    } else {
-      // Valid names in prose have no grouping punctuation and can wait.
-      // A text introducer at a head changes its body grammar immediately.
-      for (const [index, prefix] of fields.replacements) {
-        if (prefix === '\\' && validVariableAt(fields.line, index)) continue;
-        if (interpolationOpenerIsLive(fields.line, index))
-          projection.protect(fields.offset(index), prefix);
-      }
+    for (const [index, prefix] of fields.replacements) {
+      // Plain names can wait. A text introducer at a head affects its body.
+      if (prefix === '\\' && validVariableAt(fields.line, index)) continue;
+      if (interpolationOpenerIsLive(fields.line, index))
+        projection.protect(fields.offset(index), prefix);
     }
     if (projection.insertions.size === before) break;
   }
@@ -273,7 +307,6 @@ function prepareInlineText(source) {
     if (interpolationOpenerIsLive(fields.line, index))
       projection.insert(fields.offset(index), prefix);
   }
-  return projection.apply(source);
 }
 
 // A top-level call receives an unquoted argument verbatim, whereas a nested
@@ -521,8 +554,12 @@ class InlineReader extends Lexer {
           this.inlineBoundaryCache,
           this.referenceText,
         );
-        if (end < 0) throw error;
         this.evidence.invalid = true;
+        if (end < 0) {
+          if (this.onElement && isInlineStart(value, 0))
+            this.onElement(endColumn - value.length - 1, from, true);
+          throw error;
+        }
         remainder = value.slice(end);
         this.colno = endColumn - this.inlineOffset - remainder.length;
       }

@@ -3032,19 +3032,43 @@ for (const stage of ['assembly', 'syntax']) {
     },
   );
 
-  test(stage + ' preserves a prototype also held as application data', () => {
+  test(stage + ' skips numeric prototype properties on typed arrays', () => {
     const [active, waiting] = copyScopedBodies(stage, (first, second, meta) => {
-      const alias = Object.freeze({registry: meta.registry});
-      const prototype = Object.freeze({alias});
-      Object.setPrototypeOf(first, prototype);
-      second.nodes.prototype = prototype;
+      const prototype = Object.create(Uint8Array.prototype, {
+        0: {value: meta},
+        1: {value: meta},
+        '01': {value: second.nodes.common},
+      });
+      first.bytes = Object.setPrototypeOf(new Uint8Array([7]), prototype);
     });
-    const prototype = waiting.nodes.prototype;
-    assert.equal(Object.getPrototypeOf(active), prototype);
-    assert.ok(Object.isFrozen(prototype));
-    assert.equal(active.alias, prototype.alias);
-    assert.notEqual(active.alias.registry, waiting.nodes.meta.registry);
-    assert.equal(Object.hasOwn(active, 'alias'), false);
+    assert.equal(active.bytes[0], 7);
+    assert.equal(active.bytes[1], undefined);
+    assert.equal(active.bytes['01'], waiting.nodes.common);
+  });
+
+  test(stage + ' preserves a prototype also held as application data', () => {
+    for (const direct of [true, false]) {
+      const [active, waiting] = copyScopedBodies(
+        stage,
+        (first, second, meta) => {
+          const alias = Object.freeze({registry: meta.registry});
+          const prototype = Object.freeze({alias, registry: meta.registry});
+          Object.setPrototypeOf(
+            first,
+            direct ? prototype : Object.create(prototype),
+          );
+          second.nodes.prototype = prototype;
+        },
+      );
+      const prototype = waiting.nodes.prototype;
+      const parent = Object.getPrototypeOf(active);
+      assert.equal(direct ? parent : Object.getPrototypeOf(parent), prototype);
+      assert.ok(Object.isFrozen(prototype));
+      assert.equal(active.alias, prototype.alias);
+      assert.equal(active.registry, active.alias.registry);
+      assert.notEqual(active.registry, waiting.nodes.meta.registry);
+      assert.equal(Object.hasOwn(active, 'alias'), false);
+    }
   });
 }
 

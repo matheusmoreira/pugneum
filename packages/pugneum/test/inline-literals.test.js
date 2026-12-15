@@ -888,3 +888,29 @@ test('marker protection respects complete child spans even when another marker c
     }
   }
 });
+
+test('a completed child keeps the quotes in its attached attributes', () => {
+  const failure = {code: 'PUGNEUM:INVALID_IMAGE'};
+  for (const q of ['"', "'"])
+    for (const head of ['!(p)', '![r]', '@[r ok]']) {
+      const child = head + '(title=' + q + 'inside' + q + ')';
+      const start = '?(' + q + '#{' + child;
+      for (const gap of ['} ', '} #{!(} ', '!(} ']) {
+        const item =
+          start + gap + '!()' + (gap === '} ' ? '' : ' )') + q + ' title)';
+        const view = parse.prepareInlineText(item);
+        assert.ok(view.text.includes(child), item);
+        assert.equal(view.scanInlineGroup(0), item.length, item);
+        assert.throws(() => parse(lex('p ' + view.text)), failure, item);
+        for (const line of [
+          'caption ' + item + '\n  | ok |',
+          '| ' + item + ' | next |',
+        ])
+          assert.throws(
+            () => pg.render(definitions + ':table\n  ' + line),
+            failure,
+            line,
+          );
+      }
+    }
+});

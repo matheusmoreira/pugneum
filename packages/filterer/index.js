@@ -1465,9 +1465,11 @@ function firstBodyLocation(children, view) {
 // input when it came from an indented block. Both snapshots are immutable so a
 // plugin cannot alter diagnostics observed by a later stage.
 function createFilterContext(node, options, context, input, serialized) {
+  // Body preparation can run source readers and warning collectors in the
+  // nested renderer. Select the live publisher as we capture the callback.
   // Distinguish a missing live entry from an explicit empty frame. Only
   // the former permits a forwarded body to use its saved source.
-  const snapshot = {...nodeLocation(node, options, null)};
+  const snapshot = {...setupLocation(node, options, null)};
   const source = snapshot.source;
   snapshot.source ??= '';
   const invocation = Object.freeze(snapshot);
@@ -1588,11 +1590,11 @@ function attachCause(diagnostic, cause) {
   return diagnostic;
 }
 
-// Getters can edit published sources during setup. Select the diagnostic's
-// publisher after the last read, including any formatting of a bad value.
-function setupLocation(node, options) {
+// Getters can edit published sources during setup. Select the publisher
+// after the last read, including any formatting of a bad value.
+function setupLocation(node, options, missingSource) {
   options[filterLocations].afterCallback();
-  return nodeLocation(node, options);
+  return nodeLocation(node, options, missingSource);
 }
 
 function descriptorError(name, message, node, options, cause) {

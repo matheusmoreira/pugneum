@@ -212,3 +212,52 @@ test('literal atom sequences obey the same delimiter rule in every prefix', () =
         }
   }
 });
+
+// Count source units examined by field searches. A run of adjacent terms
+// shares one separator. Reading each remaining suffix would be quadratic.
+test('adjacent unquoted resources and terms search linear source volume', () => {
+  for (const [group, kind] of [
+    ['@(u)', 'a'],
+    ['!(p)', 'img'],
+    ['?(t)', 'abbr'],
+    ['?(*(i))', 'abbr'],
+  ])
+    for (const wrapper of [false, true])
+      for (const gap of ['', ' ']) {
+        const count = 256;
+        const run = (group.repeat(count / 2) + gap).repeat(2);
+        const source =
+          'p ' + (wrapper ? '*(' + run + ')' : run) + ' ?("word" title)';
+        const raw = lex(source);
+        const search = String.prototype.search;
+        let searched = 0,
+          tokens;
+        String.prototype.search = function () {
+          const at = Reflect.apply(search, this, arguments);
+          searched += at < 0 ? this.length : at + 1;
+          return at;
+        };
+        try {
+          tokens = parse.expandInline(raw);
+        } finally {
+          String.prototype.search = search;
+        }
+        const tags = tokens.filter((t) => t.type === 'tag' && t.val === kind);
+        assert.equal(tags.length, count + Number(kind === 'abbr'));
+        assert.equal(tags[0].loc.start.column, wrapper ? 7 : 5);
+        assert.equal(
+          tags[count - 1].loc.start.column,
+          tags[0].loc.start.column + (count - 1) * group.length + gap.length,
+        );
+        assert.equal(tokens.at(-1).loc.start.column, source.length + 1);
+        assert.ok(
+          searched <= source.length * 4,
+          group +
+            ' searched ' +
+            searched +
+            ' units for ' +
+            source.length +
+            ' source units',
+        );
+      }
+});

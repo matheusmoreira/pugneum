@@ -1926,6 +1926,65 @@ test('expanded image metadata follows the declaration used by that call', () => 
   }
 });
 
+test('ordinary declarations track usage under each inherited publisher', () => {
+  const text = 'mixin card\n  img(src=x)';
+  for (const mode of ['distinct', 'equal text', 'same publisher']) {
+    for (const reverse of [false, true]) {
+      for (const shared of [false, true]) {
+        const left = text + '\n//- left';
+        const right = mode === 'distinct' ? text + '\n//- right' : left;
+        const sources = reverse ? [right, left] : [left, right];
+        const parts = sources.map((source) => generate(source));
+        const key = parts[0].nodes[0].filename;
+        // An ordinary parser declaration inherits the incoming source. It
+        // has no private reference even if both occurrences share the node.
+        const [card] = parseAt(text, key).nodes;
+        parts[0].nodes[0].nodes = [card];
+        parts[1].nodes[0].nodes = [
+          shared ? card : walk(card, null, {clone: true}),
+        ];
+        const frames = [
+          [key, sources[0]],
+          [left === right ? key : key + ' [fragment 2]', sources[1]],
+        ];
+        for (const calls of [[1], [0], [], [0, 1]]) {
+          const nodes = [];
+          for (const [i, part] of parts.entries()) {
+            nodes.push(mode === 'same publisher' ? part.nodes[0] : part);
+            if (calls.includes(i)) nodes.push(...parseAt('+card').nodes);
+          }
+          const doc = mode === 'same publisher' ? parts[0] : {type: 'Block'};
+          doc.nodes = nodes;
+          const unused =
+            shared && mode === 'same publisher'
+              ? calls.length
+                ? []
+                : [frames[0]]
+              : frames.filter((_, i) => !calls.includes(i));
+          for (const stage of [render, link.resolve]) {
+            const warnings = [];
+            const output = stage(doc, {filename: 'host.pg', warnings});
+            const html = stage === render ? output : render(output);
+            assert.equal(html, '<img src="x">'.repeat(calls.length));
+            const warningsAt = (code) =>
+              warnings
+                .filter((w) => w.code === 'PUGNEUM:' + code)
+                .map(({filename, source}) => [filename, source]);
+            assert.deepEqual(warningsAt('UNUSED_MIXIN'), unused, mode);
+            if (stage === link.resolve)
+              assert.deepEqual(
+                warningsAt('IMG_WITHOUT_ALT'),
+                calls.map((i) => frames[i]),
+                mode,
+              );
+          }
+          assert.equal(card.filename, key);
+        }
+      }
+    }
+  }
+});
+
 for (const [stage, run] of [
   ['renderer', render],
   ['resolver', link.resolve],

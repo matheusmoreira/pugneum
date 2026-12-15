@@ -908,3 +908,89 @@ test('syntax metadata follows a new origin table observed after a callback', () 
   });
   assert.equal(bring.nodes[0].table, table);
 });
+
+test('retained roots publish direct aliases across syntax transfers', () => {
+  for (const transfer of ['copied', 'mutable', 'direct']) {
+    for (const target of ['registry', 'origins']) {
+      const donor = generate('p Local');
+      const registry = filter.sources(donor);
+      const frames = target === 'registry' ? registry : registry[origins];
+      donor.alias = Object.freeze(frames);
+      capture(donor, frames);
+      Object.defineProperty(donor, 'lazy', {
+        get() {
+          assert.fail('unrelated getter was read');
+        },
+      });
+      const root =
+        transfer === 'copied'
+          ? ownBlock(donor)
+          : transfer === 'direct'
+          ? donor
+          : filter(parseAt(':bring'), {
+              bring: {type: 'syntax', filter: () => [donor]},
+            }).nodes[0].nodes[0];
+      assert.equal(root === donor, transfer !== 'copied');
+      const external = (root.external = Object.freeze({frames}));
+      for (let pass = 0; pass < 2; pass++) {
+        const before = Object.freeze(root.stack);
+        const [next] = parseAt(':more').nodes;
+        root.nodes.push(next);
+        assert.equal(filter(root, {more}), root);
+        const current = filter.sources(root);
+        const expected = target === 'registry' ? current : current[origins];
+        assert.equal(root.stack, expected, transfer);
+        assert.equal(root.alias, expected);
+        assert.equal(
+          root.stack[next.filename],
+          target === 'registry' ? 'p More' : 'host.pg',
+        );
+        assert.equal(before[next.filename], undefined);
+        assert.equal(root.external, external);
+        assert.equal(root.external.frames, frames);
+        if (transfer === 'copied') assert.equal(donor.stack, frames);
+      }
+    }
+  }
+});
+
+test('retained invocations publish direct source aliases after rollback', () => {
+  for (const transferred of [false, true]) {
+    const root = generate('mixin locked\n  p Local');
+    const registry = filter.sources(root);
+    const locked = Object.freeze(root.nodes[0].nodes.pop());
+    const [bring, input, next] = parseAt(':bring\n:text\n  X\n:more').nodes;
+    const base = new Error();
+    base.stack = registry;
+    Object.setPrototypeOf(input, base);
+    input.table = registry[origins];
+    const external = (input.external = {registry});
+    const before = Object.getOwnPropertyDescriptors(input);
+    root.nodes.push(transferred ? bring : input, next, locked);
+    const filters = {
+      bring: {type: 'syntax', filter: () => [input]},
+      more: {
+        type: 'pugneum',
+        filter() {
+          Object.freeze(registry);
+          return 'p More';
+        },
+      },
+    };
+    assert.throws(() => filter(root, filters), {code: 'PUGNEUM:INVALID_AST'});
+    assert.deepEqual(Object.getOwnPropertyDescriptors(input), before);
+    assert.equal(Object.getPrototypeOf(input), base);
+    assert.equal(input.stack, registry);
+    assert.equal(next.type, 'Filter');
+    root.nodes.pop();
+    filter(root, filters);
+    assert.equal(transferred ? bring.nodes[0] : root.nodes[1], input);
+    assert.equal(input.val, 'X');
+    assert.equal(input.stack, filter.sources(root));
+    assert.equal(input.table, input.stack[origins]);
+    assert.equal(input.table[next.filename], 'host.pg');
+    assert.equal(input.external, external);
+    assert.equal(input.external.registry, registry);
+    assert.equal(base.stack, registry);
+  }
+});

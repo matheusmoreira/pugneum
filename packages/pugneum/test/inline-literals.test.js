@@ -628,3 +628,50 @@ test('a missing quoted term reports the abbreviation field', () => {
     },
   );
 });
+
+test('generated literal bindings introduce no whitespace inside an abbreviation word', () => {
+  for (const marker of ['#{v}', '#{}', '#{x1}']) {
+    for (const [before, after, left, right] of [
+      ['', '', '', ''],
+      ['*(', ')', '<strong>', '</strong>'],
+    ]) {
+      for (const quote of ['', '"', "'"]) {
+        const head = '?(' + quote + before + '#(b';
+        const tail = ')' + after + quote + ' title)';
+        const input = head + marker + tail;
+        const expected = head + '|\\' + marker + tail;
+        const html =
+          '<abbr title="title">' +
+          left +
+          '<b>' +
+          marker +
+          '</b>' +
+          right +
+          '</abbr>';
+        const view = parse.prepareInlineText(input);
+        assert.equal(parse.scanInlineGroup(input, 0), input.length, input);
+        assert.equal(view.scanInlineGroup(0), input.length, input);
+        assert.equal(view.text, expected, input);
+        assert.equal(
+          parse.escapeInlineInterpolations(expected),
+          expected,
+          input,
+        );
+        const raw = lex('p ' + expected);
+        assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), input);
+        assert.equal(pg.render('p ' + expected), '<p>' + html + '</p>', input);
+        assert.equal(
+          pg.render(
+            ':table\n  caption ' + input + '\n  | ' + input + ' | next |',
+          ),
+          '<table><caption>' +
+            html +
+            '</caption><tbody><tr><td>' +
+            html +
+            '</td><td>next</td></tr></tbody></table>',
+          input,
+        );
+      }
+    }
+  }
+});

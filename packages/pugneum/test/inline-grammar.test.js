@@ -136,7 +136,12 @@ test('generated text at expression heads leaves authored variables alone', () =>
     const quoted = marker === '#{v}' ? '#(+show("\\#{v}"))' : call;
     assert.equal(
       literal,
-      '#(b| \\' + marker + ') #(i: | \\' + marker + ') ' + quoted,
+      '#(b|\\' + marker + ') #(i: |\\' + marker + ') ' + quoted,
+    );
+    const spaced = '#(b| \\' + marker + ') #(i: | \\' + marker + ') ' + quoted;
+    assert.equal(
+      pg.render(defs + 'p ' + literal),
+      pg.render(defs + 'p ' + spaced),
     );
     assert.equal(parse.escapeInlineInterpolations(literal), literal);
     assert.equal(

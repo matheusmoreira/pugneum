@@ -3495,3 +3495,32 @@ test('generated group scans map inserted escapes and quotes to authored offsets'
     }
   }
 });
+
+test('nested marker punctuation cannot change the owner of a generated diagnostic', () => {
+  const defs = 'references\n  r /r\n';
+  for (const marker of ['#{x@[}', '#{x![}', '#{x^[}', '#{x@[z]}', '#{((}'])
+    for (const [open, close] of [
+      ['*(word ', ')'],
+      ['@(url ', ')'],
+      ['#(b ', ')'],
+    ]) {
+      const first = '![r \\@[x]';
+      const tag = '#(i(a A) ' + open + marker + ' !(p)' + close + ' ])';
+      const item = first + ' ' + tag;
+      assert.equal(parse.scanInlineGroup(item, 0), first.length, item);
+      const generated = parse.prepareInlineText(item);
+      assert.equal(generated.scanInlineGroup(0), first.length, generated.text);
+      const error = {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'};
+      assert.throws(() => paragraph(generated.text), error, generated.text);
+      for (const body of [
+        '| ' + item + ' | next |',
+        'caption ' + item + '\n  | v |',
+      ]) {
+        assert.throws(
+          () => pg.render(defs + ':table\n  ' + body, {warnings: []}),
+          error,
+          body,
+        );
+      }
+    }
+});

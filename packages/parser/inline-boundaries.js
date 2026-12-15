@@ -1287,7 +1287,7 @@ module.exports = function createBoundaries(assessGroup) {
         // Publish the winning child spans together. A speculative sibling
         // still owns its evidence until the containing group commits.
         if (!frame.competing)
-          cache?.commitReading?.(str.length, primary.reading);
+          cache?.commitReading?.(str.length, primary.reading, end);
         return end;
       }
     } while (recoverEscapedBrackets(state));

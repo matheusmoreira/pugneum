@@ -237,6 +237,7 @@ function inlineFields(view) {
   // and attribute names keep their exact spelling.
   const {line, offset} = foldedSource(view.text);
   const inlineMarkers = {
+    line,
     replacements: new Map(),
     opaque: new Map(),
     calls: [],
@@ -470,13 +471,15 @@ class InlineReader extends Lexer {
         const column = endColumn - distance;
         return this.childSpan?.(column) ?? this.committed.get(column - 1);
       },
-      commitReading: (length, reading) => {
+      commitReading: (length, reading, close) => {
         // Nested readers consume bounded slices, sometimes ending before
         // the parent's closer. Keep the original choices at their offsets
         // within the shared logical span.
         const offset = endColumn - length - 1;
         for (const [start, span] of reading.children)
           this.committed.set(offset + start, span);
+        if (this.inlineMarkers)
+          this.recordDiagnostic(offset + reading.start, offset + close);
       },
     };
     // Candidate handlers consume their own syntax, but the surrounding text's
@@ -852,9 +855,29 @@ class InlineReader extends Lexer {
     this.tokens.push(this.tokEnd(tok));
   }
 
+  // A malformed tag and its image can be nested inside a larger group.
+  // Assess exactly the selected span, reusing the same child boundaries.
+  recordDiagnostic(opener, close) {
+    const {line, opaque} = this.inlineMarkers;
+    if (!line.slice(opener, close).includes('#{')) return;
+    const evidence = new TrialEvidence();
+    evidence.variables = new Map();
+    const decision = assessGroup(
+      line,
+      opener,
+      close,
+      close + 1,
+      this.referenceText,
+      this.committed,
+      evidence,
+    );
+    if (decision === 'diagnostic')
+      for (const [start, variable] of evidence.variables)
+        opaque.set(opener + start, variable);
+  }
+
   handleInterpolation(type, value, prefix, escaped, pos) {
     this.emitInlineText(type, prefix + value.substring(0, pos), escaped);
-    const opener = this.inlineOffset + this.colno - 1;
     let tok;
     tok = this.tok('start-interpolation');
     this.incrementColumn(2);
@@ -870,27 +893,6 @@ class InlineReader extends Lexer {
     // turning linear source into quadratic work. An unclosed interpolation is
     // left intact so the child retains its established diagnostic path.
     const childInput = end === -1 ? remainder : remainder.slice(0, end + 1);
-    if (this.inlineMarkers && end !== -1 && childInput.includes('#{')) {
-      // Preserve errors selected by the authored grammar, including
-      // parser errors such as duplicate attributes. Only the committed
-      // child can contribute its variable spans to generated text.
-      const evidence = new TrialEvidence();
-      evidence.variables = new Map();
-      const close = pos + 2 + end;
-      const decision = assessGroup(
-        value,
-        pos,
-        close,
-        close + 1,
-        this.referenceText,
-        undefined,
-        evidence,
-      );
-      if (decision === 'diagnostic') {
-        for (const [start, variable] of evidence.variables)
-          this.inlineMarkers.opaque.set(opener + start, variable);
-      }
-    }
     const child = this.spawnChildReader(
       childInput,
       this.sourceLocationMap(childInput),

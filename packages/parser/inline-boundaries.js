@@ -1628,6 +1628,24 @@ module.exports = function createBoundaries(assessGroup) {
     return fallback ?? -1;
   }
 
+  // The lexer sees only the field passed to it. During boundary discovery
+  // the input still includes following groups and possibly other cells.
+  // Before accepting a malformed variable's extent, check for a closer
+  // that belongs to the enclosing prose. Pairs inside the spelling keep
+  // their usual grammar. The name stops before the first closing brace.
+  function variableLength(str, start, frame) {
+    const {name, length, error} = parseVariableAt(str, start);
+    if (!error || length === undefined) return length;
+    const bracket = frame.kind === 'bracket';
+    if (!name.includes(bracket ? ']' : ')')) return length;
+    const prose = bracket
+      ? bracketFrame('@', false, true)
+      : parenFrame('*', false, frame.referenceText);
+    prose.identifier = false;
+    prose.stop = true;
+    if (scanCompleteInline(name, 0, prose) === -1) return length;
+  }
+
   function scanInlineContexts(str, state, start) {
     let i = state.resume ?? start;
     state.resume = undefined;
@@ -1814,7 +1832,7 @@ module.exports = function createBoundaries(assessGroup) {
       // In active text the lexical variable owns its whole spelling, even
       // when a trial must reject its name. A missing brace gives no extent.
       if (activeText && ch === '#' && next === '{') {
-        const {length} = parseVariableAt(str, i);
+        const length = variableLength(str, i, frame);
         if (length !== undefined) {
           i += length;
           continue;

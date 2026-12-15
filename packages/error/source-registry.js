@@ -235,8 +235,14 @@ function generatedAllocation(block, registry, token, filename) {
       candidates.push(name);
   }
   if (!candidates.length) return;
-  // An accepted allocation can have a stale descriptor at the same name.
-  if (!allocation && candidates.length === 1 && candidates[0] === filename)
+  // Only an original occurrence at its unprojected publisher can use the
+  // entry directly. Even a projection that kept its name accepted a provider.
+  if (
+    !allocation &&
+    candidates.length === 1 &&
+    candidates[0] === filename &&
+    !records?.has(filename)
+  )
     return filename;
   // Divergent copies can have the same token and former spelling. Only
   // an identifiable provider can distinguish them. Never choose by order.

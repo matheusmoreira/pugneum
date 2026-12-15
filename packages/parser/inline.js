@@ -23,6 +23,7 @@ const {
 } = require('pugneum-lexer/tokens');
 const {
   findInterpolationEnd,
+  isEscapedBracketOpener,
   parseBracketContent,
   parseTextUntil,
   scanInlineGroupAt,
@@ -548,7 +549,7 @@ class InlineReader extends Lexer {
               parenDepth,
             };
           }
-          if (after === '[' && bracketShorthandBySigil[next] !== undefined) {
+          if (isEscapedBracketOpener(value, i)) {
             return {
               pos: i,
               kind: 'escaped',
@@ -1312,7 +1313,7 @@ function pipelessGroups(lines) {
     const lineEnd = lineStart + values[i].length;
     while (scan < lineEnd) {
       if (source[scan] === '\\') {
-        scan += 2;
+        scan += isEscapedBracketOpener(source, scan) ? 3 : 2;
         continue;
       }
       if (isInlineStart(source, scan)) {

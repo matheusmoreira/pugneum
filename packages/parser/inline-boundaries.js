@@ -3,7 +3,6 @@
 const {
   Lexer,
   isInlineStart,
-  bracketShorthandBySigil,
   parenShorthandBySigil,
   parseVariableAt,
   readLeadingField,
@@ -11,6 +10,18 @@ const {
   throwUnclosed,
   whitespaceRe,
 } = require('pugneum-lexer/tokens');
+
+// Callers advance past each escape once, so an even backslash pair
+// leaves the following opener active.
+function isEscapedBracketOpener(source, start) {
+  return (
+    typeof source === 'string' &&
+    Number.isSafeInteger(start) &&
+    source[start] === '\\' &&
+    source[start + 2] === '[' &&
+    isInlineStart(source, start + 1)
+  );
+}
 
 function endsHead(str, i) {
   return (
@@ -225,11 +236,7 @@ function scanFrames(str, start, outer, children, scan = {}) {
     }
     if (ch === '\\') {
       const delimiter = str[i + 2];
-      if (
-        (active || bracket) &&
-        delimiter === '[' &&
-        bracketShorthandBySigil[next] !== undefined
-      ) {
+      if ((active || bracket) && isEscapedBracketOpener(str, i)) {
         i += 3;
         continue;
       }
@@ -313,6 +320,7 @@ function findInterpolationEnd(str, referenceText, cache) {
 }
 
 module.exports = {
+  isEscapedBracketOpener,
   readHead,
   findInterpolationEnd,
   parseBracketContent,

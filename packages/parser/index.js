@@ -1,6 +1,7 @@
 'use strict';
 
 const {Parser} = require('./parser');
+const {isEscapedBracketOpener} = require('./inline-boundaries');
 const {
   expandInline,
   escapeInlineInterpolations,
@@ -156,6 +157,7 @@ function parse(tokens, options) {
 parse.expandInline = function (tokens, options) {
   return prepare(tokens, options).tokens;
 };
+parse.isEscapedBracketOpener = isEscapedBracketOpener;
 parse.scanInlineGroup = scanInlineGroup;
 parse.prepareInlineText = prepareInlineText;
 parse.escapeInlineInterpolations = escapeInlineInterpolations;

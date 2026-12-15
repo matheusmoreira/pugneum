@@ -122,8 +122,11 @@ function scanRow(line, delimiters, prose = line, spans) {
     const protectedHere = quote !== null || groups.length > 0;
     if (protectedHere) protectedCharacters[i] = 1;
     if (char === '\\') {
-      if (protectedHere && i + 1 < line.length) protectedCharacters[i + 1] = 1;
-      i++;
+      // Only bare brackets start table groups. The parser consumes the
+      // entire literal opener, including its bracket.
+      const width = parse.isEscapedBracketOpener(line, i) ? 3 : 2;
+      if (protectedHere) protectedCharacters.fill(1, i, i + width);
+      i += width - 1;
       emptyCell = false;
       continue;
     }

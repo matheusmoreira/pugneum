@@ -99,7 +99,11 @@ errors.
   `td.5` is treated as ordinary data).
 - **Escapes**: prefix a cell with `\` (`\td foo`) to keep literal text that would
   otherwise be read as a tagged cell. At top-level cell context, `\|` is a
-  literal pipe rather than a boundary.
+  literal pipe rather than a boundary. The inline escapes `\@[`, `\![`
+  and `\^[` each print two characters and open no group. For example,
+  `| \@[ | next] |` has two cells. In `(\@[x])` the `]` conflicts with
+  the open parenthesis. Quote the cell as `"(\@[x])"` to print the example
+  with the quotes included.
 - **Box-drawing input** is recognized structurally, line by line. The supported
   single-line frame is `┌ ┬ ┐`, `├ ┼ ┤`, `└ ┴ ┘`, `│`, and `─`; the supported
   double-line frame is `╔ ╦ ╗`, `╠ ╬ ╣`, `╚ ╩ ╝`, `║`, and `═`. Outer border

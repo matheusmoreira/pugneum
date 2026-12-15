@@ -140,6 +140,10 @@ their own field rules.
   even across folded lines. Synthetic structure can have zero width. The
   original array and existing tokens may be reused. Treat them as read-only.
   Feeding an expanded array to `parse` skips the expansion step.
+- `parse.isEscapedBracketOpener(source, start)` checks for `\@[`, `\![` or
+  `\^[` at a zero-based UTF-16 offset. Pass the cursor at a backslash
+  after consuming any preceding pairs. A match consumes three source
+  characters and opens no group.
 - `parse.scanInlineGroup(source, start)` returns the zero-based UTF-16 offset
   past one shorthand and any attached attributes. It returns `-1` for an
   invalid opener or incomplete group. Use `lex.isInlineStart` to distinguish

@@ -2542,6 +2542,21 @@ test('only active variables shield punctuation from their enclosing groups', () 
   }
 });
 
+// The inline escape prints a bracket without opening a table group.
+// Use whole-cell quotes to keep the free ] inside the ordinary pair.
+function checkUnmatchedCloser(defs, first, second, tail = '') {
+  const prefix = '  | ' + first + ' | ';
+  const line = prefix + second + tail + ' |';
+  assert.throws(
+    () => pg.render(defs + ':table\n' + line, {warnings: []}),
+    {
+      code: 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT',
+      column: prefix.length + second.indexOf(']') + 1,
+    },
+    line,
+  );
+}
+
 test('balanced intervening prose retains all its own closing parentheses', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
@@ -2578,7 +2593,10 @@ test('balanced intervening prose retains all its own closing parentheses', () =>
           first.indexOf(']') + 3,
           input,
         );
-        checkNeighbors(defs, first, right, leftHtml, rightHtml);
+        checkUnmatchedCloser(defs, first, right);
+        checkNeighbors(defs, first, right, leftHtml, rightHtml, true);
+        const balanced = right.replace(']', '');
+        checkNeighbors(defs, first, balanced, leftHtml, render(balanced));
         assert.equal(
           pg.render(
             defs + 'p.\r\n  ' + first + '\r\n  ' + middle + '\r\n  ' + last,
@@ -2868,13 +2886,19 @@ test('local and shared bracket recovery agree on independent table cells', () =>
       );
       assert.deepEqual(parse(raw), parse(expanded));
       assert.equal(html(row), parts.map(html).join(' | '), row);
-      assert.equal(
-        pg.render(defs + ':table\n  | ' + row + ' |', {warnings: []}),
-        '<table><tbody><tr><td>' +
-          parts.map(html).join('</td><td>') +
-          '</td></tr></tbody></table>',
-        row,
-      );
+      checkUnmatchedCloser(defs, first, middle, ' | ' + last);
+      for (const cell of ['"' + middle + '"', middle.replace(']', '')]) {
+        const cells = [first, cell, last];
+        assert.equal(
+          pg.render(defs + ':table\n  | ' + cells.join(' | ') + ' |', {
+            warnings: [],
+          }),
+          '<table><tbody><tr><td>' +
+            cells.map(html).join('</td><td>') +
+            '</td></tr></tbody></table>',
+          row,
+        );
+      }
       const lines = parts.join('\r\n  ');
       assert.equal(parse.scanInlineGroup(lines, 0), first.length, lines);
       assert.equal(

@@ -35,8 +35,8 @@ npm workspaces monorepo. The compilation pipeline is a strict linear sequence �
 
 ```
 source string
-  → lexer      tokenizes into token array
-  → parser     builds AST from tokens
+  → lexer      emits tokens and preserves authored inline-source spans
+  → parser     interprets inline syntax and builds the AST
   → loader     resolves file dependencies (include/extends), recursively lexing+parsing them
   → linker.assemble  assembles inheritance, includes, and named blocks
   → filterer         applies filters (highlight.js, prismjs, table, etc.) with typed dispatch
@@ -82,7 +82,7 @@ Beyond standard Pug syntax, pugneum adds:
 
 Pugneum's inline shorthands use three delimiter types, each signaling when content is resolved:
 
-- `()` — self-contained / immediate: content desugars at lex time
+- `()` — self-contained / immediate, expanded by the parser
 - `[]` — reference / deferred: content is a name resolved by the linker against a `references` block
 - `{}` — substitution / binding: variable name resolved from mixin scope during rendering
 

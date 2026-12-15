@@ -1357,11 +1357,46 @@ test('independent registrations follow their shared provider through a split', (
   }
 });
 
-test('a projected singleton checks its original publisher on return', () => {
-  const original = make('img(src=x)');
-  const item = link.assemble(original).nodes.pop();
-  const name = item.filename;
-  filter.sources(original)[name] = 'p Edited';
-  original.nodes.pop();
-  reuseAllocation(original, original, item, [name, '']);
+test('a projected Block can return to its verified original publisher', () => {
+  const source = 'img(src=x)';
+  for (const renamed of [true, false]) {
+    for (const mode of [
+      'return',
+      'clone',
+      'edit',
+      'origin',
+      'foreign',
+      'manual',
+      'override',
+    ]) {
+      const original = make(source);
+      const key = original.nodes[0].filename;
+      const name = renamed ? key + ' [fragment 2]' : key;
+      const input = renamed ? block(make('p First'), original) : original;
+      const projected = link.assemble(input, {
+        sources: mode === 'override' ? {[name]: 'p Different'} : undefined,
+      });
+      let item = (renamed ? projected.nodes[1] : projected).nodes.pop();
+      assert.equal(item.filename, name);
+      if (mode === 'clone') item = walk(item, null, {clone: true});
+      if (mode === 'manual') {
+        item.filename = renamed ? key : 'manual.pg';
+        item.nodes = parseAt(source, item.filename).nodes;
+      }
+      const doc = mode === 'foreign' ? make(source) : original;
+      doc.nodes.pop();
+      if (mode === 'edit') filter.sources(doc)[key] = 'p Edited';
+      if (mode === 'origin') filter.sources(doc)[origins][key] = 'other.pg';
+      const live = mode === 'return' || mode === 'clone';
+      const expected = live ? [key, source] : [item.filename, ''];
+      reuseAllocation(doc, doc, item, expected);
+      const [accepted] = doc.nodes[0].nodes;
+      for (const node of [
+        accepted,
+        ...accepted.nodes,
+        accepted.nodes[0].attrs[0],
+      ])
+        assert.equal(node.filename, expected[0], mode);
+    }
+  }
 });

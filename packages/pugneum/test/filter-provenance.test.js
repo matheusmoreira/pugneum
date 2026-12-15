@@ -1581,8 +1581,8 @@ function movedProbe(include) {
     node,
     key,
     source,
-    edit() {
-      filter.sources(copy)[key] = 'p Edited';
+    edit(value = 'p Edited') {
+      filter.sources(copy)[key] = value;
     },
   };
 }
@@ -1625,6 +1625,90 @@ test('a thrown filter uses its invocation frame even after a publisher changes',
       );
     }
   }
+});
+
+test('outer callbacks capture their invocation after nested rendering', () => {
+  const nested = 'mixin unused\n  p X\np Body';
+  const seen = [];
+  const expected = [];
+  for (const mode of ['direct', 'shared', 'moved']) {
+    for (const timing of [
+      'none',
+      'before',
+      'reader',
+      'warning',
+      'restore',
+      'callback',
+    ]) {
+      let doc, node, key, source, edit;
+      if (mode === 'moved') {
+        ({doc, node, key, source, edit} = movedProbe(false));
+      } else {
+        source = 'p Original';
+        const owner = make(source);
+        const part = owner.nodes[0];
+        key = part.filename;
+        part.nodes = parseAt(':probe', key).nodes;
+        [node] = part.nodes;
+        doc =
+          mode === 'shared'
+            ? {type: 'Block', nodes: [make(source), owner]}
+            : owner;
+        edit = (value = 'p Edited') => {
+          filter.sources(owner)[key] = value;
+        };
+      }
+      node.block = parseAt(nested, 'host.pg');
+      if (timing === 'before' || timing === 'restore') edit();
+      let reads = 0;
+      const sources = {
+        get 'host.pg'() {
+          reads++;
+          if (timing === 'reader') edit();
+          return nested;
+        },
+      };
+      const warnings = [];
+      warnings.push = function (warning) {
+        if (timing === 'warning') edit();
+        if (timing === 'restore') edit(source);
+        return Array.prototype.push.call(this, warning);
+      };
+      const probe = {
+        type: 'html',
+        filter(input, attrs, {invocation, body}) {
+          assert.equal(input, '<p>Body</p>');
+          assert.equal(body.source, input);
+          assert.equal(attrs.filename, invocation.filename);
+          seen.push([mode, timing, invocation.filename, invocation.source]);
+          if (timing === 'callback') edit();
+          throw Error('stop');
+        },
+      };
+      assert.throws(
+        () => filter(doc, {probe}, {filename: 'host.pg', sources, warnings}),
+        (failure) => {
+          assert.equal(failure.code, 'PUGNEUM:FILTER_ERROR');
+          assert.deepEqual(
+            [failure.filename, failure.source],
+            seen.at(-1).slice(2),
+          );
+          return true;
+        },
+      );
+      assert.equal(reads, 1);
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.source]),
+        [['PUGNEUM:UNUSED_MIXIN', nested]],
+      );
+      assert.equal(node.type, 'Filter');
+      const changed = ['before', 'reader', 'warning'].includes(timing);
+      const name = mode === 'shared' && changed ? key + ' [fragment 2]' : key;
+      const current = mode === 'moved' ? '' : 'p Edited';
+      expected.push([mode, timing, name, changed ? current : source]);
+    }
+  }
+  assert.deepEqual(seen, expected);
 });
 
 test('include limits observe the publisher after descriptor and file reads', () => {

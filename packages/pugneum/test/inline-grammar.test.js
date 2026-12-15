@@ -4566,3 +4566,68 @@ test('only a spare bracket can pair an example across a proposed title', () => {
       }
     }
 });
+
+test('a quoted attribute cannot supply a bracket to an abbreviation', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  for (const term of [
+    '?(\\@[)]\\@[)',
+    '?(\\@[)] \\![x)',
+    '?(*(\\@[)])\\^[x t)',
+  ]) {
+    const text = h(term);
+    for (const [attrs, suffix] of [
+      ['(title="]")', ' title="]"'],
+      ['(data-foo="]]")', ' data-foo="]]"'],
+      ['(title="T")', ' title="T"'],
+    ]) {
+      const s = '@[r ' + term + ' *(x])]' + attrs;
+      assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
+      assert.equal(
+        h(s),
+        '<a href="/r"' + suffix + '>' + text + ' <strong>x]</strong></a>',
+        s,
+      );
+    }
+  }
+});
+
+test('a recovered parenthesis cannot release a required reference bracket', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  const left = '~(\\@[)])';
+  for (const term of [
+    '?(\\@[)]\\@[)',
+    '?(\\@[)] \\![x)',
+    '?(*(\\@[)])\\^[x t)',
+  ]) {
+    const start = '@[r *(' + left;
+    assert.equal(parse.scanInlineGroup(start, 0), -1);
+    const s = start + ' ' + term + ' y)]';
+    const html =
+      '<a href="/r"><strong>' + h(left) + ' ' + h(term) + ' y</strong></a>';
+    assert.equal(h(s), html, s);
+    assert.equal(h('~(' + s + ')'), '<del>' + html + '</del>', s);
+    const raw = lex('p ' + s);
+    assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), s);
+  }
+});
+
+test('following words cannot take the closing bracket of the label being scanned', () => {
+  const h = (s) =>
+    pg.render('references\n  r /r\np ' + s, {warnings: []}).slice(3, -4);
+  const first = '?(\\@[)] t)';
+  for (const second of [
+    '?(*(\\@[)])\\@[)',
+    '?(*(\\@[)])\\![x)',
+    '?(*(\\@[)])\\@[ title)',
+  ]) {
+    const s = '@[r ' + first + ' ' + second + ' y]';
+    assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
+    assert.equal(
+      h(s),
+      '<a href="/r">' + h(first) + ' ' + h(second) + ' y</a>',
+      s,
+    );
+  }
+});

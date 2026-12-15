@@ -1542,11 +1542,18 @@ function attachCause(diagnostic, cause) {
   return diagnostic;
 }
 
+// Option and descriptor getters can edit published sources even when setup
+// fails. Refresh references before choosing the diagnostic's source.
+function setupErrorLocation(node, options) {
+  options[filterLocations].afterCallback();
+  return nodeLocation(node, options);
+}
+
 function descriptorError(name, message, node, options, cause) {
   const diagnostic = error(
     'INVALID_FILTER_DESCRIPTOR',
     `Filter '${name}' ${message}`,
-    nodeLocation(node, options),
+    setupErrorLocation(node, options),
   );
   return cause === undefined ? diagnostic : attachCause(diagnostic, cause);
 }
@@ -2369,8 +2376,10 @@ function applyFilters(ast, filters, options, context) {
             mixinContext,
           );
           const attrs = getAttributes(node, options);
-          attrs.filename = nodeLocation(node, options).filename;
           const resolved = resolveFilter(name, filters, node, options);
+          // Both lookups can run user code. Resolve the body and invocation
+          // against the publishers still live after the last getter.
+          options[filterLocations].afterCallback();
           validateFilterType(resolved, name, node, options);
           assertCanRewrite(node, resolved.type, options, context);
           if (resolved.type === 'pugneum' && context.sourceState.root)
@@ -2393,6 +2402,7 @@ function applyFilters(ast, filters, options, context) {
             text,
             body.serialized,
           );
+          attrs.filename = callback.invocation.filename;
           enterFilter(node, name, options, context);
           const result = runFilter(
             resolved,
@@ -2474,6 +2484,7 @@ function applyFilters(ast, filters, options, context) {
             const resolved = descriptors[index];
             const filterAttrs = getAttributes(f, options);
             filterAttrs.filename = file.fullPath;
+            options[filterLocations].afterCallback();
             validateIncludeFilterType(resolved, f.name, f, options);
             if (index === innermostIndex && resolved.binary)
               rememberBinaryInput(typed.value, file, f, options, context);
@@ -2933,7 +2944,7 @@ function invalidFilterOptions(node, options, message, cause) {
   const diagnostic = error(
     'INVALID_FILTER_OPTIONS',
     message,
-    nodeLocation(node, options),
+    setupErrorLocation(node, options),
   );
   return cause === undefined ? diagnostic : attachCause(diagnostic, cause);
 }
@@ -2955,7 +2966,7 @@ function resolveFilter(name, filters, node, options) {
       throw error(
         'INVALID_FILTER_NAME',
         `Invalid filter name '${name}'`,
-        nodeLocation(node, options),
+        setupErrorLocation(node, options),
       );
     }
 
@@ -2972,7 +2983,7 @@ function resolveFilter(name, filters, node, options) {
         throw error(
           'UNKNOWN_FILTER',
           `Unknown filter '${name}'`,
-          nodeLocation(node, options),
+          setupErrorLocation(node, options),
         );
       }
       if (ex instanceof Error) throw ex;
@@ -2980,7 +2991,7 @@ function resolveFilter(name, filters, node, options) {
         error(
           'FILTER_LOAD_ERROR',
           `Filter '${name}' failed to resolve: ${thrownDetail(ex)}`,
-          nodeLocation(node, options),
+          setupErrorLocation(node, options),
         ),
         ex,
       );
@@ -2994,7 +3005,7 @@ function resolveFilter(name, filters, node, options) {
         error(
           'FILTER_LOAD_ERROR',
           `Filter '${name}' failed to load: ${thrownDetail(ex)}`,
-          nodeLocation(node, options),
+          setupErrorLocation(node, options),
         ),
         ex,
       );

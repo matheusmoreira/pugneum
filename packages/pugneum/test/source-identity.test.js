@@ -869,6 +869,61 @@ test('a restored source and origin outrank other successors in either order', ()
   }
 });
 
+test('returning a restored allocation preserves the verified provider', () => {
+  const source = 'img(src=x)';
+  for (const mode of ['restored', 'exact', 'live', 'edited', 'origin']) {
+    for (const copy of [false, true]) {
+      const first = link.assemble(make(source));
+      let item = first.nodes.pop();
+      const key = item.filename;
+      const override = 'p Override';
+      const edited = 'p Edited';
+      const branch = link.assemble(first, {sources: {[key]: override}});
+      const registry = filter.sources(branch);
+      if (mode === 'origin') registry[origins][key] = 'other.pg';
+      else if (mode !== 'live') registry[key] = edited;
+      const doc = link.assemble(branch);
+      const current = filter.sources(doc);
+      if (mode === 'origin') current[origins][key] = 'host.pg';
+      if (mode === 'restored') current[key] = override;
+      if (mode === 'exact') current[key] = source;
+      const expected =
+        mode === 'exact' ? source : mode === 'edited' ? '' : override;
+
+      for (let pass = 0; pass < 2; pass++) {
+        const [give] = parseAt(':give').nodes;
+        doc.nodes = [give];
+        const seen = [];
+        item.nodes.push(...parseAt(':probe', key).nodes);
+        filter(doc, {
+          give: {type: 'syntax', filter: () => [item]},
+          probe: {
+            type: 'text',
+            filter(_, attrs, {invocation}) {
+              seen.push(invocation.source);
+              return '';
+            },
+          },
+        });
+        assert.deepEqual(seen, [expected], mode);
+        const warnings = [];
+        link.resolve(doc, {warnings});
+        assert.deepEqual(
+          warnings.map((w) => w.source),
+          [expected],
+          mode,
+        );
+        item = give.nodes.pop();
+        if (copy) item = walk(item, null, {clone: true});
+      }
+      // The unaccepted edit does not become live on a return to its map.
+      if (mode === 'edited') continue;
+      current[key] = mode === 'live' ? source : edited;
+      reuseAllocation(doc, doc, item, [key, '']);
+    }
+  }
+});
+
 test('reintroduced syntax publishes only its current registry', () => {
   const registry = Symbol.for('pugneum.sourceRegistry');
   for (const split of [true, false]) {

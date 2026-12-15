@@ -2045,7 +2045,8 @@ function trackLocations(
           target = isolated.get(registry);
         } else if (
           !carrier &&
-          carriers.registries.has(scope.registry) &&
+          (carriers.registries.has(scope.registry) ||
+            incoming.has(scope.registry)) &&
           localRegistration(registry, scope, name, identify)?.name === key
         )
           target = scope.registry;

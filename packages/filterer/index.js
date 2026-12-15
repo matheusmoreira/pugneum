@@ -570,11 +570,13 @@ function acceptGeneratedOutput(
       .originDescriptors)
       if (previous && (ownedRegistries.has(sources) || registries.has(sources)))
         (aliases ??= new Map()).set(previous, origins);
+  let incomingAliases;
   function alias(map, registry, published) {
     map.set(registry, published);
     const origins = sourceRegistries.originsOf(registry);
     if (origins && !incoming.has(origins))
       map.set(origins, sourceRegistries.originsOf(published));
+    if (incoming.has(published)) (incomingAliases ??= new Set()).add(map);
   }
   let projected, scoped;
   for (const registry of registries || []) {
@@ -623,6 +625,13 @@ function acceptGeneratedOutput(
     copies = new Map();
     ast = cloneGraph(ast, {
       copies,
+      // An incoming publisher belongs to this same copy. Its aliases can
+      // occur before the publishing Block, even in a frozen container.
+      prepareAliases(allocate) {
+        for (const plan of incomingAliases || [])
+          for (const [original, target] of plan)
+            if (incoming.has(target)) plan.set(original, allocate(target));
+      },
       edgeCopies:
         scoped &&
         cloneGraph.scopedAliases(

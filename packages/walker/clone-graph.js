@@ -292,6 +292,8 @@ module.exports = function cloneGraph(root, options = {}) {
   }
 
   const result = allocate(root);
+  // Resolve aliases to shells in this graph before copying any edges.
+  options.prepareAliases?.(allocate);
   let index = 0;
   let aliases;
   const inherited = new WeakMap();

@@ -1392,53 +1392,15 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     options.sources = sources;
   }
 
-  const originDescriptor = Object.getOwnPropertyDescriptor(
-    sources,
-    generatedSourceOrigins,
-  );
-  let origins = locations.readOrigins(sources);
-  if (origins == null || !Object.isExtensible(origins)) {
-    const previous = origins;
-    origins = sourceRegistries.copyEntries(Object.create(null), previous);
-    state.originDescriptors.push({
-      sources,
-      previous,
-      origins,
-      descriptor: originDescriptor,
-    });
-    Object.defineProperty(sources, generatedSourceOrigins, {
-      configurable: true,
-      value: origins,
-    });
-    sourceRegistries.markChanged(sources);
-    if (state.ownedRegistries.has(sources))
-      state.ownedRegistries.set(origins, origins);
-  }
-
+  const accepted = locations.readOrigins(sources);
   const carrier = locations.owners.get(invocation);
   const input = locations.input(invocation);
   const inputFilename = input.filename;
   const retained = locations.sources(inputFilename, carrier).sources;
   const retainedOrigins = locations.readOrigins(retained);
-  const inputOrigins = retainedOrigins || origins;
+  const inputOrigins = retainedOrigins || accepted || Object.create(null);
   const inputRegistry = retainedOrigins ? retained : sources;
-  locations.reserveOrigins(inputRegistry, inputOrigins);
   const filename = nodeLocation(invocation, options).filename;
-  const origin = filename || '<anonymous>';
-  const line = input.line ?? '?';
-  const column = input.column ?? '?';
-  let identity;
-  do {
-    identity = `<filter ${name} output #${state.next++} from ${origin}:${line}:${column}>`;
-  } while (
-    locations.hasAuthoredFilename(identity) ||
-    sourceRegistries.hasPhysicalSource(retained, identity) ||
-    Object.prototype.hasOwnProperty.call(sources, identity) ||
-    Object.prototype.hasOwnProperty.call(origins, identity) ||
-    (retained && Object.hasOwn(retained, identity))
-  );
-  state.entries.push({sources, origins, identity});
-  writeFilterField(sources, identity, result);
   let authoredOrigin = filename || inputFilename;
   const seen = new Set();
   while (
@@ -1455,6 +1417,49 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     }
     authoredOrigin = next;
   }
+
+  // Resolve the input first. Even the last origin entry can change which
+  // table remains attached to the registry for this registration.
+  const {descriptor, table} = locations.originDestination(sources);
+  let origins = table;
+  if (!descriptor || origins == null || !Object.isExtensible(origins)) {
+    const previous = origins;
+    origins = sourceRegistries.copyEntries(Object.create(null), previous);
+    state.originDescriptors.push({
+      sources,
+      previous,
+      origins,
+      descriptor,
+    });
+    Object.defineProperty(sources, generatedSourceOrigins, {
+      configurable: true,
+      value: origins,
+    });
+    sourceRegistries.markChanged(sources);
+    if (state.ownedRegistries.has(sources))
+      state.ownedRegistries.set(origins, origins);
+  }
+
+  locations.reserveOrigins(
+    inputRegistry,
+    inputOrigins,
+    table !== accepted ? table : undefined,
+  );
+  const origin = filename || '<anonymous>';
+  const line = input.line ?? '?';
+  const column = input.column ?? '?';
+  let identity;
+  do {
+    identity = `<filter ${name} output #${state.next++} from ${origin}:${line}:${column}>`;
+  } while (
+    locations.hasAuthoredFilename(identity) ||
+    sourceRegistries.hasPhysicalSource(retained, identity) ||
+    Object.prototype.hasOwnProperty.call(sources, identity) ||
+    Object.prototype.hasOwnProperty.call(origins, identity) ||
+    (retained && Object.hasOwn(retained, identity))
+  );
+  state.entries.push({sources, origins, identity});
+  writeFilterField(sources, identity, result);
   // Identity retains the immediate invocation; warning ownership uses the
   // terminal authored source even through several generated filter levels.
   writeFilterField(origins, identity, authoredOrigin);

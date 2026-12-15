@@ -1818,6 +1818,95 @@ test('checking a moved declaration reuses each stage’s accepted coordinates', 
   }
 });
 
+test('a helper retains the registration of a waiting declaration', () => {
+  const source =
+    'mixin card\n  img(src=a)\n  mixin row\n    img(src=b)\n  +row';
+  const other = 'mixin row\n  img(src=c)';
+  for (const reverse of [false, true]) {
+    for (const mode of [
+      'direct',
+      'copy',
+      'assembly',
+      'syntax',
+      'surviving',
+      'shared',
+      'independent',
+      'published',
+      'republished',
+    ]) {
+      const donor = link.assemble(generate(source));
+      const target = link.assemble(generate(source));
+      const original = donor.nodes.pop();
+      const holder = target.nodes.pop();
+      const [card] = original.nodes;
+      const key = card.filename;
+      let row = card.block.nodes[1];
+      if (mode === 'independent') {
+        const publication = generate(other);
+        row = publication.nodes[0].nodes[0];
+        card.block.nodes[1] = publication;
+      }
+      const shared = mode === 'shared';
+      const surviving = shared || mode === 'surviving';
+      if (!shared)
+        for (const declaration of [card, row])
+          declaration.block.nodes.unshift(...parseAt(':probe', key).nodes);
+      holder.nodes = [
+        mode === 'surviving' ? walk(card, null, {clone: true}) : card,
+      ];
+      const nodes = reverse ? [target, donor] : [donor, target];
+      let doc = link.assemble({type: 'Block', nodes});
+      if (surviving) doc.nodes.push(original, ...parseAt('+card').nodes);
+      if (mode === 'syntax') doc.nodes.push(...parseAt(':reuse').nodes);
+      else doc.nodes.push(holder);
+      if (mode === 'published') doc.nodes.push(donor);
+      if (mode === 'republished')
+        doc.nodes.unshift(...parseAt(':publish').nodes);
+      doc.nodes.push(...parseAt('+card').nodes);
+      if (mode === 'copy') doc = walk(doc, null, {clone: true});
+      if (mode === 'assembly') doc = link.assemble(doc);
+
+      const published = mode === 'published' || mode === 'republished';
+      const frame = [key, published ? source : ''];
+      const own = [key + ' [fragment 2]', source];
+      const expected = [
+        ...(surviving ? [own, own] : []),
+        frame,
+        mode === 'independent' ? [key + ' [fragment 3]', other] : frame,
+      ];
+      // The same declaration object on both paths is accepted by the
+      // read-only stages. Filtering requires independent structural records.
+      if (!shared) {
+        const seen = [];
+        filter(doc, {
+          probe: probeSource(seen),
+          reuse: {type: 'syntax', filter: () => [holder]},
+          publish: {type: 'syntax', filter: () => [donor]},
+        });
+        assert.deepEqual(seen, expected, mode);
+      }
+      assert.deepEqual(imageWarnings(doc), expected, mode);
+      if (shared) {
+        const outputBytes = '<img src="a"><img src="b"><img src="a">'.length;
+        assert.throws(() => render(doc, {compilationLimits: {outputBytes}}), {
+          code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+          filename: key,
+          source: '',
+          line: 4,
+        });
+      }
+      if (!published) {
+        doc.nodes.push(donor);
+        assert.deepEqual(
+          imageWarnings(doc).map(([, source]) => source),
+          expected.map(([, frame]) => frame || source),
+          mode,
+        );
+      }
+    }
+  }
+});
+
 test('two references to the same declaration map check their own enclosing Blocks', () => {
   const source = 'mixin a\n  img(src=a)\nmixin b\n  img(src=b)';
   for (const reverse of [false, true]) {

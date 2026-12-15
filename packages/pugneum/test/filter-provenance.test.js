@@ -3777,6 +3777,60 @@ test('a later origin read can revoke or restore an earlier declaration', () => {
   }
 });
 
+test('syntax admission revisits earlier matches after reading a different publisher', () => {
+  const walk = require('pugneum-walker');
+  const link = require('pugneum-linker');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const first = 'mixin a\n  img(src=a)';
+  const second = 'mixin b\n  img(src=b)';
+  for (const delayed of [false, true]) {
+    for (const restore of [false, true]) {
+      const one = make(first);
+      const two = make(second);
+      const [a] = walk(one.nodes.pop(), null, {clone: true}).nodes;
+      const [b] = walk(two.nodes.pop(), null, {clone: true}).nodes;
+      const copy = filter.sources(a);
+      const other = filter.sources(two);
+      const table = other[origins];
+      if (restore) copy[a.filename] = 'edited';
+      const edit = () => {
+        copy[a.filename] = restore ? first : 'edited';
+      };
+      const root = parseAt(':bring\n+a\n+b', 'host.pg');
+      const [bring] = root.nodes;
+      root.nodes.unshift(one, two);
+      let reads = 0;
+      filter(root, {
+        bring: {
+          type: 'syntax',
+          filter() {
+            if (!delayed) edit();
+            Object.defineProperty(other, origins, {
+              get() {
+                reads++;
+                if (delayed) edit();
+                return table;
+              },
+            });
+            return [Object.freeze(a), Object.freeze(b)];
+          },
+        },
+      });
+      assert.equal(reads, 1);
+      const [owned, next] = bring.nodes;
+      assert.equal(filter.sources(owned) === filter.sources(one), restore);
+      assert.equal(filter.sources(next), other);
+      Object.defineProperty(other, origins, {value: table});
+      const warnings = [];
+      link.resolve(root, {warnings});
+      assert.deepEqual(
+        warnings.map((w) => w.source),
+        [restore ? first : '', second],
+      );
+    }
+  }
+});
+
 test('replacing the root map preserves aliases on surviving syntax siblings', () => {
   const origins = Symbol.for('pugneum.generatedSourceOrigins');
   for (const replace of ['registry', 'origins']) {

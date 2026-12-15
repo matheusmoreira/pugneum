@@ -668,6 +668,9 @@ function rememberFilterInput(record, filename, registry) {
 // longer part of the surrounding carrier. Reserve its spelling there like
 // an authored name, even if the receiving tree uses it for generated text.
 const independentInput = Object.freeze(Object.create(null));
+// Authored inputs can share a publisher across copies without claiming
+// any particular generated registration. Keep this proof off string keys.
+const authoredInputs = Symbol.for('pugneum.authoredInputs');
 
 // A Text node may move without its generating Block. Match its input
 // to its provider because another tree can use the same synthetic name.
@@ -1217,6 +1220,16 @@ function trackLocations(
     if (carrier || !generated.size) return carrier;
     const entry = edges.get(record);
     if (entry && generated.has(filenameOf(entry))) return options.sources;
+  }
+
+  function inputToken(registry, key) {
+    const tokens = inputTokens(registry, key);
+    if (!tokens.size) {
+      tokens.add(Symbol());
+      // A retained projection must include this new input's identity.
+      view = undefined;
+    }
+    return tokens.values().next().value;
   }
 
   function reserveAuthoredNames() {
@@ -1829,14 +1842,19 @@ function trackLocations(
       );
     },
     inputToken(filename, registry) {
-      if (!isGeneratedFilename(registry, filename)) return;
-      const tokens = inputTokens(registry, filename);
-      if (!tokens.size) {
-        tokens.add(Symbol());
-        // A retained projection must include this new input's identity.
-        view = undefined;
-      }
-      return tokens.values().next().value;
+      if (isGeneratedFilename(registry, filename))
+        return inputToken(registry, filename);
+    },
+    authoredInputToken(filename, registry, previous) {
+      // null identifies the implicit document. An absent token means
+      // that an input crossed publishers and cannot establish a match.
+      if (!registry) return null;
+      if (previous === undefined) return inputToken(registry, authoredInputs);
+      if (
+        scalarInputs.get(registry)?.get(authoredInputs)?.has(previous) &&
+        !isGeneratedFilename(registry, filename)
+      )
+        return previous;
     },
     hasAuthoredFilename(filename) {
       reserveAuthoredNames();

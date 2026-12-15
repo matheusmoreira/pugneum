@@ -1413,16 +1413,15 @@ function nodeCoordinates(node, fallback, projected) {
   };
 }
 
-function nodeLocation(node, options, fallback) {
+function nodeLocation(node, options, missingSource) {
   const locations = options?.[filterLocations];
-  const coordinates = nodeCoordinates(
-    locations ? locations.input(node) : node,
-    fallback,
-  );
+  const coordinates = nodeCoordinates(locations ? locations.input(node) : node);
   return locations
     ? locations.location(
         coordinates,
-        locations.owners.get(node) || locations.owners.get(fallback),
+        locations.owners.get(node),
+        undefined,
+        missingSource,
       )
     : coordinates;
 }
@@ -1451,35 +1450,39 @@ function firstBodyLocation(children, view) {
 // input when it came from an indented block. Both snapshots are immutable so a
 // plugin cannot alter diagnostics observed by a later stage.
 function createFilterContext(node, options, context, input, serialized) {
-  const invocation = Object.freeze({...nodeLocation(node, options)});
-  let body, filename, inputToken;
+  // Distinguish a missing live entry from an explicit empty frame. Only
+  // the former permits a forwarded body to use its saved source.
+  const snapshot = {...nodeLocation(node, options, null)};
+  const source = snapshot.source;
+  snapshot.source ??= '';
+  const invocation = Object.freeze(snapshot);
+  let body, filename, inputToken, authoredToken;
   const locations = options[filterLocations];
   const view = locations.input;
   const filter = view(node);
   if (filter.block) {
     const children = view(filter.block).nodes;
     const invocationOwner = locations.inputOwner(node);
-    let owner;
+    let owner, coordinates, fallback;
     const inherited =
       children.length === 1 && context && context.inputOrigins.get(children[0]);
     if (inherited && inherited.value === input && inherited.origin) {
-      owner = locations.inputOwner(children[0]);
       filename = inherited.filename;
       inputToken = inherited.inputToken;
-      let origin = inherited.origin;
-      // Resolve every forwarded input at the new callback boundary. The
-      // previous snapshot still supplies a fallback if its source vanished
-      // or the input has no lookup key in this document.
       if (filename) {
-        owner = sourceRegistries.scalarBodyCarrier(inherited, owner);
-        origin = locations.location(
-          {...origin, filename},
-          owner,
-          undefined,
-          origin.source,
-        );
-      }
-      body = Object.freeze({...origin});
+        const carrier = locations.inputOwner(children[0]);
+        owner = sourceRegistries.scalarBodyCarrier(inherited, carrier);
+        const prior = inherited.authoredToken;
+        if (
+          prior !== undefined &&
+          locations.authoredInputToken(filename, carrier, prior) === prior
+        ) {
+          owner = carrier;
+          authoredToken = prior;
+        }
+        coordinates = {...inherited.origin, filename};
+        fallback = inherited.origin.source;
+      } else body = Object.freeze({...inherited.origin});
     } else if (
       !serialized &&
       children.every(
@@ -1491,21 +1494,26 @@ function createFilterContext(node, options, context, input, serialized) {
       const start = firstBodyLocation(children, view);
       if (start !== undefined) {
         owner = locations.inputOwner(start);
-        const coordinates = nodeCoordinates(view(start));
+        coordinates = nodeCoordinates(view(start));
         filename = coordinates.filename;
         if (filename) inputToken = locations.inputToken(filename, owner);
-        // A live reader can change on the next lookup. Reuse this callback's
-        // frame only when both the publisher and its local key agree.
-        body = Object.freeze(
-          owner === invocationOwner && filename === (filter.filename || '')
-            ? {
-                ...invocation,
-                line: coordinates.line,
-                column: coordinates.column,
-              }
-            : {...locations.location(coordinates, owner)},
-        );
+        if (filename && !inputToken && owner === invocationOwner)
+          authoredToken = locations.authoredInputToken(filename, owner);
       }
+    }
+    if (coordinates) {
+      // One callback reads each publisher and local key once, regardless
+      // of how many identity filters the input has passed through.
+      body = Object.freeze(
+        owner === invocationOwner && filename === (filter.filename || '')
+          ? {
+              filename: invocation.filename,
+              line: coordinates.line,
+              column: coordinates.column,
+              source: source ?? fallback ?? '',
+            }
+          : {...locations.location(coordinates, owner, undefined, fallback)},
+      );
     }
     if (!body && children.length && typeof input === 'string') {
       body = Object.freeze({
@@ -1522,9 +1530,15 @@ function createFilterContext(node, options, context, input, serialized) {
     if (filename !== undefined && owner !== invocationOwner) {
       filename = body.filename;
       inputToken = undefined;
+      authoredToken = undefined;
     }
   }
-  return {callback: Object.freeze({invocation, body}), filename, inputToken};
+  return {
+    callback: Object.freeze({invocation, body}),
+    filename,
+    inputToken,
+    authoredToken,
+  };
 }
 
 function thrownCode(value) {
@@ -2411,7 +2425,7 @@ function applyFilters(ast, filters, options, context) {
             mixinContext,
           );
           const text = transitionFilterInput(body, resolved.type);
-          const {callback, filename, inputToken} = createFilterContext(
+          const {callback, ...origin} = createFilterContext(
             node,
             options,
             context,
@@ -2445,8 +2459,7 @@ function applyFilters(ast, filters, options, context) {
             const scalar = {
               value: result,
               origin: result === text ? callback.body : undefined,
-              filename,
-              inputToken,
+              ...origin,
             };
             context.inputOrigins.set(node, scalar);
             options[filterLocations].retainScalar(node, scalar);

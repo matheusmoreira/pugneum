@@ -1454,6 +1454,7 @@ function createFilterContext(node, options, context, input, serialized) {
   const filter = view(node);
   if (filter.block) {
     const children = view(filter.block).nodes;
+    const invocationOwner = locations.inputOwner(node);
     let owner;
     const inherited =
       children.length === 1 && context && context.inputOrigins.get(children[0]);
@@ -1489,7 +1490,17 @@ function createFilterContext(node, options, context, input, serialized) {
         const coordinates = nodeCoordinates(view(start));
         filename = coordinates.filename;
         if (filename) inputToken = locations.inputToken(filename, owner);
-        body = Object.freeze({...locations.location(coordinates, owner)});
+        // A live reader can change on the next lookup. Reuse this callback's
+        // frame only when both the publisher and its local key agree.
+        body = Object.freeze(
+          owner === invocationOwner && filename === (filter.filename || '')
+            ? {
+                ...invocation,
+                line: coordinates.line,
+                column: coordinates.column,
+              }
+            : {...locations.location(coordinates, owner)},
+        );
       }
     }
     if (!body && children.length && typeof input === 'string') {
@@ -1504,7 +1515,7 @@ function createFilterContext(node, options, context, input, serialized) {
     }
     // Inside one carrier keep its local key. If the input crosses a source
     // boundary, the consuming node inherits the projected name instead.
-    if (filename !== undefined && owner !== locations.inputOwner(node)) {
+    if (filename !== undefined && owner !== invocationOwner) {
       filename = body.filename;
       inputToken = undefined;
     }

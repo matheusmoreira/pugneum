@@ -311,6 +311,48 @@ test('publishing a retained invocation leaves external native stack storage unto
   }
 });
 
+test('retained invocations sharing a stack keep their prototype in either order', () => {
+  for (const reverse of [false, true]) {
+    for (const captured of [false, true]) {
+      const root = generate('p Local');
+      const registry = Object.freeze(filter.sources(root));
+      const [bring, invocation] = parseAt(':bring\n:more').nodes;
+      root.nodes.push(bring);
+      filter(root, {
+        bring: {
+          type: 'syntax',
+          filter: () => [
+            {type: 'Text', val: ''},
+            {type: 'Text', val: ''},
+            Object.freeze({type: 'Text', val: ''}),
+          ],
+        },
+      });
+      const [child, parent] = reverse
+        ? bring.nodes.slice(0, 2).reverse()
+        : bring.nodes;
+      for (const input of [child, parent])
+        Object.assign(input, parseAt(':text\n  X').nodes[0]);
+      const base = new Error();
+      base.stack = registry;
+      if (captured) {
+        capture(parent, registry);
+        delete parent.stack;
+      }
+      Object.setPrototypeOf(parent, base);
+      Object.setPrototypeOf(child, parent);
+      child.alias = parent;
+      root.nodes.push(invocation);
+      filter(root, {more});
+      assert.equal(child.alias, parent);
+      assert.equal(Object.getPrototypeOf(child), parent);
+      assert.equal(child.stack, filter.sources(root));
+      assert.equal(parent.stack, filter.sources(root));
+      assert.equal(base.stack, registry);
+    }
+  }
+});
+
 test('repeated publication preserves aliases to native stack storage', () => {
   const key = Symbol('trace');
   for (const local of [false, true]) {

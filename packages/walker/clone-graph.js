@@ -379,10 +379,11 @@ function selectedProperties(value, materialized, select) {
       if (length !== undefined) descriptor.value = length;
     } else if (materialized?.has(key)) {
       const prototype = Object.getPrototypeOf(value);
+      const omission = omittedFields.get(materialized)?.get(key);
       if (
         materialized.get(key) === undefined &&
-        omittedFields.get(materialized)?.has(key) &&
-        (!prototype || !(key in prototype))
+        (omission === absentOwn ||
+          (omission === absent && (!prototype || !(key in prototype))))
       )
         continue;
       descriptor = {
@@ -610,24 +611,35 @@ function inheritedAliases(pending, copies, options, inherited) {
 
 const observedData = new WeakMap();
 const absent = Symbol('absent schema field');
+const absentOwn = Symbol('absent own field');
 const omittedFields = new WeakMap();
 
 // Ownership preflight and its consumers must agree on a provider's first value.
-module.exports.readField = function readField(record, key, fields) {
-  if (!fields) return record[key];
+module.exports.readField = function readField(record, key, fields, options) {
+  if (!fields)
+    return options?.own && !Object.hasOwn(record, key)
+      ? undefined
+      : record[key];
   let captured = fields.get(record);
   if (captured?.has(key)) return captured.get(key);
   let records = observedData.get(fields);
   let data = records?.get(record);
   if (data?.has(key)) {
     const value = data.get(key);
-    return value === absent ? undefined : value;
+    return value === absent || value === absentOwn ? undefined : value;
   }
   const descriptor = Object.getOwnPropertyDescriptor(record, key);
-  if (descriptor ? Object.hasOwn(descriptor, 'value') : !(key in record)) {
+  if (
+    descriptor
+      ? Object.hasOwn(descriptor, 'value')
+      : options?.own || !(key in record)
+  ) {
     if (!records) observedData.set(fields, (records = new Map()));
     if (!data) records.set(record, (data = new Map()));
-    data.set(key, descriptor ? descriptor.value : absent);
+    data.set(
+      key,
+      descriptor ? descriptor.value : options?.own ? absentOwn : absent,
+    );
     return descriptor?.value;
   }
   if (!captured) fields.set(record, (captured = new Map()));
@@ -653,19 +665,20 @@ function materializedFields(record, fields) {
     for (const [key, value] of data) {
       if (captured?.has(key)) continue;
       const current = Object.getOwnPropertyDescriptor(record, key);
+      const missing = value === absent || value === absentOwn;
       if (
-        value === absent
-          ? !(key in record)
+        missing
+          ? !current && (value === absentOwn || !(key in record))
           : current &&
             Object.hasOwn(current, 'value') &&
             Object.is(current.value, value)
       )
         continue;
       if (!captured) fields.set(record, (captured = new Map()));
-      if (value === absent) {
+      if (missing) {
         if (!omittedFields.has(captured))
-          omittedFields.set(captured, new Set());
-        omittedFields.get(captured).add(key);
+          omittedFields.set(captured, new Map());
+        omittedFields.get(captured).set(key, value);
         captured.set(key, undefined);
       } else captured.set(key, value);
     }

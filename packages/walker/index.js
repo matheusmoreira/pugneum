@@ -1855,21 +1855,16 @@ function captureSourceRegistry(node, state) {
   const registry = readEdge(node, retainedSources, state);
   if (!isNode(registry) || state.sourceRegistries.has(registry)) return;
   state.sourceRegistries.add(registry);
-  // Only own origin tables participate. Leave inherited providers lazy.
-  if (
-    generatedOrigins in registry &&
-    !Object.hasOwn(registry, generatedOrigins)
-  )
-    return;
-  const origins = readEdge(registry, generatedOrigins, state);
+  // Only an own table registers origins. An inherited provider is metadata.
+  const origins = readEdge(registry, generatedOrigins, state, {own: true});
   if (isNode(origins)) state.sourceRegistries.add(origins);
 }
 
 // Preflight records the actual inherited or accessor-backed edges it follows.
 // A transaction can then copy those objects with their metadata aliases while
 // ordinary data descriptors and unrelated application getters stay intact.
-function readEdge(record, key, state) {
-  return cloneGraph.readField(record, key, state.fields);
+function readEdge(record, key, state, options) {
+  return cloneGraph.readField(record, key, state.fields, options);
 }
 
 // A validated list is an attachment even when it has no members. Expose its

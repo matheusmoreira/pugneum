@@ -5386,6 +5386,109 @@ test('nested traversal follows the accepted list across callbacks', () => {
   }
 });
 
+test('an enclosing filter consumes the accepted children of a structured result', () => {
+  const render = require('pugneum-renderer');
+  for (const mode of ['direct', 'copy', 'transfer']) {
+    const doc = parseAt(':capture:emit\n:reuse', 'host.pg');
+    const result = parseAt(':inner\n:next\nb original', 'body.pg');
+    const [inner, next, tag] = result.nodes;
+    if (mode === 'direct') doc.nodes[0].block = result;
+    if (mode === 'copy') Object.freeze(inner);
+    const calls = [];
+    filter(doc, {
+      emit: {type: 'syntax', filter: () => result.nodes},
+      inner: {
+        type: 'text',
+        filter() {
+          calls.push('inner');
+          result.nodes[1] = parseAt(':stray', 'body.pg').nodes[0];
+          tag.name = 'i';
+          return '<I>';
+        },
+      },
+      next: {
+        type: 'syntax',
+        filter() {
+          calls.push('next');
+          return parseAt('strong\n  :text\n    <N>', 'next.pg').nodes;
+        },
+      },
+      stray: {
+        type: 'text',
+        filter() {
+          calls.push('stray');
+          return 'S';
+        },
+      },
+      capture: {
+        type: 'html',
+        filter(input, attrs, {body}) {
+          calls.push([input, body.source]);
+          return input;
+        },
+      },
+      // Reaccepting the consumed sibling sees the callback's edit.
+      reuse: {type: 'syntax', filter: () => [tag]},
+    });
+    const expected = '&lt;I&gt;<strong>&lt;N&gt;</strong><b>original</b>';
+    assert.deepEqual(calls, ['inner', 'next', [expected, expected]], mode);
+    assert.equal(render(doc), expected + '<i>original</i>', mode);
+    assert.equal(inner.type, mode === 'copy' ? 'Filter' : 'Text');
+    assert.equal(next.type, mode === 'copy' ? 'Filter' : 'Block');
+  }
+});
+
+test('a nested result cannot drop a pending reference before serialization', () => {
+  const render = require('pugneum-renderer');
+  for (const mode of ['direct', 'copy', 'transfer']) {
+    const doc = parseAt(':capture:emit', 'host.pg');
+    const [capture] = doc.nodes;
+    const [emit] = capture.block.nodes;
+    const result = parseAt(':inner\np @[missing]', 'body.pg');
+    const [inner, tag] = result.nodes;
+    if (mode === 'direct') capture.block = result;
+    if (mode === 'copy') Object.freeze(inner);
+    const calls = [];
+    const sources = {};
+    const filters = {
+      emit: {type: 'syntax', filter: () => result.nodes},
+      inner: {
+        type: 'pugneum',
+        filter() {
+          tag.block.nodes = parseAt('| ready', 'body.pg').nodes;
+          return 'i I';
+        },
+      },
+      capture: {
+        type: 'html',
+        filter(input) {
+          calls.push(input);
+          return input;
+        },
+      },
+    };
+    assert.throws(
+      () => filter(doc, filters, {sources}),
+      {
+        code: 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT',
+        filename: 'body.pg',
+        line: 2,
+        column: 3,
+      },
+      mode,
+    );
+    assert.deepEqual(calls, []);
+    assert.deepEqual(Object.keys(sources), []);
+    for (const invocation of [capture, emit, inner])
+      assert.equal(invocation.type, 'Filter');
+    // Rollback restores the compiler's rewrites. A fresh pass accepts
+    // the caller's replacement of the original reference.
+    filter(doc, filters, {sources});
+    assert.deepEqual(calls, ['<i>I</i><p>ready</p>']);
+    assert.equal(render(doc), calls[0]);
+  }
+});
+
 test('a nested serialization error uses the accepted filter name', () => {
   for (const mode of ['copy', 'direct', 'transfer']) {
     const [outer] = parseAt(':capture:inner', 'host.pg').nodes;

@@ -3763,3 +3763,32 @@ test('a group can close beyond a heading phrase without using any of its punctua
       );
     }
 });
+
+test('every marker in a committed diagnostic keeps its own spelling and extent', () => {
+  const defs = 'references\n  r /r\n';
+  const first = '![r \\@[x]';
+  for (const marker of ['#{!(}', '#{#(}', '#{(}', '#{*(}'])
+    for (const later of ['#{x1}', '#{x#{1}', '#{!(}']) {
+      const item = first + ' #(i(a A) ' + marker + ' ' + later + ' !(p) ])';
+      const view = parse.prepareInlineText(item);
+      assert.equal(view.scanInlineGroup(0), first.length, item);
+      assert.equal(
+        parse.escapeInlineInterpolations(view.text),
+        view.text,
+        item,
+      );
+      const raw = lex('p ' + view.text);
+      for (const tokens of [raw, parse.expandInline(raw)])
+        assert.throws(
+          () => parse(tokens),
+          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE', column: 19},
+          item,
+        );
+      for (const body of ['| ' + item + ' |', 'caption ' + item + '\n  | ok |'])
+        assert.throws(
+          () => pg.render(defs + ':table\n  ' + body, {warnings: []}),
+          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
+          item,
+        );
+    }
+});

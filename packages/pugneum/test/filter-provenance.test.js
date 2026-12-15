@@ -3314,6 +3314,89 @@ test('a separately owned declaration projects aliases only through a matching pu
   }
 });
 
+test('final validation decides which declarations follow source publication', () => {
+  const link = require('pugneum-linker');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = 'mixin card\n  img(src=x)';
+  for (const replace of ['registry', 'origins', 'neither']) {
+    for (const field of ['source', 'origin']) {
+      for (const edit of ['revoke', 'restore', 'unchanged', 'cancel']) {
+        const root = make(source);
+        const registry = filter.sources(root);
+        const card = root.nodes[0].nodes.pop();
+        const key = card.filename;
+        card.data = Object.freeze({card, registry, origins: registry[origins]});
+        const [part] = filter(parseAt(':bring', 'host.pg'), {
+          bring: {type: 'syntax', filter: () => [Object.freeze(card)]},
+        }).nodes;
+        const [before] = part.nodes;
+        const copy = filter.sources(before);
+        const entries = field === 'source' ? copy : copy[origins];
+        const original = entries[key];
+        if (edit === 'restore') entries[key] = 'other';
+        if (replace === 'origins') {
+          // The enclosing output can still identify its local registration
+          // after a new source has been added to the same writable map.
+          Object.freeze(registry[origins]);
+          root.nodes[0].nodes.push(part);
+        } else {
+          Object.freeze(registry);
+          root.nodes = [part];
+          // An authored use in a different publisher forces a rename.
+          if (replace === 'registry')
+            root.nodes.push(
+              filter(parseAt(':other', key), {
+                other: {type: 'pugneum', filter: () => ''},
+              }),
+            );
+        }
+        const [more, call] = parseAt(':more\n+card', 'host.pg').nodes;
+        // These records precede :more. Only final validation visits them
+        // after the invocation has been rewritten during filtering.
+        function change(value) {
+          return {
+            type: 'Text',
+            val: '',
+            get filename() {
+              if (more.type !== 'Filter') entries[key] = value;
+              return 'host.pg';
+            },
+          };
+        }
+        if (edit !== 'unchanged')
+          root.nodes.push(change(edit === 'restore' ? original : 'other'));
+        if (edit === 'cancel') root.nodes.push(change(original));
+        root.nodes.push(more, call);
+        filter(root, {
+          more: {
+            type: replace === 'neither' ? 'html' : 'pugneum',
+            filter: () => 'p More',
+          },
+        });
+        const [after] = part.nodes;
+        const published = filter.sources(root);
+        const match = edit !== 'revoke';
+        const expected = match && replace !== 'neither' ? published : copy;
+        const filename =
+          match && replace === 'registry' ? key + ' [fragment 2]' : key;
+        assert.equal(published === registry, replace !== 'registry');
+        assert.equal(filter.sources(after), expected, replace + ' ' + edit);
+        assert.equal(after.data.card, after);
+        assert.equal(after.data.registry, expected);
+        assert.equal(after.data.origins, expected[origins]);
+        assert.equal(after.filename, filename);
+        assert.equal(filter.sources(before), copy);
+        const warnings = [];
+        link.resolve(root, {warnings});
+        assert.deepEqual(
+          warnings.map((w) => [w.filename, w.source]),
+          [[filename, match ? source : '']],
+        );
+      }
+    }
+  }
+});
+
 test('replacing the root map preserves aliases on surviving syntax siblings', () => {
   const origins = Symbol.for('pugneum.generatedSourceOrigins');
   for (const replace of ['registry', 'origins']) {

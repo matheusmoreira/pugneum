@@ -3718,6 +3718,110 @@ test('a returned publisher keeps its exact sources ahead of older equivalent cop
   }
 });
 
+function probeSource(seen) {
+  return {
+    type: 'text',
+    filter(_, attrs, {invocation}) {
+      assert.equal(attrs.filename, invocation.filename);
+      seen.push([invocation.filename, invocation.source]);
+      return invocation.source ? 'found' : 'missing';
+    },
+  };
+}
+
+for (const provider of ['no provider', 'data', 'a getter']) {
+  test(`syntax keeps the accepted own origin with ${provider} on the prototype`, () => {
+    const link = require('pugneum-linker');
+    const render = require('pugneum-renderer');
+    const origins = Symbol.for('pugneum.generatedSourceOrigins');
+    const source = 'mixin card\n  img(src=x)';
+    for (const [initial, edit] of [
+      ['table', 'keep'],
+      ['table', 'remove'],
+      ['table', 'replace'],
+      ['undefined', 'restore'],
+      ['missing', 'keep'],
+      ['missing', 'restore'],
+    ]) {
+      const donor = link.assemble(make(source));
+      const item = donor.nodes.pop();
+      const [card] = item.nodes;
+      const key = item.filename;
+      const host = link.assemble({
+        type: 'Block',
+        nodes: [make('p First'), donor],
+      });
+      host.nodes = [item];
+      const registry = filter.sources(card);
+      const descriptor = Object.getOwnPropertyDescriptor(registry, origins);
+      const table = descriptor.value;
+      card.metadata = Object.freeze({registry, table});
+      const inherited = () => assert.fail('read an inherited origin table');
+      if (provider === 'data')
+        Object.setPrototypeOf(registry, {[origins]: table});
+      if (provider === 'a getter')
+        Object.setPrototypeOf(
+          registry,
+          Object.defineProperty({}, origins, {get: inherited}),
+        );
+      if (initial === 'missing') delete registry[origins];
+      if (initial === 'undefined')
+        Object.defineProperty(registry, origins, {value: undefined});
+      const [probe] = parseAt(':probe', key).nodes;
+      let reads = 0;
+      Object.defineProperty(probe, 'filename', {
+        get() {
+          reads++;
+          if (edit === 'remove') delete registry[origins];
+          if (edit === 'replace')
+            Object.defineProperty(registry, origins, {value: {}});
+          if (edit === 'restore')
+            Object.defineProperty(registry, origins, descriptor);
+          return key;
+        },
+      });
+      card.block.nodes.push(probe);
+      const doc = parseAt(':reuse\n+card', 'host.pg');
+      const seen = [];
+      filter(doc, {
+        reuse: {type: 'syntax', filter: () => [host]},
+        probe: probeSource(seen),
+      });
+      const [accepted] = doc.nodes[0].nodes;
+      const [declaration] = accepted.nodes[0].nodes;
+      const retained = filter.sources(declaration);
+      const matched = initial === 'table';
+      const expected = matched ? [key + ' [fragment 2]', source] : [key, ''];
+      assert.equal(reads, 1);
+      assert.deepEqual(seen, [expected], edit);
+      assert.equal(retained === filter.sources(accepted), matched);
+      assert.equal(declaration.metadata.registry, retained);
+      assert.equal(Object.hasOwn(retained, origins), initial !== 'missing');
+      if (matched || (initial === 'missing' && provider === 'data'))
+        assert.equal(retained[origins], declaration.metadata.table);
+      else if (initial === 'missing' && provider === 'a getter')
+        assert.equal(
+          Object.getOwnPropertyDescriptor(
+            Object.getPrototypeOf(retained),
+            origins,
+          ).get,
+          inherited,
+        );
+      else assert.equal(retained[origins], undefined);
+      const warnings = [];
+      link.resolve(doc, {warnings});
+      assert.deepEqual(
+        warnings.map(({code, filename, source}) => [code, filename, source]),
+        [['PUGNEUM:IMG_WITHOUT_ALT', ...expected]],
+      );
+      assert.equal(
+        render(doc),
+        '<img src="x">' + (matched ? 'found' : 'missing'),
+      );
+    }
+  });
+}
+
 test('a newly accepted publisher supplies its own current text and origin', () => {
   const render = require('pugneum-renderer');
   const link = require('pugneum-linker');

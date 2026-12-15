@@ -2809,6 +2809,60 @@ test('a syntax declaration follows an incoming or resident allocation', () => {
   }
 });
 
+test('declaration transfers use the accepted origin tables', () => {
+  const source = 'mixin card\n  img(src=x)';
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const side of ['publisher', 'declaration']) {
+    for (const replace of [false, true]) {
+      const donor = link.assemble(generate(source));
+      const item = donor.nodes.pop();
+      const [card] = item.nodes;
+      const host = link.assemble({
+        type: 'Block',
+        nodes: [generate('p First'), donor],
+      });
+      host.nodes.push(item);
+      const registry = filter.sources(side === 'publisher' ? host : card);
+      const table = registry[origins];
+      const key = item.filename;
+      card.metadata = Object.freeze({table});
+      let reads = 0;
+      const [probe] = parseAt(':probe', key).nodes;
+      if (replace) {
+        // A later field can replace an earlier accepted data property.
+        Object.defineProperty(probe, 'filename', {
+          get() {
+            reads++;
+            Object.defineProperty(registry, origins, {value: {}});
+            return key;
+          },
+        });
+      } else {
+        Object.defineProperty(registry, origins, {
+          get() {
+            return ++reads === 1 ? table : {};
+          },
+        });
+      }
+      card.block.nodes.push(probe);
+      const seen = [];
+      const doc = parseAt(':reuse\n+card');
+      filter(doc, {
+        reuse: {type: 'syntax', filter: () => [host]},
+        probe: probeSource(seen),
+      });
+      assert.equal(reads, 1, side);
+      const [accepted] = doc.nodes[0].nodes;
+      const [declaration] = accepted.nodes.at(-1).nodes;
+      const retained = filter.sources(accepted);
+      assert.equal(filter.sources(declaration), retained);
+      assert.equal(declaration.metadata.table, retained[origins]);
+      assert.deepEqual(seen, [[key + ' [fragment 2]', source]]);
+      assert.deepEqual(imageWarnings(doc), seen);
+    }
+  }
+});
+
 test('an incoming allocation transfers only matching declarations and helpers', () => {
   const source =
     'mixin card\n  img(src=a)\n  mixin row\n    img(src=b)\n  +row\nmixin other\n  img(src=c)';

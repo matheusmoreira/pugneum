@@ -1259,6 +1259,7 @@ test('a forwarded authored input follows its document through first publication'
     'copy',
     'assemble',
     'first assembly',
+    'retired',
     'implicit copy',
     'implicit',
     'retained',
@@ -1273,10 +1274,23 @@ test('a forwarded authored input follows its document through first publication'
     if (mode === 'frozen') Object.freeze(sources);
     const [outer, gen] = parseAt(':outer:text\n  word\n:gen', 'host.pg').nodes;
     let doc = mode === 'retained' ? make('p Seed', sources) : parseAt('');
+    if (mode === 'retired') {
+      // Rewriting a nested publisher as syntax leaves a Block with an
+      // empty registry field. Its next publication belongs to this Block.
+      doc = make('p Previous');
+      Object.assign(doc, parseAt(':replace', 'host.pg').nodes[0]);
+      delete doc.nodes;
+      filter(
+        {type: 'Block', nodes: [doc]},
+        {
+          replace: {type: 'syntax', filter: () => []},
+        },
+      );
+    }
     doc.nodes = [outer.block];
-    const implicit = ['implicit', 'implicit copy', 'first assembly'].includes(
-      mode,
-    );
+    const firstAssembly = mode === 'first assembly' || mode === 'retired';
+    const implicit =
+      firstAssembly || mode === 'implicit' || mode === 'implicit copy';
     if (mode === 'before') doc.nodes.unshift(gen);
     else if (!implicit) doc.nodes.push(gen);
     filter(
@@ -1289,8 +1303,8 @@ test('a forwarded authored input follows its document through first publication'
     else assert.equal(filter.sources(doc), sources);
     if (mode === 'copy' || mode === 'implicit copy')
       doc = walk(doc, null, {clone: true});
-    if (mode === 'first assembly') doc.nodes.push(make('p Other'));
-    if (mode === 'assemble' || mode === 'first assembly')
+    if (firstAssembly) doc.nodes.push(make('p Other'));
+    if (mode === 'assemble' || firstAssembly)
       doc = link.assemble(doc, {sources});
     const index = mode === 'before' ? 1 : 0;
     outer.block = doc.nodes[index];

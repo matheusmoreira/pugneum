@@ -262,6 +262,8 @@ function validateGeneratedAst(
       forbiddenNodes: context.ownedNodes,
       maxDepth: remainingDepth,
       [collectCloneFields]: fields,
+      [Symbol.for('pugneum.selectCloneProperty')]:
+        fields && retainedProperties(context.rollback.changes),
       [collectValidatedFields]: accepted.fields,
       [Symbol.for('pugneum.collectSourceRegistries')]: registries,
       [Symbol.for('pugneum.collectValidatedObjects')]: {

@@ -1234,7 +1234,7 @@ test('independent image wrappers keep their common parent open', () => {
       }
 });
 
-test('an escape in a rejected field keeps its origin through reference labels', () => {
+test('a tag with escaped attribute text is validated in every rich label', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const render = (body) =>
     pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
@@ -1246,27 +1246,21 @@ test('an escape in a rejected field keeps its origin through reference labels', 
   ]) {
     const bad = wrap('#(i(a A t="\\@[x]"))');
     const good = wrap('#(i(a b t="\\@[x]"))');
-    const control = '![r word ' + bad;
-    assert.equal(parse.scanInlineGroup(control, 0), control.length, control);
-    for (const [first, prefix, url] of [
-      ['![r \\@[x]', '\\@[x] ', '/r'],
-      ['![k@[x]', '', '/full'],
-    ]) {
-      const before = first + ' ' + bad;
-      const expected = render(control)
-        .replace('word ', () => prefix)
-        .replace('/r', url);
-      assert.equal(parse.scanInlineGroup(before, 0), before.length, before);
-      assert.equal(render(before), expected, before);
-      const raw = lex('p ' + before);
-      assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
-      checkNeighbors(defs, before, '#(b ok])', expected, '<b>ok]</b>');
-      checkNeighbors(defs, first, good, render(first), render(good));
+
+    for (const first of ['![r \\@[x]', '![k@[x]']) {
+      assert.equal(parse.scanInlineGroup(first + ' ' + bad, 0), first.length);
+      assert.throws(() => paragraph(first + ' ' + bad), {
+        code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+      });
+      assert.equal(
+        render(first + ' ' + good),
+        render(first) + ' ' + render(good),
+      );
     }
   }
 });
 
-test('every escape retains its field until the literal label closes', () => {
+test('every escape retains its field in nested reference text', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const render = (body) =>
     pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
@@ -1288,23 +1282,19 @@ test('every escape retains its field until the literal label closes', () => {
         '))' +
         ']'.repeat(depth);
       const bad = withFields('a A');
-      const literal = '![r word ' + bad;
-      assert.equal(parse.scanInlineGroup(literal, 0), literal.length, literal);
-      for (const [first, prefix, url] of [
-        ['![r \\@[x]', '\\@[x] ', '/r'],
-        ['![k@[x]', '', '/full'],
-      ]) {
-        const input = first + ' ' + bad;
-        const expected = render(literal)
-          .replace('word ', () => prefix)
-          .replace('/r', url);
-        assert.equal(parse.scanInlineGroup(input, 0), input.length, input);
-        assert.equal(render(input), expected, input);
-        const raw = lex('p ' + input);
-        assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
-        checkNeighbors(defs, input, '#(b ok])', expected, '<b>ok]</b>');
-        const good = withFields('a b');
-        checkNeighbors(defs, first, good, render(first), render(good));
+      const good = withFields('a b');
+      for (const first of ['![r \\@[x]', '![k@[x]']) {
+        const s = first + ' ' + bad;
+        assert.equal(parse.scanInlineGroup(s, 0), first.length);
+        assert.throws(
+          () => paragraph(s),
+          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
+          s,
+        );
+        assert.equal(
+          render(first + ' ' + good),
+          render(first) + ' ' + render(good),
+        );
       }
     }
 });
@@ -1357,7 +1347,7 @@ test('a failed owner keeps images in colon children and visible inline fields', 
       }
 });
 
-test('a rejected tag distinguishes descendants from literal and unrelated images', () => {
+test('a malformed tag stays invalid even with no active image', () => {
   for (const body of [
     'img(a A t="]")',
     'i(t="]"): img(a A)',
@@ -1372,17 +1362,17 @@ test('a rejected tag distinguishes descendants from literal and unrelated images
   ]) {
     const first = '![r \\@[x]';
     const input = first + ' #(' + body + ')';
-    assert.equal(
-      parse.scanInlineGroup(input, 0),
-      input.indexOf('"]') + 2,
-      input,
-    );
+    const code = body.includes('a="x"b')
+      ? 'PUGNEUM:MALFORMED_ATTRIBUTE'
+      : 'PUGNEUM:DUPLICATE_ATTRIBUTE';
+    assert.equal(parse.scanInlineGroup(input, 0), first.length);
     const raw = lex('p ' + input);
-    assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), input);
+    assert.throws(() => parse(raw), {code}, input);
+    assert.throws(() => parse(parse.expandInline(raw)), {code}, input);
   }
 });
 
-test('an image in a text expression cannot commit an unrelated error', () => {
+test('a text expression next to a malformed tag cannot conceal its error', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   for (const first of ['![r \\@[x]', '![k@[x]'])
     for (const sibling of [
@@ -1397,18 +1387,18 @@ test('an image in a text expression cannot commit an unrelated error', () => {
         pg.render(defs + 'p ' + sibling, {warnings: []}).includes('<img'),
         sibling,
       );
-      assert.equal(
-        parse.scanInlineGroup(input, 0),
-        input.indexOf('"]') + 2,
-        input,
-      );
+      assert.equal(parse.scanInlineGroup(input, 0), first.length);
       const raw = lex('p ' + input);
-      assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), input);
-      assert.equal(paragraph(input).nodes[0].type, 'ReferenceImage');
+      for (const stream of [raw, parse.expandInline(raw)])
+        assert.throws(
+          () => parse(stream),
+          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
+          input,
+        );
     }
 });
 
-test('an invalid head cannot move the trial cursor onto another child', () => {
+test('an invalid head keeps its error position across different child kinds', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   for (const first of ['![r \\@[x]', '![k@[x]'])
     for (const gap of [' ', '    ', ' x '])
@@ -1451,9 +1441,10 @@ test('an invalid head cannot move the trial cursor onto another child', () => {
         const unrelated = input.replace('!("pic")', '*(label)');
         assert.equal(
           parse.scanInlineGroup(unrelated, 0),
-          unrelated.indexOf('"]') + 2,
+          first.length,
           unrelated,
         );
+        assert.throws(() => paragraph(unrelated), error);
       }
 });
 
@@ -1503,12 +1494,13 @@ test('a failed inline sibling cannot erase a live image from its owning tag', ()
             );
           for (const text of ['\\!(p)', '?(term !(p))', '@(url)']) {
             const plain = first + ' ' + group(text);
-            assert.ok(parse.scanInlineGroup(plain, 0) > first.length, plain);
+            assert.equal(parse.scanInlineGroup(plain, 0), first.length, plain);
+            assert.throws(() => paragraph(plain), error, plain);
           }
         }
 });
 
-test('recovering a nested bracket does not activate syntax inside a rejected field', () => {
+test('a quoted field in a nested reference remains literal on validation', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const render = (body) =>
     pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
@@ -1521,68 +1513,46 @@ test('recovering a nested bracket does not activate syntax inside a rejected fie
       const wrapper = '@[r '.repeat(depth);
       const closers = ']'.repeat(depth);
       const quoted = wrapper + '#(i(a A t="\\@[x] ' + group + '"))' + closers;
-      const control = render('![r word ' + quoted);
-      for (const [lead, prefix, url] of [
-        ['![r \\@[x]', '\\@[x] ', '/r'],
-        ['![k@[x]', '', '/full'],
-      ]) {
+      const good = quoted.replace('i(a A', 'i(a b');
+      for (const lead of ['![r \\@[x]', '![k@[x]']) {
         const input = lead + ' ' + quoted;
-        const expected = control
-          .replace('word ', () => prefix)
-          .replace('/r', url);
-        assert.equal(parse.scanInlineGroup(input, 0), input.length, input);
-        assert.equal(render(input), expected, input);
-        const raw = lex('p ' + input);
-        assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), input);
-        checkNeighbors(defs, input, '#(b ok])', expected, '<b>ok]</b>');
-        assert.throws(() => paragraph(lead + ' ' + wrapper + group + closers), {
+        assert.equal(parse.scanInlineGroup(input, 0), lead.length);
+        assert.throws(() => paragraph(input), {
           code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+          column: 3 + input.indexOf('A'),
         });
+        assert.equal(
+          render(lead + ' ' + good),
+          render(lead) + ' ' + render(good),
+        );
+        assert.ok(render(good).includes(group));
       }
     }
 });
 
-test('a paired example in following prose cannot close an opaque image key', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
-  const render = (body) =>
-    pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
-  for (const first of ['![r word', '![r \\@[x]', '![k@[x]'])
-    for (const group of ['*(ok)', '#(b ok)', '!(pic)'])
-      for (const pair of ['\\@[y]', '\\![z]']) {
-        const label = first + ' #(i(a A t="\\@[x]"))';
-        const next = group + ' ' + pair;
-        const end = label.lastIndexOf(']') + 1;
-        const input = label + ' ' + next;
-        const raw = lex('p ' + input);
-        assert.equal(parse.scanInlineGroup(input, 0), end, input);
-        assert.equal(render(input), render(label) + ' ' + render(next), input);
-        const expanded = parse.expandInline(raw);
-        assert.equal(
-          expanded.find((t) => t.type === 'end-ref-image').loc.start.column,
-          end + 2,
-        );
-        assert.deepEqual(parse(raw), parse(expanded), input);
-        assert.equal(
-          pg.render(defs + 'p.\r\n  ' + label + '\r\n  ' + next, {
-            warnings: [],
-          }),
-          '<p>' + render(label) + '\n' + render(next) + '</p>',
-        );
-        const table = pg.render(
-          defs + ':table\n  | ' + label + ' | ' + next + ' |',
-          {warnings: []},
+test('an escaped example in following prose cannot extend a reference name', () => {
+  const defs = 'references\n  k@[x /short\n  k@[x] /full\n  r /r\n';
+  const h = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
+  for (const image of ['![r \\@[x]', '![k@[x]'])
+    for (const child of ['*(ok)', '#(b ok)', '!(pic)'])
+      for (const example of ['\\@[y]', '\\![z]']) {
+        const suffix = child + ' ' + example;
+        const s = image + ' ' + suffix;
+        assert.equal(parse.scanInlineGroup(s, 0), image.length);
+        assert.equal(h(s), h(image) + ' ' + h(suffix));
+        const source = 'p.\r\n  ' + image + '\r\n  ' + suffix;
+        const expanded = parse.expandInline(lex(source));
+        assert.deepEqual(
+          expanded.find((t) => t.type === 'end-ref-image').loc.start,
+          {line: 2, column: image.length + 2},
         );
         assert.equal(
-          table,
-          '<table><tbody><tr><td>' +
-            render(label) +
-            '</td><td>' +
-            render(next) +
-            '</td></tr></tbody></table>',
-          input,
+          pg.render(defs + source, {warnings: []}),
+          '<p>' + h(image) + '\n' + h(suffix) + '</p>',
         );
-        const extra = input + ' after]';
-        assert.equal(parse.scanInlineGroup(extra, 0), extra.length, extra);
+        assert.throws(() => paragraph(s + ' #(i(a A t="\\@[x]"))'), {
+          code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+        });
       }
 });
 
@@ -1599,15 +1569,12 @@ test('a shared wrapper keeps the delimiters of a complete nested child', () => {
     ]) {
       const left = '*(' + first + ' ' + nested + ')';
       for (const second of ['![r \\@[x]', '![k@[x]']) {
-        const right = '*(' + second + ' *(y])';
+        const right = '*(' + second + ' *(y]))';
         const pair = left + ' ' + right;
         const body = '*(' + pair + ')';
         const expected = html(left) + ' ' + html(right);
         assert.equal(html(pair), expected, pair);
-        assert.ok(
-          parse.scanInlineGroup('*(' + left, 0) < left.length + 2,
-          left,
-        );
+        assert.equal(parse.scanInlineGroup('*(' + left, 0), -1, left);
         assert.equal(parse.scanInlineGroup(body, 0), body.length, body);
         const tokens = lex('p ' + body);
         const expanded = parse.expandInline(tokens);
@@ -1616,7 +1583,7 @@ test('a shared wrapper keeps the delimiters of a complete nested child', () => {
           expanded
             .filter((t) => t.type === 'end-ref-image')
             .map((t) => t.loc.start.column),
-          [5 + left.indexOf(']'), 3 + body.lastIndexOf(']')],
+          [5 + left.indexOf(']'), 3 + body.indexOf(']', 3 + left.length)],
           body,
         );
         const strong = '<strong>' + expected + '</strong>';
@@ -1637,15 +1604,15 @@ test('a shared wrapper keeps the delimiters of a complete nested child', () => {
     }
 });
 
-test('complete and unfinished siblings recover locally in either order', () => {
+test('adjacent wrappers and code spans keep explicit closers in either order', () => {
   const defs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
   const titled = image + '(title="]") ' + image;
   const groups = [
-    '*(*(' + image + ' *(((x])))) *(' + image + ' *(y]))',
-    '*(*(' + titled + ' `(a]) end)',
-    '*(' + titled + ' `(a] end)',
-    '*(' + image + ' `(a]) ' + image + ' *(hi])',
+    '*(*(' + image + ' *(((x])))) *(' + image + ' *(y])))',
+    '*(*(' + titled + ' `(a]) end))',
+    '*(' + titled + ' `(a] end))',
+    '*(' + image + ' `(a]) ' + image + ' *(hi]))',
   ];
   const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
   const controls = groups.map((s) => {
@@ -1777,12 +1744,8 @@ test('a malformed tag with an image keeps both lexical and syntax errors', () =>
         }
         // Moving the image outside the failing tag changes its ownership.
         const beside = first + ' *(' + head + ') ' + image + ')';
-        assert.equal(
-          parse.scanInlineGroup(beside, 0),
-          beside.indexOf('"]') + 2,
-          beside,
-        );
-        assert.equal(paragraph(beside).nodes[0].type, 'ReferenceImage');
+        assert.equal(parse.scanInlineGroup(beside, 0), first.length, beside);
+        assert.throws(() => paragraph(beside), {code}, beside);
       }
     }
   }
@@ -1806,9 +1769,17 @@ test('a real image preserves a malformed tag error even after quoted examples', 
       if (quoted) {
         for (const text of ['', ' \\' + example, ' #(:text ' + example + ')']) {
           const input = head + text + ')';
-          assert.ok(parse.scanInlineGroup(input, 0) > first.length, input);
+          assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
           const raw = lex('p ' + input);
-          assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
+          for (const tokens of [raw, parse.expandInline(raw)])
+            assert.throws(
+              () => parse(tokens),
+              {
+                code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+                column: input.indexOf('A') + 3,
+              },
+              input,
+            );
         }
       }
       for (const child of [
@@ -1845,7 +1816,7 @@ test('a real image preserves a malformed tag error even after quoted examples', 
   }
 });
 
-test('only images in the malformed tag count as its children', () => {
+test('both a child image and a sibling leave a malformed tag active', () => {
   for (const first of ['![r \\@[x]', '![k@[x]']) {
     const head = '#(i(a A t="]")';
     for (const image of ['![r \\@[x] a]', '#(img(src="a"))']) {
@@ -1855,12 +1826,12 @@ test('only images in the malformed tag count as its children', () => {
       assert.throws(() => paragraph(inside), {
         code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
       });
-      assert.equal(
-        parse.scanInlineGroup(outside, 0),
-        outside.indexOf('"]') + 2,
+      assert.equal(parse.scanInlineGroup(outside, 0), first.length, outside);
+      assert.throws(
+        () => paragraph(outside),
+        {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
         outside,
       );
-      assert.equal(paragraph(outside).nodes[0].type, 'ReferenceImage');
     }
   }
 });

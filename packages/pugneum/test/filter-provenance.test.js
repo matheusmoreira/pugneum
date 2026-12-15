@@ -4918,6 +4918,106 @@ test('syntax with its invocation filename retains a generated ancestor', () => {
   }
 });
 
+function registerWithOriginEdit(edit, frozen, rollback) {
+  const link = require('pugneum-linker');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const source = 'mixin card\n  p unused';
+  const root = parseAt(rollback ? ':more\n:fail' : ':more', 'host.pg');
+  const [next] = root.nodes;
+  const sources = {};
+  const table = {prior: 'prior.pg'};
+  const taken = '<filter more output #1 from host.pg:1:1>';
+  const replacement = {[taken]: 'saved.pg'};
+  const descriptor = {
+    configurable: true,
+    enumerable: true,
+    writable: false,
+    value: replacement,
+  };
+  let reads = 0;
+  if (edit === 'entry')
+    Object.defineProperty(table, 'host.pg', {
+      get() {
+        delete sources[origins];
+        return 'host.pg';
+      },
+    });
+  if (frozen) {
+    Object.freeze(table);
+    Object.freeze(replacement);
+  }
+  Object.defineProperty(sources, origins, {
+    configurable: true,
+    get() {
+      assert.equal(this, sources);
+      reads++;
+      if (edit === 'remove') delete this[origins];
+      if (edit === 'replace') Object.defineProperty(this, origins, descriptor);
+      return table;
+    },
+  });
+  const run = () =>
+    filter(
+      root,
+      {
+        more: {type: 'pugneum', filter: () => source},
+        fail: {
+          type: 'text',
+          filter() {
+            throw Error('stop');
+          },
+        },
+      },
+      {sources},
+    );
+  if (rollback) {
+    assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR'});
+    assert.equal(next.type, 'Filter');
+    assert.deepEqual(Object.getOwnPropertyNames(sources), []);
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(sources, origins),
+      edit === 'replace' ? descriptor : undefined,
+    );
+    assert.deepEqual(replacement, {[taken]: 'saved.pg'});
+  } else {
+    run();
+    const key = next.filename;
+    assert.equal(filter.sources(root), sources);
+    assert.equal(sources[key], source);
+    const published = sources[origins];
+    assert.equal(published?.[key], 'host.pg');
+    if (edit === 'replace') {
+      assert.equal(published[taken], 'saved.pg');
+      assert.equal(published === replacement, !frozen);
+    } else assert.equal(published.prior, 'prior.pg');
+    const warnings = [];
+    link.resolve(root, {filename: 'host.pg', warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.filename, w.source]),
+      [['PUGNEUM:UNUSED_MIXIN', key, source]],
+    );
+  }
+  assert.equal(reads, 1);
+  assert.deepEqual({...table}, {prior: 'prior.pg'});
+}
+
+test('generated text and its origin stay together when a provider removes itself', () => {
+  for (const frozen of [false, true])
+    for (const edit of ['remove', 'entry'])
+      registerWithOriginEdit(edit, frozen, false);
+});
+
+test('generated origins follow a table installed by the caller during lookup', () => {
+  for (const frozen of [false, true])
+    registerWithOriginEdit('replace', frozen, false);
+});
+
+test('rolling back registration preserves origin edits made by the caller', () => {
+  for (const frozen of [false, true])
+    for (const edit of ['remove', 'replace', 'entry'])
+      registerWithOriginEdit(edit, frozen, true);
+});
+
 test('syntax inherits the accepted origin even when its getter removes itself', () => {
   const link = require('pugneum-linker');
   const walk = require('pugneum-walker');

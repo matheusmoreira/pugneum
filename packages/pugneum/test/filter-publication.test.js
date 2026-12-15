@@ -111,11 +111,17 @@ test('shadowed native stacks on retained syntax stay private', () => {
 });
 
 test('an in-place invocation publishes the stack visible after its input fields retire', () => {
-  for (const key of ['trace', 'name']) {
+  for (const key of ['name', 'trace']) {
     const root = generate('p Local');
     const registry = Object.freeze(filter.sources(root));
     const item = {type: 'Text', val: ''};
     capture(item, Object.freeze({registry}), key);
+    // The same descriptor reads distinct state on a replaceable receiver.
+    const derived = Object.create(item);
+    Error.captureStackTrace(derived);
+    derived.stack = {registry, derived};
+    delete derived.stack;
+    item.derived = derived;
     const [bring, invocation] = parseAt(':bring\n:more').nodes;
     root.nodes.push(bring);
     filter(root, {
@@ -126,6 +132,8 @@ test('an in-place invocation publishes the stack visible after its input fields 
     });
     const [input] = bring.nodes;
     const before = input[key];
+    assert.equal(input.derived[key].registry, registry);
+    assert.equal(input.derived[key].derived, input.derived);
     assert.equal(before.registry, registry);
     // A rewritten Filter drops its own name, revealing the inherited getter.
     Object.defineProperties(
@@ -137,6 +145,9 @@ test('an in-place invocation publishes the stack visible after its input fields 
     assert.equal(bring.nodes[0], input);
     assert.equal(input.val, '&lt;x&gt;');
     assert.equal(Object.hasOwn(input, key), false);
+    assert.equal(Object.getPrototypeOf(input.derived), input);
+    assert.equal(input.derived[key].registry, filter.sources(root));
+    assert.equal(input.derived[key].derived, input.derived);
     assert.equal(input[key].registry, filter.sources(root));
     assert.equal(input[key].registry[invocation.filename], 'p More');
     assert.equal(before.registry, registry);

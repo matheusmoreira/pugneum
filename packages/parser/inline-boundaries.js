@@ -1013,15 +1013,6 @@ module.exports = function createBoundaries(assessGroup) {
       )
         return {end: -1};
     }
-    if (
-      frame.image &&
-      frame.position !== undefined &&
-      frame.imageClosingOffset === undefined &&
-      state.cache?.imageClosingOffset
-    ) {
-      const opener = state.end - frame.position;
-      frame.reading?.images.set(frame.position, index - opener);
-    }
     if (state.keyProbe && !frame.keyEscape && frame.keySuffixes)
       for (const position of frame.keySuffixes)
         state.keyProbe.results.set(position, state.end - index);
@@ -1030,6 +1021,10 @@ module.exports = function createBoundaries(assessGroup) {
     if (frame.reading && frame.position !== undefined && !frame.escaped) {
       const opener = state.end - frame.position;
       frame.reading.children.set(opener, index - opener);
+      // A child read within a bounded field has a different suffix length.
+      // Keep source positions until publishing the selected reading.
+      if (frame.image && frame.imageClosingOffset === undefined)
+        frame.reading.images.set(opener, index - opener);
     }
     popInlineFrame(str, state, frame, index);
     const parent = state.stack.at(-1);
@@ -1255,17 +1250,17 @@ module.exports = function createBoundaries(assessGroup) {
       if (state.resume === undefined) {
         keyProbe?.results.clear();
         const reading =
-          frame.competing || cache?.imageClosingOffset
+          frame.competing || frame.boundedTerm || cache?.imageClosingOffset
             ? new InlineReading(start - 2)
             : undefined;
         state.stack = [
-          // A fresh group normally owes only its own closer. A shared
-          // parent remains open across both independently complete children.
+          // A field can end at its separator. Only an actual enclosing
+          // group needs a spare parenthesis beyond its complete children.
           {
             ...frame,
             reading,
             requiredParens:
-              frame.kind === 'bracket'
+              frame.kind === 'bracket' || frame.boundedTerm
                 ? 0
                 : 1 + (cache?.reserve === 'enclosing' ? cache.required : 0),
           },
@@ -1274,15 +1269,13 @@ module.exports = function createBoundaries(assessGroup) {
       state.exhausted = false;
       const primary = state.stack[0];
       const end = scanInlineContexts(str, state, start);
-      if (frame.competing) {
-        frame.headEnd = primary.headEnd;
-        frame.reading = primary.reading;
-      }
+      if (frame.competing) frame.headEnd = primary.headEnd;
+      if (frame.competing || frame.boundedTerm) frame.reading = primary.reading;
       if (cache?.pending || keyProbe?.cache.pending) return -1;
       if (end !== -1) {
         if (cache?.imageClosingOffset)
-          for (const [position, span] of primary.reading.images)
-            cache.imageClosingOffset(position, span);
+          for (const [opener, span] of primary.reading.images)
+            cache.imageClosingOffset(str.length - opener, span);
         return end;
       }
     } while (recoverEscapedBrackets(state));
@@ -1780,15 +1773,20 @@ module.exports = function createBoundaries(assessGroup) {
             // Already bounded. Nested terms in this word share this scan.
             frame.rich = true;
           } else if (field.end) {
-            const term = parenFrame('?', false, frame.referenceText);
-            term.resource = null;
-            term.rich = true;
+            // Use a private suffix cache, but retain child locations and
+            // quoted fields in the enclosing reading's coordinate system.
+            const term = parenFrame('*', false, frame.referenceText);
             term.stop = true;
             term.boundedTerm = true;
-            const close = scanCompleteInline(field.raw, 0, term);
+            const close = scanCompleteInline(
+              str.slice(0, i + field.end),
+              i,
+              term,
+            );
+            frame.reading?.include(term.reading);
             if (close !== -1) {
               // The abbreviation itself ended before the next separator.
-              i += close;
+              i = close;
             } else {
               // Only ordinary prose parentheses may span the separator.
               frame.depth = term.remainingDepth;
@@ -1815,12 +1813,17 @@ module.exports = function createBoundaries(assessGroup) {
           delimiter === '(' &&
           parenShorthandBySigil[next] !== undefined
         ) {
-          pushInlineFrame(
-            state,
-            parenFrame(next, true, frame.referenceText),
-            i,
-          );
-          i += 3;
+          // Escaped shorthand contributes a literal opening parenthesis.
+          // Let ordinary prose count it, including across a field boundary.
+          // Bracket labels need a frame to protect the paired example.
+          if (frame.kind === 'bracket') {
+            pushInlineFrame(
+              state,
+              parenFrame(next, true, frame.referenceText),
+              i,
+            );
+            i += 3;
+          } else i += 2;
           continue;
         }
         if (delimiter === '[' && bracketShorthandBySigil[next] !== undefined) {

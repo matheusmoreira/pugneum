@@ -2894,7 +2894,14 @@ test('punctuation in closed invalid variables stays inside the token', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   const code = 'PUGNEUM:MALFORMED_ATTRIBUTE';
   for (const first of ['![r \\@[x]', '![k@[x]'])
-    for (const marker of ['#{(}', '#{x!(}', '#{x@[}', '#{!(x)}'])
+    for (const marker of [
+      '#{(}',
+      '#{x!(}',
+      '#{x)}',
+      '#{x@[}',
+      '#{x@[q]}',
+      '#{!(x)}',
+    ])
       for (const prefix of ['', ' ', ' words ']) {
         const stem = first + ' #(i(a="x"b)' + prefix + marker;
         const input = stem + ' !(p) ])';
@@ -2905,6 +2912,18 @@ test('punctuation in closed invalid variables stays inside the token', () => {
         assert.throws(() => parse(parse.expandInline(tokens)), error, input);
         for (const text of ['\\!(p)', '?(term !(p))', '*(ok)']) {
           const literal = stem + ' ' + text + ' ])';
+          // In literal alt text a marker can itself leave an open bracket.
+          // Only an independently complete label can take the later exit.
+          const plain = '![r word' + literal.slice(first.length);
+          if (parse.scanInlineGroup(plain, 0) === -1) {
+            assert.throws(
+              () => paragraph(plain),
+              {code: 'PUGNEUM:NO_END_BRACKET'},
+              plain,
+            );
+            assert.throws(() => paragraph(literal), error, literal);
+            continue;
+          }
           assert.ok(parse.scanInlineGroup(literal, 0) > first.length, literal);
           assert.equal(
             paragraph(literal).nodes[0].type,

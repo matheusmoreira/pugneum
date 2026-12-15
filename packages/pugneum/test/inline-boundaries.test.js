@@ -1945,16 +1945,18 @@ test('hand-authored unquoted calls keep their top-level and nested binding rules
   }
 });
 
-test('literal image alternatives accept standalone and paired escaped reference openers', () => {
+test('reference image alternatives decode literal openers and closers separately', () => {
   const prefix = 'references\n  logo /logo.svg\n';
-  for (const sigil of ['@', '!', '^'])
-    for (const payload of [
-      `Type \\${sigil}[ here`,
-      `Type \\${sigil}[example] now`,
-      `Type \\${sigil}[example ) inside] now`,
+  for (const sigil of ['@', '!', '^']) {
+    const start = '![logo Type \\' + sigil + '[';
+    const html = '<img src="/logo.svg" alt="Type ' + sigil + '[';
+    for (const [tail, text] of [
+      [' here', ' here'],
+      ['example\\] now', 'example] now'],
+      ['example ) inside\\] now', 'example ) inside] now'],
     ]) {
-      const item = '![logo ' + payload + ']';
-      const expected = '<img src="/logo.svg" alt="' + payload + '">';
+      const item = start + tail + ']';
+      const expected = html + text + '">';
       assert.equal(parse.scanInlineGroup(item + ' tail', 0), item.length);
       assert.equal(pg.render(prefix + 'p ' + item), '<p>' + expected + '</p>');
       assert.equal(
@@ -1968,16 +1970,24 @@ test('literal image alternatives accept standalone and paired escaped reference 
           '</td><td>next</td></tr></tbody></table>',
       );
     }
+    const short = start + 'example]';
+    const line = short + ' now]';
+    assert.equal(parse.scanInlineGroup(line, 0), short.length);
+    assert.equal(
+      pg.render(prefix + 'p ' + line),
+      '<p>' + html + 'example"> now]</p>',
+    );
+  }
   const single = '![logo Type \\![ here]';
-  const paired = '![logo Type \\@[example] now]';
-  const items = [...Array(32).fill(single), paired];
+  const full = '![logo Type \\@[example\\] now]';
+  const items = [...Array(32).fill(single), full];
   assert.equal(parse.scanInlineGroup(items.join(' '), 0), single.length);
   assert.equal(
     pg.render(prefix + 'p ' + items.join(' ')),
     '<p>' +
       [
-        ...Array(32).fill('<img src="/logo.svg" alt="Type \\![ here">'),
-        '<img src="/logo.svg" alt="Type \\@[example] now">',
+        ...Array(32).fill('<img src="/logo.svg" alt="Type ![ here">'),
+        '<img src="/logo.svg" alt="Type @[example] now">',
       ].join(' ') +
       '</p>',
   );
@@ -1988,7 +1998,7 @@ test('an escaped image label cannot borrow its closer from sibling code or attri
   for (const sigil of ['@', '!', '^']) {
     const item = '![r Type \\' + sigil + '[ here](width=10)';
     const image =
-      '<img src="/image" alt="Type \\' + sigil + '[ here" width="10">';
+      '<img src="/image" alt="Type ' + sigil + '[ here" width="10">';
     const code = '`(])';
     assert.equal(parse.scanInlineGroup(item + ' ' + code, 0), item.length);
     assert.equal(
@@ -2013,18 +2023,26 @@ test('an escaped image label cannot borrow its closer from sibling code or attri
     assert.equal(parse.scanInlineGroup(withTitle, 0), withTitle.length);
     assert.equal(
       pg.render(prefix + 'p ' + withTitle),
-      '<p><img src="/image" alt="Type \\' + sigil + '[ here" title="]"></p>',
+      '<p><img src="/image" alt="Type ' + sigil + '[ here" title="]"></p>',
     );
   }
 });
 
-test('a complete escaped reference pair keeps the remaining image alternative literal', () => {
+test('escaping a closing bracket keeps the remaining image alternative literal', () => {
   const references = 'references\n  r /image\n';
   for (const sigil of ['@', '!', '^']) {
-    const pair = '\\' + sigil + '[example]';
-    for (const tail of [' then *(open', ' then #(open', "(don't) now"]) {
-      const alt = 'Use ' + pair + tail;
-      const item = '![r ' + alt + ']';
+    const example = '\\' + sigil + '[example\\]';
+    for (const [tail, code] of [
+      [' then *(open', 'NO_END_BRACKET'],
+      [' then #(open', 'UNEXPECTED_TEXT'],
+      ["(don't) now", 'NO_END_BRACKET'],
+    ]) {
+      const alt = 'Use ' + sigil + '[example]' + tail;
+      const item = '![r Use ' + example + tail + ']';
+      const unescaped = item.replace('\\]', ']');
+      assert.throws(() => pg.render(references + 'p ' + unescaped), {
+        code: 'PUGNEUM:' + code,
+      });
       const image = '<img src="/image" alt="' + alt + '">';
       assert.equal(parse.scanInlineGroup(item + ' tail', 0), item.length);
       assert.equal(pg.render(references + 'p ' + item), '<p>' + image + '</p>');
@@ -2044,7 +2062,7 @@ test('a complete escaped reference pair keeps the remaining image alternative li
           '</td><td>next</td></tr></tbody></table>',
       );
     }
-    const link = '@[r ' + pair + "(don't) now]";
+    const link = '@[r ' + example + "(don't) now]";
     assert.equal(
       pg.render(references + 'p ' + link),
       '<p><a href="/image">' + sigil + "[example](don't) now</a></p>",
@@ -2052,12 +2070,12 @@ test('a complete escaped reference pair keeps the remaining image alternative li
   }
 });
 
-test('prospective siblings retain their own nested image grammar', () => {
+test('a sibling keeps the literal grammar of its own nested image', () => {
   const first = '![r Use \\@[ here]';
   const sibling = '*(See ![r literal *(open] `(]))';
   const source = first + ' ' + sibling;
   const expected =
-    '<img src="/r" alt="Use \\@[ here"> <strong>See <img src="/r" alt="literal *(open"> <code>]</code></strong>';
+    '<img src="/r" alt="Use @[ here"> <strong>See <img src="/r" alt="literal *(open"> <code>]</code></strong>';
   assert.equal(parse.scanInlineGroup(source, 0), first.length);
   assert.equal(
     pg.render('references\n  r /r\np ' + source),
@@ -2075,8 +2093,8 @@ test('a literal image cannot spend its enclosing shorthand closer on a possible 
   ];
   for (const sigil of ['@', '!', '^']) {
     for (const tail of [' *(open', ' #(b: open', '(open']) {
-      const alt = 'Use \\' + sigil + '[x]' + tail;
-      const image = '![r ' + alt + ']';
+      const alt = 'Use ' + sigil + '[x]' + tail;
+      const image = '![r Use \\' + sigil + '[x\\]' + tail + ']';
       for (const [open, close, startTag, endTag] of wrappers) {
         const group = open + image + close;
         const html = startTag + '<img src="/r" alt="' + alt + '">' + endTag;
@@ -2103,12 +2121,16 @@ test('a literal image cannot spend its enclosing shorthand closer on a possible 
     }
   }
   assert.equal(parse.scanInlineGroup('*(![r \\@[x] *(open]', 0), -1);
+  assert.equal(
+    parse.scanInlineGroup('*(' + imageWithExample(' *(open'), 0),
+    -1,
+  );
 });
 
 test('an image cannot use an ordinary parenthesis inside the containing prose', () => {
   const definitions = 'references\n  r /r\n';
-  const image = String.raw`![r \@[x] *(open]`;
-  const img = String.raw`<img src="/r" alt="\@[x] *(open">`;
+  const image = imageWithExample(' *(open');
+  const img = '<img src="/r" alt="@[x] *(open">';
   for (const [left, right, opening, closing] of [
     ['*(', ')', '<strong>', '</strong>'],
     ['#(b ', ')', '<b>', '</b>'],
@@ -2149,11 +2171,10 @@ test('an image cannot use an ordinary parenthesis inside the containing prose', 
       );
     }
 
-  // One additional closer completes a genuine sibling without taking the
-  // ordinary parenthesis; a nested shorthand can also contain the whole image.
+  // Closing the image before the formatting makes the strong a sibling.
   assert.equal(
-    pg.render(definitions + 'p *((A ' + image + ')) after)'),
-    String.raw`<p><strong>(A <img src="/r" alt="\@[x"> <strong>open]</strong>) after</strong></p>`,
+    pg.render(definitions + 'p *((A ![r \\@[x] *(open])) after)'),
+    '<p><strong>(A <img src="/r" alt="@[x"> <strong>open]</strong>) after</strong></p>',
   );
   assert.equal(
     pg.render(definitions + 'p *((A ~(' + image + ')) after)'),
@@ -2161,10 +2182,10 @@ test('an image cannot use an ordinary parenthesis inside the containing prose', 
   );
 });
 
-test('a recovered image cannot borrow a delimiter from a later independent inline group', () => {
+test('a literal image leaves the next independent inline group outside its wrapper', () => {
   const definitions = 'references\n  r /r\n';
-  const group = '*(![r \\@[x] *(open])';
-  const first = '<strong><img src="/r" alt="\\@[x] *(open"></strong>';
+  const group = '*(' + imageWithExample(' *(open') + ')';
+  const first = '<strong><img src="/r" alt="@[x] *(open"></strong>';
   for (const [sibling, html] of [
     ['`(])', '<code>]</code>'],
     ['`(k)', '<code>k</code>'],
@@ -2196,19 +2217,24 @@ test('a recovered image cannot borrow a delimiter from a later independent inlin
         '</td></tr></tbody></table>',
     );
   }
-  const genuine = group + ' *(k) after)';
+  const incomplete = '*(![r \\@[x] *(open])';
+  assert.equal(parse.scanInlineGroup(incomplete, 0), -1);
+  assert.throws(() => pg.render(definitions + 'p ' + incomplete), {
+    code: 'PUGNEUM:NO_END_BRACKET',
+  });
+  const genuine = incomplete + ' *(k) after)';
   assert.equal(parse.scanInlineGroup(genuine, 0), genuine.length);
   assert.equal(
     pg.render(definitions + 'p ' + genuine),
-    '<p><strong><img src="/r" alt="\\@[x"> <strong>open]</strong> <strong>k</strong> after</strong></p>',
+    '<p><strong><img src="/r" alt="@[x"> <strong>open]</strong> <strong>k</strong> after</strong></p>',
   );
 });
 
 test('an image cannot use a protected parenthesis to absorb a following element', () => {
   const definitions = 'references\n  r /r\n';
-  const image = String.raw`![r \@[x] *(open]`;
-  const imageHtml = String.raw`<img src="/r" alt="\@[x] *(open">`;
-  const second = String.raw`*(\@[x ) o] end)`;
+  const image = imageWithExample(' *(open');
+  const imageHtml = '<img src="/r" alt="@[x] *(open">';
+  const second = String.raw`*(\@[x \) o] end)`;
   const secondHtml = '<strong>@[x ) o] end</strong>';
   for (const [tail, tailHtml] of [
     [String.raw` \)`, ' )'],
@@ -2238,33 +2264,77 @@ test('an image cannot use a protected parenthesis to absorb a following element'
   }
 });
 
-test('a paired escape in outside prose can own its last parenthesis', () => {
+test('a literal opener in prose leaves a closing parenthesis active', () => {
   const definitions = 'references\n  r /r\n';
-  const first = '*(![r \\@[x] *(open])';
-  const line = first + ' \\@[paired ) end]';
-  assert.equal(parse.scanInlineGroup(line, 0), first.length);
-  assert.equal(
-    pg.render(definitions + 'p ' + line),
-    '<p><strong><img src="/r" alt="\\@[x] *(open"></strong> @[paired ) end]</p>',
-  );
-  const spare = first + ' \\@[unpaired before) @[r]';
-  assert.equal(parse.scanInlineGroup(spare, 0), spare.indexOf(') @[') + 1);
+  const incomplete = '*(![r \\@[x] *(open])';
+  const complete = '*(' + imageWithExample(' *(open') + ')';
+  for (const [text, suffix, after] of [
+    ['paired ', ' end]', ' end]'],
+    ['unpaired before', ' @[r]', ' <a href="/r">r</a>'],
+  ]) {
+    const tail = ' \\@[' + text + ')';
+    const shared = incomplete + tail + suffix;
+    assert.equal(
+      parse.scanInlineGroup(shared, 0),
+      incomplete.length + tail.length,
+    );
+    assert.equal(
+      pg.render(definitions + 'p ' + shared),
+      '<p><strong><img src="/r" alt="@[x"> <strong>open]</strong> @[' +
+        text +
+        '</strong>' +
+        after +
+        '</p>',
+    );
+    const separate = complete + tail + suffix;
+    assert.equal(parse.scanInlineGroup(separate, 0), complete.length);
+    assert.equal(
+      pg.render(definitions + 'p ' + separate),
+      '<p><strong><img src="/r" alt="@[x] *(open"></strong> @[' +
+        text +
+        ')' +
+        after +
+        '</p>',
+    );
+  }
 });
 
-test('proposed image attributes cannot end inside following code', () => {
+test('a closing image bracket distinguishes attached fields from following code', () => {
   const definitions = 'references\n  r /r\n';
   const code = '`(\\))';
   const codeHtml = '<code>)</code>';
+  // Immediately after a real closing bracket, code-like text in a field
+  // follows the same attribute grammar as on a standalone tag.
+  const image = '![r \\@[x]';
+  const attrs = '(data[y] ' + code;
+  assert.equal(
+    parse.scanInlineGroup(image + attrs, 0),
+    image.length + attrs.length,
+  );
+  for (const start of ['img', 'p ' + image]) {
+    const fields = expandedTokens(start + attrs).filter(
+      (t) => t.type === 'attribute',
+    );
+    assert.deepEqual(
+      fields.map((t) => [t.name, t.val]),
+      [
+        ['data[y]', true],
+        [code.slice(0, -1), true],
+      ],
+    );
+    assert.throws(() => expandedTokens(start + '(a] ' + code), {
+      code: 'PUGNEUM:INCORRECT_NESTING',
+    });
+  }
   for (const [first, firstHtml] of [
-    ['![r \\@[x](a]', '<img src="/r" alt="\\@[x](a">'],
-    // This apparent attribute group would even have valid balanced names.
-    ['![r \\@[x](data[y]', '<img src="/r" alt="\\@[x](data[y">'],
+    [imageWithExample('(a'), '<img src="/r" alt="@[x](a">'],
+    [imageWithExample('(data[y'), '<img src="/r" alt="@[x](data[y">'],
     // The explicit attribute owns the marker inside its quoted value.
     [
       '![r \\@[x](title="] `(\\))")',
-      '<img src="/r" alt="\\@[x" title="] `(\\))">',
+      '<img src="/r" alt="@[x" title="] `(\\))">',
     ],
-    ['![r \\@[x](data[y]=yes)', '<img src="/r" alt="\\@[x" data[y]="yes">'],
+    ['![r \\@[x](data[y]=yes)', '<img src="/r" alt="@[x" data[y]="yes">'],
   ]) {
     const line = first + ' ' + code;
     assert.equal(parse.scanInlineGroup(line, 0), first.length);
@@ -2291,19 +2361,21 @@ test('proposed image attributes cannot end inside following code', () => {
   }
 });
 
-test('recovering a literal image leaves genuine siblings and adjacent groups independent', () => {
+test('images with literal brackets leave siblings and adjacent groups independent', () => {
   const definitions = 'references\n  r /r\n';
-  const image = ['![r \\@[x] *(open]', '<img src="/r" alt="\\@[x] *(open">'];
+  const image = [
+    imageWithExample(' *(open'),
+    '<img src="/r" alt="@[x] *(open">',
+  ];
   const siblings = [
     '![r \\@[ words] `(])',
-    '<img src="/r" alt="\\@[ words"> <code>]</code>',
+    '<img src="/r" alt="@[ words"> <code>]</code>',
   ];
   const strong = '*(![r \\@[x] *(open]))';
   const strongHTML =
-    '<strong><img src="/r" alt="\\@[x"> <strong>open]</strong></strong>';
+    '<strong><img src="/r" alt="@[x"> <strong>open]</strong></strong>';
   const attrs = '*(![r \\@[ words](title="]"))';
-  const attrsHTML =
-    '<strong><img src="/r" alt="\\@[ words" title="]"></strong>';
+  const attrsHTML = '<strong><img src="/r" alt="@[ words" title="]"></strong>';
   const cases = [
     ['*(' + image[0] + ')', '<strong>' + image[1] + '</strong>'],
     ['*(' + siblings[0] + ')', '<strong>' + siblings[1] + '</strong>'],
@@ -2372,31 +2444,53 @@ test('an escaped reference opener can stand alone in a rich inline element', () 
   }
 });
 
-test('paired escaped brackets retain literal parentheses across physical lines', () => {
+test('escaped closing parentheses stay literal across physical lines', () => {
   for (const [item, expected] of [
-    ['#(kbd \\![example ) inside] end)', '<kbd>![example ) inside] end</kbd>'],
+    [
+      '#(kbd \\![example \\) inside] end)',
+      '<kbd>![example ) inside] end</kbd>',
+    ],
     ['@[x #(kbd Type \\![ here)]', '<a href="/x"><kbd>Type ![ here</kbd></a>'],
     [
-      '#(b \\![outer ) paired] #(i \\@[ unpaired) done)',
+      '#(b \\![outer \\) paired] #(i \\@[ unpaired) done)',
       '<b>![outer ) paired] <i>@[ unpaired</i> done</b>',
     ],
   ]) {
     const source = 'references\n  x /x\np.\n  ';
     const folded = item
-      .replace(' ) ', ' )\n    ')
+      .replace(' \\) ', ' \\)\n    ')
       .replace(' here', '\n    here');
     assert.equal(parse.scanInlineGroup(item, 0), item.length);
+    assert.equal(parse.scanInlineGroup(folded, 0), folded.length);
+    const input = source + folded + '\n  Next';
+    const raw = lex(input);
+    const tokens = parse.expandInline(raw);
+    assert.deepEqual(parse(raw), parse(tokens));
+    const end = tokens.findLast(
+      (t) => t.type === 'end-interpolation' || t.type === 'end-ref-link',
+    );
+    assert.deepEqual(end.loc.start, {
+      line: 5,
+      column: folded.split('\n').at(-1).length,
+    });
     assert.equal(
-      pg.render(source + folded + '\n  Next', {warnings: []}),
+      pg.render(input, {warnings: []}),
       '<p>' + expected + '\nNext</p>',
     );
   }
 });
 
-test('standalone escapes leave adjacent paired examples in their own elements', () => {
+test('runs of literal openers leave the next element independent', () => {
   const single = '#(kbd \\![ here)';
-  const pair = '#(kbd \\@[pair ) done] final)';
-  const elements = [...Array(32).fill(single), pair];
+  const short = '#(kbd \\@[pair )';
+  const line = short + ' done] final)';
+  assert.equal(parse.scanInlineGroup(line, 0), short.length);
+  assert.equal(
+    pg.render('p ' + line),
+    '<p><kbd>@[pair </kbd> done] final)</p>',
+  );
+  const full = '#(kbd \\@[pair \\) done] final)';
+  const elements = [...Array(32).fill(single), full];
   const markup = elements.map((item) =>
     item === single ? '<kbd>![ here</kbd>' : '<kbd>@[pair ) done] final</kbd>',
   );

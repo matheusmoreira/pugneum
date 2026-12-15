@@ -867,7 +867,7 @@ describe('section markers', () => {
 });
 
 describe('inline cell contexts', () => {
-  test('ambiguous reference names and adjacent expressions keep their own pipes', () => {
+  test('literal reference names and adjacent expressions keep their own pipes', () => {
     // References await document resolution. Compare their public names and
     // labels here, and render the independent expressions beside them.
     function contents(tag) {
@@ -886,7 +886,7 @@ describe('inline cell contexts', () => {
         '<b>left|right]</b>',
       ],
       [
-        '@[k@[x]#(:text(filename=x) left|right]',
+        '@[k@[x\\]#(:text(filename=x) left|right]',
         ['ReferenceLink', 'k@[x]#(:text(filename=x)', 'left|right'],
         '`(]|code)',
         '<code>]|code</code>',
@@ -898,7 +898,7 @@ describe('inline cell contexts', () => {
         '<b title="]|title">left|right]</b>',
       ],
       [
-        '![k@[x]w*(left|right]',
+        '![k@[x\\]w*(left|right]',
         ['ReferenceImage', 'k@[x]w*(left|right', ''],
         '!(icon)(title="]|alt")',
         '<img src="icon" alt="" title="]|alt">',
@@ -907,7 +907,7 @@ describe('inline cell contexts', () => {
       const body = reference + sibling;
       const ordinary = contents(applyTableSource('p ' + body).nodes[0]);
       assert.deepEqual(ordinary, [expected, html], body);
-      const folded = 'p.\r\n  ' + body.replace(': ', ':\r\n    ');
+      const folded = 'p.\r\n  ' + body.replace(' ', '\r\n    ');
       assert.deepEqual(
         contents(applyTableSource(folded).nodes[0]),
         ordinary,
@@ -933,6 +933,31 @@ describe('inline cell contexts', () => {
           ],
           source,
         );
+      }
+    }
+  });
+
+  test('a closed name exposes an unfinished expression in the same cell', () => {
+    for (const [body, opener] of [
+      ['@[k@[x]#(:text(filename=x) left|right]`(]|code)', '#('],
+      ['![k@[x]w*(left|right]!(icon)(title="]|alt")', '*('],
+    ]) {
+      const source = 'p ' + body;
+      assert.throws(() => applyTableSource(source), {
+        code: 'PUGNEUM:NO_END_BRACKET',
+        line: 1,
+        column:
+          opener === '#(' ? source.length + 1 : source.indexOf(opener) + 1,
+        source,
+      });
+      for (const pipe of ['|', '│']) {
+        const row = [pipe, body, pipe, 'tail', pipe].join(' ');
+        assert.throws(() => tableFilter.filter(row), {
+          code: 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT',
+          line: 1,
+          column: row.indexOf(opener) + 2,
+          source: row,
+        });
       }
     }
   });
@@ -2249,10 +2274,21 @@ describe('verbatim fields in table rows', () => {
         '---(t="]")',
         '-(t="](")-- y)',
       ]) {
-        const group = '*(\\@[x) ' + pipe + ' ' + phrase.replaceAll('-', dash);
+        const right = phrase.replaceAll('-', dash);
+        const first = '*(\\@[x)';
+        const suffix = ' ' + pipe + ' ' + right;
+        assert.equal(parse.scanInlineGroup(first + suffix, 0), first.length);
+        checkRow(
+          [pipe, first, pipe, right, pipe].join(' '),
+          ['td ' + first, 'td ' + right],
+          '<td><strong>@[x</strong></td><td>' + right + '</td>',
+        );
+
+        const group = '*(\\@[x\\)' + suffix + ')';
         const row = [pipe, group, pipe].join(' ');
         assert.equal(parse.scanInlineGroup(group, 0), group.length, row);
-        const html = render(parse(lex('p ' + group))).slice(3, -4);
+        const html = '<strong>@[x)' + suffix + '</strong>';
+        assert.equal(render(parse(lex('p ' + group))), '<p>' + html + '</p>');
         checkRow(row, ['td ' + group], '<td>' + html + '</td>');
         const headed = roundTrip(row + '\n| --- |\n| ok |');
         assert.ok(
@@ -2286,18 +2322,33 @@ describe('verbatim fields in table rows', () => {
 
   test('only a top-level pipe can introduce a tagged cell', () => {
     for (const pipe of ['|', '||', '│', '║'])
-      for (const tag of ['td', 'th'])
+      for (const tag of ['td', 'th']) {
+        const head = tag + '(t="](") y)';
+        const real = '<' + tag + ' t="](">y)</' + tag + '>';
+        const gap = ' ' + pipe + ' ';
+        // The first ) ends strong and the one after y closes ordinary prose.
+        const short = '(*(\\@[x)' + gap + head;
+        checkRow(
+          [pipe, short, pipe, 'z)', pipe, head, pipe].join(' '),
+          ['td ' + short, 'td z)', head],
+          '<td>(<strong>@[x</strong>' + gap + head + '</td><td>z)</td>' + real,
+        );
         for (const [left, right] of ['()', '[]', '{}', '""', "''"]) {
-          const head = tag + '(t="](") y)';
-          const first = left + '*(\\@[x)';
-          const inside = [first, head, 'z' + right].join(' ' + pipe + ' ');
-          const real = '<' + tag + ' t="](">y)</' + tag + '>';
-          for (const cell of [first + right, inside]) {
+          for (const [content, markup] of [
+            ['*(\\@[x)', '<strong>@[x</strong>'],
+            [
+              '*(\\@[x\\)' + gap + head + ')' + gap + 'z',
+              '<strong>@[x)' + gap + head + '</strong>' + gap + 'z',
+            ],
+          ]) {
+            const cell = left + content + right;
             const row = [pipe, cell, pipe, head, pipe].join(' ');
-            const html = render(parse(lex('p ' + cell))).slice(3, -4);
+            const html = left + markup + right;
+            assert.equal(render(parse(lex('p ' + cell))), '<p>' + html + '</p>');
             checkRow(row, ['td ' + cell, head], '<td>' + html + '</td>' + real);
           }
         }
+      }
   });
 
   test('a head inside code leaves later marker punctuation active', () => {
@@ -2314,7 +2365,7 @@ describe('verbatim fields in table rows', () => {
           'td *(\\#{(}x)|y)',
           '<td><strong>#{(}x)|y</strong></td>',
         ];
-        const disputed = [
+        const strong = [
           '*(\\@[x)',
           'td *(\\@[x)',
           '<td><strong>@[x</strong></td>',
@@ -2324,7 +2375,7 @@ describe('verbatim fields in table rows', () => {
         for (const order of [
           [first, marker],
           [marker, first],
-          [first, disputed, head, marker],
+          [first, strong, head, marker],
         ]) {
           const data = order.map(([text]) => text).join(' ' + pipe + ' ');
           checkRow(
@@ -2337,45 +2388,45 @@ describe('verbatim fields in table rows', () => {
   });
 });
 
-test('escaped punctuation cannot pair across a complete next cell', () => {
-  const title = '?(\\@[)] t)';
+function checkAdjacentCells(left, leftHtml, pad) {
   for (const pipe of ['|', '│'])
-    for (const left of ['*(\\@[x)', '*(~(\\@[)])']) {
-      const row = [pipe, left, pipe, title, pipe].join(' ');
+    for (const [right, rightHtml] of [
+      ['?(\\@[)] t)', '<abbr>@[</abbr>] t)'],
+      ['?(\\@[\\)] t)', '<abbr title="t">@[)]</abbr>'],
+    ]) {
+      const row = [pipe, left, pipe, right, pipe].join(pad);
       const {src, html} = roundTrip(row);
       assert.equal(
         src,
-        'table\n  tbody\n    tr\n      td ' + left + '\n      td ' + title,
+        'table\n  tbody\n    tr\n      td ' + left + '\n      td ' + right,
         row,
       );
       assert.equal(
         html,
         '<table><tbody><tr><td>' +
-          render(parse(lex('p ' + left))).slice(3, -4) +
-          '</td><td><abbr title="t">@[)]</abbr></td></tr></tbody></table>',
+          leftHtml +
+          '</td><td>' +
+          rightHtml +
+          '</td></tr></tbody></table>',
         row,
       );
     }
+}
+
+test('a literal opener in formatting leaves the next cell independent', () => {
+  for (const [left, html] of [
+    ['*(\\@[x)', '<strong>@[x</strong>'],
+    ['*(~(\\@[)])', '<strong><del>@[</del>]</strong>'],
+    ['*(~(\\@[\\)]))', '<strong><del>@[)]</del></strong>'],
+  ])
+    checkAdjacentCells(left, html, ' ');
 });
 
 test('compact cells preserve independent abbreviation titles', () => {
-  const right = '?(\\@[)] t)';
-  for (const left of ['?(\\@[)', '?(\\![x)', '?(*(\\@[x))'])
-    for (const pad of ['', ' '])
-      for (const pipe of ['|', '│']) {
-        const row = pipe + pad + left + pad + pipe + pad + right + pad + pipe;
-        const {src, html} = roundTrip(row);
-        assert.equal(
-          src,
-          'table\n  tbody\n    tr\n      td ' + left + '\n      td ' + right,
-          row,
-        );
-        assert.equal(
-          html,
-          '<table><tbody><tr><td>' +
-            render(parse(lex('p ' + left))).slice(3, -4) +
-            '</td><td><abbr title="t">@[)]</abbr></td></tr></tbody></table>',
-          row,
-        );
-      }
+  for (const [left, html] of [
+    ['?(\\@[)', '<abbr>@[</abbr>'],
+    ['?(\\![x)', '<abbr>![x</abbr>'],
+    ['?(*(\\@[x))', '<abbr><strong>@[x</strong></abbr>'],
+  ])
+    for (const pad of ['', ' ']) checkAdjacentCells(left, html, pad);
 });

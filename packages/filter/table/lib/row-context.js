@@ -11,7 +11,7 @@ const wordAfter = /^[\p{L}\p{M}\p{N}_]/u;
 // punctuation to earlier prose. The same rule recognizes a prospective
 // head during lookahead and an actual head at a cell boundary.
 function headAt(line, start, delimiters) {
-  const match = /^\s*(?:(td|th)|:?(?:-+|─+)|(tr|thead|tbody|tfoot))(?=\()/.exec(
+  const match = /^\s*(?:(td|th)|(tr|thead|tbody|tfoot))(?=\()/.exec(
     line.slice(start),
   );
   if (!match) return;
@@ -22,13 +22,11 @@ function headAt(line, start, delimiters) {
     if (length > 2) return {open, end: open - 2 + length};
     return;
   }
+  if (start !== 0) return;
   const end = lex.scanExpressionGroup(line, open);
   if (end < 0) return;
-  if (row) {
-    if (start !== 0) return;
-    const rest = line.slice(end).trim();
-    if (row === 'tr' ? !delimiters.has(rest[0]) : rest !== '') return;
-  }
+  const rest = line.slice(end).trim();
+  if (row === 'tr' ? !delimiters.has(rest[0]) : rest !== '') return;
   return {open, end};
 }
 
@@ -79,7 +77,7 @@ function inlineGroups(line, start, delimiters) {
 // Mark payload characters before splitting or normalizing a row. Inline
 // constructs own their grammar; ordinary balanced groups and whole-cell quotes
 // retain the table's grouping rules. Offsets always refer to the input string.
-module.exports = function rowContext(line, delimiters = new Set('|')) {
+function rowContext(line, delimiters = new Set('|')) {
   const protectedCharacters = new Uint8Array(line.length);
   const groups = [];
   let quote = null;
@@ -167,4 +165,21 @@ module.exports = function rowContext(line, delimiters = new Set('|')) {
     );
   }
   return {protectedCharacters};
-};
+}
+
+// A possible separator has only attribute groups and structural punctuation.
+// Its complete grammar decides whether to use this view. A rejected candidate
+// leaves no private fields in the data row.
+function separatorContext(line) {
+  const protectedCharacters = new Uint8Array(line.length);
+  let open = line.indexOf('(');
+  while (open !== -1) {
+    const end = lex.scanExpressionGroup(line, open);
+    if (end === -1) break;
+    protectedCharacters.fill(1, open, end);
+    open = line.indexOf('(', end);
+  }
+  return {protectedCharacters};
+}
+
+module.exports = {rowContext, separatorContext};

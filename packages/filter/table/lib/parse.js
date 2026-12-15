@@ -1,6 +1,6 @@
 const error = require('pugneum-error');
 const scanParenGroup = require('pugneum-lexer').scanExpressionGroup;
-const rowContext = require('./row-context');
+const {rowContext, separatorContext} = require('./row-context');
 const taggedCellHeadLength = require('./tagged-cell');
 
 // Match an optional balanced (attrs) group at the start of `s`.
@@ -31,10 +31,10 @@ function delimiterFailure(message, index, location, offset, columns) {
 // consumed; pairs of backslashes remain data and leave the following pipe
 // structural. Delimiter runs are retained so separator rows can distinguish
 // `||` colgroup boundaries while data rows treat either width as one boundary.
-function scanPipeRow(line, location, offset, columns) {
+function scanPipeRow(line, context, location, offset, columns) {
   const fragments = [''];
   const delimiterWidths = [];
-  const {protectedCharacters, failure} = rowContext(line);
+  const {protectedCharacters, failure} = context;
   if (failure)
     return delimiterFailure(
       failure.message,
@@ -125,22 +125,17 @@ function parseTrPrefix(line) {
   };
 }
 
-// Parse a pipe-delimited row into an array of trimmed cell strings.
-// Returns null if the line has no pipe delimiters.
-// Also extracts optional tr(attrs) prefix.
-// Returns {trAttrs: string|null, cells: string[]} or null.
-// In data rows, || is treated as one cell boundary. Separator rows retain its
-// distinct colgroup meaning through the private scan descriptor.
+// Read separator attributes with their own grammar before interpreting data
+// as inline prose. Only a complete separator row can own those fields.
 function parseRow(line, location, columns) {
-  const parsed = parseTrPrefix(line.trim());
-  const rowLine = parsed.rest;
-  const scan = scanPipeRow(rowLine, location, parsed.offset, columns);
+  const {trAttrs, rest, offset} = parseTrPrefix(line.trim());
+  const separator = describeSeparatorRow(rest);
+  if (separator) return {trAttrs, separator};
+  const scan = scanPipeRow(rest, rowContext(rest), location, offset, columns);
   if (scan === null || scan.delimiterWidths.length === 0) return null;
   const cells = dataCells(scan);
   if (cells.length === 0) return null;
-  // Surface the post-prefix line so the dash-sep branch can reuse it without
-  // re-running parseTrPrefix (one decomposition, one source of truth).
-  return {trAttrs: parsed.trAttrs, cells: cells, rest: rowLine, scan};
+  return {trAttrs, cells};
 }
 
 // A separator segment is dashes with optional leading/trailing colons
@@ -187,12 +182,14 @@ function isEqualsSepSegment(cell) {
 // no-alignment column: it neither disqualifies the row nor decides its type, so
 // `| --- |  | --- |` is still a separator rather than silently demoting to data.
 // Each segment is validated and converted to its final descriptor in one pass.
-function describeSeparatorRow(row) {
+function describeSeparatorRow(line) {
+  const scan = scanPipeRow(line, separatorContext(line));
+  if (!scan || !scan.delimiterWidths.length) return null;
   const colgroups = [];
   let hasDash = false;
   let hasEquals = false;
-  const fragments = row.scan.fragments;
-  const widths = row.scan.delimiterWidths;
+  const fragments = scan.fragments;
+  const widths = scan.delimiterWidths;
   const start = fragments[0].trim() === '' ? 1 : 0;
   const end =
     fragments[fragments.length - 1].trim() === ''
@@ -231,9 +228,7 @@ function describeSeparatorRow(row) {
 }
 
 function classifySeparatorLine(line) {
-  const row = parseRow(line);
-  if (row === null) return null;
-  const descriptor = describeSeparatorRow(row);
+  const descriptor = describeSeparatorRow(parseTrPrefix(line.trim()).rest);
   return descriptor === null ? null : descriptor.type;
 }
 
@@ -352,9 +347,8 @@ function parse(lines) {
     }
     row.location = location;
 
-    // Parse separator grammar once into the descriptor the generator consumes.
-    const separator = describeSeparatorRow(row);
-    const sepType = separator === null ? null : separator.type;
+    const {separator} = row;
+    const sepType = separator?.type;
     if (sepType === 'mixed') {
       throw error(
         'MIXED_TABLE_SEPARATOR',

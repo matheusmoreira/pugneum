@@ -1,5 +1,5 @@
 const classifySeparatorLine = require('./parse').classifySeparatorLine;
-const rowContext = require('./row-context');
+const {rowContext, separatorContext} = require('./row-context');
 const scanExpressionGroup = require('pugneum-lexer').scanExpressionGroup;
 
 const BOX_GLYPHS = new Set('│║─═├┤┼╠╣╬┌┐└┘┬┴╔╗╚╝╦╩');
@@ -40,11 +40,11 @@ function unchanged(line) {
   };
 }
 
-function rewriteGlyphs(line, replacements) {
+function rewriteGlyphs(line, replacements, context) {
   const delimiters = new Set('|');
   for (const [glyph, value] of Object.entries(replacements))
     if (value.includes('|')) delimiters.add(glyph);
-  const {protectedCharacters} = rowContext(line, delimiters);
+  const {protectedCharacters} = context(line, delimiters);
   let text = '';
   const offsets = [];
   function append(value, origin) {
@@ -103,7 +103,7 @@ function normalizeLine(line) {
   if (OUTER_BORDER.test(trimmed)) return {text: '', offsets: [0]};
 
   if (isBoxSeparatorBorder(trimmed)) {
-    const candidate = rewriteGlyphs(line, SEPARATOR);
+    const candidate = rewriteGlyphs(line, SEPARATOR, separatorContext);
     if (classifySeparatorLine(candidate.text)) return candidate;
     return unchanged(line);
   }
@@ -119,10 +119,11 @@ function normalizeLine(line) {
   const separatorCandidate = rewriteGlyphs(
     line,
     boxRow ? BOX_ROW_SEPARATOR : ASCII_ROW_SEPARATOR,
+    separatorContext,
   );
   if (classifySeparatorLine(separatorCandidate.text)) return separatorCandidate;
 
-  return rewriteGlyphs(line, rowReplacements);
+  return rewriteGlyphs(line, rowReplacements, rowContext);
 }
 
 module.exports = function normalize(text) {

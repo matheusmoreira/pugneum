@@ -1351,12 +1351,27 @@ function trackLocations(
     return result;
   }
 
+  function afterCallback() {
+    // User code may edit a published map directly. A matching publisher
+    // can retain its identity even though its copied descriptors changed.
+    // Rebuild the view on demand. Only the caller's overlay can also be
+    // indexed directly, without going through a newly composed view.
+    view = undefined;
+    if (indexedRegistry === overlay) indexedRegistry = undefined;
+    carriers.synchronize(true);
+  }
+
   function location(coordinates, carrier, prepare, fallback = '') {
     let view, filename;
     function resolve() {
       if (view) return;
       let preview;
-      if (prepare) ({carrier, coordinates, preview} = prepare());
+      if (prepare) {
+        // Validation can stop after a field getter runs. Refresh only
+        // when the failing charge actually needs its preflight location.
+        afterCallback();
+        ({carrier, coordinates, preview} = prepare());
+      }
       const original = coordinates.filename;
       view = sources(original, carrier, preview);
       filename =
@@ -1741,15 +1756,7 @@ function trackLocations(
       const entry = edges.get(record);
       if (entry) add(record, record.type, entry.parent);
     },
-    afterCallback() {
-      // User code may edit a published map directly. A matching publisher
-      // can retain its identity even though its copied descriptors changed.
-      // Rebuild the view on demand. Only the caller's overlay can also be
-      // indexed directly, without going through a newly composed view.
-      view = undefined;
-      if (indexedRegistry === overlay) indexedRegistry = undefined;
-      carriers.synchronize(true);
-    },
+    afterCallback,
     dependsOnPublisher(record) {
       return deferred.has(record);
     },

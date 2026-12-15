@@ -264,6 +264,9 @@ function validateGeneratedAst(
         },
       },
     });
+    // Syntax providers can change a declaration's live publisher during
+    // validation. Recheck it before projecting or charging for this output.
+    if (fields) locations.afterCallback();
     // Accessor-backed syntax is inspected on its owned projection below.
     // Revalidating caller records would read accepted scalar providers twice.
     if (!fields?.size)
@@ -283,7 +286,7 @@ function validateGeneratedAst(
     throw error(
       'INVALID_FILTER_OUTPUT',
       `Filter '${name}' (type ${type}) returned invalid AST: ${validationError.message}`,
-      nodeLocation(invocation, options),
+      setupLocation(invocation, options),
     );
   }
 
@@ -2404,6 +2407,9 @@ function applyFilters(ast, filters, options, context) {
         bytes: 0,
       },
     };
+    // A validated input getter may have edited a publisher visited earlier.
+    // Refresh once before traversal starts charging work against its frames.
+    locations.afterCallback();
   }
   const parents = [];
   const mixinContext = context.mixinContext;

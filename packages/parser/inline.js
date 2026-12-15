@@ -400,7 +400,7 @@ class InlineReader extends Lexer {
     this.evidence = childContext.evidence;
     this.literalBindings = childContext.literalBindings || false;
     this.inlineOffset = childContext.inlineOffset ?? 0;
-    this.imageClosingOffsets = childContext.imageClosingOffsets || new Map();
+    this.committed = childContext.committed ?? new Map();
     this.depth = childContext.depth || 0;
     this.childSpan = childContext.childSpan;
     this.inlineMarkers = childContext.inlineMarkers;
@@ -466,12 +466,17 @@ class InlineReader extends Lexer {
     // can repeat, even across two lines folded into the same expression.
     const endColumn = this.inlineOffset + this.colno + value.length;
     this.inlineBoundaryCache = {
-      childSpan:
-        this.childSpan && ((distance) => this.childSpan(endColumn - distance)),
-      imageClosingOffset: (distance, span) => {
-        const key = endColumn - distance;
-        if (span !== undefined) this.imageClosingOffsets.set(key, span);
-        return this.imageClosingOffsets.get(key);
+      childSpan: (distance) => {
+        const column = endColumn - distance;
+        return this.childSpan?.(column) ?? this.committed.get(column - 1);
+      },
+      commitReading: (length, reading) => {
+        // Nested readers consume bounded slices, sometimes ending before
+        // the parent's closer. Keep the original choices at their offsets
+        // within the shared logical span.
+        const offset = endColumn - length - 1;
+        for (const [start, span] of reading.children)
+          this.committed.set(offset + start, span);
       },
     };
     // Candidate handlers consume their own syntax, but the surrounding text's
@@ -736,7 +741,7 @@ class InlineReader extends Lexer {
         inlineMarkers: this.inlineMarkers,
         evidence: this.evidence,
         inlineOffset: this.inlineOffset + this.colno - 1,
-        imageClosingOffsets: this.imageClosingOffsets,
+        committed: this.committed,
         childSpan: this.childSpan,
         referenceText:
           options.referenceText === undefined

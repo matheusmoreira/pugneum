@@ -86,7 +86,6 @@ class InlineReading {
     this.referenceText = referenceText;
     this.children = new Map();
     this.fields = [];
-    this.images = new Map();
   }
 
   // Unfinished quotes and attribute lists keep the extent actually read.
@@ -99,7 +98,6 @@ class InlineReading {
   include(child) {
     for (const [start, width] of child.children)
       this.children.set(start, width);
-    for (const [start, width] of child.images) this.images.set(start, width);
     for (const field of child.fields) this.fields.push(field);
   }
 
@@ -815,14 +813,9 @@ module.exports = function createBoundaries(assessGroup) {
       parent.followsBracketEscape ||
       (parent.kind === 'bracket' && parent.directEscape !== undefined);
     frame.position = state.end - index;
-    if (frame.image) {
-      // A nested trial may already be outside the first image. It cannot
-      // extend past the enclosing boundary found while probing that image.
-      frame.siblingLimit = parent.siblingLimit;
-      frame.imageClosingOffset = state.cache?.imageClosingOffset?.(
-        frame.position,
-      );
-    }
+    // A nested trial cannot extend past the enclosing boundary found
+    // while probing the first image.
+    if (frame.image) frame.siblingLimit = parent.siblingLimit;
     // A later sibling can contain its own contested image. Its decisions belong
     // to that sibling while we test whether an earlier image can end here.
     const separateScope =
@@ -1034,10 +1027,6 @@ module.exports = function createBoundaries(assessGroup) {
     if (frame.reading && frame.position !== undefined && !frame.escaped) {
       const opener = state.end - frame.position;
       frame.reading.children.set(opener, index - opener);
-      // A child read within a bounded field has a different suffix length.
-      // Keep source positions until publishing the selected reading.
-      if (frame.image && frame.imageClosingOffset === undefined)
-        frame.reading.images.set(opener, index - opener);
     }
     popInlineFrame(str, state, frame, index);
     const parent = state.stack.at(-1);
@@ -1262,7 +1251,7 @@ module.exports = function createBoundaries(assessGroup) {
       if (state.resume === undefined) {
         keyProbe?.results.clear();
         const reading =
-          frame.competing || frame.continueInTitle || cache?.imageClosingOffset
+          frame.competing || frame.continueInTitle || cache?.commitReading
             ? new InlineReading(start - 2)
             : undefined;
         state.stack = [
@@ -1295,9 +1284,10 @@ module.exports = function createBoundaries(assessGroup) {
         frame.reading = primary.reading;
       if (cache?.pending || keyProbe?.cache.pending) return -1;
       if (end !== -1) {
-        if (cache?.imageClosingOffset)
-          for (const [opener, span] of primary.reading.images)
-            cache.imageClosingOffset(str.length - opener, span);
+        // Publish the winning child spans together. A speculative sibling
+        // still owns its evidence until the containing group commits.
+        if (!frame.competing)
+          cache?.commitReading?.(str.length, primary.reading);
         return end;
       }
     } while (recoverEscapedBrackets(state));
@@ -1664,6 +1654,34 @@ module.exports = function createBoundaries(assessGroup) {
     if (scanCompleteInline(name, 0, prose) === -1) return length;
   }
 
+  // A title may use only punctuation left outside complete following
+  // groups. Close the remaining prose up to each enclosing reference before
+  // reserving the outer prose. A provisional sibling starts its own scope.
+  function titleLeavesEnclosingDelimiters(str, state, start) {
+    const {stack} = state;
+    // The candidate already closed the abbreviation itself.
+    let required = stack.at(-1).requiredParens - 1;
+    for (let i = stack.length - 1; i > 0; i--) {
+      if (stack[i].afterEscape !== undefined) break;
+      const parent = stack[i - 1];
+      if (parent.kind !== 'bracket') continue;
+      const prose = outsideClosingParen(
+        str,
+        state,
+        start,
+        required - parent.requiredParens,
+      );
+      if (prose === -1) return false;
+      const close = outsideBoundary(str, state, prose + 1, {literal: ']'});
+      if (close === -1) return false;
+      start = close + 1;
+      if (parent.trailingAttributes)
+        start = acceptedAttributeEnd(str, start, parent);
+      required = parent.requiredParens;
+    }
+    return outsideClosingParen(str, state, start, required) !== -1;
+  }
+
   // Use a private suffix cache for the word. Keep all child and field
   // positions in the enclosing reading's coordinate system.
   function abbreviationTerm(str, start, separator, referenceText, state) {
@@ -1678,16 +1696,17 @@ module.exports = function createBoundaries(assessGroup) {
       title.depth = word.depth;
       const end = scanCompleteInline(str, separator, title);
       // A paired example may hide a closer in the term. If the title
-      // needs a complete following element's punctuation, first let the
-      // word recover that closer. Keep this entire reading in case the
-      // word cannot finish independently.
+      // would borrow punctuation from a sibling or an ancestor, first
+      // let the word recover that closer. Keep the entire reading in
+      // case the word cannot finish independently.
       if (
         end !== -1 &&
         word.innerParen !== undefined &&
-        outsideClosingParen(str, state, separator, 1, {
+        (outsideClosingParen(str, state, separator, 1, {
           minimum: end,
           literal: ')',
-        }) !== end
+        }) !== end ||
+          !titleLeavesEnclosingDelimiters(str, state, end + 1))
       ) {
         deferred = {end, reading: word.reading};
         return -1;
@@ -1837,11 +1856,6 @@ module.exports = function createBoundaries(assessGroup) {
         }
       }
 
-      if (frame.imageClosingOffset !== undefined) {
-        const end = state.end - frame.position + frame.imageClosingOffset;
-        i = finishInlineFrame(str, state, frame, end).next;
-        continue;
-      }
       if (frame.identifier) {
         frame.identifier = false;
         if (frame.image && frame.requiredParens) {
@@ -2329,19 +2343,12 @@ module.exports = function createBoundaries(assessGroup) {
    * @returns {{end: number, src: string} | null}
    */
   function parseBracketContent(str, start, sigil, cache) {
-    const span =
-      sigil === '!'
-        ? cache?.imageClosingOffset?.(str.length - start + 2)
-        : undefined;
-    const end =
-      span === undefined
-        ? scanCompleteInline(
-            str,
-            start,
-            bracketFrame(sigil, false, true),
-            cache,
-          )
-        : start + span - 2;
+    const end = scanCompleteInline(
+      str,
+      start,
+      bracketFrame(sigil, false, true),
+      cache,
+    );
     return end === -1 ? null : {end, src: str.substring(start, end)};
   }
 

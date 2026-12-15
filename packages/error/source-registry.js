@@ -954,7 +954,7 @@ function equivalentSources(left, right, restricted, fields) {
 function markDeclarationPath(entry) {
   if (
     !entry.reusedFrom?.hasDeclaration &&
-    !(entry.type === 'Mixin' && Object.hasOwn(entry.node, registryKey))
+    !(entry.type === 'Mixin' && registryKey in entry.node)
   )
     return;
   for (let outer = entry; outer && !outer.hasDeclaration; outer = outer.parent)
@@ -1358,17 +1358,11 @@ function trackCarriers(read = (record, key) => record[key], fallback, refresh) {
       if (role === 'MixinParameter') return;
       let own;
       let path = paths.get(parent);
-      if (
-        role === 'Block' ||
-        (role === 'Mixin' && Object.hasOwn(record, registryKey))
-      ) {
+      // Blocks and declarations both use their effective binding. A
+      // validator may already have accepted an inherited or removed edge.
+      if (role === 'Block' || role === 'Mixin') {
         if (!roots.has(record))
-          roots.set(
-            record,
-            registryKey in record
-              ? read(record, registryKey, fields)
-              : undefined,
-          );
+          roots.set(record, read(record, registryKey, fields));
         if (role === 'Mixin') {
           const reference = declarationPath(record, path, fields);
           references.set(record, reference);

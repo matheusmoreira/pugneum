@@ -235,6 +235,7 @@ module.exports = function cloneGraph(root, options = {}) {
     const ownDescriptors = selectedProperties(
       value,
       options.materialize?.(value),
+      options.select,
     );
     // Preserve the accepted binding before allocation redirects its aliases.
     const binding = ownDescriptors.get(sourceRegistry)?.value;
@@ -271,14 +272,12 @@ module.exports = function cloneGraph(root, options = {}) {
     }
     if (lengthDescriptor)
       Object.defineProperty(copy, 'length', lengthDescriptor);
-    const stack = nativeErrorStack.find(
+    const stack = visibleStack(
+      value,
+      inherited,
+      options.materialize,
+      options.select,
       ownDescriptors,
-      inheritedProperties(
-        value,
-        inherited,
-        ownDescriptors,
-        options.materialize,
-      ),
     );
     if (stack) {
       if (kind !== 'error') {
@@ -347,7 +346,7 @@ function isNumericIndex(key) {
   );
 }
 
-function selectedProperties(value, materialized) {
+function selectedProperties(value, materialized, select) {
   // A phase can supply already-read values for the fields it owns, including
   // inherited fields. Other properties keep their original descriptors.
   const indexed = types.isTypedArray(value);
@@ -359,6 +358,9 @@ function selectedProperties(value, materialized) {
   }
   const length = Array.isArray(value) ? materialized?.get('length') : undefined;
   for (const key of keys) {
+    // Selection also runs on prototypes and during alias discovery. Keep
+    // descriptor edits and other copy-time work in the property hook.
+    if (select && !select(value, key)) continue;
     if (length !== undefined && typeof key === 'string') {
       const index = Number(key);
       if (
@@ -400,7 +402,7 @@ function selectedProperties(value, materialized) {
 // A prototype can itself be an accepted record or list. Use the same fields
 // and bounds as its copy. Every selected key shadows more distant properties,
 // even if only data aliases and native stack getters need to be followed.
-function* inheritedProperties(value, cache, own, materialize) {
+function* inheritedProperties(value, cache, own, materialize, select) {
   const prototype = Object.getPrototypeOf(value);
   if (!prototype) return;
   let entries = cache.get(prototype);
@@ -409,7 +411,11 @@ function* inheritedProperties(value, cache, own, materialize) {
     const keys = new Set();
     let indexed = false;
     for (let owner = prototype; owner; owner = Object.getPrototypeOf(owner)) {
-      const properties = selectedProperties(owner, materialize?.(owner));
+      const properties = selectedProperties(
+        owner,
+        materialize?.(owner),
+        select,
+      );
       for (const [key, descriptor] of properties) {
         if (keys.has(key) || (indexed && isNumericIndex(key))) continue;
         keys.add(key);
@@ -434,14 +440,31 @@ function* inheritedProperties(value, cache, own, materialize) {
   }
 }
 
-function* objectReferences(value, inherited, materialize) {
-  const own = selectedProperties(value, materialize?.(value));
+// Fixed receivers can keep their identity while their visible stack is
+// redirected. Use the same shadowing rules as a fresh copy.
+function visibleStack(
+  value,
+  inherited,
+  materialize,
+  select,
+  own = selectedProperties(value, materialize?.(value), select),
+) {
+  return nativeErrorStack.find(
+    own,
+    inheritedProperties(value, inherited, own, materialize, select),
+  );
+}
+module.exports.visibleStack = visibleStack;
+
+function* objectReferences(value, inherited, materialize, select) {
+  const own = selectedProperties(value, materialize?.(value), select);
   let stack = nativeErrorStack.find(own);
   for (const [, descriptor] of inheritedProperties(
     value,
     inherited,
     own,
     materialize,
+    select,
   )) {
     if (descriptor.get) stack ??= nativeErrorStack(descriptor.get);
     else yield descriptor.value;
@@ -534,6 +557,7 @@ function inheritedAliases(pending, copies, options, inherited) {
       inherited,
       undefined,
       options.materialize,
+      options.select,
     )) {
       if (descriptor.get) continue;
       if (!candidates.has(prototype)) candidates.set(prototype, new Map());
@@ -566,6 +590,7 @@ function inheritedAliases(pending, copies, options, inherited) {
       value,
       inherited,
       options.materialize,
+      options.select,
     )) {
       if (!child || typeof child !== 'object') continue;
       if (!parents.has(child)) parents.set(child, new Set());

@@ -1194,6 +1194,92 @@ test('identity chains share one live frame per callback and publisher', () => {
   }
 });
 
+test('a forwarded authored input shares only its own publisher or a copy', () => {
+  const walk = require('pugneum-walker');
+  const link = require('pugneum-linker');
+  for (const mode of ['foreign', 'crossed', 'original', 'copy', 'assembled']) {
+    const original = make('p Seed');
+    const other = make('p Other');
+    const key = 'authored.pg';
+    const [outer] = parseAt(':outer:inner\n  input', key).nodes;
+    const [inner] = outer.block.nodes;
+    if (mode === 'crossed') {
+      other.nodes = inner.block.nodes;
+      inner.block = other;
+    }
+    original.nodes = [inner];
+    filter(original, {inner: {type: 'text', filter: (input) => input}});
+    let doc = original;
+    if (mode === 'copy') doc = walk(original, null, {clone: true});
+    if (mode === 'assembled') doc = link.assemble(original);
+    if (mode === 'foreign') {
+      doc = other;
+      doc.nodes = original.nodes;
+    }
+    outer.block.nodes = doc.nodes;
+    doc.nodes = [outer];
+    let reads = 0;
+    const sources = {
+      get [key]() {
+        return 'frame ' + ++reads;
+      },
+    };
+    let seen;
+    filter(
+      doc,
+      {
+        outer: {
+          type: 'text',
+          filter(input, attrs, {invocation, body}) {
+            seen = [invocation.source, body.source];
+            return input;
+          },
+        },
+      },
+      {sources},
+    );
+    const independent = mode === 'foreign' || mode === 'crossed';
+    assert.deepEqual(
+      seen,
+      ['frame 1', independent ? 'frame 2' : 'frame 1'],
+      mode,
+    );
+  }
+});
+
+test('a forwarded authored input stays independent of a later generated key', () => {
+  const doc = make('p Seed');
+  const key = doc.nodes[0].filename;
+  const origins =
+    filter.sources(doc)[Symbol.for('pugneum.generatedSourceOrigins')];
+  delete origins[key];
+  const [outer] = parseAt(':outer:text\n  input', key).nodes;
+  doc.nodes = outer.block.nodes;
+  filter(doc, {});
+  origins[key] = 'host.pg';
+  doc.nodes = [outer];
+  let seen;
+  filter(
+    doc,
+    {
+      outer: {
+        type: 'text',
+        filter(input, attrs, {invocation, body}) {
+          seen = [
+            invocation.filename,
+            invocation.source,
+            body.filename,
+            body.source,
+          ];
+          return input;
+        },
+      },
+    },
+    {sources: {[key]: 'authored'}},
+  );
+  assert.deepEqual(seen, [key + ' [fragment 2]', 'p Seed', key, 'authored']);
+});
+
 test('a missing identity source falls back without repeating the live read', () => {
   for (const current of [undefined, '', 'updated']) {
     const doc = parseAt(':outer:inner\n  input', 'host.pg');

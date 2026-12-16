@@ -619,12 +619,15 @@ function acceptGeneratedOutput(
     if (plans.shared?.has(registry)) fields ||= schemaFields;
     if (ownedRegistries.has(registry)) {
       const origins = tableOf(registry);
-      if (registries.has(origins)) ownedRegistries.set(origins, origins);
+      if (registries.has(origins)) ownedRegistries.add(origins);
     }
   }
   const {shared: aliases, scoped} = plans;
   if (scoped) fields ||= schemaFields;
   if (fields) {
+    const {output} = context.sourceState;
+    const shared = (value) =>
+      ownedRegistries.has(value) || (output.has(value) && !incoming.has(value));
     copies = new Map();
     ast = cloneGraph(ast, {
       copies,
@@ -645,16 +648,19 @@ function acceptGeneratedOutput(
           fields,
           (record, role) => role === 'Mixin' && roots.has(record),
         ),
-      sharedCopies: aliases
-        ? {
-            has: (value) => aliases.has(value) || ownedRegistries.has(value),
-            get: (value) => aliases.get(value) || ownedRegistries.get(value),
-          }
-        : ownedRegistries,
+      sharedCopies: {
+        has: (value) => aliases?.has(value) || shared(value),
+        get(value) {
+          if (aliases?.has(value)) return aliases.get(value);
+          if (shared(value)) return value;
+        },
+      },
       sourceRegistries: registries,
       copied(original, copy) {
+        if (context.sourceState.rootDeclarations.has(original))
+          context.sourceState.rootDeclarations.add(copy);
         if (registries.has(original)) {
-          ownedRegistries.set(copy, copy);
+          ownedRegistries.add(copy);
           bindings.set(copy, original);
         }
       },
@@ -700,7 +706,7 @@ function acceptGeneratedOutput(
     records = actual;
     accepted = owned;
   } else if (registries) {
-    for (const registry of registries) ownedRegistries.set(registry, registry);
+    for (const registry of registries) ownedRegistries.add(registry);
   }
   const input = context.inputs.view(invocation);
   function inheritLocation(record, projected) {
@@ -745,11 +751,29 @@ function acceptGeneratedOutput(
 }
 
 function createSourceState(options, root, retained, ownedRegistries) {
+  // A syntax result can refer to the output destination before it has
+  // any entries. An incoming Block still owns its own publisher.
+  const output = new WeakSet();
+  const current = options.sources;
+  if (
+    current &&
+    (typeof current === 'object' || typeof current === 'function')
+  ) {
+    output.add(current);
+    const table = Object.getOwnPropertyDescriptor(
+      current,
+      generatedSourceOrigins,
+    )?.value;
+    if (table && typeof table === 'object') output.add(table);
+  }
   return {
+    output,
     next: 1,
     root,
     retained,
     fixed: new WeakSet(),
+    replacements: new Map(),
+    rootDeclarations: new WeakSet(),
     ownedRegistries,
     options,
     optionsSourcesDescriptor: Object.getOwnPropertyDescriptor(
@@ -774,23 +798,19 @@ function rootSourceProjection(state, fields) {
   // A map still published by a nested Block keeps its own declarations.
   const locations = options[filterLocations];
   const displaced = new Set();
-  const replacedTables = new Set();
-  for (const {sources, origins} of state.entries) {
-    if (sources === options.sources || locations.publisher(sources)) continue;
-    displaced.add(sources);
-    replacedTables.add(origins);
+  const surviving = new Set();
+  const replacedTables = new Map();
+  for (const [sources, origins] of state.replacements) {
+    if (sources !== retained && locations.publisher(sources))
+      surviving.add(sources);
+    else displaced.add(sources);
+    if (origins) replacedTables.set(origins, sources);
   }
   for (const {sources, previous} of state.originDescriptors)
-    if (
-      previous &&
-      (sources === retained ||
-        sources === options.sources ||
-        displaced.has(sources))
-    )
-      replacedTables.add(previous);
+    if (previous) replacedTables.set(previous, sources);
   if (
     (!retained || options.sources === retained) &&
-    !displaced.size &&
+    !state.replacements.size &&
     !replacedTables.size
   )
     return;
@@ -855,12 +875,34 @@ function rootSourceProjection(state, fields) {
     }
     if (retained) alias(aliases, retained);
     for (const registry of displaced) aliases.set(registry, sources);
-    // Earlier writes can replace a table before the registry itself moves.
-    // Redirect every displaced table to the final one in this same copy.
-    for (const table of replacedTables) aliases.set(table, publishedOrigins);
+    // An independently published intermediate registry can itself have
+    // replaced its table. Keep the alias with that exact publisher.
+    for (const [table, registry] of replacedTables) {
+      const local = registry !== retained && locations.publisher(registry);
+      aliases.set(
+        table,
+        local ? locations.readOrigins(registry) : publishedOrigins,
+      );
+    }
     const plans = {shared: aliases};
     for (const [registry, groups] of references)
       planDeclarationAliases(plans, registry, groups, alias);
+    // A surviving destination also serves an independent Block. Redirect
+    // only references in the document scope and its own declarations.
+    if (surviving.size) {
+      const plan = new Map();
+      for (const registry of surviving) plan.set(registry, sources);
+      for (const [table, registry] of replacedTables)
+        if (surviving.has(registry)) plan.set(table, publishedOrigins);
+      plans.scoped ??= new Map();
+      plans.scoped.set(root, plan);
+      for (const {node} of occurrences)
+        if (
+          state.rootDeclarations.has(node) &&
+          surviving.has(locations.roots.get(node))
+        )
+          plans.scoped.set(node, plan);
+    }
     const {scoped} = plans;
     // Work backwards from the substituted maps. Copy only the parts of
     // the private graph that lead to one, keeping unrelated data intact.
@@ -875,9 +917,11 @@ function rootSourceProjection(state, fields) {
       // only on the private records and the fixed receivers being projected.
       const records = new Map();
       const declarations = new WeakMap();
-      for (const {node, type, parent} of occurrences) {
+      for (const {node, type, parent, publisher} of occurrences) {
         const declaration =
-          type === 'Mixin' && locations.roots.get(node)
+          scoped.has(node) ||
+          (surviving.size && type === 'Block' && publisher) ||
+          (type === 'Mixin' && locations.roots.get(node))
             ? node
             : declarations.get(parent?.node);
         declarations.set(node, declaration);
@@ -1043,7 +1087,9 @@ function rootSourceProjection(state, fields) {
         // follow its new map even when only a source override changed.
         if (
           own &&
-          (own === retained || displaced.has(own)) &&
+          (own === retained ||
+            displaced.has(own) ||
+            (surviving.has(own) && state.rootDeclarations.has(original))) &&
           original !== root &&
           (type === 'Mixin' ||
             (type === 'Block' &&
@@ -1512,6 +1558,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     descriptor,
     table,
   } = locations.registrationDestination(current);
+  if (current !== sources) state.replacements.set(current, accepted);
   options.sources = sources;
   let origins = table;
   if (!descriptor || origins == null || !Object.isExtensible(origins)) {
@@ -1533,9 +1580,10 @@ function registerGeneratedSource(result, name, invocation, options, state) {
       value: origins,
     });
     sourceRegistries.markChanged(sources);
-    if (state.ownedRegistries.has(sources))
-      state.ownedRegistries.set(origins, origins);
+    if (state.ownedRegistries.has(sources)) state.ownedRegistries.add(origins);
   }
+  state.output.add(sources);
+  state.output.add(origins);
 
   locations.reserveOrigins(
     inputRegistry,
@@ -2075,6 +2123,10 @@ function applyFilterResult(
           configurable: true,
           value: options.sources,
         });
+        // Sharing a registry with an unrelated Block does not make that
+        // Block the owner of this declaration.
+        if (!enclosing && !foreign && !wrap)
+          context.sourceState.rootDeclarations.add(record);
         // This binding was installed after preflight. A later callback can
         // still move the registry before the declaration leaves this pass.
         locations.bindDeclaration(record, options.sources);
@@ -2505,7 +2557,7 @@ function applyFilters(ast, filters, options, context) {
     }
     const ownedNodes = new WeakMap();
     const files = [];
-    const ownedRegistries = new WeakMap();
+    const ownedRegistries = new WeakSet();
     const inputs = filterInputs(fields);
     const locations = sourceRegistries.trackLocations(
       ast,
@@ -2523,7 +2575,7 @@ function applyFilters(ast, filters, options, context) {
         // as it receives the binding. Syntax candidates acquire ownership
         // separately, once their actual copies have been selected.
         if (accepted === fields && key === sourceRegistry && value)
-          ownedRegistries.set(value, value);
+          ownedRegistries.add(value);
         return value;
       },
       // Reusing a retained map for output does not make it an explicit
@@ -2531,7 +2583,7 @@ function applyFilters(ast, filters, options, context) {
       overlay ?? null,
       (registry, table) => {
         if (ownedRegistries.has(registry) && typeof table === 'object')
-          ownedRegistries.set(table, table);
+          ownedRegistries.add(table);
       },
     );
     locations.input = inputs.view;

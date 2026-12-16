@@ -15,7 +15,8 @@ test('each call owns the given body retained by a comment after filtering', () =
     for (const supplied of [false, true])
       for (const calls of [1, 2]) {
         const source =
-          'mixin box\n  p Hello' +
+          // An unbuffered comment alone cannot declare a caller slot.
+          'mixin box\n  block slot\n  p Hello' +
           ('\n+box' + (supplied ? '\n  block slot' : '')).repeat(calls);
         const doc = parse(lex(source));
         doc.nodes[0].block.nodes.unshift({

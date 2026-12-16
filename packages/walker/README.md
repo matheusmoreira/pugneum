@@ -179,8 +179,10 @@ failure it throws an `ASTValidationError` with `code === 'INVALID_AST'` plus
 `kind` and `path` fields identifying the violated contract.
 
 The validator recognizes schema version `walk.AST_SCHEMA_VERSION` (currently
-`2`). `walk.MAX_AST_DEPTH` is `512`, the maximum structural depth reachable
-from the parser's 256-expression limit; callers decide whether to apply it.
+`2`). The walker's default limit of `512` structural edges
+(`walk.MAX_AST_DEPTH`) is independent of the parser's 256-expression limit.
+Blocks and text leaves also count toward the walker's depth. A deeply nested
+document can parse successfully and exceed the limit during traversal.
 Validator options are:
 
 - `allowRootArray`: accept an array of nodes at the root; default `false`.

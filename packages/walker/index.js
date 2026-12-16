@@ -3,9 +3,7 @@ const activeParentSeeds = new WeakMap();
 const collectValidatedObjects = Symbol('collectValidatedObjects');
 const validateDependencyASTs = Symbol('validateDependencyASTs');
 const locatedDependency = Symbol('located dependency root');
-// The parser permits 256 nested expressions. Each nested element contributes
-// a semantic node plus its Block container, so its deepest valid tree has 512
-// structural edges.
+// Count structural edges, including block containers and text leaves.
 const MAX_AST_DEPTH = 512;
 const tagNamePattern = /^[A-Za-z](?:[-:A-Za-z0-9_]*[A-Za-z0-9_])?$/;
 

@@ -1928,3 +1928,44 @@ test('a renamed child returning to its original publisher keeps its source acros
       assert.equal(tag.filename, file);
     }
 });
+
+test('a filter sees the same registered body before and after a copy receives a new name', () => {
+  const pg = require('../');
+  for (const reverse of [true, false])
+    for (const move of ['body', 'filter']) {
+      const source = 'pre\n  | hello';
+      const left = generate(source);
+      const key = left.nodes[0].filename;
+      const sources = {};
+      pg.render('p File', {filename: key, sources, warnings: []});
+      const right = link.assemble(left, {sources});
+      const [sender, recipient] = reverse ? [right, left] : [left, right];
+      const [tag] = recipient.nodes[0].nodes;
+      const [other] = sender.nodes[0].nodes;
+      if (move === 'body') tag.block = other.block;
+      else recipient.nodes[0].nodes = [other];
+      Object.assign(move === 'body' ? tag : other, {
+        type: 'Filter',
+        name: 'read',
+      });
+      const calls = [];
+      const read = {
+        type: 'text',
+        filter(s, attrs, {invocation, body}) {
+          calls.push([
+            attrs.filename,
+            invocation.filename,
+            invocation.source,
+            body.filename,
+            body.source,
+            body.line,
+          ]);
+          return s;
+        },
+      };
+      filter(recipient, {read}, {sources});
+      const name = key + ' [fragment 2]';
+      assert.deepEqual(calls, [[name, name, source, name, source, 2]]);
+      assert.equal(render(recipient), 'hello');
+    }
+});

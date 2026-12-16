@@ -1424,6 +1424,7 @@ function trackLocations(
   // even after that node is consumed. Track exposure for the entire pass.
   const exposed = new WeakSet();
   const generated = new Set();
+  let consumedWarningName;
   const initialPublication = publications.get(overlay);
   let view, registryCount, outputRegistry, revision;
   let indexedRegistry, indexedRevision;
@@ -1822,15 +1823,30 @@ function trackLocations(
     },
     sources,
     warningIdentity(warning) {
-      return generatedToken(sources().sources, warning.filename, readOrigins);
+      const registry = sources().sources;
+      const key = warning.filename;
+      const token = generatedToken(registry, key, readOrigins);
+      if (token)
+        return {
+          token,
+          base: allocationRecords(registry)?.get(key)?.base ?? key,
+        };
     },
-    warningFilename(token, original, finalSources) {
-      if (!token) return original;
+    warningFilename(identity, original, finalSources) {
+      if (!identity) return original;
+      const {token, base} = identity;
       const registry = finalSources || sources().sources;
       if (hasGeneratedToken(registry, original, token, readOrigins))
         return original;
       const names = registrationNames(registry, token);
-      return names.length === 1 ? names[0] : original;
+      if (names.length === 1) return names[0];
+      consumedWarningName ??= diagnosticNames(
+        authoredNames(),
+        registry,
+        overlay,
+        readOrigins,
+      );
+      return consumedWarningName(token, base, original);
     },
     publicationSources(retained) {
       // Composition needs every publisher's table. Resolve those edges
@@ -2042,6 +2058,42 @@ function sourceEntryIdentities() {
   };
 }
 
+// A warning can outlive its source when a structured body becomes HTML.
+// Reserve the final map first. Allocate any remaining diagnostic names
+// without retaining or republishing the consumed documents.
+function diagnosticNames(authored, registry, overlay, readOrigins) {
+  const reserved = new Set(authored);
+  for (const map of new Set([registry, overlay])) {
+    if (!map) continue;
+    for (const key of Object.getOwnPropertyNames(map)) reserved.add(key);
+    for (const key of physicalNames(map) || []) reserved.add(key);
+    const origins = readOrigins(map);
+    if (!origins) continue;
+    for (const key of Object.getOwnPropertyNames(origins)) reserved.add(key);
+    reserveAuthoredOrigins(reserved, map, origins);
+  }
+  const groups = new Map();
+  const names = new Map();
+  return (token, base, key) => {
+    if (names.has(token)) return names.get(token);
+    if (!groups.has(base)) groups.set(base, {base, next: 2});
+    const name = reserved.has(key)
+      ? nextFragmentName(groups.get(base), reserved)
+      : key;
+    reserved.add(name);
+    names.set(token, name);
+    return name;
+  };
+}
+
+function nextFragmentName(group, reserved, generated) {
+  let name;
+  do {
+    name = group.base + ' [fragment ' + group.next++ + ']';
+  } while (reserved.has(name) || generated?.has(name));
+  return name;
+}
+
 // A prior allocation gets first choice of its existing spelling, regardless of
 // whether a later composition sees the original or the allocated copy first.
 function allocateNames(
@@ -2216,9 +2268,7 @@ function allocateNames(
       if (provider.name === undefined) {
         let name = base;
         if (provider.wasSuffix || authored.has(base) || occupied.has(base)) {
-          do {
-            name = base + ' [fragment ' + group.next++ + ']';
-          } while (reserved.has(name) || generated.has(name));
+          name = nextFragmentName(group, reserved, generated);
         }
         reserved.add(name);
         occupied.add(name);

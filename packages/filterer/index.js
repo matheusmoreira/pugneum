@@ -1379,7 +1379,10 @@ function parsePugneum(result, name, node, options, sourceState, mixinContext) {
   if (nearest === 'call' && mixinContext.insideDefinition) seed.unshift('def');
   const reopts = Object.assign({}, options, {
     filename: generated.filename,
-    warnings: sourceState.warnings.collect(() => generated.token),
+    warnings: sourceState.warnings.collect(() => ({
+      token: generated.token,
+      base: generated.filename,
+    })),
     mixinContext: seed,
     source: result,
   });
@@ -1915,9 +1918,9 @@ function applyFilters(ast, filters, options, context) {
         rememberNode(root, context);
         writeSourceRegistry(root, sources);
       }
-      context.sourceState.warnings.publish((token, original) =>
+      context.sourceState.warnings.publish((identity, original) =>
         options[filterLocations].warningFilename(
-          token,
+          identity,
           original,
           projection ? sources : undefined,
         ),

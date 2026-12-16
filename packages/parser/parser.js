@@ -19,34 +19,6 @@ const footnoteDefinitionEndTokens = new Set([
   'footnote-def-end',
 ]);
 
-class TokenStream {
-  constructor(tokens) {
-    this.tokens = tokens;
-    this.index = 0;
-    this.deferred = null;
-  }
-  peek() {
-    if (this.deferred) {
-      return this.deferred;
-    }
-    return this.tokens[this.index];
-  }
-  advance() {
-    if (this.deferred) {
-      const tok = this.deferred;
-      this.deferred = null;
-      return tok;
-    }
-    return this.tokens[this.index++];
-  }
-  defer(token) {
-    if (this.deferred) {
-      throw new Error('Cannot defer more than one token');
-    }
-    this.deferred = token;
-  }
-}
-
 function asciiLowerCase(value) {
   return value.replace(/[A-Z]/g, function (character) {
     return String.fromCharCode(character.charCodeAt(0) + 32);
@@ -210,7 +182,8 @@ const filterOptionPolicy = {
 
 class Parser {
   constructor(tokens, {filename, source, mixinContext = []} = {}) {
-    this.tokens = new TokenStream(tokens);
+    this.tokens = tokens;
+    this.index = 0;
     this.filename = filename;
     this.source = source;
     this.inMixin = mixinContext.reduce(
@@ -283,29 +256,24 @@ class Parser {
   }
 
   advance() {
-    return this.tokens.advance();
+    return this.tokens[this.index++];
   }
 
   peek() {
-    return this.tokens.peek();
+    return this.tokens[this.index];
   }
 
   parse() {
-    const block = this.emptyBlock(0);
+    return this.parseBody(0, 'eos');
+  }
 
-    while ('eos' !== this.peek().type) {
-      if ('newline' === this.peek().type) {
-        this.advance();
-      } else {
+  parseBody(line, end) {
+    const block = this.emptyBlock(line);
+    while (this.peek().type !== end) {
+      if (!this.accept('newline'))
         this.appendParsed(block.nodes, this.parseExpr());
-      }
     }
-
-    this.expect('eos');
-    if (this.peek() !== undefined) {
-      invalidTokenStream('parser left unread tokens after the terminal "eos"');
-    }
-
+    this.advance();
     return block;
   }
 
@@ -345,31 +313,6 @@ class Parser {
     return this.initBlock(line, []);
   }
 
-  /**
-   * Dispatch on the leading token. Kept in sync with the switch in
-   * _parseExpr (the authoritative dispatch table):
-   *
-   *   tag
-   * | mixin
-   * | block
-   * | mixin-block
-   * | given
-   * | extends
-   * | include
-   * | references
-   * | footnotes
-   * | toc
-   * | filter
-   * | comment
-   * | any token in inlineTokenGrammar
-   * | dot
-   * | call
-   * | interpolation
-   * | yield
-   * | id
-   * | class
-   */
-
   parseExpr(multilineText = true) {
     if (++this.depth > MAX_PARSE_DEPTH) {
       this.error(
@@ -392,7 +335,8 @@ class Parser {
 
     switch (type) {
       case 'tag':
-        return this.parseTag();
+      case 'interpolation':
+        return this.parseTag(this.advance());
       case 'mixin':
         return this.parseMixin();
       case 'block':
@@ -419,19 +363,13 @@ class Parser {
         return this.parseDot();
       case 'call':
         return this.parseCall();
-      case 'interpolation':
-        return this.parseInterpolation();
       case 'yield':
         return this.parseYield();
       case 'id':
       case 'class':
-        this.tokens.defer({
-          type: 'tag',
-          val: 'div',
-          loc: this.peek().loc,
-          filename: this.filename,
-        });
-        return this.parseTag();
+        // An implicit div starts at its first shorthand. Leave that token
+        // for the ordinary attribute loop.
+        return this.parseTag(this.peek(), 'div');
       default:
         this.error(
           'INVALID_TOKEN',
@@ -935,60 +873,19 @@ class Parser {
    */
 
   block() {
-    const tok = this.expect('indent');
-    const block = this.emptyBlock(tok.loc.start.line);
-    while ('outdent' !== this.peek().type) {
-      if ('newline' === this.peek().type) {
-        this.advance();
-      } else {
-        this.appendParsed(block.nodes, this.parseExpr());
-      }
-    }
-    this.expect('outdent');
-    return block;
+    return this.parseBody(this.expect('indent').loc.start.line, 'outdent');
   }
 
-  /**
-   * Create an InterpolatedTag from a direct compatibility token, then consume
-   * its shared suffix in tag().
-   */
-
-  parseInterpolation() {
-    const tok = this.advance();
-    const tag = this.node('InterpolatedTag', tok, {
-      expr: tok.val,
-      block: this.emptyBlock(tok.loc.start.line),
+  parseTag(head, name = head.val) {
+    const interpolated = head.type === 'interpolation';
+    const tag = this.node(interpolated ? 'InterpolatedTag' : 'Tag', head, {
+      [interpolated ? 'expr' : 'name']: name,
+      block: this.emptyBlock(head.loc.start.line),
       attrs: [],
       attributeBlocks: [],
-      isInline: false,
+      isInline: !interpolated && isInlineHtmlTag(name),
     });
 
-    return this.tag(tag);
-  }
-
-  /**
-   * Create a Tag from its head token, then consume its shared suffix in tag().
-   */
-
-  parseTag() {
-    const tok = this.advance();
-    const tag = this.node('Tag', tok, {
-      name: tok.val,
-      block: this.emptyBlock(tok.loc.start.line),
-      attrs: [],
-      attributeBlocks: [],
-      isInline: isInlineHtmlTag(tok.val),
-    });
-
-    return this.tag(tag);
-  }
-
-  /**
-   * Consume the attributes shared by Tag and InterpolatedTag nodes.
-   * The switches below are the authoritative accepted-token lists.
-   */
-
-  tag(tag) {
     let seenAttrs = false;
     const attributeNames = new Set();
     // Attribute and shorthand prefix.
@@ -1089,8 +986,8 @@ class Parser {
 
     const attrs = [];
     attributeNames = attributeNames || new Set();
-    let tok = this.advance();
-    while (tok.type === 'attribute') {
+    while (this.peek().type === 'attribute') {
+      const tok = this.advance();
       const name = policy ? tok.name : asciiLowerCase(tok.name);
       const mergeClass =
         name === 'class' && (!policy || policy.allowDuplicateClass !== false);
@@ -1127,9 +1024,7 @@ class Parser {
           }),
         ),
       );
-      tok = this.advance();
     }
-    this.tokens.defer(tok);
     this.expect('end-attributes');
     return attrs;
   }

@@ -7,8 +7,7 @@ const {
   parseVariableAt,
   findClosingQuote,
   readLeadingField,
-  parseExpressionUntil,
-  throwUnclosed,
+  findAttributeEnd,
   whitespaceRe,
 } = require('pugneum-lexer/tokens');
 
@@ -128,12 +127,8 @@ function openingFrame(str, start, parent) {
 function afterGroup(str, close, frame) {
   if (close === -1) return -1;
   if (!frame.attributes || str[close + 1] !== '(') return close + 1;
-  try {
-    return parseExpressionUntil(str, ')', close + 2).end + 1;
-  } catch (error) {
-    if (error.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') return -1;
-    throw error;
-  }
+  const end = findAttributeEnd(str, close + 2);
+  return end === -1 ? -1 : end + 1;
 }
 
 function scanInlineGroupAt(str, start, cache) {
@@ -338,16 +333,18 @@ function scanCompleteInline(str, start, frame, cache) {
   return close;
 }
 
-function parseTextUntil(str, start, sigil, referenceText, cache) {
-  const frame = parenFrame(sigil, referenceText);
-  const end = scanCompleteInline(str, start, frame, cache);
-  if (end === -1) throwUnclosed(')', str.length, frame.quoteStart);
-  return {end, src: str.substring(start, end), termEnd: frame.termEnd};
+function scanShorthand(value, referenceText, cache) {
+  const frame = parenFrame(value[0], referenceText);
+  const end = scanCompleteInline(value, 2, frame, cache);
+  return {
+    end,
+    termEnd: frame.termEnd,
+    unclosedQuote: frame.quoteStart !== undefined,
+  };
 }
 
-function parseBracketContent(str, start, sigil, cache) {
-  const end = scanCompleteInline(str, start, bracketFrame(sigil), cache);
-  return end === -1 ? null : {end, src: str.substring(start, end)};
+function findBracketEnd(str, sigil, cache) {
+  return scanCompleteInline(str, 0, bracketFrame(sigil), cache);
 }
 
 function findInterpolationEnd(str, referenceText, cache) {
@@ -357,7 +354,7 @@ function findInterpolationEnd(str, referenceText, cache) {
 module.exports = {
   isEscapedBracketOpener,
   findInterpolationEnd,
-  parseBracketContent,
-  parseTextUntil,
+  findBracketEnd,
+  scanShorthand,
   scanInlineGroupAt,
 };

@@ -9,7 +9,7 @@ const {
   footnoteIdentifierRe,
   horizontalWhitespaceRe,
   parenShorthandBySigil,
-  parseExpressionUntil,
+  findAttributeEnd,
   parseVariableAt,
   readLeadingField,
   retainAttributeInterpolationSource,
@@ -19,8 +19,8 @@ const {
 const {
   findInterpolationEnd,
   isEscapedBracketOpener,
-  parseBracketContent,
-  parseTextUntil,
+  findBracketEnd,
+  scanShorthand,
   scanInlineGroupAt,
 } = require('./inline-boundaries');
 
@@ -76,7 +76,7 @@ const inlineShorthandByKind = {
   kbd: {handler: 'handleInlineShorthand', tag: 'kbd'},
   sub: {handler: 'handleInlineShorthand', tag: 'sub'},
   abbr: {handler: 'handleAbbrShorthand'},
-  code: {handler: 'handleCodeShorthand'},
+  code: {handler: 'handleInlineShorthand', tag: 'code'},
   interpolation: {handler: 'handleInterpolation'},
   reference: {handler: 'handleReference'},
   'ref-image': {handler: 'handleReference'},
@@ -98,14 +98,7 @@ function referenceFields(content) {
       };
 }
 
-// Code-span content is literal text and is NOT re-interpolated downstream, so an
-// escaped \#{ must become the literal #{ right here — this is how a table cell's
-// neutralized `#{` renders correctly inside `(...). The \# strip is scoped to a
-// following `{` on purpose: `#` is
-// only special as the head of an interpolation, so a bare \# elsewhere in a code
-// span (e.g. `\#general`) keeps its backslash, exactly as base and every other
-// shorthand do — only the interpolation sigil the table filter neutralizes is
-// unescaped here.
+// Code is literal. Only drop a backslash before # when it escapes #{.
 function unescapeCodeSpan(str) {
   return str.replace(/\\([()\\'"])|\\(#)(?=\{)/g, '$1$2');
 }
@@ -487,41 +480,41 @@ class InlineReader extends Lexer {
     return child.input + remainder.slice(childInput.length);
   }
 
-  parseShorthandContent(rest, sigil, errorPrefix, errorCode, label) {
-    let range;
-    try {
-      range = parseTextUntil(
-        rest,
-        1,
-        sigil,
-        this.referenceText,
-        this.inlineBoundaryCache,
-      );
-    } catch (ex) {
-      if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
-        if (ex.quoteStart !== undefined) {
-          const field = sigil === '?' ? 'abbreviation term' : label + ' URL';
-          this.error(errorCode, `Unclosed quote in ${field}.`);
-        }
-        this.error('NO_END_BRACKET', errorPrefix);
+  readShorthand(value, errorCode) {
+    const {end, termEnd, unclosedQuote} = scanShorthand(
+      value,
+      this.referenceText,
+      this.inlineBoundaryCache,
+    );
+    if (end === -1) {
+      const sigil = value[0];
+      const label = sigil + '() ' + parenShorthandBySigil[sigil];
+      if (unclosedQuote) {
+        const field = sigil === '?' ? 'abbreviation term' : label + ' URL';
+        this.error(errorCode, `Unclosed quote in ${field}.`);
       }
-      throw ex;
+      this.error(
+        'NO_END_BRACKET',
+        `End of line reached with no closing ) for ${label} shorthand.`,
+      );
     }
-    const content = range.src;
-    const after = rest.substring(range.end + 1);
+    return {content: value.slice(2, end), after: value.slice(end + 1), termEnd};
+  }
 
+  parseShorthandContent(value, errorCode) {
+    const {content, after, termEnd} = this.readShorthand(value, errorCode);
     let text, textStart;
     // A rich term has already consumed its children, including any quotes
     // they own. Use that boundary instead of scanning it again as a URL.
     const field =
-      range.termEnd === undefined
+      termEnd === undefined
         ? readLeadingField(content)
         : {
             quoted: true,
             start: 1,
-            end: range.termEnd,
-            afterStart: range.termEnd + 1,
-            raw: content.slice(1, range.termEnd),
+            end: termEnd,
+            afterStart: termEnd + 1,
+            raw: content.slice(1, termEnd),
           };
     if (field.quoted) {
       const afterUrl = content.substring(field.afterStart);
@@ -559,14 +552,7 @@ class InlineReader extends Lexer {
   handleLinkShorthand(value) {
     let tok;
 
-    const rest = value.slice(1);
-    const parsed = this.parseShorthandContent(
-      rest,
-      '@',
-      'End of line reached with no closing ) for @() link shorthand.',
-      'INVALID_LINK',
-      '@() link',
-    );
+    const parsed = this.parseShorthandContent(value, 'INVALID_LINK');
     if (!parsed.url) {
       this.error('INVALID_LINK', '@() link requires a non-empty URL.');
     }
@@ -599,14 +585,7 @@ class InlineReader extends Lexer {
   handleImageShorthand(value) {
     let tok;
 
-    const rest = value.slice(1);
-    const parsed = this.parseShorthandContent(
-      rest,
-      '!',
-      'End of line reached with no closing ) for !() image shorthand.',
-      'INVALID_IMAGE',
-      '!() image',
-    );
+    const parsed = this.parseShorthandContent(value, 'INVALID_IMAGE');
     if (!parsed.url) {
       this.error('INVALID_IMAGE', '!() image requires a non-empty source.');
     }
@@ -615,19 +594,14 @@ class InlineReader extends Lexer {
         ? decodeResource(parsed.text)
         : {value: '', interpolationSource: ''};
     let afterImage = parsed.after;
-    let attrRange = null;
-    if (afterImage.startsWith('(')) {
-      try {
-        attrRange = parseExpressionUntil(afterImage, ')', 1);
-      } catch (ex) {
-        if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
-          this.error(
-            'NO_END_BRACKET',
-            'End of line reached with no closing ) for !() image attributes.',
-          );
-        }
-        throw ex;
-      }
+    const attrEnd = afterImage.startsWith('(')
+      ? findAttributeEnd(afterImage, 1)
+      : null;
+    if (attrEnd === -1) {
+      this.error(
+        'NO_END_BRACKET',
+        'End of line reached with no closing ) for !() image attributes.',
+      );
     }
 
     this.startDesugaredElement('img');
@@ -641,40 +615,26 @@ class InlineReader extends Lexer {
     );
 
     this.advanceLocation(parsed.content);
-    if (attrRange) {
+    if (attrEnd !== null) {
       this.incrementColumn(1); // primary shorthand close
       this.incrementColumn(1); // appended attribute block open
-      let attrs = attrRange.src;
+      let attrs = afterImage.slice(1, attrEnd);
       this.assertNestingCorrect(attrs);
       while (attrs) attrs = this.attribute(attrs);
       this.incrementColumn(1); // appended attribute block close
-      afterImage = afterImage.substring(attrRange.end + 1);
-
-      tok = this.tok('end-attributes');
-      this.tokens.push(this.tokEnd(tok));
-      tok = this.tok('end-interpolation');
-      this.tokens.push(this.tokEnd(tok));
-    } else {
-      tok = this.tok('end-attributes');
-      this.tokens.push(this.tokEnd(tok));
-      tok = this.tok('end-interpolation');
-      this.incrementColumn(1);
-      this.tokens.push(this.tokEnd(tok));
+      afterImage = afterImage.slice(attrEnd + 1);
     }
+    this.tokens.push(this.tokEnd(this.tok('end-attributes')));
+    tok = this.tok('end-interpolation');
+    if (attrEnd === null) this.incrementColumn(1);
+    this.tokens.push(this.tokEnd(tok));
     return afterImage;
   }
 
   handleAbbrShorthand(value) {
     let tok;
 
-    const rest = value.slice(1);
-    const parsed = this.parseShorthandContent(
-      rest,
-      '?',
-      'End of line reached with no closing ) for ?() abbr shorthand.',
-      'INVALID_ABBR',
-      '?() abbr',
-    );
+    const parsed = this.parseShorthandContent(value, 'INVALID_ABBR');
     // parsed.url = first word (the abbreviation), unescaped for attributes
     // parsed.rawUrl = raw abbreviation, for visible text
     // parsed.text = rest (the expansion), or null if no space
@@ -707,76 +667,19 @@ class InlineReader extends Lexer {
   }
 
   handleInlineShorthand(value, tag) {
-    const sigil = value[0];
-    const name = parenShorthandBySigil[sigil];
-    let tok;
-
-    const rest = value.slice(1);
-    let range;
-    try {
-      range = parseTextUntil(
-        rest,
-        1,
-        sigil,
-        this.referenceText,
-        this.inlineBoundaryCache,
-      );
-    } catch (ex) {
-      if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
-        this.error(
-          'NO_END_BRACKET',
-          `End of line reached with no closing ) for ${sigil}() ${name} shorthand.`,
-        );
-      }
-      throw ex;
-    }
-    const afterShorthand = rest.substring(range.end + 1);
+    const {content, after} = this.readShorthand(value);
     this.startDesugaredElement(tag);
-    this.addSourceText(range.src);
-
-    tok = this.tok('end-interpolation');
-    this.incrementColumn(1);
-    this.tokens.push(this.tokEnd(tok));
-    return afterShorthand;
-  }
-
-  handleCodeShorthand(value) {
-    let tok;
-
-    const rest = value.slice(1);
-    let range;
-    try {
-      range = parseTextUntil(rest, 1, '`');
-    } catch (ex) {
-      if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
-        this.error(
-          'NO_END_BRACKET',
-          'End of line reached with no closing ) for `() code shorthand.',
-        );
-      }
-      throw ex;
+    if (tag === 'code') {
+      const tok = this.tok('text', unescapeCodeSpan(content));
+      this.incrementColumn(content.length);
+      this.tokens.push(this.tokEnd(tok));
+    } else {
+      this.addSourceText(content);
     }
-    const content = unescapeCodeSpan(range.src);
-
-    tok = this.tok('start-interpolation');
-    this.incrementColumn(2);
-    this.tokens.push(this.tokEnd(tok));
-
-    // The synthetic `code` tag occupies zero source columns (the
-    // `start-interpolation` above already advanced past the opener), so there
-    // is no column increment here.
-    tok = this.tok('tag', 'code');
-    this.tokens.push(this.tokEnd(tok));
-
-    tok = this.tok('text', content);
-    this.incrementColumn(range.src.length);
-    this.tokens.push(this.tokEnd(tok));
-
-    tok = this.tok('end-interpolation');
+    const end = this.tok('end-interpolation');
     this.incrementColumn(1);
-    this.tokens.push(this.tokEnd(tok));
-
-    return rest.substring(range.end + 1);
+    this.tokens.push(this.tokEnd(end));
+    return after;
   }
 
   handleReference(value) {
@@ -784,20 +687,15 @@ class InlineReader extends Lexer {
     const image = sigil === '!';
     const kind = image ? 'image' : 'link';
     const inner = value.slice(2);
-    const result = parseBracketContent(
-      inner,
-      0,
-      sigil,
-      this.inlineBoundaryCache,
-    );
-    if (!result) {
+    const end = findBracketEnd(inner, sigil, this.inlineBoundaryCache);
+    if (end === -1) {
       this.error(
         'NO_END_BRACKET',
         `End of line reached with no closing ] for ${sigil}[] reference ${kind}.`,
       );
     }
     const {name, payload, payloadStart} = referenceFields(
-      inner.substring(0, result.end),
+      inner.substring(0, end),
     );
     if (!name) {
       const message = `Reference ${kind} ${sigil}[] requires an identifier.`;
@@ -821,11 +719,11 @@ class InlineReader extends Lexer {
       this.addReferenceText(payload);
     }
 
-    const end = this.tok('end-ref-' + kind);
+    const endToken = this.tok('end-ref-' + kind);
     this.incrementColumn(1);
-    this.tokens.push(this.tokEnd(end));
+    this.tokens.push(this.tokEnd(endToken));
 
-    const rest = inner.substring(result.end + 1);
+    const rest = inner.substring(end + 1);
     if (!rest.startsWith('(')) return rest;
     const savedInput = this.input;
     this.input = rest;
@@ -841,14 +739,14 @@ class InlineReader extends Lexer {
     let tok;
 
     const inner = value.slice(2); // after ^[
-    const result = parseBracketContent(inner, 0, '^', this.inlineBoundaryCache);
-    if (!result) {
+    const end = findBracketEnd(inner, '^', this.inlineBoundaryCache);
+    if (end === -1) {
       this.error(
         'NO_END_BRACKET',
         'End of line reached with no closing ] for ^[] footnote reference.',
       );
     }
-    const rawName = inner.substring(0, result.end);
+    const rawName = inner.substring(0, end);
     if (!rawName) {
       this.error(
         'INVALID_FOOTNOTE_REF',
@@ -874,7 +772,7 @@ class InlineReader extends Lexer {
     this.incrementColumn(1); // ]
     this.tokens.push(this.tokEnd(tok));
 
-    return inner.substring(result.end + 1);
+    return inner.substring(end + 1);
   }
 
   handleVariableRef(value, variable) {

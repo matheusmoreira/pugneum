@@ -68,7 +68,6 @@ const nonAsciiWhitespaceRe =
 const footnoteIdentifierRe = /^[A-Za-z0-9_-]+$/;
 
 const bracketPairs = {'(': ')', '{': '}', '[': ']'};
-const closingBrackets = {')': '(', '}': '{', ']': '['};
 
 const parenShorthands = [
   {
@@ -265,77 +264,19 @@ function retainAttributeInterpolationSource(target, value, source) {
   });
 }
 
-/**
- * Advance past one character inside a quote-aware bracket scan.
- * Handles escape sequences and quote toggling.
- *
- * @param {string} str - The string being scanned
- * @param {number} i - Current index
- * @param {string|null} quote - Current quote character, or null if not in a quote
- * @returns {{i: number, quote: string|null}} Updated index and quote state
- */
-function scanChar(str, i, quote) {
-  const c = str[i];
-
-  if (quote) {
-    if (c === '\\') return {i: i + 2, quote};
-    if (c === quote) return {i: i + 1, quote: null};
-    return {i: i + 1, quote};
-  }
-
-  if (c === '\\') return {i: i + 2, quote: null};
-
-  if (c === "'" || c === '"') {
-    return {i: i + 1, quote: c};
-  }
-
-  return {i: i + 1, quote: null};
-}
-
-function throwUnclosed(end, i, quoteStart) {
-  const err = new Error(
-    'The end of the string reached with no closing bracket ' + end + ' found.',
-  );
-  err.code = 'CHARACTER_PARSER:END_OF_STRING_REACHED';
-  err.index = i;
-  if (quoteStart >= 0) err.quoteStart = quoteStart;
-  throw err;
-}
-
-/**
- * Find the closing bracket in an expression context (attributes, mixin args).
- * Quotes are string delimiters; backslash escaping inside quotes.
- */
-function parseExpressionUntil(str, end, start) {
+// Only parentheses delimit the attribute list. Validate other brackets
+// once the list is complete so an unclosed list gets its own diagnostic.
+function findAttributeEnd(str, start) {
   let depth = 1;
-  let i = start;
-  let quote = null;
-  let quoteStart = -1;
-  const open = closingBrackets[end];
-
-  while (i < str.length) {
+  for (let i = start; i < str.length; i++) {
     const c = str[i];
-
-    if (quote || c === "'" || c === '"') {
-      const wasQuoted = quote !== null;
-      if (!wasQuoted) quoteStart = i;
-      ({i, quote} = scanChar(str, i, quote));
-      if (wasQuoted && quote === null) quoteStart = -1;
-      continue;
-    }
-
-    if (c === open) {
-      depth++;
-    } else if (c === end) {
-      depth--;
-      if (depth === 0) {
-        return {end: i, src: str.substring(start, i)};
-      }
-    }
-    i++;
+    if (c === "'" || c === '"') {
+      i = findClosingQuote(str, c, i + 1);
+      if (i === -1) return -1;
+    } else if (c === '(') depth++;
+    else if (c === ')' && --depth === 0) return i;
   }
-
-  throwUnclosed(end, i, quoteStart);
+  return -1;
 }
 
 // Quoting cooks every escaped character. Only markers that were live in the
@@ -440,48 +381,19 @@ function scanMixinArguments(str, start, frame, args) {
   return -1;
 }
 
-/**
- * Check if brackets are properly nested in the given expression string.
- * Returns true if nesting is incorrect (unbalanced brackets).
- *
- * @param {string} str - The expression to check
- * @returns {boolean}
- */
-function isNesting(str) {
+function hasMismatchedBrackets(str) {
   const stack = [];
-  let quote = null;
-  let i = 0;
-
-  while (i < str.length) {
+  for (let i = 0; i < str.length; i++) {
     const c = str[i];
-
-    if (quote || c === "'" || c === '"') {
-      ({i, quote} = scanChar(str, i, quote));
-      continue;
-    }
-
-    if (bracketPairs[c]) {
-      stack.push(bracketPairs[c]);
-    } else if (closingBrackets[c]) {
-      if (stack.length === 0 || stack.pop() !== c) {
-        return true;
-      }
-    }
-    i++;
+    if (c === "'" || c === '"') {
+      i = findClosingQuote(str, c, i + 1);
+      if (i === -1) return true;
+    } else if (bracketPairs[c]) stack.push(bracketPairs[c]);
+    else if (')}]'.includes(c) && stack.pop() !== c) return true;
   }
-
-  return stack.length !== 0 || quote !== null;
+  return stack.length !== 0;
 }
 
-/**
- * Find the closing quote in a string, respecting backslash escapes.
- * Returns the index of the closing quote, or -1 if not found.
- *
- * @param {string} str - The string to search within
- * @param {string} quote - The quote character to find (' or ")
- * @param {number} start - The index to start searching from (after the opening quote)
- * @returns {number}
- */
 function findClosingQuote(str, quote, start) {
   for (let i = start; i < str.length; i++) {
     if (str[i] === '\\' && i + 1 < str.length) {
@@ -713,7 +625,7 @@ class Lexer {
   }
 
   assertNestingCorrect(exp) {
-    if (isNesting(exp)) {
+    if (hasMismatchedBrackets(exp)) {
       this.error(
         'INCORRECT_NESTING',
         'Nesting must match on expression `' + exp + '`',
@@ -856,24 +768,6 @@ class Lexer {
 
     this.consume(padding[0].length);
     this.incrementColumn(padding[0].length);
-  }
-
-  attributeListEnd() {
-    try {
-      return parseExpressionUntil(this.input, ')', 1).end;
-    } catch (ex) {
-      if (ex.index !== undefined) {
-        this.advanceLocation(this.input.slice(0, ex.index));
-      }
-      if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') {
-        this.unclosedField = true;
-        this.error(
-          'NO_END_BRACKET',
-          'The end of the string reached with no closing bracket ) found.',
-        );
-      }
-      throw ex;
-    }
   }
 
   scanIndentation() {
@@ -2020,7 +1914,15 @@ class Lexer {
 
     if ('(' === this.input.charAt(0)) {
       tok = this.tok('start-attributes');
-      const index = this.attributeListEnd();
+      const index = findAttributeEnd(this.input, 1);
+      if (index === -1) {
+        this.advanceLocation(this.input);
+        this.unclosedField = true;
+        this.error(
+          'NO_END_BRACKET',
+          'The end of the string reached with no closing bracket ) found.',
+        );
+      }
       let str = this.input.slice(1, index);
 
       this.incrementColumn(1);
@@ -2286,12 +2188,11 @@ module.exports = {
   horizontalWhitespaceRe,
   isInlineStart,
   parenShorthandBySigil,
-  parseExpressionUntil,
+  findAttributeEnd,
   parseVariableAt,
   findClosingQuote,
   readLeadingField,
   retainAttributeInterpolationSource,
-  throwUnclosed,
   trimAsciiWhitespaceStart,
   validVariableAt,
   whitespaceRe,

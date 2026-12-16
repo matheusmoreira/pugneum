@@ -931,6 +931,18 @@ test('directive padding advances physical EOF without widening meaningful tokens
     }
 });
 
+test('footnote continuations count all stripped spaces and tabs in source columns', () => {
+  const tokens = lex('p ^[a]\nfootnotes\n\ta\n\t\t  *(note)');
+  const body = tokens.find((token) => token.val === '*(note)');
+  assert.deepEqual(body.loc.start, {line: 4, column: 5});
+  assert.deepEqual(body.loc.end, {line: 4, column: 12});
+  assert.throws(() => pg.render('p ^[a]\nfootnotes\n  a\n    \t*(note'), {
+    code: 'PUGNEUM:NO_END_BRACKET',
+    line: 4,
+    column: 6,
+  });
+});
+
 test('definition block EOF follows raw padding while reference tokens use actual indentation', () => {
   for (const newline of ['\n', '\r\n'])
     for (const indent of ['  ', '\t']) {

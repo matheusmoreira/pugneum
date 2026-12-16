@@ -1397,9 +1397,9 @@ class Lexer {
       } else {
         // Continuation line of the current definition.
         this.incrementLine(1);
-        const continuation = line.raw.slice(defIndent).replace(/^[ \t]+/, '');
+        const continuation = trimAsciiWhitespaceStart(line.raw);
         this.tokens.push(this.tokEnd(this.tok('newline')));
-        this.incrementColumn(line.indent);
+        this.incrementColumn(line.raw.length - continuation.length);
         this.addText(continuation);
       }
     }

@@ -94,6 +94,8 @@ function walkAST(ast, before, after, options) {
   assertRootNode(ast);
   options = normalizeOptions(options);
   const context = createWalkContext(options);
+  context.before = before;
+  context.after = after;
   context.ancestors = new Map();
   for (const parent of context.parentSeed || context.parents) {
     if (isNode(parent)) addAncestor(context, parent);
@@ -115,26 +117,14 @@ function walkAST(ast, before, after, options) {
 
   let result;
   if (!context.callerParents) {
-    result = walkNode(
-      ast,
-      before,
-      after,
-      context,
-      rootAttachment(ast, context),
-    );
+    result = walkNode(ast, context, rootAttachment(ast, context));
   } else {
     const suspendedParents = context.callerParents.slice();
     const suspendedSeed = activeParentSeeds.get(context.callerParents);
     setParents(context.callerParents, context.parentSeed);
     activeParentSeeds.set(context.callerParents, context.parentSeed);
     try {
-      result = walkNode(
-        ast,
-        before,
-        after,
-        context,
-        rootAttachment(ast, context),
-      );
+      result = walkNode(ast, context, rootAttachment(ast, context));
     } finally {
       setParents(context.callerParents, suspendedParents);
       if (suspendedSeed)
@@ -162,35 +152,15 @@ function setParents(target, values) {
   for (const value of values) target.push(value);
 }
 
-function walkNode(ast, before, after, context, attachment) {
+function walkNode(ast, context, attachment) {
   if (context.stopped) return ast;
   assertStructure(context, ast);
 
-  const parents = context.parents;
+  const {parents, before, after} = context;
   const currentDepth = Math.max(0, parents.length - context.parentSeedLength);
-  // Controllers are synchronous and expire with their callback. Private active
-  // membership remains stable for that lifetime, independently of public
-  // parent-array edits or a nested traversal's temporary parent view.
-  const forbiddenReplacementNodes = context.ancestors;
-
   if (before) {
-    const hook = invokeHook(
-      before,
-      ast,
-      attachment,
-      context,
-      currentDepth,
-      forbiddenReplacementNodes,
-    );
-    const replacement = applyReplacementRequest(
-      hook.request,
-      ast,
-      before,
-      after,
-      context,
-      attachment,
-    );
-    if (replacement.applied) return replacement.value;
+    const hook = invokeHook(before, ast, attachment, context, currentDepth);
+    if (hook.applied) return hook.value;
     if (context.stopped || hook.result === false) return ast;
   }
 
@@ -208,37 +178,31 @@ function walkNode(ast, before, after, context, attachment) {
         commitAttachment(
           ast,
           'nodes',
-          walkAndMergeNodes(
-            listSnapshot(context, ast, 'nodes'),
-            before,
-            after,
-            context,
-            null,
-          ),
+          walkAndMergeNodes(listSnapshot(context, ast, 'nodes'), context, null),
           context,
         );
         break;
       case 'Filter':
-        walkOptionalChild(ast, 'block', 'Block', before, after, context);
+        walkOptionalChild(ast, 'block', 'Block', context);
         break;
       case 'Mixin':
         if (ast.call) {
-          walkOptionalChild(ast, 'block', null, before, after, context);
+          walkOptionalChild(ast, 'block', null, context);
         } else {
-          walkRequiredChild(ast, 'block', null, before, after, context);
+          walkRequiredChild(ast, 'block', null, context);
         }
         break;
       case 'Tag':
       case 'InterpolatedTag':
       case 'BlockComment':
-        walkRequiredChild(ast, 'block', null, before, after, context);
+        walkRequiredChild(ast, 'block', null, context);
         break;
       case 'Include':
-        walkRequiredChild(ast, 'block', 'Block', before, after, context);
-        walkRequiredChild(ast, 'file', 'FileReference', before, after, context);
+        walkRequiredChild(ast, 'block', 'Block', context);
+        walkRequiredChild(ast, 'file', 'FileReference', context);
         break;
       case 'Extends':
-        walkRequiredChild(ast, 'file', 'FileReference', before, after, context);
+        walkRequiredChild(ast, 'file', 'FileReference', context);
         break;
       case 'RawInclude':
         assertField(ast, 'filters', Array.isArray(ast.filters), 'an array');
@@ -247,21 +211,19 @@ function walkNode(ast, before, after, context, attachment) {
           'filters',
           walkAndMergeNodes(
             listSnapshot(context, ast, 'filters'),
-            before,
-            after,
             context,
             'IncludeFilter',
           ),
           context,
         );
-        walkRequiredChild(ast, 'file', 'FileReference', before, after, context);
+        walkRequiredChild(ast, 'file', 'FileReference', context);
         break;
       case 'ReferenceLink':
       case 'ReferenceImage':
-        walkRequiredChild(ast, 'block', 'Block', before, after, context);
+        walkRequiredChild(ast, 'block', 'Block', context);
         break;
       case 'FootnoteRef':
-        walkOptionalChild(ast, 'block', null, before, after, context);
+        walkOptionalChild(ast, 'block', null, context);
         break;
       case 'Footnotes':
         assertField(
@@ -272,13 +234,11 @@ function walkNode(ast, before, after, context, attachment) {
         );
         walkFootnoteDefinitions(
           listSnapshot(context, ast, 'definitions'),
-          before,
-          after,
           context,
         );
         break;
       case 'Given':
-        walkRequiredChild(ast, 'block', 'Block', before, after, context);
+        walkRequiredChild(ast, 'block', 'Block', context);
         break;
       case 'Toc':
       case 'References':
@@ -291,7 +251,7 @@ function walkNode(ast, before, after, context, attachment) {
         break;
       case 'FileReference':
         if (context.includeDependencies) {
-          walkOptionalChild(ast, 'ast', 'Block', before, after, context);
+          walkOptionalChild(ast, 'ast', 'Block', context);
         }
         break;
       default:
@@ -310,23 +270,8 @@ function walkNode(ast, before, after, context, attachment) {
   }
 
   if (after && !context.stopped) {
-    const hook = invokeHook(
-      after,
-      ast,
-      attachment,
-      context,
-      currentDepth,
-      forbiddenReplacementNodes,
-    );
-    const replacement = applyReplacementRequest(
-      hook.request,
-      ast,
-      before,
-      after,
-      context,
-      attachment,
-    );
-    if (replacement.applied) return replacement.value;
+    const hook = invokeHook(after, ast, attachment, context, currentDepth);
+    if (hook.applied) return hook.value;
   }
   return ast;
 }
@@ -355,14 +300,7 @@ function assertRevisitAncestors(context) {
   }
 }
 
-function invokeHook(
-  hook,
-  ast,
-  attachment,
-  context,
-  currentDepth,
-  forbiddenReplacementNodes,
-) {
+function invokeHook(hook, ast, attachment, context, currentDepth) {
   let active = true;
   let request = null;
 
@@ -392,7 +330,6 @@ function invokeHook(
       attachment,
       context,
       currentDepth,
-      forbiddenReplacementNodes,
     );
     request = {kind, ownership, value: replacement};
   }
@@ -412,26 +349,18 @@ function invokeHook(
     },
   });
 
+  let result;
   try {
-    const result = hook(ast, replace, context.control);
+    result = hook(ast, replace, context.control);
     assertStructure(context, ast);
-    return {request, result};
   } finally {
     active = false;
   }
+  if (!request || request.kind === 'self') return {applied: false, result};
+  return applyReplacementRequest(request, ast, context, attachment);
 }
 
-function applyReplacementRequest(
-  request,
-  ast,
-  before,
-  after,
-  context,
-  attachment,
-) {
-  if (!request || request.kind === 'self') {
-    return {applied: false};
-  }
+function applyReplacementRequest(request, ast, context, attachment) {
   for (const snapshots of Object.values(request.ownership.structures)) {
     for (const [value, snapshot] of snapshots) assertSnapshot(value, snapshot);
   }
@@ -448,8 +377,6 @@ function applyReplacementRequest(
     if (Array.isArray(request.value)) {
       const value = walkAndMergeNodes(
         {value: request.value, items: request.ownership.roots},
-        before,
-        after,
         context,
         attachment.expectedType,
       );
@@ -459,7 +386,7 @@ function applyReplacementRequest(
     }
     return {
       applied: true,
-      value: walkNode(request.value, before, after, context, attachment),
+      value: walkNode(request.value, context, attachment),
     };
   }
   return {applied: true, value: request.value};
@@ -471,7 +398,6 @@ function validateReplacement(
   attachment,
   context,
   currentDepth,
-  forbiddenReplacementNodes,
 ) {
   const isArray = Array.isArray(replacement);
   if (isArray && !attachment.arrayAllowed) {
@@ -485,7 +411,7 @@ function validateReplacement(
   const forbiddenNodes = {
     has(value) {
       return (
-        forbiddenReplacementNodes.has(value) ||
+        context.ancestors.has(value) ||
         (context.ownedObjects.has(value) && !outgoing.has(value))
       );
     },
@@ -574,13 +500,7 @@ function activeListMember(context, edge) {
   return member;
 }
 
-function walkAndMergeNodes(
-  {value: nodes, items},
-  before,
-  after,
-  context,
-  expectedType,
-) {
+function walkAndMergeNodes({value: nodes, items}, context, expectedType) {
   let merged;
   const attachment = {arrayAllowed: true, expectedType};
   const edge = {
@@ -594,7 +514,7 @@ function walkAndMergeNodes(
     for (let index = 0; index < nodes.length; index++) {
       edge.index = index;
       const node = activeListMember(context, edge);
-      const result = walkNode(node, before, after, context, attachment);
+      const result = walkNode(node, context, attachment);
       if (Array.isArray(result)) {
         if (!merged) merged = nodes.slice(0, index);
         for (const replacement of result) merged.push(replacement);
@@ -619,12 +539,7 @@ function walkAndMergeNodes(
   }
 }
 
-function walkFootnoteDefinitions(
-  {value: definitions, items},
-  before,
-  after,
-  context,
-) {
+function walkFootnoteDefinitions({value: definitions, items}, context) {
   const edge = {
     kind: 'definitions',
     list: definitions,
@@ -639,8 +554,6 @@ function walkFootnoteDefinitions(
         activeListMember(context, edge),
         'block',
         'Block',
-        before,
-        after,
         context,
         true,
       );
@@ -654,8 +567,6 @@ function walkRequiredChild(
   parent,
   field,
   expectedType,
-  before,
-  after,
   context,
   definition = false,
 ) {
@@ -671,7 +582,7 @@ function walkRequiredChild(
   commitAttachment(
     parent,
     field,
-    walkNode(child, before, after, context, {
+    walkNode(child, context, {
       arrayAllowed: false,
       expectedType,
     }),
@@ -825,16 +736,9 @@ function structuralMutation(node, path) {
   );
 }
 
-function walkOptionalChild(
-  parent,
-  field,
-  expectedType,
-  before,
-  after,
-  context,
-) {
+function walkOptionalChild(parent, field, expectedType, context) {
   if (parent[field] == null) return;
-  walkRequiredChild(parent, field, expectedType, before, after, context);
+  walkRequiredChild(parent, field, expectedType, context);
 }
 
 function createTraversalControl(context) {
@@ -1380,15 +1284,8 @@ function validateNodeShape(node, type, path, state) {
       break;
     }
     case 'Tag':
-      expectTagName(node, 'name', path, state);
-      validateAttributes(node, 'attrs', path, state);
-      expectOptionalArray(node, 'attributeBlocks', path, state);
-      expectOptionalBoolean(node, 'isInline', path, state);
-      expectOptionalBoolean(node, 'selfClosing', path, state);
-      addNode(node, 'block', path, children, state);
-      break;
     case 'InterpolatedTag':
-      expectTagName(node, 'expr', path, state);
+      expectTagName(node, type === 'Tag' ? 'name' : 'expr', path, state);
       validateAttributes(node, 'attrs', path, state);
       expectOptionalArray(node, 'attributeBlocks', path, state);
       expectOptionalBoolean(node, 'isInline', path, state);
@@ -1546,6 +1443,17 @@ function addNodeArray(node, field, path, children, state, expectedType) {
   }
 }
 
+function expectRecordString(record, field, path, state) {
+  if (typeof record[field] !== 'string')
+    throw validationError(
+      state,
+      'shape',
+      path + '.' + field,
+      'expected a string',
+      record,
+    );
+}
+
 function validateAttributes(node, field, path, state) {
   const attrs = expectArray(node, field, path, state);
   for (let index = 0, length = attrs.length; index < length; index++) {
@@ -1562,15 +1470,7 @@ function validateAttributes(node, field, path, state) {
       index,
     );
     validateLocation(attr, attrPath, state);
-    if (typeof attr.name !== 'string') {
-      throw validationError(
-        state,
-        'shape',
-        attrPath + '.name',
-        'expected a string',
-        attr,
-      );
-    }
+    expectRecordString(attr, 'name', attrPath, state);
     const val = attr.val;
     if (typeof val !== 'string' && val !== true) {
       throw validationError(
@@ -1614,15 +1514,7 @@ function validateMixinArguments(node, call, path, state) {
       node,
       'MixinParameter',
     );
-    if (typeof argument.name !== 'string') {
-      throw validationError(
-        state,
-        'shape',
-        argumentPath + '.name',
-        'expected a string',
-        argument,
-      );
-    }
+    expectRecordString(argument, 'name', argumentPath, state);
     const fallback = argument.default;
     if (fallback !== undefined && typeof fallback !== 'string') {
       throw validationError(
@@ -1652,15 +1544,7 @@ function validateFootnoteDefinitions(node, path, children, state) {
     if (state.structureObserver)
       state.structureObserver.definition(definition, definitionPath);
     validateLocation(definition, definitionPath, state);
-    if (typeof definition.name !== 'string') {
-      throw validationError(
-        state,
-        'shape',
-        definitionPath + '.name',
-        'expected a string',
-        definition,
-      );
-    }
+    expectRecordString(definition, 'name', definitionPath, state);
     const body = definition.block;
     if (!isNode(body) || body.type !== 'Block') {
       throw validationError(
@@ -1696,24 +1580,8 @@ function validateReferenceDefinitions(node, path, state) {
       'ReferenceDefinition',
     );
     validateLocation(definition, definitionPath, state);
-    if (typeof definition.name !== 'string') {
-      throw validationError(
-        state,
-        'shape',
-        definitionPath + '.name',
-        'expected a string',
-        definition,
-      );
-    }
-    if (typeof definition.url !== 'string') {
-      throw validationError(
-        state,
-        'shape',
-        definitionPath + '.url',
-        'expected a string',
-        definition,
-      );
-    }
+    expectRecordString(definition, 'name', definitionPath, state);
+    expectRecordString(definition, 'url', definitionPath, state);
     const fallback = definition.defaultText;
     if (fallback != null && typeof fallback !== 'string') {
       throw validationError(

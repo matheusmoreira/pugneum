@@ -10,6 +10,28 @@ const filter = require('pugneum-filterer');
 const link = require('pugneum-linker');
 const pg = require('../');
 
+test('excessive depth after mixin expansion has a located compiler diagnostic', () => {
+  const chain = '  ' + 'div: '.repeat(walk.MAX_AST_DEPTH / 4);
+  const source = [
+    'mixin inner',
+    chain + '| Body',
+    'mixin outer',
+    chain + '+inner',
+    '+outer',
+  ].join('\n');
+  assert.throws(
+    () => pg.render(source, {filename: 'depth.pg'}),
+    (error) => {
+      const record = error.toJSON();
+      assert.equal(record.code, 'PUGNEUM:INVALID_AST');
+      assert.equal(record.location.filename, 'depth.pg');
+      assert.equal(record.location.line, 2);
+      assert.equal(error.source, source);
+      return true;
+    },
+  );
+});
+
 test('each call owns the given body retained by a comment after filtering', () => {
   for (const buffer of [true, false])
     for (const supplied of [false, true])

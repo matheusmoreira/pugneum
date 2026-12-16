@@ -212,21 +212,16 @@ function lintDocument(ast, sources) {
 
 const DEFAULT_MAX_LINK_DEPTH = assemble.DEFAULT_MAX_DEPTH;
 
-module.exports = link;
-
 // Staged callers can run filters between assembly and document resolution.
 function link(ast, options) {
-  options = prepareLink(ast, options);
-  return resolveDocument(assemble(ast, options), options);
+  return runStage(ast, options, (root, settings) =>
+    resolveDocument(assemble(root, settings), settings),
+  );
 }
 
-// Assembly only: template inheritance (extends/blocks) + includes. No reference/
-// footnote/toc resolution and no whole-document lint — those run later, in
-// resolve(), over the fully assembled + filtered tree.
-link.assemble = function (ast, options) {
-  options = prepareLink(ast, options);
-  return assemble(ast, options);
-};
+link.assemble = (ast, options) => runStage(ast, options, assemble);
+link.resolve = (ast, options) => runStage(ast, options, resolveDocument);
+module.exports = link;
 
 // Document-level resolution over the final assembled + filtered tree: references,
 // then TOC, then footnotes, then the whole-document lint. resolveToc must run
@@ -258,11 +253,8 @@ function resolveDocument(ast, options) {
   }
   return ast;
 }
-link.resolve = function (ast, options) {
-  return resolveDocument(ast, prepareLink(ast, options));
-};
 
-function prepareLink(ast, options) {
+function runStage(ast, options, stage) {
   const normalized = normalizeOptions(ast, options);
   assemble.validateRoot(ast, normalized);
   try {
@@ -272,11 +264,11 @@ function prepareLink(ast, options) {
       locate: (_, coordinates) => makeError.location(coordinates, normalized),
       maxDepth: MAX_AST_DEPTH,
     });
+    return stage(ast, normalized);
   } catch (failure) {
     if (failure?.code !== 'INVALID_AST') throw failure;
     error('INVALID_AST', failure.message, failure, normalized);
   }
-  return normalized;
 }
 
 function normalizeOptions(ast, options = {}) {

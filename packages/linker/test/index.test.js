@@ -1969,9 +1969,10 @@ describe('public boundary, depth, and ownership contracts', () => {
     const ast = parse(lex(source, options), options);
     walk.validate(ast, {maxDepth: walk.MAX_AST_DEPTH});
     assert.throws(() => link.resolve(ast, options), {
-      code: 'INVALID_AST',
-      kind: 'depth',
+      code: 'PUGNEUM:INVALID_AST',
+      msg: /structural depth exceeds maximum/,
       filename: options.filename,
+      source,
       line: depth + 2,
     });
   });

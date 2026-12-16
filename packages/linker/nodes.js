@@ -171,10 +171,8 @@ function copySyntax(root, compilation, location, detail, defer) {
           out.raw = Buffer.from(value.raw);
         }
         // Preserve lazy decoding for binary include filters.
-        Object.defineProperty(out, 'str', {
-          enumerable: true,
-          get: () => value.str,
-        });
+        const str = Object.getOwnPropertyDescriptor(value, 'str');
+        if (str) Object.defineProperty(out, 'str', str);
       }
     }
     for (const key of annotations) {

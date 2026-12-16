@@ -1417,6 +1417,33 @@ describe('applyYield clones the passed block per yield site', () => {
     assert.strictEqual(dup.length, 0);
   });
 
+  test('each copied raw include decodes its own bytes while keeping the original source', () => {
+    for (const [layout, entry] of [
+      ['yield\nyield', 'include layout.pg'],
+      ['block body\nblock body', 'extends layout.pg\nblock body'],
+    ]) {
+      const {linked, options} = linkSource(
+        entry + '\n  include:text data.txt',
+        {
+          filename: '/virtual/main.pg',
+          basedir: '/virtual',
+          read: (name) => (name.endsWith('.pg') ? layout : 'book'),
+        },
+        link.assemble,
+      );
+      const files = [];
+      walk(linked, (node) => {
+        if (node.type === 'RawInclude') files.push(node.file);
+      });
+      files[0].raw[0] = 99;
+      assert.deepEqual(
+        files.map((file) => file.str),
+        ['cook', 'book'],
+      );
+      assert.equal(options.sources[files[0].fullPath], 'book');
+    }
+  });
+
   test('raw include bytes remain independent Buffers at every yield site', () => {
     var payload = Buffer.from([0x00, 0x26, 0x3c, 0xff]);
     var files = {

@@ -510,10 +510,10 @@ function attachLazyText(file, sources, entry) {
     get() {
       const original = originalText(entry, filename);
       writeOwn(sources, filename, original);
-      const value = file.raw.equals(entry.raw)
+      const value = this.raw.equals(entry.raw)
         ? original
-        : decodeSource(file.raw, filename);
-      writeOwn(file, 'str', value);
+        : decodeSource(this.raw, filename);
+      writeOwn(this, 'str', value);
       return value;
     },
   });

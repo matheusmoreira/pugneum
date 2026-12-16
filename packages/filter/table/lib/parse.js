@@ -5,9 +5,13 @@ const error = require('pugneum-error');
 const borders = /^(?:┌─+(?:┬─+)*┐|└─+(?:┴─+)*┘|╔═+(?:╦═+)*╗|╚═+(?:╩═+)*╝)$/;
 const order = {thead: 0, tbody: 1, tfoot: 2};
 
+function trimSpaces(value) {
+  return value.replace(/^ +| +$/g, '');
+}
+
 // Only table delimiters have special meaning here. Cell prose has no grammar.
 function splitRow(line, location) {
-  const box = /^[│║].*[│║]$/.test(line);
+  const box = /^[│║].*[│║]$/s.test(line);
   if (/^├[─┼]+┤$/.test(line)) line = line.replace(/[├┼┤]/g, '|');
   if (/^╠[═╬]+╣$/.test(line)) line = line.replace(/[╠╬╣]/g, '|');
   const cells = [];
@@ -19,7 +23,7 @@ function splitRow(line, location) {
     if (c === '\\' && ['|', '\\', '│', '║'].includes(line[i + 1])) {
       cell += line[++i];
     } else if (c === '|' || (box && (c === '│' || c === '║'))) {
-      if (separated || cell.trim()) cells.push(cell.trim());
+      if (separated || cell) cells.push(trimSpaces(cell));
       cell = '';
       separated = true;
       const double = c === '|' && line[i + 1] === '|';
@@ -33,7 +37,7 @@ function splitRow(line, location) {
       if (double) i++;
     } else cell += c;
   }
-  if (cell.trim()) cells.push(cell.trim());
+  if (cell) cells.push(trimSpaces(cell));
   if (!separated || !cells.length)
     throw error(
       'INVALID_TABLE_LINE',
@@ -83,7 +87,7 @@ module.exports = function parseTable(text, body, invocation) {
   }
 
   for (const [index, raw] of text.split(/\r\n?|\n/).entries()) {
-    const line = raw.trim();
+    const line = trimSpaces(raw);
     if (!line || borders.test(line)) continue;
     const first = !location;
     location = {
@@ -91,8 +95,8 @@ module.exports = function parseTable(text, body, invocation) {
       line: (body.line ?? 1) + index,
       column: (body.column ?? 1) + raw.indexOf(line),
     };
-    if (first && /^caption\s/.test(line)) {
-      caption = line.slice(7).trim();
+    if (first && line.startsWith('caption ')) {
+      caption = trimSpaces(line.slice(8));
       continue;
     }
     if (Object.hasOwn(order, line)) {

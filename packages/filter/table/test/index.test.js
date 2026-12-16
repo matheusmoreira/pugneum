@@ -17,6 +17,25 @@ test('emits literal HTML cells with a literal caption', () => {
   );
 });
 
+test('only ASCII spaces pad cells, rows and captions', () => {
+  for (const value of ['\u00a0', '\t', '\u3000', 'a\u2028b', '\t你好\u00a0']) {
+    const expected =
+      '<table><caption>' +
+      value +
+      '</caption><tbody><tr><td>A</td><td>' +
+      value +
+      '</td></tr></tbody></table>';
+    for (const row of [
+      '| A | ' + value,
+      'A | ' + value + ' |',
+      '│ A │ ' + value + ' │',
+    ])
+      assert.equal(
+        render('  caption  ' + value + '  \n  ' + row + '  '),
+        expected,
+      );
+  }
+});
 test('escapes attributes supplied on the table invocation', () => {
   assert.match(
     render('a|b', {filename: 'a.pg', class: 'a&"b', hidden: true, skip: false}),

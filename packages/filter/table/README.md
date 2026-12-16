@@ -37,6 +37,7 @@ errors.
 ## Table syntax
 
 - Separate cells with | and rows with newlines. Leading and trailing pipes are optional.
+- Ordinary spaces pad rows, cells and captions. Tabs and Unicode spaces are literal text.
   Escape a pipe with \| and a backslash with \\. Quotes and brackets are literal.
 - Start with a caption line such as "caption Results" to label the table.
 - A row of at least three dashes per column makes the preceding rows column headers.

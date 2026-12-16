@@ -329,6 +329,17 @@ test('quoted resource punctuation remains literal during boundary discovery', ()
   }
 });
 
+test('a pipeless body cannot swallow a colon expansion', () => {
+  for (const source of ['p.: em Heading', '+x.: +missing']) {
+    assert.throws(() => pg.render(source), {
+      code: 'PUGNEUM:INVALID_TOKEN',
+      line: 1,
+      column: source.indexOf(':') + 1,
+    });
+  }
+  assert.equal(pg.render('p: .\n  Heading'), '<p>Heading</p>');
+});
+
 test('colon expansions folded across lines retain later pipeless newlines and spans', () => {
   for (const punctuation of ['(', ')']) {
     const child = `b(title="${punctuation}") here) end`;

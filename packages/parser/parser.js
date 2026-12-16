@@ -667,7 +667,10 @@ class Parser {
 
   // Tags and mixin calls share the same kinds of body.
   tagBody(tag) {
-    const pipeless = this.accept('dot');
+    if (this.peek().type === 'dot') {
+      tag.block = this.parseDot();
+      return tag;
+    }
 
     // Optional immediate inline content, colon expression, or mixin variable.
     if (inlineStartTokens.has(this.peek().type)) {
@@ -687,7 +690,6 @@ class Parser {
         case 'indent':
         case 'outdent':
         case 'eos':
-        case 'start-pipeless-text':
         case 'end-interpolation':
           break;
         default:
@@ -704,10 +706,7 @@ class Parser {
     // Line separators before an optional body.
     while ('newline' === this.peek().type) this.advance();
 
-    // Dot syntax owns a pipeless body; otherwise accept an ordinary block.
-    if (pipeless) {
-      tag.block = this.parseTextBlock() || this.createBlock(tag.line);
-    } else if ('indent' === this.peek().type) {
+    if ('indent' === this.peek().type) {
       this.appendParsed(tag.block.nodes, this.block());
     }
 

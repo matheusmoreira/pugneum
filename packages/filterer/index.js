@@ -773,7 +773,7 @@ function acceptGeneratedOutput(
     // A mutable syntax result transfers the invocation itself. Its metadata
     // can still belong to a private graph from an earlier public pass.
     if (validateCopy && !copies && filterFields[role]?.outputs)
-      context.rootProjection?.fixed.add(record);
+      context.sourceState.fixed.add(record);
     if (!validateCopy) inheritLocation(record);
     // Fresh syntax text has no authored body. A previously finalized
     // scalar retains its own origin, subject to the usual value check.
@@ -783,10 +783,12 @@ function acceptGeneratedOutput(
   return {ast, records, inheritLocation, accepted};
 }
 
-function createSourceState(options, root, ownedRegistries) {
+function createSourceState(options, root, retained, ownedRegistries) {
   return {
     next: 1,
     root,
+    retained,
+    fixed: new WeakSet(),
     ownedRegistries,
     options,
     optionsSourcesDescriptor: Object.getOwnPropertyDescriptor(
@@ -803,14 +805,39 @@ function createSourceState(options, root, ownedRegistries) {
 // from the old root must move with it. A nested publisher keeps its local
 // names only while it keeps its map. Final schema validation supplies the
 // coordinates it accepted, including those on attributes and definitions.
-function rootSourceProjection(root, retained, options, fields) {
+function rootSourceProjection(state, fields) {
+  const {root, retained, options, fixed} = state;
+  if (!root) return;
+  // A pass can create its first registry and copy it again before the
+  // root has a binding. Follow the actual destinations of those writes.
+  // A map still published by a nested Block keeps its own declarations.
   const locations = options[filterLocations];
+  const displaced = new Set();
+  const replacedTables = new Set();
+  for (const {sources, origins} of state.entries) {
+    if (sources === options.sources || locations.publisher(sources)) continue;
+    displaced.add(sources);
+    replacedTables.add(origins);
+  }
+  for (const {sources, previous} of state.originDescriptors)
+    if (
+      previous &&
+      (sources === retained ||
+        sources === options.sources ||
+        displaced.has(sources))
+    )
+      replacedTables.add(previous);
+  if (
+    (!retained || options.sources === retained) &&
+    !displaced.size &&
+    !replacedTables.size
+  )
+    return;
+  fixed.add(root);
   const occurrences = [];
   const attachments = syntaxAttachments();
   const references = new Map();
-  const replacedTables = new Set();
   const prototype = Symbol('prototype');
-  const fixed = new WeakSet([root]);
   function remap(node, key, value, context) {
     if (value === undefined) return;
     const descriptor = Object.getOwnPropertyDescriptor(node, key);
@@ -865,7 +892,8 @@ function rootSourceProjection(root, retained, options, fields) {
       const origins = locations.readOrigins(registry);
       if (origins) plan.set(origins, publishedOrigins);
     }
-    alias(aliases, retained);
+    if (retained) alias(aliases, retained);
+    for (const registry of displaced) aliases.set(registry, sources);
     // Earlier writes can replace a table before the registry itself moves.
     // Redirect every displaced table to the final one in this same copy.
     for (const table of replacedTables) aliases.set(table, publishedOrigins);
@@ -1029,6 +1057,11 @@ function rootSourceProjection(root, retained, options, fields) {
       entry.publisher = locations.rootFor(node, type);
       const registry = locations.roots.get(node);
       if (type !== 'Mixin' || !registry || registry === retained) continue;
+      if (displaced.has(registry)) {
+        // An implicit root only becomes a publisher at the end of the pass.
+        entry.publisher ??= registry;
+        continue;
+      }
       const target = entry.publisher === retained ? retained : undefined;
       if (!references.has(registry)) references.set(registry, new Map());
       const groups = references.get(registry);
@@ -1038,14 +1071,6 @@ function rootSourceProjection(root, retained, options, fields) {
   }
   return {
     fields,
-    fixed,
-    // A callback may freeze a previously writable map or table. Registration
-    // has now selected its actual destination and recorded replaced tables.
-    forChanges(state) {
-      for (const {sources, previous} of state.originDescriptors)
-        if (sources === retained && previous) replacedTables.add(previous);
-      if (options.sources !== retained || replacedTables.size) return this;
-    },
     // The validator captures coordinates and incoming fields on occurrences.
     add() {},
     attachment: attachments.add,
@@ -1053,7 +1078,9 @@ function rootSourceProjection(root, retained, options, fields) {
       occurrences.push(entry);
     },
     publish(context) {
-      const view = locations.publicationSources(retained);
+      const view = retained
+        ? locations.publicationSources(retained)
+        : {sources: options.sources};
       selectPublishers();
       const names = view.carrierNames?.get(retained);
       const copies = projectSyntax(context, view.sources);
@@ -1066,7 +1093,8 @@ function rootSourceProjection(root, retained, options, fields) {
         // Extractable declarations and reaccepted outputs from this root
         // follow its new map even when only a source override changed.
         if (
-          own === retained &&
+          own &&
+          (own === retained || displaced.has(own)) &&
           original !== root &&
           (type === 'Mixin' ||
             (type === 'Block' &&
@@ -2366,7 +2394,7 @@ function finalizeTypedFilterOutput(node, context) {
 function hasSourceChanges(context, options) {
   return (
     context.sourceState.entries.length ||
-    (context.rootProjection &&
+    (context.sourceState.retained &&
       options[filterLocations].physicalOverlayChanged())
   );
 }
@@ -2449,7 +2477,8 @@ function transformFilterTree(
     for (const node of context.typedOutputs)
       finalizeTypedFilterOutput(node, context);
   const projection =
-    rootCall && context.rootProjection?.forChanges(context.sourceState);
+    rootCall &&
+    rootSourceProjection(context.sourceState, context.inputs.output);
   if (projection) {
     validation[Symbol.for('pugneum.collectValidatedObjects')] = projection;
     // A read-only root can finish without publishing a new map. Capture
@@ -2461,6 +2490,7 @@ function transformFilterTree(
   } else if (rootCall && context.inputs.retainedCoordinates)
     validation[collectValidatedFields] = context.inputs.output;
   walk.validate(rootCall ? ast : context.inputs.tree(ast), validation);
+  return projection;
 }
 
 function applyFilters(ast, filters, options, context) {
@@ -2528,8 +2558,12 @@ function applyFilters(ast, filters, options, context) {
     Object.defineProperty(options, filterLocations, {value: locations});
     // Save fixed receivers at admission. Whether they need projection can
     // only be established after all callbacks and registrations have run.
-    const rootProjection =
-      retained && rootSourceProjection(ast, retained, options, inputs.output);
+    const sourceState = createSourceState(
+      options,
+      sourceRoot,
+      retained,
+      ownedRegistries,
+    );
     // A saved input belongs to the Text value accepted at preflight.
     // Keep this snapshot separate from the final, rewritten graph.
     walk.validate(ast, {
@@ -2549,7 +2583,7 @@ function applyFilters(ast, filters, options, context) {
             fields,
           );
           ownRecord(ownedNodes, record, parent);
-          if (filterFields[role]?.outputs) rootProjection?.fixed.add(record);
+          if (filterFields[role]?.outputs) sourceState.fixed.add(record);
           if (role === 'FileReference') files.push(record);
         },
       },
@@ -2566,8 +2600,7 @@ function applyFilters(ast, filters, options, context) {
         normalizeMixinContext(options.mixinContext),
       ),
       ownedNodes,
-      sourceState: createSourceState(options, sourceRoot, ownedRegistries),
-      rootProjection,
+      sourceState,
       rollback: {
         nodes: [],
         changes: new WeakMap(),
@@ -2587,7 +2620,7 @@ function applyFilters(ast, filters, options, context) {
   const parents = [];
   const mixinContext = context.mixinContext;
   try {
-    transformFilterTree(
+    const projection = transformFilterTree(
       ast,
       function (node, input) {
         context.compilation.charge(
@@ -2751,8 +2784,8 @@ function applyFilters(ast, filters, options, context) {
         ast[sourceRegistry] !== options.sources
       ) {
         assertCanRetainSources(ast, ast, options);
-        const sources = context.rootProjection
-          ? context.rootProjection.publish(context)
+        const sources = projection
+          ? projection.publish(context)
           : options.sources;
         rememberNode(ast, context);
         const carrier = Object.getOwnPropertyDescriptor(ast, sourceRegistry);
@@ -2762,8 +2795,7 @@ function applyFilters(ast, filters, options, context) {
           value: sources,
         });
         published = sources;
-      } else if (context.rootProjection)
-        context.rootProjection.publishOrigins(context);
+      } else if (projection) projection.publishOrigins(context);
       // Deleting and re-adding an input field changes its enumeration order.
       // Its output type already selects the live children during this pass.
       const retain = retainedProperties(context.rollback.changes);

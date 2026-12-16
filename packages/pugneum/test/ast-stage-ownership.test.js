@@ -12,6 +12,16 @@ const pg = require('../');
 const block = (...nodes) => ({type: 'Block', nodes});
 const text = (val) => ({type: 'Text', val});
 
+function renderAst(ast, warnings = []) {
+  return require('pugneum-renderer')(link.resolve(ast, {warnings}), {warnings});
+}
+
+function imageDocument(source, body) {
+  const ast = parse(lex(source + '\n| ![pic]'));
+  ast.nodes.at(-1).block = body;
+  return ast;
+}
+
 test('a cleared root frame blocks obsolete sources from nested fragments', () => {
   const render = require('pugneum-renderer');
   const filename = 'part.pg';
@@ -69,15 +79,21 @@ test('a cleared root frame blocks obsolete sources from nested fragments', () =>
   }
 });
 
-test('resolved syntax fragments keep literal attribute values across later stages', () => {
+test('resolved and generated fragments keep literal attribute values across later stages', () => {
   const render = require('pugneum-renderer');
   for (const name of ['title', 'class', 'id']) {
-    const part = link.resolve(parse(lex(`p(${name}="\\#{literal}")`)));
+    const generated = `p(${name}="\\#{literal}")`;
+    const part = link.resolve(parse(lex(generated)));
     const expected = `<p ${name}="#{literal}"></p>`;
     assert.equal(render(part), expected);
     assert.equal(render(link.resolve(part)), expected);
+    const wrapper = parse(
+      lex('mixin wrapper(literal)\n  block\n+wrapper(BOUND)'),
+    );
+    wrapper.nodes[0].block = part;
+    assert.equal(renderAst(wrapper), expected);
     const filters = {
-      reuse: {type: 'syntax', filter: () => [part]},
+      reuse: {type: 'pugneum', filter: () => generated},
       outer: {type: 'html', filter: (input) => input},
     };
     for (const source of [
@@ -92,8 +108,8 @@ test('resolved syntax fragments keep literal attribute values across later stage
 
   const filters = {
     reuse: {
-      type: 'syntax',
-      filter: () => [parse(lex('p(title="#{literal}")'))],
+      type: 'pugneum',
+      filter: () => 'p(title="#{literal}")',
     },
     outer: {type: 'html', filter: (input) => input},
   };
@@ -117,22 +133,15 @@ test('image alternatives keep resolved annotation encoding literal', () => {
       ),
     ),
   );
-  const filters = {
-    reuse: {
-      type: 'syntax',
-      filter: () => [
-        {type: 'ReferenceImage', name: 'pic', attrs: [], block: part},
-      ],
-    },
-  };
-  for (const source of [
-    ':reuse',
-    'mixin wrapper(literal)\n  :reuse\n+wrapper(text/html)',
-  ])
-    assert.equal(
-      pg.render('references\n  pic /p\n' + source, {filters}),
-      '<img src="/p" alt="Body">',
-    );
+  const source = 'references\n  pic /p';
+  const direct = imageDocument(source, part);
+  const wrapper = parse(
+    lex(source + '\nmixin wrapper(literal)\n  block\n+wrapper(text/html)'),
+  );
+  wrapper.nodes[1].block = block(direct.nodes.at(-1));
+  for (const ast of [direct, wrapper]) {
+    assert.equal(renderAst(ast), '<img src="/p" alt="Body">');
+  }
 });
 
 test('early filter serialization retains enclosing fragment names and source overrides', () => {
@@ -165,13 +174,9 @@ test('early filter serialization retains enclosing fragment names and source ove
       const seen = [];
       assert.throws(
         () =>
-          pg.render(':host', {
-            sources: {[expected]: 'Second override'},
-            filters: {
-              host: {
-                type: 'syntax',
-                filter: () => (inside ? [outer] : [first, outer]),
-              },
+          filter(
+            inside ? block(outer) : block(first, outer),
+            {
               outer: {type: 'html', filter: (input) => input},
               probe: {
                 type: 'text',
@@ -185,7 +190,8 @@ test('early filter serialization retains enclosing fragment names and source ove
                 },
               },
             },
-          }),
+            {sources: {[expected]: 'Second override'}},
+          ),
         {code, filename: expected, source: 'Second override'},
       );
       assert.deepEqual(seen, [[expected, expected, 'Second override']]);
@@ -257,10 +263,7 @@ test('graph copies preserve physical source and origin readers across stages', (
   for (const copy of [
     (part) => walk(part, null, {clone: true}),
     (part) => load(part, {lex, parse}),
-    (part) =>
-      filter(parsed(':reuse'), {
-        reuse: {type: 'syntax', filter: () => [Object.freeze(part)]},
-      }),
+    (part) => link.assemble(Object.freeze(part)),
   ]) {
     const source = 'img(src=two)';
     const part = filter(parsed(':make'), {
@@ -485,42 +488,47 @@ test('independent walkers retain ownership of an installed template prototype', 
   }
 });
 
-test('a projected private prototype stays owned after its data alias leaves', (t) => {
+test('a copied private prototype stays owned across filtering and rollback', (t) => {
   const walk = require('pugneum-walker');
   const other = independentWalker(t);
-  for (const mode of ['unchanged', 'projected', 'rollback']) {
+  for (const mode of ['unchanged', 'generated', 'rollback']) {
     const donor = filter(parse(lex(':make')), {
       make: {type: 'pugneum', filter: () => 'p Local'},
     });
-    const registry = Object.freeze(filter.sources(donor));
-    donor.anchor = {registry, history: []};
+    donor.anchor = {history: []};
     Object.setPrototypeOf(donor, donor.anchor);
     Object.freeze(donor.nodes[0]);
-    const parent = filter(parse(lex(':bring')), {
-      bring: {type: 'syntax', filter: () => [donor]},
-    });
-    const [root] = parent.nodes[0].nodes;
+    const root = walk(donor, null, {clone: true});
     const prior = root.anchor;
     assert.equal(Object.getPrototypeOf(root), prior);
     delete root.anchor;
     if (mode !== 'unchanged') {
-      const [more] = parse(lex(':more')).nodes;
-      root.nodes.push(more);
+      const [more, later] = parse(lex(':more\n:later')).nodes;
+      root.nodes.push(more, later);
       const publish = () =>
-        filter(root, {more: {type: 'pugneum', filter: () => 'p More'}});
+        filter(root, {
+          more: {type: 'pugneum', filter: () => 'p More'},
+          later: {
+            type: 'text',
+            filter() {
+              if (mode === 'rollback') throw Error('stop');
+              return '';
+            },
+          },
+        });
+      const registry = filter.sources(root);
       if (mode === 'rollback') {
-        Object.defineProperty(root, 'locked', {value: root.registry});
-        assert.throws(publish, {code: 'PUGNEUM:INVALID_AST'});
-        assert.equal(Object.getPrototypeOf(root), prior);
+        assert.throws(publish, {code: 'PUGNEUM:FILTER_ERROR'});
+        assert.equal(filter.sources(root), registry);
         assert.equal(more.type, 'Filter');
-        root.nodes.pop();
+        root.nodes.splice(-2);
       } else {
         publish();
-        assert.notEqual(Object.getPrototypeOf(root), prior);
-        assert.equal(root.registry[more.filename], 'p More');
+        assert.equal(filter.sources(root)[more.filename], 'p More');
+        assert.equal(Object.hasOwn(registry, more.filename), false);
       }
+      assert.equal(Object.getPrototypeOf(root), prior);
     }
-    assert.equal(root.registry, filter.sources(root));
     assert.throws(
       () =>
         walk(
@@ -897,10 +905,11 @@ test('successful AST stages leave foreign diagnostic sources lazy', () => {
   load(ast, options);
   link.resolve(ast, options);
   filter(ast, {}, options);
+  assert.equal(require('pugneum-renderer')(ast, options), 'OK');
   assert.equal(
     pg.render(':emit', {
       ...options,
-      filters: {emit: {type: 'syntax', filter: () => [foreign()]}},
+      filters: {emit: {type: 'pugneum', filter: () => '| OK'}},
     }),
     'OK',
   );
@@ -926,10 +935,7 @@ test('ownership stages retain the scalar value accepted from read-once providers
     (ast) => load(ast, {lex, parse}),
     link.assemble,
     link.resolve,
-    (ast) =>
-      filter(parse(lex(':emit')), {
-        emit: {type: 'syntax', filter: () => ast.nodes},
-      }).nodes[0],
+    link,
   ]) {
     const ast = parse(lex('p Text'));
     const reads = new Set();
@@ -951,7 +957,7 @@ test('ownership stages retain the scalar value accepted from read-once providers
   }
 });
 
-test('assembly and immutable syntax outputs retain inherited attribute blocks and scalar receivers', () => {
+test('assembly and loading retain inherited attribute blocks and scalar receivers', () => {
   const names = new WeakMap();
   const entries = [{value: 'application'}];
   const prototype = {
@@ -972,9 +978,7 @@ test('assembly and immutable syntax outputs retain inherited attribute blocks an
   Object.freeze(tag);
   for (const output of [
     () => link.assemble(block(tag)).nodes[0],
-    () =>
-      filter(parse(lex(':emit')), {emit: {type: 'syntax', filter: () => [tag]}})
-        .nodes[0].nodes[0],
+    () => load(block(tag), {lex, parse}).nodes[0],
   ]) {
     const copy = output();
     assert.equal(copy.name, 'p');
@@ -1071,7 +1075,8 @@ test('linked stages retain source accessor receivers for subsequent render diagn
   const ast = parse(lex(':generated', entry), entry);
   ast.nodes.push(...parse(lex('br child', foreign), foreign).nodes);
   filter(ast, {generated}, {...entry, sources});
-  ast.registryAlias = sources;
+  ast.registryAlias = filter.sources(ast);
+  assert.notEqual(ast.registryAlias, sources);
   for (const stage of [link, link.assemble, link.resolve]) {
     for (const overlay of [undefined, sources, {'foreign.pg': ''}]) {
       const previous = reads;
@@ -1108,7 +1113,8 @@ test('linked stages retain source accessor receivers for subsequent render diagn
     {generated},
     {...foreign, sources: localSources},
   );
-  layout.registryAlias = localSources;
+  layout.registryAlias = filter.sources(layout);
+  assert.notEqual(layout.registryAlias, localSources);
   extending.nodes[0].file.ast = layout;
   const combined = link.assemble(extending);
   const registry = filter.sources(combined);
@@ -1138,8 +1144,9 @@ test('AST ownership stages preserve lazy source and origin providers across grap
     {gen: {type: 'pugneum', filter: () => 'p generated'}},
     {...entry, sources},
   );
-  ast.sourceAlias = sources;
-  ast.originAlias = sources[originsKey];
+  ast.sourceAlias = filter.sources(ast);
+  ast.originAlias = ast.sourceAlias[originsKey];
+  assert.notEqual(ast.sourceAlias, sources);
   const origins = new WeakMap([[ast.originAlias, 'main.pg']]);
   Object.defineProperty(ast.originAlias, 'extra.pg', {
     get() {
@@ -1168,7 +1175,7 @@ test('AST ownership stages preserve lazy source and origin providers across grap
     const copy = stage(ast);
     const registry = filter.sources(copy);
     assert.equal(reads, previous);
-    assert.notEqual(registry, sources);
+    assert.notEqual(registry, ast.sourceAlias);
     assert.equal(registry, copy.sourceAlias);
     assert.equal(registry[originsKey], copy.originAlias);
     assert.notEqual(copy.originAlias, ast.originAlias);
@@ -1235,15 +1242,10 @@ test('heading labels and image alternatives read only rendered syntax edges', ()
     const result = image
       ? {type: 'ReferenceImage', name: 'pic', attrs: [], block: block(span)}
       : span;
-    const source = image
-      ? 'references\n  pic /p\n:emit'
-      : 'toc\nh2#id\n  :emit';
-    const html = pg.render(source, {
-      warnings: [],
-      filters: {
-        emit: {type: 'syntax', filter: () => [result]},
-      },
-    });
+    const ast = parse(lex(image ? 'references\n  pic /p' : 'toc\nh2#id'));
+    if (image) ast.nodes.push(result);
+    else ast.nodes[1].block.nodes.push(result);
+    const html = renderAst(ast);
     assert.match(html, image ? /alt="Visible"/ : /href="#id">Visible<\/a>/);
   }
 });
@@ -1251,10 +1253,9 @@ test('heading labels and image alternatives read only rendered syntax edges', ()
 test('an empty transparent reference label uses its default without dropping authored markup', () => {
   function render(type, ...children) {
     const node = {type, name: 'ref', attrs: [], block: block(...children)};
-    return pg.render('references\n  ref /target Readable\n:emit', {
-      warnings: [],
-      filters: {emit: {type: 'syntax', filter: () => [node]}},
-    });
+    const ast = parse(lex('references\n  ref /target Readable'));
+    ast.nodes.push(node);
+    return renderAst(ast);
   }
   for (const type of ['ReferenceLink', 'ReferenceImage']) {
     assert.equal(render(type, block(block())), render(type));
@@ -1280,17 +1281,16 @@ test('a missing binding omits an image alternative through transparent blocks', 
     const variable = {type: 'Variable', name: 'x?'};
     const warnings = [];
     const source =
-      'references\n  pic /p Default\nmixin image(x?)\n  :emit\n+image';
+      'references\n  pic /p Default\nmixin image(x?)\n  block\n+image';
     const image = {
       type: 'ReferenceImage',
       name: 'pic',
       attrs: [],
       block: block(text('prefix'), grouped ? block(block(variable)) : variable),
     };
-    const html = pg.render(source, {
-      warnings,
-      filters: {emit: {type: 'syntax', filter: () => [image]}},
-    });
+    const ast = parse(lex(source));
+    ast.nodes[1].block = block(image);
+    const html = renderAst(ast, warnings);
     assert.equal(html, '<img src="/p">');
     assert.deepEqual(
       warnings.map((w) => w.code),
@@ -1337,45 +1337,25 @@ test('discarded image-label comments cannot consume mixin slots', () => {
       block: block(body),
     };
     const source =
-      'references\n  pic /p\nmixin card\n  block title\n  :emit\n+card\n' +
+      'references\n  pic /p\nmixin card\n  block title\n+card\n' +
       (named ? '  block absent\n    p supplied' : '  p supplied');
-    assert.throws(
-      () =>
-        pg.render(source, {
-          warnings: [],
-          filters: {emit: {type: 'syntax', filter: () => [image]}},
-        }),
-      {
-        code: named
-          ? 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'
-          : 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
-      },
-    );
+    const ast = parse(lex(source));
+    ast.nodes[1].block.nodes.push(image);
+    assert.throws(() => renderAst(ast), {
+      code: named
+        ? 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'
+        : 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+    });
   }
 });
 
 test('named-only image-label calls ignore discarded caller siblings', () => {
-  const source = 'mixin label\n  block title\nreferences\n  pic /img\n:emit';
+  const source = 'mixin label\n  block title\nreferences\n  pic /img';
   function compile(sibling) {
     const body = parse(
       lex('+label\n  ' + sibling + '\n  block title\n    | Visible'),
     );
-    return pg.render(source, {
-      warnings: [],
-      filters: {
-        emit: {
-          type: 'syntax',
-          filter: () => [
-            {
-              type: 'ReferenceImage',
-              name: 'pic',
-              attrs: [],
-              block: body,
-            },
-          ],
-        },
-      },
-    });
+    return renderAst(imageDocument(source, body));
   }
   for (const hidden of [
     '// note',
@@ -1391,8 +1371,7 @@ test('named-only image-label calls ignore discarded caller siblings', () => {
 });
 
 test('mixin declarations and calls in discarded image-label comments do not execute', () => {
-  const source =
-    'mixin helper\n  p LIVE\nreferences\n  icon /img\n:emit\n+helper';
+  const source = 'mixin helper\n  p LIVE\nreferences\n  icon /img\n+helper';
   for (const hidden of ['mixin helper\n  p HIDDEN', '+missing']) {
     const comment = {
       type: 'BlockComment',
@@ -1406,13 +1385,9 @@ test('mixin declarations and calls in discarded image-label comments do not exec
       attrs: [],
       block: block(text('Label'), comment),
     };
-    assert.equal(
-      pg.render(source, {
-        warnings: [],
-        filters: {emit: {type: 'syntax', filter: () => [label]}},
-      }),
-      '<img src="/img" alt="Label"><p>LIVE</p>',
-    );
+    const ast = parse(lex(source));
+    ast.nodes.splice(2, 0, label);
+    assert.equal(renderAst(ast), '<img src="/img" alt="Label"><p>LIVE</p>');
   }
 });
 
@@ -1440,18 +1415,12 @@ test('image alternatives and mixin slots follow the nested image namespace', () 
     for (const supplied of [false, true]) {
       const source =
         root +
-        'mixin outer(x?)\n  :emit\n+outer' +
+        'mixin outer(x?)\n  block\n+outer' +
         (supplied ? '(Visible)' : '');
       const warnings = [];
-      const html = pg.render(source, {
-        warnings,
-        filters: {
-          emit: {
-            type: 'syntax',
-            filter: () => [image(nested({type: 'Variable', name: 'x?'}))],
-          },
-        },
-      });
+      const ast = parse(lex(source));
+      ast.nodes[1].block = block(image(nested({type: 'Variable', name: 'x?'})));
+      const html = renderAst(ast, warnings);
       assert.equal(
         html,
         mode === 'svg'
@@ -1467,13 +1436,9 @@ test('image alternatives and mixin slots follow the nested image namespace', () 
       nested({type: 'NamedBlock', mode: 'replace', name: 'hidden', nodes: []}),
     );
     const call = parse(lex('+label\n  block hidden\n    | Visible')).nodes[0];
-    const compile = () =>
-      pg.render(root + ':emit', {
-        warnings: [],
-        filters: {
-          emit: {type: 'syntax', filter: () => [declaration, image(call)]},
-        },
-      });
+    const ast = parse(lex(root));
+    ast.nodes.push(declaration, image(call));
+    const compile = () => renderAst(ast);
     if (mode === 'svg')
       assert.equal(compile(), '<img src="/pic" alt="Visible">');
     else assert.throws(compile, {code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'});
@@ -1518,11 +1483,11 @@ test('parameterized MathML annotation encoding selects image-label slots for eac
       ).nodes[0],
     ),
   });
-  const render = (...calls) =>
-    pg.render('references\n  pic /pic\n:emit', {
-      warnings: [],
-      filters: {emit: {type: 'syntax', filter: () => [declaration, ...calls]}},
-    });
+  const render = (...calls) => {
+    const ast = parse(lex('references\n  pic /pic'));
+    ast.nodes.push(declaration, ...calls);
+    return renderAst(ast);
+  };
   assert.equal(
     render(call('text/html', false), call('application/xml', true)),
     '<img src="/pic" alt="Nested label"><img src="/pic" alt="Visible">',
@@ -1626,10 +1591,7 @@ test('ownership copies keep each tag attached to its accepted body', () => {
   for (const stage of [
     link.assemble,
     link.resolve,
-    (ast) =>
-      filter(parse(lex(':emit')), {
-        emit: {type: 'syntax', filter: () => ast.nodes},
-      }),
+    (ast) => load(ast, {lex, parse}),
   ]) {
     const ast = parse(lex('p First\nh2 Second'));
     const bodies = ast.nodes.map((node) => node.block);
@@ -1693,17 +1655,9 @@ test('owned roots, typed bodies and locations share their first accepted reading
     supplied(leaf, 'line', 11);
     assert.equal(stage(block(leaf), {warnings: []}).nodes[0].line, 11);
   }
-  const leaf = text('Value');
-  supplied(leaf, 'line', 11);
-  assert.equal(
-    filter(parse(lex(':output')), {
-      output: {type: 'syntax', filter: () => [leaf]},
-    }).nodes[0].nodes[0].line,
-    11,
-  );
 });
 
-test('frozen syntax fragments retain receiver-backed source frames', () => {
+test('frozen generated fragments retain receiver-backed source frames', () => {
   const content = ':seed\nbr child';
   for (const freeze of [false, true]) {
     const foreign = {filename: 'foreign.pg'};
@@ -1721,87 +1675,74 @@ test('frozen syntax fragments retain receiver-backed source frames', () => {
       {...foreign, sources},
     );
     if (freeze) Object.freeze(fragment);
-    assert.throws(
-      () =>
-        pg.render(':emit', {
-          filename: 'main.pg',
-          filters: {
-            emit: {type: 'syntax', filter: () => [fragment]},
-          },
-        }),
-      {
-        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
-        filename: foreign.filename,
-        line: 2,
-        source: content,
-      },
-    );
+    assert.throws(() => renderAst(block(fragment)), {
+      code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+      filename: foreign.filename,
+      line: 2,
+      source: content,
+    });
   }
 });
 
-test('syntax output inherits coordinates only within its own source', () => {
+test('generated and transformed nodes report coordinates from their own source', () => {
   const source = 'p first\np second\n:emit';
-  for (const filename of ['foreign.pg', 'main.pg', undefined]) {
-    for (const coordinates of [{}, {line: 1}, {column: 4}]) {
+  const filename = 'main.pg';
+  for (const [generated, line, column] of [
+    ['br child', 1, 1],
+    ['section\n  br child', 2, 3],
+  ]) {
+    const options = {
+      filename,
+      sources: {'foreign.pg': 'br foreign'},
+      filters: {emit: {type: 'pugneum', filter: () => generated}},
+    };
+    assert.throws(() => pg.render(source, options), {
+      code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+      filename: '<filter emit output #1 from main.pg:3:1>',
+      line,
+      column,
+      source: generated,
+    });
+  }
+  const sources = {[filename]: source, 'foreign.pg': 'br child'};
+  for (const file of ['foreign.pg', filename, undefined]) {
+    for (const coordinates of [
+      {},
+      {line: 1},
+      {column: 4},
+      {line: 1, column: 4},
+    ]) {
       const br = {
         type: 'Tag',
         name: 'br',
         attrs: [],
         block: block(text('child')),
-        filename,
+        filename: file,
         ...coordinates,
       };
-      const options = {
-        filename: 'main.pg',
-        sources: {'foreign.pg': 'br child'},
-        filters: {
-          emit: {type: 'syntax', filter: () => [br]},
-        },
-      };
-      const foreign = filename === 'foreign.pg';
-      assert.throws(
-        () => pg.render(source, options),
-        (error) => {
-          assert.equal(error.code, 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT');
-          assert.equal(error.filename, filename || 'main.pg');
-          assert.equal(
-            br.column,
-            coordinates.column ?? (foreign ? undefined : 1),
-          );
-          assert.equal(
-            error.line,
-            coordinates.line ?? (foreign ? undefined : 3),
-          );
-          assert.equal(
-            error.column,
-            error.line === undefined
-              ? undefined
-              : coordinates.column ?? (foreign ? undefined : 1),
-          );
-          return true;
-        },
+      const options = {filename, sources};
+      const ast = parse(lex(source, options), options);
+      ast.nodes.push(br);
+      filter(
+        ast,
+        {emit: {type: 'pugneum', filter: () => 'p generated'}},
+        options,
       );
+      assert.throws(() => renderAst(ast), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        filename: file,
+        source: file ? sources[file] : '',
+        line: coordinates.line,
+        column: coordinates.line && coordinates.column,
+      });
+      assert.equal(br.column, coordinates.column);
     }
   }
 });
 
 test('image alternatives resolve only attributes used by text projection', () => {
   const render = (body) =>
-    pg.render('references\n  pic /p\n:emit', {
-      filters: {
-        emit: {
-          type: 'syntax',
-          filter: () => [
-            {
-              type: 'ReferenceImage',
-              name: 'pic',
-              attrs: [],
-              block: parse(lex(body)),
-            },
-          ],
-        },
-      },
-    });
+    renderAst(imageDocument('references\n  pic /p', parse(lex(body))));
   for (const [body, alternative] of [
     ['span(title="#{ignored}") Visible', 'Visible'],
     ['img(alt=Available title="#{ignored}")', 'Available'],
@@ -1876,22 +1817,12 @@ test('independently generated dependency names retain the matching source in eit
 
 test('forwarded image-label slots use the namespace where each helper yields', () => {
   const render = (declarations, call) =>
-    pg.render(declarations + '\nreferences\n  pic /pic\n:emit', {
-      warnings: [],
-      filters: {
-        emit: {
-          type: 'syntax',
-          filter: () => [
-            {
-              type: 'ReferenceImage',
-              name: 'pic',
-              attrs: [],
-              block: parse(lex(call)),
-            },
-          ],
-        },
-      },
-    });
+    renderAst(
+      imageDocument(
+        declarations + '\nreferences\n  pic /pic',
+        parse(lex(call)),
+      ),
+    );
   const call = '+outer\n  block inside\n    | Supplied';
   const visible =
     'mixin wrap\n  svg\n    block\nmixin outer\n  block stable\n  +wrap\n    img(alt=Nested)\n      block inside\n        | Default';
@@ -1931,10 +1862,10 @@ test('forwarded image-label slots use the namespace where each helper yields', (
 
 test('image slot discovery uses declarations from selected branches in source order', () => {
   const image = (call) => ({
-    type: 'syntax',
-    filter: () => [
-      {type: 'ReferenceImage', name: 'pic', attrs: [], block: parse(lex(call))},
-    ],
+    type: 'ReferenceImage',
+    name: 'pic',
+    attrs: [],
+    block: parse(lex(call)),
   });
   const declared = 'mixin relay\n  svg\n    block\nmixin outer\n';
   const slots =
@@ -1946,27 +1877,26 @@ test('image slot discovery uses declarations from selected branches in source or
       guard +
       '\n    mixin relay\n      block\n' +
       slots +
-      '\nreferences\n  pic /pic\n:emit';
+      '\nreferences\n  pic /pic';
     const call =
       '+outer' +
       (guard === 'block hook' ? '\n  block hook' : '') +
       '\n  block inside\n    | Supplied';
-    assert.equal(
-      pg.render(source, {warnings: [], filters: {emit: image(call)}}),
-      '<img src="/pic" alt="Supplied">',
-    );
+    const ast = parse(lex(source));
+    ast.nodes.push(image(call));
+    assert.equal(renderAst(ast), '<img src="/pic" alt="Supplied">');
   }
   const outer =
     'mixin outer\n  given work\n    +relay\n      img(alt=Nested)\n        block inside\n  block stable\nreferences\n  pic /pic\n';
-  const late = 'mixin relay\n  svg\n    block\n:second';
-  for (const first of ['', ':first\n']) {
-    const html = pg.render(outer + first + late, {
-      warnings: [],
-      filters: {
-        first: image('+outer'),
-        second: image('+outer\n  block work\n  block inside\n    | Supplied'),
-      },
-    });
+  const late = 'mixin relay\n  svg\n    block';
+  for (const first of [false, true]) {
+    const ast = parse(lex(outer));
+    if (first) ast.nodes.push(image('+outer'));
+    ast.nodes.push(
+      ...parse(lex(late)).nodes,
+      image('+outer\n  block work\n  block inside\n    | Supplied'),
+    );
+    const html = renderAst(ast);
     assert.ok(html.endsWith('<img src="/pic" alt="Supplied">'), html);
   }
 });
@@ -1978,10 +1908,7 @@ test('ownership preserves absent fields and the complete accepted node list', ()
     (root) => load(root, {lex, parse}),
     link.assemble,
     link.resolve,
-    (root) =>
-      filter(parse(lex(':emit')), {
-        emit: {type: 'syntax', filter: () => [root]},
-      }).nodes[0].nodes[0],
+    link,
   ];
   for (const stage of stages) {
     const first = text('first');
@@ -2175,16 +2102,18 @@ test('early structured filter serialization keeps independently retained source 
       [second, fragment('p Last')],
     ]) {
       for (const overlay of [undefined, {[original]: 'source overlay'}]) {
+        const entry = parse(lex(':outer', {filename: 'main.pg'}), {
+          filename: 'main.pg',
+        });
+        const outer = entry.nodes[0];
+        outer.block = block(...siblings);
         assert.throws(
           () =>
-            pg.render(':outer:inner', {
-              filename: 'main.pg',
-              sources: overlay,
-              filters: {
-                outer: {type: 'html', filter: (input) => input},
-                inner: {type: 'syntax', filter: () => siblings},
-              },
-            }),
+            filter(
+              entry,
+              {outer: {type: 'html', filter: (input) => input}},
+              {filename: 'main.pg', sources: overlay},
+            ),
           (failure) => {
             assert.equal(failure.code, code);
             assert.equal(failure.source, overlay ? 'source overlay' : value);
@@ -2267,25 +2196,15 @@ test('a structured filter body retains its own source at the serialization bound
         seed: {type: 'pugneum', filter: () => source},
       });
       const original = foreign.nodes[0].filename;
+      const entry = parse(lex(':outer'));
+      entry.nodes[0].block = wrapped ? block(foreign) : foreign;
       assert.throws(
         () =>
-          pg.render(':emit', {
-            filename: 'main.pg',
-            filters: {
-              emit: {
-                type: 'syntax',
-                filter: () => [
-                  {
-                    type: 'Filter',
-                    name: 'outer',
-                    attrs: [],
-                    block: wrapped ? block(foreign) : foreign,
-                  },
-                ],
-              },
-              outer: {type: 'html', filter: (input) => input},
-            },
-          }),
+          filter(
+            entry,
+            {outer: {type: 'html', filter: (input) => input}},
+            {filename: 'main.pg'},
+          ),
         {code, filename: original, source},
       );
     }
@@ -2360,7 +2279,7 @@ test('renderer output limits follow the active carrier of a shared syntax occurr
   );
 });
 
-test('returned filter fragments retain their source during generated preflight', () => {
+test('retained filter fragments keep their source during preflight', () => {
   const filename = 'part.pg';
   for (const overlay of [undefined, 'override', '']) {
     const fragment = filter(parse(lex(':seed', {filename}), {filename}), {
@@ -2375,91 +2294,95 @@ test('returned filter fragments retain their source during generated preflight',
     });
     const host = {
       filename: 'main.pg',
-      compilationLimits: {astNodes: 25},
+      compilationLimits: {astNodes: 6},
       sources: overlay === undefined ? undefined : {[generated]: overlay},
     };
-    assert.throws(
-      () =>
-        filter(
-          parse(lex(':outer', host), host),
-          {
-            outer: {type: 'syntax', filter: () => [fragment]},
-          },
-          host,
-        ),
-      {
-        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
-        filename: generated,
-        source: overlay ?? 'p retained',
-      },
-    );
+    assert.throws(() => filter(block(fragment), {}, host), {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      filename: generated,
+      source: overlay ?? 'p retained',
+    });
   }
 });
 
-test('pending filters in a returned fragment keep their invocation and body source', () => {
-  const filename = 'part.pg',
-    source = 'p Original\n:boom\n  body\n:seed';
-  for (const overlay of [undefined, 'override', '']) {
-    const part = {filename, sources: {[filename]: source}};
-    const fragment = parse(lex(source, part), part);
-    const [pending] = fragment.nodes.splice(1, 1);
-    filter(
-      fragment,
-      {seed: {type: 'pugneum', filter: () => 'p retained'}},
-      part,
-    );
-    fragment.nodes.splice(1, 0, pending);
-    const host = {
-      filename: 'main.pg',
-      sources: overlay === undefined ? undefined : {[filename]: overlay},
-    };
-    const seen = [];
-    const main = parse(lex(':outer', host), host);
-    assert.throws(
-      () =>
-        filter(
-          main,
-          {
-            outer: {type: 'syntax', filter: () => [fragment]},
-            boom: {
-              type: 'text',
-              filter(input, attrs, context) {
-                seen.push([input, attrs.filename, context]);
-                throw Error('stop');
+test('pending filters in a retained fragment keep their invocation and body source', () => {
+  const filename = 'part.pg';
+  for (const transformed of [false, true]) {
+    const source = transformed
+      ? 'p Original\n:boom:normalize\n  BODY\n:seed'
+      : 'p Original\n:boom\n  body\n:seed';
+    for (const overlay of [undefined, 'override', '']) {
+      const part = {filename, sources: {[filename]: source}};
+      const fragment = parse(lex(source, part), part);
+      const [pending] = fragment.nodes.splice(1, 1);
+      filter(
+        fragment,
+        {seed: {type: 'pugneum', filter: () => 'p retained'}},
+        part,
+      );
+      fragment.nodes.splice(1, 0, pending);
+      const host = {
+        filename: 'main.pg',
+        sources: overlay === undefined ? undefined : {[filename]: overlay},
+      };
+      const seen = [];
+      const main = parse(lex(':outer', host), host);
+      main.nodes.push(fragment);
+      assert.throws(
+        () =>
+          filter(
+            main,
+            {
+              outer: {type: 'text', filter: () => 'earlier'},
+              normalize: {type: 'html', filter: (value) => value.toLowerCase()},
+              boom: {
+                type: 'text',
+                filter(input, attrs, context) {
+                  seen.push([input, attrs.filename, context]);
+                  throw Error('stop');
+                },
               },
             },
-          },
-          host,
-        ),
-      {
-        code: 'PUGNEUM:FILTER_ERROR',
-        filename,
-        line: 2,
-        column: 1,
-        source: overlay ?? source,
-      },
-    );
-    assert.deepEqual(seen, [
-      [
-        'body',
-        filename,
+            host,
+          ),
         {
-          invocation: {filename, line: 2, column: 1, source: overlay ?? source},
-          body: {
-            filename: '<filter boom input from part.pg:2:1>',
-            line: 1,
-            column: 1,
-            source: 'body',
-          },
+          code: 'PUGNEUM:FILTER_ERROR',
+          filename,
+          line: 2,
+          column: 1,
+          source: overlay ?? source,
         },
-      ],
-    ]);
-    assert.equal(main.nodes[0].type, 'Filter');
-    assert.equal(pending.type, 'Filter');
+      );
+      assert.deepEqual(seen, [
+        [
+          'body',
+          filename,
+          {
+            invocation: {
+              filename,
+              line: 2,
+              column: 1,
+              source: overlay ?? source,
+            },
+            body: transformed
+              ? {
+                  filename: '<filter boom input from part.pg:2:1>',
+                  line: 1,
+                  column: 1,
+                  source: 'body',
+                }
+              : {filename, line: 3, column: 3, source: overlay ?? source},
+          },
+        ],
+      ]);
+      assert.equal(main.nodes[0].type, 'Filter');
+      assert.equal(pending.type, 'Filter');
+      if (transformed) assert.equal(pending.block.nodes[0].type, 'Filter');
+    }
   }
 });
 
-test('independent returned fragments disambiguate pending filter callback locations', () => {
+test('independent fragments disambiguate pending filter callback locations', () => {
   function pending(source) {
     const filename = 'same.pg';
     const part = filter(parse(lex(':seed', {filename}), {filename}), {
@@ -2475,11 +2398,10 @@ test('independent returned fragments disambiguate pending filter callback locati
     const fragments = [pending('p First'), pending('p Second')];
     const original = fragments[0].nodes[0].filename;
     const seen = [];
-    const entry = parse(lex(':outer'));
+    const entry = block(...fragments);
     filter(
       entry,
       {
-        outer: {type: 'syntax', filter: () => fragments},
         probe: {
           type: 'text',
           filter(input, attrs, context) {
@@ -2506,7 +2428,7 @@ test('independent returned fragments disambiguate pending filter callback locati
   }
 });
 
-test('a filter generating source inside a returned carrier publishes its new physical source', () => {
+test('a filter inside a retained fragment publishes its new physical source', () => {
   const filename = 'part.pg';
   const part = filter(parse(lex(':seed', {filename}), {filename}), {
     seed: {type: 'pugneum', filter: () => 'p First'},
@@ -2514,9 +2436,8 @@ test('a filter generating source inside a returned carrier publishes its new phy
   const source = part.nodes[0].filename;
   const options = {filename: source};
   part.nodes[0].nodes = parse(lex(':next', options), options).nodes;
-  const entry = parse(lex(':outer'));
+  const entry = block(part);
   filter(entry, {
-    outer: {type: 'syntax', filter: () => [part]},
     next: {type: 'pugneum', filter: () => 'br bad'},
   });
   const sources = filter.sources(entry);
@@ -2535,7 +2456,7 @@ test('a filter generating source inside a returned carrier publishes its new phy
   }
 });
 
-test('taking ownership of frozen filter output keeps one identity for a receiver-backed source', () => {
+test('copying frozen filter output keeps one identity for a receiver-backed source', () => {
   const filename = 'part.pg';
   const part = filter(parse(lex(':seed', {filename}), {filename}), {
     seed: {type: 'pugneum', filter: () => 'p First'},
@@ -2553,9 +2474,8 @@ test('taking ownership of frozen filter output keeps one identity for a receiver
   part.nodes[0].nodes = parse(lex(':pending', options), options).nodes;
   Object.freeze(part);
   const seen = [];
-  const entry = parse(lex(':outer'));
+  const entry = link.assemble(block(part));
   filter(entry, {
-    outer: {type: 'syntax', filter: () => [part]},
     pending: {
       type: 'text',
       filter: (input, attrs, context) => {

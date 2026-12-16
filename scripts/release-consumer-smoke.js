@@ -428,13 +428,14 @@ function smokeLoader() {
     );
 
     const escapingSource = 'include ../shared.pg';
-    const escapingAst = parse(lex(escapingSource, {filename}), {
-      filename,
-      source: escapingSource,
-    });
+    const escapingAst = () =>
+      parse(lex(escapingSource, {filename}), {
+        filename,
+        source: escapingSource,
+      });
     assertErrorCode(
       () =>
-        load(escapingAst, {
+        load(escapingAst(), {
           filename,
           lex,
           parse,
@@ -442,7 +443,7 @@ function smokeLoader() {
         }),
       'PUGNEUM:PATH_ESCAPE',
     );
-    const trusted = load(escapingAst, {
+    const trusted = load(escapingAst(), {
       filename,
       lex,
       parse,

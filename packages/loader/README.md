@@ -41,33 +41,22 @@ var load = require('pugneum-loader');
 
 ### `load(ast, options)`
 
-Loads all dependencies of the pugneum AST. Returns a new AST (the input is
-cloned, so callers must use the return value).
-
-Reloading an already-loaded AST rebuilds each dependency's `ast`, `raw`, `str`
-and `fullPath` attachments from the resolver/reader (or dependency cache).
-It does not evaluate the input's lazy text views, copy obsolete payloads, or
-change the input's source registry. Inherited and accessor-backed syntax
-attachments are copied with their validated children. Other metadata and private interpolation
-provenance are copied with their property descriptors.
+Loads dependencies into a fresh mutable AST and returns it. Use the returned
+tree for assembly. Start each new document from source with a fresh options
+object. After a failure discard the tree and the document's source map.
 
 `options` may contain the following properties:
 
  - `lex` (function): **(required)** pugneum lexer to use
- - `parse` (function): **(required)** pugneum parser to use. The dependency
-   parser retains ownership of its result, including frozen file references.
+ - `parse` (function): **(required)** pugneum parser to use. Return a fresh mutable tree for each call.
  - `resolve` (function): path resolution function (defaults to `load.resolve`)
  - `read` (function): file reading function (defaults to a synchronous read
    returning a `Buffer`)
  - `dependencyCache` (Map): optional build-scoped cache keyed by canonical
-   dependency identity. Stable file bytes and pre-load parsed ASTs are reused;
-   located parses also distinguish the effective filename and mixin context,
-   so byte aliases retain their own relative-resolution base and locations;
-   every attachment receives its own bytes and AST clone. Reuse a cache only
-   while `resolve`, `read`, `canonicalize`, `lex`, parser options, and on-disk
-   inputs and warning-collection behavior remain stable. Cached dependency
-   warnings are replayed into each caller's sink; a deduplicating sink can
-   collapse them across a build
+   dependency identity. The cache holds input bytes and decoded text. Every
+   include gets independent bytes and a fresh parse with its own filename
+   and enclosing mixin context. Reuse the cache while inputs and resolution
+   hooks are stable.
  - `canonicalize` (function): returns the stable identity used for cycle
    detection. Filesystem loading uses real paths by default; a custom resolver
    under an explicit or inferred containment root does too. A trusted custom
@@ -104,19 +93,11 @@ provenance are copied with their property descriptors.
    supplied map is preserved, and its entry-file value is refreshed. A
    filtered raw include contributes its original text when its lazy `str`
    view is read. Editing an attachment's bytes changes that view. The
-   diagnostic frame still comes from the original bytes for the current
-   load, and reading an older attachment preserves the newer frame
+   diagnostic frame still comes from the original bytes.
 
 The normalized `options` object is passed to `resolve`, `read`, and
 `canonicalize` hooks. Hook failures retain their original value as `err.cause`;
 arbitrary thrown values are normalized to located Pugneum diagnostics.
-
-### `load.loadOwned(ast, options)`
-
-Loads a fresh, single-owner AST in place and returns it. This is intended for
-pipeline orchestrators that created the AST immediately before loading and can
-prove that no caller can observe it. General callers should use `load()`, which
-retains its input-preserving clone contract.
 
 #### `resolve(filename, source, options)`
 

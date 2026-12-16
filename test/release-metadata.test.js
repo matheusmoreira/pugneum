@@ -60,7 +60,6 @@ const expectedReleaseManifests = Object.freeze({
       'pugneum-walker': '^3.0.0',
     },
     devDependencies: {
-      'pugneum-filterer': '^2.0.0',
       'pugneum-lexer': '^2.0.0',
       'pugneum-parser': '^2.0.0',
     },

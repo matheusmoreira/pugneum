@@ -8,21 +8,7 @@ const packagePrefix = 'pugneum-filter-';
 const validFilterTypes = new Set(['text', 'html']);
 const literalText = Symbol.for('pugneum.literalText');
 
-function nodeLocation(node, options) {
-  const filename = node.filename || options.filename || '';
-  return {
-    filename,
-    line: node.line,
-    column: node.column,
-    get source() {
-      if (options.sources && Object.hasOwn(options.sources, filename))
-        return options.sources[filename] ?? '';
-      return !filename || filename === options.filename
-        ? options.source ?? ''
-        : '';
-    },
-  };
-}
+const nodeLocation = error.location;
 
 // Keep each segment's type until the enclosing callback consumes it.
 function valueFor(segment, target) {
@@ -32,7 +18,7 @@ function valueFor(segment, target) {
 }
 
 module.exports = function applyFilters(ast, filters, options = {}) {
-  options = {...options, filename: options.filename ?? ast?.filename};
+  options = {...options, filename: options.filename ?? ast?.filename ?? ''};
   const compilation = error.getCompilationContext(options);
 
   function descriptor(node) {

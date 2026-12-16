@@ -1367,7 +1367,7 @@ The following options apply to `render` and `renderFile`:
 | `resolve` | Default filesystem/package resolver | Synchronous hook `(requestedPath, includingFilename, options) => resolvedPath` for dependency resolution |
 | `read` | `fs.readFileSync` | Synchronous hook `(resolvedPath, options) => Buffer \| Uint8Array \| string` for dependency reads |
 | `canonicalize` | Real path or resolved virtual name | Hook `(resolvedPath, options) => identity` that gives aliases a stable identity for cycle detection |
-| `dependencyCache` | | A `Map` scoped to one immutable multi-render build; reuses canonical dependency bytes and pre-load parsed ASTs while cloning each attachment. Reuse only with stable hooks, parser options, and inputs |
+| `dependencyCache` | | A `Map` of source bytes and decoded text for one immutable build. Each include gets a fresh parse in its own context |
 | `maxLoadDepth` | `256` | Maximum include/extends dependency depth; an integer from `0` through `256` |
 | `maxLinkDepth` | `256` | Maximum linker composition depth; an integer from `0` through `256` |
 | `compilationLimits` | Generous local-build defaults | Exact non-negative safe-integer overrides for source/dependency/AST/materialization/filter/mixin/diagnostic/feed/output resources |

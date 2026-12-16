@@ -5,13 +5,10 @@ const path = require('path');
 const {globalPaths} = require('node:module');
 const {isUint8Array} = require('node:util').types;
 const walk = require('pugneum-walker');
-const cloneGraph = require('pugneum-walker/clone-graph');
 const makeError = require('pugneum-error');
-const sourceRegistry = require('pugneum-error/source-registry');
 
 module.exports = load;
 module.exports.resolve = resolve;
-module.exports.loadOwned = loadOwned;
 module.exports.decodeSource = decodeSource;
 
 // Maximum include/extends recursion depth. Mirrors the parser's
@@ -21,8 +18,6 @@ module.exports.decodeSource = decodeSource;
 const DEFAULT_MAX_LOAD_DEPTH = 256;
 const loadState = Symbol('pugneumLoaderState');
 const observeDependencyPath = Symbol.for('pugneum.observeDependencyPath');
-const readLazySource = Symbol.for('pugneum.readLazySource');
-const {lazySourceRevisions} = sourceRegistry;
 
 // Resolve/resolveLibrary throw before they have access to the AST node, so
 // they cannot supply a real source location. load()'s catch re-stamps the
@@ -34,15 +29,7 @@ function zeroLoc() {
 }
 
 function locationFor(options, node) {
-  const filename = node.filename || options.filename;
-  return {
-    line: node.line,
-    column: node.column,
-    filename,
-    get source() {
-      return sourceFor(options, filename);
-    },
-  };
+  return makeError.location(node, options);
 }
 
 function attachCause(diagnostic, cause) {
@@ -95,17 +82,6 @@ function wrapLoadFailure(failure, options, node) {
   );
 }
 
-function registerSource(sources, filename, source) {
-  const restoreOrigin = sourceRegistry.markPhysicalSource(sources, filename);
-  try {
-    writeOwn(sources, filename, source);
-  } catch (failure) {
-    restoreOrigin();
-    throw failure;
-  }
-  lazySourceRevisions.get(sources)?.delete(filename);
-}
-
 function writeOwn(record, key, value) {
   Object.defineProperty(record, key, {
     configurable: true,
@@ -113,54 +89,6 @@ function writeOwn(record, key, value) {
     value,
     writable: true,
   });
-}
-
-function copyWarning(warning) {
-  return Object.create(
-    Object.getPrototypeOf(warning),
-    Object.getOwnPropertyDescriptors(warning),
-  );
-}
-
-const dependencyAttachments = new Set(['ast', 'raw', 'str', 'fullPath']);
-
-function createASTCopier(
-  ast,
-  compilation,
-  sourceOptions,
-  fields = new WeakMap(),
-) {
-  const types = new Map();
-  const sourceRegistries = new WeakSet();
-  try {
-    walk.validate(ast, {
-      compilationContext: compilation,
-      locate: (_, coordinates) => locationFor(sourceOptions, coordinates),
-      maxDepth: walk.MAX_AST_DEPTH,
-      [Symbol.for('pugneum.collectValidatedTypes')]: types,
-      [Symbol.for('pugneum.collectCloneFields')]: fields,
-      [Symbol.for('pugneum.collectSourceRegistries')]: sourceRegistries,
-    });
-  } catch (failure) {
-    throw wrapInvalidAST(failure, sourceOptions);
-  }
-  const options = {
-    sourceRegistries,
-    extensible: (source) => types.has(source),
-    materialize: (source) => cloneGraph.materializedFields(source, fields),
-    property(source, key, descriptor) {
-      // Loading reconstructs these fields. In particular, never evaluate or
-      // copy a stale lazy text view or enumerate an obsolete binary payload.
-      if (types.has(source) && key === 'filename') {
-        descriptor.configurable = true;
-        if (Object.hasOwn(descriptor, 'value')) descriptor.writable = true;
-      }
-      return (
-        types.get(source) !== 'FileReference' || !dependencyAttachments.has(key)
-      );
-    },
-  };
-  return () => cloneGraph(ast, options);
 }
 
 function mixinContextAt(options, parents) {
@@ -173,35 +101,13 @@ function mixinContextAt(options, parents) {
 }
 
 function load(ast, options) {
-  return loadWithOwnership(ast, options, false);
-}
-
-function loadOwned(ast, options) {
-  return loadWithOwnership(ast, options, true);
-}
-
-function loadWithOwnership(ast, options, ownsAst) {
-  // Validate before mutating anything: load() is otherwise free to be called
-  // with a non-object options bag, and writing options.sources onto it first
-  // would mask the intended "options must be an object" error with a raw
-  // TypeError under strict mode.
   validateOptions(options);
-  // The `sources` map (resolved path -> source text) is an output side-channel:
-  // the linker and renderer read options.sources[node.filename] to attach
-  // source context to their own diagnostics. It is attached to the caller's
-  // object on purpose so the orchestrator can thread one options bag through
-  // load -> link -> render. getOptions() then layers the resolve/read defaults
-  // onto a copy that shares this same sources reference.
-  if (options.sources === undefined) {
-    options.sources = Object.create(null);
-  }
-  if (options.filename !== undefined && options.source !== undefined) {
-    registerSource(options.sources, options.filename, options.source);
-  }
-  const entryFields = ownsAst ? undefined : new WeakMap();
-  const entryFilename =
-    options.filename || cloneGraph.readField(ast, 'filename', entryFields);
+  if (options.sources === undefined) options.sources = Object.create(null);
+  const entryFilename = options.filename || ast?.filename;
+  if (entryFilename && options.source !== undefined)
+    writeOwn(options.sources, entryFilename, options.source);
   options = getOptions(options, entryFilename);
+  options.filename = entryFilename;
   const state = options[loadState];
   if (entryFilename) {
     try {
@@ -210,42 +116,32 @@ function loadWithOwnership(ast, options, ownsAst) {
       throw wrapLoadFailure(failure, options, ast);
     }
   }
+  return loadAST(ast, options, 0);
+}
+
+function loadAST(ast, options, depth) {
   try {
-    // loadOwned transfers the entry AST. A parser hook may retain its own
-    // result, so dependency ASTs acquire separate ownership inside loadAST.
-    // Validate inside this boundary to give malformed ASTs a located error.
-    if (!ownsAst) {
-      const copy = createASTCopier(
-        ast,
-        options.compilationContext,
-        options,
-        entryFields,
-      );
-      ast = copy();
-    }
-    return loadAST(ast, options, 0, entryFilename);
+    return loadDependencies(ast, options, depth);
   } catch (failure) {
-    throw wrapInvalidAST(failure, options);
+    if (thrownProperty(failure, 'code') !== 'INVALID_AST') throw failure;
+    throw attachCause(
+      makeError(
+        'INVALID_AST',
+        thrownDetail(failure),
+        locationFor(options, failure),
+      ),
+      failure,
+    );
   }
 }
 
-function wrapInvalidAST(failure, options) {
-  if (thrownProperty(failure, 'code') !== 'INVALID_AST') return failure;
-  const filename = thrownProperty(failure, 'filename') || options.filename;
-  return attachCause(
-    makeError('INVALID_AST', thrownDetail(failure), {
-      line: thrownProperty(failure, 'line'),
-      column: thrownProperty(failure, 'column'),
-      filename,
-      source: sourceFor(options, filename),
-    }),
-    failure,
-  );
-}
-
-function loadAST(ast, options, depth, filename = options.filename) {
-  const physical =
-    filename && sourceRegistry.hasPhysicalSource(options.sources, filename);
+function loadDependencies(ast, options, depth) {
+  if (ast?.type !== 'Block')
+    throw makeError(
+      'INVALID_AST',
+      'Expected a Block root',
+      locationFor(options, ast),
+    );
   const parents = [];
   return walk(
     ast,
@@ -395,7 +291,7 @@ function loadAST(ast, options, depth, filename = options.filename) {
         );
         if (!cacheEntry) {
           // Only the built-in reader transfers ownership. A pooled or sliced
-          // result needs an exact backing store before downstream graph copies.
+          // result needs an exact backing store for this file.
           const transferred =
             filesystemRead && raw.buffer.byteLength === byteLength;
           cacheEntry = {
@@ -404,36 +300,17 @@ function loadAST(ast, options, depth, filename = options.filename) {
           if (cache) cache.set(canonical, cacheEntry);
         }
         const lazy = node.type === 'RawInclude' && node.filters.length > 0;
-        writeOwn(file, 'fullPath', filePath);
-        if (!structured && 'ast' in file) {
-          // A decorated reference can inherit an earlier structured attachment.
-          // Preserve the prototype while hiding the stale tree from consumers.
-          Object.defineProperty(file, 'ast', {
-            configurable: true,
-            value: undefined,
-            writable: true,
-          });
-        }
+        file.fullPath = filePath;
         if (lazy) {
-          attachLazyText(
-            file,
-            filePath,
-            options.sources,
-            cacheEntry,
-            options[loadState].revision,
-          );
+          attachLazyText(file, options.sources, cacheEntry);
         } else {
-          writeOwn(file, 'str', originalText(cacheEntry, filePath));
-          registerSource(options.sources, filePath, file.str);
+          file.str = originalText(cacheEntry, filePath);
+          writeOwn(options.sources, filePath, file.str);
         }
-        // A cached or lazily decoded source retains its original private bytes.
-        writeOwn(
-          file,
-          'raw',
+        file.raw =
           cache || lazy
             ? copyReadBytes(cacheEntry.raw, byteLength)
-            : cacheEntry.raw,
-        );
+            : cacheEntry.raw;
 
         if (structured) {
           const str = file.str;
@@ -446,51 +323,9 @@ function loadAST(ast, options, depth, filename = options.filename) {
           Object.defineProperty(opts, loadState, {
             value: options[loadState],
           });
-          let fileAst;
-          const parseKey = JSON.stringify([filePath, mixinContext]);
-          const parsedEntry = cacheEntry.parses?.get(parseKey);
-          if (parsedEntry) {
-            const copy = createASTCopier(
-              parsedEntry.ast,
-              options.compilationContext,
-              opts,
-            );
-            fileAst = copy();
-            if (Array.isArray(options.warnings) && parsedEntry.warnings) {
-              for (const warning of parsedEntry.warnings) {
-                options.warnings.push(copyWarning(warning));
-              }
-            }
-          } else {
-            const emitted = [];
-            if (cache && Array.isArray(options.warnings))
-              opts.warnings = options.compilationContext.captureWarnings(
-                options.warnings,
-                (items) => emitted.push(...items.map(copyWarning)),
-              );
-            try {
-              const tokens = options.lex(str, opts);
-              fileAst = options.parse(tokens, opts);
-            } finally {
-              opts.warnings = options.warnings;
-            }
-            // The parser, the cache and the loaded attachment have separate
-            // owners. Validate the hook result once for both mutable copies.
-            const copy = createASTCopier(
-              fileAst,
-              options.compilationContext,
-              opts,
-            );
-            if (cache) {
-              if (!cacheEntry.parses) cacheEntry.parses = new Map();
-              cacheEntry.parses.set(parseKey, {
-                ast: copy(),
-                warnings: Array.isArray(options.warnings) ? emitted : undefined,
-              });
-            }
-            fileAst = copy();
-          }
-          writeOwn(file, 'ast', loadAST(fileAst, opts, depth + 1));
+          // Reuse bytes only. Each occurrence is parsed in its own lexical context.
+          const fileAst = options.parse(options.lex(str, opts), opts);
+          file.ast = loadAST(fileAst, opts, depth + 1);
         }
       } finally {
         if (structured) visiting.delete(canonical);
@@ -499,14 +334,6 @@ function loadAST(ast, options, depth, filename = options.filename) {
     {
       compilationContext: options.compilationContext,
       locate: (node) => locationFor(options, node),
-      // Remember which file supplied the location of every accepted record,
-      // including attributes and definitions that the walk does not visit.
-      [Symbol.for('pugneum.collectValidatedObjects')]: {
-        add(record, role) {
-          if (role !== 'MixinParameter' && physical)
-            sourceRegistry.rememberPhysicalLocation(record, filename);
-        },
-      },
       parents,
     },
   );
@@ -670,101 +497,21 @@ function originalText(entry, filePath) {
   return entry.str;
 }
 
-function attachLazyText(file, filePath, sources, entry, loadRevision) {
-  // The caller may prevent extensions after loading while leaving existing
-  // source slots writable. Prepare metadata before that delayed publication.
-  sourceRegistry.preparePhysicalSources(sources);
-  let revisions = lazySourceRevisions.get(sources);
-  if (!revisions) {
-    revisions = new Map();
-    lazySourceRevisions.set(sources, revisions);
-  }
-  let revision = revisions.get(filePath);
-  // Equal occurrences in this load may provide the same frame. A fresh load
-  // supersedes them even when an older attachment's getter runs much later.
-  if (
-    revision?.load !== loadRevision ||
-    !revision.bytes.deref()?.equals(entry.raw)
-  ) {
-    // A new attachment takes over future reads. Until one publishes text,
-    // the previous writer still owns the frame and can roll it back.
-    revision = {
-      load: loadRevision,
-      bytes: new WeakRef(entry.raw),
-      writer: revision?.writer,
-    };
-    revisions.set(filePath, revision);
-  }
-  function readText(file, undo) {
-    const unchanged = Buffer.isBuffer(file.raw) && file.raw.equals(entry.raw);
-    const str = unchanged
-      ? originalText(entry, filePath)
-      : decodeSource(file.raw, filePath);
-    const current = revisions.get(filePath) === revision;
-    const previousWriter = revision.writer;
-    const writer = {};
-    let restoreOrigin;
-    if (undo) {
-      const view = Object.getOwnPropertyDescriptor(file, 'str');
-      const previous =
-        current && Object.getOwnPropertyDescriptor(sources, filePath);
-      undo.push(() => {
-        if (view) Object.defineProperty(file, 'str', view);
-        else Reflect.deleteProperty(file, 'str');
-        const latest = revisions.get(filePath);
-        if (current && latest?.writer === writer) {
-          if (previous) Object.defineProperty(sources, filePath, previous);
-          else Reflect.deleteProperty(sources, filePath);
-          restoreOrigin?.();
-          latest.writer = previousWriter;
-        }
-      });
-    }
-    if (current) {
-      let original;
-      try {
-        original = originalText(entry, filePath);
-      } catch (failure) {
-        if (
-          failure.code !== 'PUGNEUM:INVALID_UTF8' &&
-          failure.code !== 'PUGNEUM:DISALLOWED_SOURCE_CONTROL'
-        )
-          throw failure;
-      }
-      restoreOrigin = sourceRegistry.markPhysicalSource(sources, filePath);
-      try {
-        if (original !== undefined) writeOwn(sources, filePath, original);
-        else if (!Reflect.deleteProperty(sources, filePath))
-          throw new TypeError('Cannot refresh diagnostic source ' + filePath);
-      } catch (failure) {
-        restoreOrigin();
-        throw failure;
-      }
-      revision.writer = writer;
-    }
-    Object.defineProperty(file, 'str', {
-      configurable: true,
-      enumerable: true,
-      value: str,
-      writable: true,
-    });
-    return str;
-  }
-  function get() {
-    return readText(this);
-  }
-  Object.defineProperty(get, readLazySource, {value: readText});
+function attachLazyText(file, sources, entry) {
+  const filename = file.fullPath;
   Object.defineProperty(file, 'str', {
     configurable: true,
     enumerable: true,
-    get,
+    get() {
+      const original = originalText(entry, filename);
+      writeOwn(sources, filename, original);
+      const value = file.raw.equals(entry.raw)
+        ? original
+        : decodeSource(file.raw, filename);
+      writeOwn(file, 'str', value);
+      return value;
+    },
   });
-}
-
-function sourceFor(options, filename) {
-  const mapped = sourceRegistry.lookup(options.sources, filename);
-  if (mapped !== undefined) return mapped;
-  return !filename || filename === options.filename ? options.source : '';
 }
 
 // Is `resolved` contained within `base` (equal to it or a descendant)?
@@ -1251,7 +998,6 @@ function getOptions(options, entryFilename) {
     value: {
       containmentRoot,
       realpaths: new Map(),
-      revision: {},
       visiting: new Set(),
       packages: new Map(),
     },

@@ -245,21 +245,15 @@ describe('option validation', () => {
 });
 
 describe('source registry and input ownership', () => {
-  test('keeps public input ownership while allowing an owned fast path', () => {
-    const publicInput = parseSource('p public', 'public.pg');
-    const publicLoaded = load(publicInput, {lex, parse});
-    assert.notStrictEqual(publicLoaded, publicInput);
-
-    const ownedInput = parseSource('p owned', 'owned.pg');
-    const ownedLoaded = load.loadOwned(ownedInput, {lex, parse});
-    assert.strictEqual(ownedLoaded, ownedInput);
+  test('loads the input tree in place', () => {
+    const ast = parseSource('p public', 'public.pg');
+    assert.strictEqual(load(ast, {lex, parse}), ast);
   });
 
   test('preserves a supplied map while refreshing root and dependency text', () => {
     const filename = path.join(__dirname, 'entry.pg');
     const source = 'include bing.pg';
     const ast = parseSource(source, filename);
-    const original = structuredClone(ast);
     const sources = Object.assign(Object.create(null), {
       kept: 'caller-owned',
       [filename]: 'stale entry text',
@@ -276,7 +270,7 @@ describe('source registry and input ownership', () => {
       sources[include.file.fullPath],
       fs.readFileSync(include.file.fullPath, 'utf8'),
     );
-    assert.deepEqual(ast, original, 'the caller-owned AST remains unchanged');
+    assert.strictEqual(ast, loaded);
   });
 
   test('refreshed root text supplies the diagnostic frame', () => {
@@ -1500,7 +1494,7 @@ describe('custom resolve and read', () => {
     );
   });
 
-  test('cache warning replay preserves source descriptors and caller independence', () => {
+  test('reparsing a cached input preserves source descriptors and caller independence', () => {
     const source = 'p(title=“hello”) content';
     const dependencyCache = new Map();
     const options = {
@@ -1541,7 +1535,7 @@ describe('custom resolve and read', () => {
     assert.strictEqual(run().source, source);
   });
 
-  test('cache records warning emissions before deduplicating callers and charges once', () => {
+  test('each parse charges warnings before deduplication', () => {
     const {createWarningCollector} = require('../../pugneum');
     const {createCompilationContext} = require('pugneum-error');
     const child = 'p(title=“hello”) content';
@@ -1583,7 +1577,7 @@ describe('custom resolve and read', () => {
     }
   });
 
-  test('a build cache reads and parses a shared dependency once', () => {
+  test('a build cache reads once and parses each occurrence independently', () => {
     const dependencyCache = new Map();
     const sharedPath = '/virtual/shared.pg';
     let reads = 0;
@@ -1612,7 +1606,7 @@ describe('custom resolve and read', () => {
       },
       lex(source, nestedOptions) {
         lexes++;
-        nestedOptions.warnings.push(dependencyWarning);
+        nestedOptions.warnings.push({...dependencyWarning});
         return lex(source, nestedOptions);
       },
       parse(tokens, nestedOptions) {
@@ -1621,11 +1615,11 @@ describe('custom resolve and read', () => {
       },
     };
 
-    const first = load.loadOwned(
+    const first = load(
       parseSource('include shared.pg', '/virtual/one.pg'),
       Object.assign({}, options, {warnings: firstWarnings}),
     );
-    const second = load.loadOwned(
+    const second = load(
       parseSource('include shared.pg', '/virtual/two.pg'),
       Object.assign({}, options, {warnings: secondWarnings}),
     );
@@ -1633,8 +1627,8 @@ describe('custom resolve and read', () => {
     const secondFile = findNode(second, 'Include').file;
 
     assert.strictEqual(reads, 1);
-    assert.strictEqual(lexes, 1);
-    assert.strictEqual(parses, 1);
+    assert.strictEqual(lexes, 2);
+    assert.strictEqual(parses, 2);
     assert.deepStrictEqual(firstWarnings, [dependencyWarning]);
     assert.deepStrictEqual(secondWarnings, [dependencyWarning]);
     assert.notStrictEqual(firstWarnings[0], secondWarnings[0]);
@@ -1657,7 +1651,7 @@ describe('custom resolve and read', () => {
       '  include shared.pg',
     ].join('\n');
 
-    load.loadOwned(parseSource(source, '/virtual/entry.pg'), {
+    load(parseSource(source, '/virtual/entry.pg'), {
       dependencyCache,
       warnings: [],
       resolve() {
@@ -2014,22 +2008,6 @@ describe('binary contract and idempotency', () => {
       'binary payload',
     );
   });
-
-  test('re-loading an already-loaded AST preserves Buffer file.raw', () => {
-    // load() clones its input; a previously-loaded Buffer must not survive the
-    // clone as a Uint8Array (which would break .toString('utf8')). The loader
-    // re-normalizes raw to a Buffer, so a double-load round-trips cleanly.
-    var filename = __dirname + '/test.pg';
-    var ast = parseSource('include bing.pg', filename);
-    var once = load(ast, {lex, parse});
-    var twice = load(once, {lex, parse});
-    var raw = findNode(twice, 'Include').file.raw;
-    assert.ok(Buffer.isBuffer(raw), 'file.raw is still a Buffer after re-load');
-    assert.equal(
-      raw.toString('utf8'),
-      fs.readFileSync(__dirname + '/bing.pg', 'utf8'),
-    );
-  });
 });
 
 describe('recursion depth limit', () => {
@@ -2105,7 +2083,7 @@ describe('recursion depth limit', () => {
 });
 
 describe('aggregate compilation limits', () => {
-  test('bounds direct-AST validation before cloning a wide input', () => {
+  test('bounds validation of a wide input', () => {
     const ast = {
       type: 'Block',
       nodes: [

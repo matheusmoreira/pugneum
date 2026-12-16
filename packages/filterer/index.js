@@ -459,14 +459,14 @@ function rootSourceProjection(state) {
           type === 'Block' || type === 'Mixin'
             ? locations.rootFor(node, type)
             : undefined;
-        // The root publishes both the previous document and this pass's
-        // output. Preserve each incoming map until we apply its own names.
+        // A foreign scope stops inherited renaming. A new output owns
+        // its registration regardless of which scope contains it.
         entry.local = parent?.local;
         let incoming = node === root ? retained : parent?.incoming;
         if (node !== root && own) {
           if (
             ((own === state.retained && !entry.local) ||
-              (own === options.sources && incoming)) &&
+              own === options.sources) &&
             (type === 'Mixin' ||
               hasGeneratedSource(
                 node,
@@ -1672,6 +1672,17 @@ function applyFilters(ast, filters, options, context) {
         },
       },
     });
+    // A declaration refers to its enclosing document. Its validated body
+    // can publish the output of a standalone pass without changing that
+    // reference. Keep the generated Blocks as owners for a locked body.
+    if (rootType === 'Mixin') {
+      const body = inputs.view(ast).block;
+      if (body && inputs.view(body).type === 'Block' && canCarrySources(body)) {
+        sourceState.root = body;
+        sourceState.retained = locations.roots.get(body);
+        if (sourceState.retained) options.sources = sourceRegistries.merge();
+      }
+    }
     context = {
       baseDepth: 0,
       inputs,
@@ -1860,26 +1871,22 @@ function applyFilters(ast, filters, options, context) {
       rootCall,
     );
     if (rootCall) {
-      let published;
+      // Descendants publish their own allocations even when the entry
+      // node is a reference or already holds the current output.
+      const {root} = context.sourceState;
+      const sources = projection
+        ? projection.publish(context)
+        : options.sources;
       if (
-        context.sourceState.root &&
+        root &&
         hasSourceChanges(context, options) &&
-        ast[sourceRegistry] !== options.sources
+        root[sourceRegistry] !== sources
       ) {
-        assertCanRetainSources(ast, ast, options);
-        const sources = projection
-          ? projection.publish(context)
-          : options.sources;
-        rememberNode(ast, context);
-        const carrier = Object.getOwnPropertyDescriptor(ast, sourceRegistry);
-        Object.defineProperty(ast, sourceRegistry, {
-          configurable: carrier?.configurable ?? true,
-          writable: true,
-          value: sources,
-        });
-        published = sources;
+        assertCanRetainSources(root, root, options);
+        rememberNode(root, context);
+        writeSourceRegistry(root, sources);
+        sourceRegistries.publishAuthoredInput(root, sources);
       }
-      if (published) sourceRegistries.publishAuthoredInput(ast, published);
     }
     return ast;
   } catch (failure) {

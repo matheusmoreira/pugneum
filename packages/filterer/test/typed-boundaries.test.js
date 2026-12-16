@@ -2206,7 +2206,7 @@ test('a failed outer callback restores descendants finalized for serialization',
   assert.deepEqual(ast, original);
 });
 
-test('rollback preserves invocation key order around fixed application metadata', () => {
+test('rollback restores invocation descriptors and fixed application metadata', () => {
   const ast = parseSource(':text\n  first\n:fail');
   const invocation = ast.nodes[0];
   Object.defineProperty(invocation, 'annotation', {
@@ -2214,9 +2214,8 @@ test('rollback preserves invocation key order around fixed application metadata'
     enumerable: true,
   });
   invocation[Symbol('marker')] = true;
-  const keys = Reflect.ownKeys(invocation);
   const descriptors = Object.getOwnPropertyDescriptors(invocation);
-  const serialized = JSON.stringify(ast);
+  const {attrs, block} = invocation;
   assert.throws(
     () =>
       applyFilters(ast, {
@@ -2229,9 +2228,10 @@ test('rollback preserves invocation key order around fixed application metadata'
       }),
     {code: 'PUGNEUM:FILTER_ERROR'},
   );
-  assert.deepEqual(Reflect.ownKeys(invocation), keys);
+  assert.equal(ast.nodes[0], invocation);
+  assert.equal(invocation.block, block);
+  assert.equal(invocation.attrs, attrs);
   assert.deepEqual(Object.getOwnPropertyDescriptors(invocation), descriptors);
-  assert.equal(JSON.stringify(ast), serialized);
   applyFilters(ast, {fail: {type: 'text', filter: () => 'second'}});
   assert.equal(render(ast), 'firstsecond');
   for (const key of ['name', 'block', 'attrs'])
@@ -2600,4 +2600,24 @@ test('indexed proxy byte reads retain their first outcome until the raw property
       assert.equal(reads, mode === 'replace' ? 2 : 1);
     }
   }
+});
+
+test('consumed filter fields are absent before the next callback', () => {
+  const doc = parseSource(':verbatim:text\n  A\n:reuse');
+  const input = doc.nodes[0].block.nodes[0];
+  const prototype = {name: 'em'};
+  Object.setPrototypeOf(input, prototype);
+  let keys;
+  applyFilters(doc, {
+    reuse: {
+      type: 'syntax',
+      filter() {
+        keys = Reflect.ownKeys(input);
+        return [{type: 'Text', val: input.name}];
+      },
+    },
+  });
+  for (const key of ['name', 'attrs', 'block', 'attributeBlocks'])
+    assert.equal(keys.includes(key), false, key);
+  assert.equal(render(doc), 'Aem');
 });

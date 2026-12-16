@@ -21,8 +21,9 @@ source. Unfiltered raw includes and structured Pugneum dependencies are
 decoded and validated immediately.
 
 Each attachment owns its bytes. Editing a filtered include's `raw` before its
-first `str` access changes that attachment's text. Diagnostic source maps use
-the original file text whenever the original bytes are valid text.
+first `str` access changes that attachment's text. Reading `str` requires
+both the original and edited bytes to be valid text. Diagnostics use the
+original file text. For binary input, use `raw` directly.
 
 For `Include` and `Extends` (pugneum source files, as opposed to `RawInclude`,
 which is verbatim text) it also lexes and parses the file and recursively loads

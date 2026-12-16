@@ -1862,9 +1862,19 @@ function trackLocations(
     // A preloaded file can require a new name even when this pass only
     // produced scalar values. Plain excerpt overlays remain temporary.
     needsPhysicalProjection(retained) {
-      if (publications.get(overlay) !== initialPublication) return true;
-      for (const key of physicalNames(overlay) || [])
-        if (isGeneratedFilename(retained, key, readOrigins)) return true;
+      if (retained && publications.get(overlay) !== initialPublication)
+        return true;
+      const physical = physicalNames(overlay);
+      if (!physical?.size) return false;
+      // The document can inherit a conflict from any surviving fragment.
+      // A consumed body or an unrelated loaded name does not change it.
+      for (const registry of carriers.registries) {
+        const origins = readOrigins(registry);
+        if (!origins) continue;
+        for (const key of Object.getOwnPropertyNames(origins))
+          if (physical.has(key) && !hasPhysicalSource(registry, key))
+            return true;
+      }
       return false;
     },
     reserve(filename, carrier) {

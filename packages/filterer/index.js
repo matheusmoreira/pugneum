@@ -421,9 +421,12 @@ function inheritGeneratedLocations(records, fallback, context) {
 function rootSourceProjection(state) {
   const {root, options} = state;
   const locations = options[filterLocations];
-  // A later loader read can supersede an entry in the first output copy.
-  // Use the same name allocation and binding updates as a subsequent pass.
-  if (!state.retained && !locations.outputNeedsOverlay()) return;
+  // New output already includes the inputs available at the first write.
+  // Without new output, a file can still displace a surviving fragment.
+  const composeOutput =
+    state.generated && (state.retained || locations.outputNeedsOverlay());
+  if (!composeOutput && !locations.needsPhysicalProjection(state.retained))
+    return;
   const retained = state.retained || options.sources;
   const occurrences = [];
 
@@ -1521,16 +1524,6 @@ function finalizeTypedFilterOutput(node, context) {
   });
 }
 
-function hasSourceChanges(context, options) {
-  return (
-    context.sourceState.generated ||
-    (context.sourceState.retained &&
-      options[filterLocations].needsPhysicalProjection(
-        context.sourceState.retained,
-      ))
-  );
-}
-
 // Filtering preserves invocation identities, including when a Filter becomes a
 // Text or Block. Perform those mutations under the filterer's own rollback
 // transaction instead of a generic walker callback, where structure is changed
@@ -1608,10 +1601,7 @@ function transformFilterTree(
   if (rootCall)
     for (const node of context.typedOutputs)
       finalizeTypedFilterOutput(node, context);
-  const projection =
-    rootCall &&
-    hasSourceChanges(context, options) &&
-    rootSourceProjection(context.sourceState);
+  const projection = rootCall && rootSourceProjection(context.sourceState);
   if (projection)
     validation[Symbol.for('pugneum.collectValidatedObjects')] = projection;
   if (rootCall && context.inputs.retainedCoordinates)
@@ -1916,7 +1906,7 @@ function applyFilters(ast, filters, options, context) {
         : options.sources;
       const publish =
         root &&
-        hasSourceChanges(context, options) &&
+        (projection || context.sourceState.generated) &&
         root[sourceRegistry] !== sources;
       if (publish) {
         assertCanRetainSources(root, root, options);

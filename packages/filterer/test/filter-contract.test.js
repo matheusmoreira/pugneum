@@ -1,0 +1,123 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const link = require('pugneum-linker');
+const render = require('pugneum-renderer');
+const apply = require('../');
+const {parseSource} = require('./helpers');
+
+const filename = 'host.pg';
+const parse = (text) => parseSource(text, {filename});
+const generate = (text) => ({type: 'pugneum', filter: () => text});
+
+function images(doc, expected) {
+  const warnings = [];
+  const output = render(link.resolve(doc, {filename, warnings}));
+  assert.deepEqual(
+    warnings.map((w) => [w.code, w.source]),
+    expected.map((text) => ['PUGNEUM:IMG_WITHOUT_ALT', text]),
+  );
+  return output;
+}
+
+test('the retired syntax type is rejected before its callback runs', () => {
+  let calls = 0;
+  const retired = {
+    type: 'syntax',
+    filter() {
+      calls++;
+      return [];
+    },
+  };
+  const root = parse('p Intro\n:old');
+  const before = structuredClone(root);
+  assert.throws(
+    () => apply(root, {old: retired}),
+    (e) => {
+      assert.equal(e.code, 'PUGNEUM:INVALID_FILTER_TYPE');
+      assert.equal(e.line, 2);
+      assert.equal(e.filename, filename);
+      assert.match(e.message, /text, html, or pugneum/);
+      return true;
+    },
+  );
+  assert.equal(calls, 0);
+  assert.deepEqual(root, before);
+});
+
+test('block filters require a string for every supported result type', () => {
+  for (const type of ['text', 'html', 'pugneum']) {
+    const root = parse(':output');
+    const result = parse('p Not a string').nodes;
+    assert.throws(() => apply(root, {output: {type, filter: () => result}}), {
+      code: 'PUGNEUM:INVALID_FILTER_OUTPUT',
+      filename,
+      line: 1,
+    });
+    assert.equal(root.nodes[0].type, 'Filter');
+  }
+});
+
+test('two documents can use the same source input and own their generated diagnostics', () => {
+  const sources = {[filename]: ':make'};
+  const before = Object.getOwnPropertyDescriptors(sources);
+  const first = 'img(src=one)',
+    second = 'img(src=two)';
+  const left = apply(parse(':make'), {make: generate(first)}, {sources});
+  const right = apply(parse(':make'), {make: generate(second)}, {sources});
+  assert.deepEqual(Object.getOwnPropertyDescriptors(sources), before);
+  const key = left.nodes[0].filename;
+  assert.equal(right.nodes[0].filename, key);
+  assert.notEqual(apply.sources(left), apply.sources(right));
+  assert.equal(apply.sources(left)[key], first);
+  assert.equal(apply.sources(right)[key], second);
+  assert.equal(images(left, [first]), '<img src="one">');
+  assert.equal(images(right, [second]), '<img src="two">');
+});
+
+test('a nested compilation keeps its output when the surrounding parse fails and retries', () => {
+  const sources = {};
+  const root = parse(':make\n:later');
+  const invocation = root.nodes[0];
+  const outer = 'img(src=outer)',
+    inner = 'img(src=inner)';
+  let nested, seen;
+  const filters = {
+    make: generate(outer),
+    later: {
+      type: 'pugneum',
+      filter() {
+        seen = Reflect.ownKeys(sources);
+        nested = apply(parse(':make'), {make: generate(inner)}, {sources});
+        return 'p *(unclosed';
+      },
+    },
+  };
+  assert.throws(() => apply(root, filters, {sources}), {
+    code: 'PUGNEUM:NO_END_BRACKET',
+  });
+  assert.equal(root.nodes[0], invocation);
+  assert.equal(invocation.type, 'Filter');
+  assert.equal(apply.sources(root), undefined);
+  assert.deepEqual(seen, []);
+  assert.deepEqual(Reflect.ownKeys(sources), []);
+  filters.later = generate('p Done');
+  apply(root, filters, {sources});
+  assert.equal(invocation.filename, nested.nodes[0].filename);
+  assert.equal(images(root, [outer]), '<img src="outer"><p>Done</p>');
+  assert.equal(images(nested, [inner]), '<img src="inner">');
+});
+
+test('a later pass preserves the previous source map and both warning excerpts', () => {
+  const first = 'img(src=one)',
+    second = 'img(src=two)';
+  const root = apply(parse(':a'), {a: generate(first)});
+  const previous = apply.sources(root);
+  const keys = Reflect.ownKeys(previous);
+  root.nodes.push(...parse(':b').nodes);
+  assert.equal(apply(root, {b: generate(second)}), root);
+  assert.notEqual(apply.sources(root), previous);
+  assert.deepEqual(Reflect.ownKeys(previous), keys);
+  assert.equal(images(root, [first, second]), '<img src="one"><img src="two">');
+});

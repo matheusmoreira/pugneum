@@ -497,11 +497,11 @@ p @[docs](class="external" target="_blank")
 ```
 
 Link and image reference names accept Unicode letters (including combining
-accents), decimal digits and ASCII hyphens. Use the same spelling and case
+accents), decimal digits and `-`, `.`, `/` or `+`. Use the same spelling and case
 in the definition and each reference. Names have no escape syntax.
 
 A space or tab after the name starts the link label or image alternative.
-Put punctuation in the label. For example, this link displays `List<T>`.
+Put other punctuation in the label. For example, this link displays `List<T>`.
 
 ```pugneum
 references

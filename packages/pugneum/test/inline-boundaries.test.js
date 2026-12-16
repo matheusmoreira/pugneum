@@ -82,8 +82,15 @@ test('nested mixin arguments retain authored escape parity across the full pipel
     }
 });
 
-test('Unicode keys retain their spelling and physical spans in folded references', () => {
-  for (const name of ['ação-2', 'façade', 'a\u0301', '東京３', '𐐀9']) {
+test('Reference keys retain their spelling and physical spans across folded lines', () => {
+  for (const name of [
+    'ação-2/v1.0',
+    'C++',
+    'façade',
+    'a\u0301',
+    '東京３',
+    '𐐀9',
+  ]) {
     const definitions = 'references\n  ' + name + ' /ok\n';
     for (const [sigil, label, expected] of [
       ['@', '*(Rich)', '<a href="/ok"><strong>Rich</strong></a>'],

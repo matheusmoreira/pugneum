@@ -48,21 +48,16 @@ function createState(options) {
 }
 
 function linkDependency(file, options, state, depth) {
+  validateRoot(file.ast, options);
   return linkInner(file.ast, options, state, depth + 1);
 }
 
 function linkInner(ast, options, state, depth) {
-  const sources = options;
-  validateRoot(ast, sources);
-  let extendsNode = null;
-  if (ast.nodes.length) {
-    const hasExtends = ast.nodes[0].type === 'Extends';
-    checkExtendPosition(ast, hasExtends, sources);
-    if (hasExtends) {
-      extendsNode = ast.nodes[0];
-      assertLinkEdge(depth, state.maxDepth, extendsNode, sources);
-      ast.nodes = ast.nodes.slice(1);
-    }
+  let extendsNode;
+  if (ast.nodes[0]?.type === 'Extends') {
+    extendsNode = ast.nodes[0];
+    assertLinkEdge(depth, state.maxDepth, extendsNode, options);
+    ast.nodes = ast.nodes.slice(1);
   }
   ast = applyIncludes(ast, options, state, depth);
   if (extendsNode) {
@@ -82,13 +77,13 @@ function linkInner(ast, options, state, depth) {
           'UNEXPECTED_NODES_IN_EXTENDING_ROOT',
           'Only named blocks, mixins, and references can appear at the top level of an extending template',
           node,
-          sources,
+          options,
         );
       }
     });
 
     const parent = linkDependency(extendsNode.file, options, state, depth);
-    extend(parent, expectedBlocks, sources, state);
+    extend(parent, expectedBlocks, options, state);
     parent.nodes = declarations.concat(parent.nodes);
     invalidateSlotSummary(parent, state);
     state.extendedTrees.add(parent);
@@ -253,6 +248,15 @@ function applyIncludes(ast, options, state, depth) {
   return walk(
     ast,
     function before(node, replace) {
+      // The only legal extends was removed from the root before this walk.
+      if (node.type === 'Extends') {
+        diagnostics.error(
+          'EXTENDS_NOT_FIRST',
+          'Declaration of template inheritance ("extends") should be the first thing in the file. There can only be one extends statement per file.',
+          node,
+          options,
+        );
+      }
       if (node.type === 'RawInclude' && node.filters.length === 0) {
         replace.final(nodes.text(node, normalizeTextNewlines(node.file.str)));
       }
@@ -314,24 +318,6 @@ function applyYield(ast, block, includeNode, options, state) {
     );
   }
   return ast;
-}
-
-function checkExtendPosition(ast, hasExtends, sources) {
-  let legitExtendsReached = false;
-  walk(ast, function (node) {
-    if (node.type === 'Extends') {
-      if (hasExtends && !legitExtendsReached) {
-        legitExtendsReached = true;
-      } else {
-        diagnostics.error(
-          'EXTENDS_NOT_FIRST',
-          'Declaration of template inheritance ("extends") should be the first thing in the file. There can only be one extends statement per file.',
-          node,
-          sources,
-        );
-      }
-    }
-  });
 }
 
 assemble.DEFAULT_MAX_DEPTH = DEFAULT_MAX_DEPTH;

@@ -410,17 +410,19 @@ describe('error handling', () => {
     );
   });
 
-  test('EXTENDS_NOT_FIRST when extends is not the first statement', () => {
-    var dir = __dirname + '/cases';
-    var source = 'p hello\nextends auxiliary/layout.pg';
-    const {loaded, options} = loadSource(source, {
-      filename: dir + '/test.pg',
-      basedir: dir,
-    });
-    assert.throws(
-      () => link(loaded, options),
-      (err) => err.code === 'PUGNEUM:EXTENDS_NOT_FIRST',
-    );
+  test('EXTENDS_NOT_FIRST locates misplaced, duplicate and nested extends', () => {
+    for (const [source, column] of [
+      ['p hello\nextends layout.pg', 1],
+      ['extends layout.pg\nextends other.pg', 1],
+      ['div\n  extends layout.pg', 3],
+    ]) {
+      const ast = parse(lex(source));
+      assert.throws(() => link.assemble(ast), {
+        code: 'PUGNEUM:EXTENDS_NOT_FIRST',
+        line: 2,
+        column,
+      });
+    }
   });
 
   test('UNEXPECTED_BLOCK for block not defined in parent', () => {
@@ -1008,6 +1010,12 @@ describe('linker pass and inheritance scaling', () => {
     assert.strictEqual(result.nodes.length, 1);
     assert.strictEqual(result.nodes[0].block.nodes[0].type, 'Tag');
     assert.deepStrictEqual(warnings, []);
+  });
+
+  test('plain assembly walks the document once', () => {
+    const instrumented = instrumentLinkerWalks('assembly');
+    instrumented.linker.assemble(parse(lex('p Hello')));
+    assert.deepEqual(instrumented.counts, {walks: 1, nodes: 4});
   });
 
   test('deep repeated overrides require linear walker visits', () => {

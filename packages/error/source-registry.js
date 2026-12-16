@@ -238,6 +238,13 @@ function rememberGeneratedLocation(record, token) {
   generatedLocations.set(record, {coordinate: token});
 }
 
+// Lowering creates a different kind of node at an existing location.
+// Transfer its source identity without copying any publishing role.
+function inheritGeneratedLocation(origin, node) {
+  const token = generatedLocations.get(origin)?.coordinate;
+  if (token) rememberGeneratedLocation(node, token);
+}
+
 // A compiler-selected map can belong to a Block or identify a declaration
 // waiting for its own publisher. Replacing the map or rewriting the
 // occurrence ends the association.
@@ -780,6 +787,14 @@ function hasSourceBinding(role) {
   return bindingRoles.has(role);
 }
 
+// Ordinary shared children are replayed once per publisher boundary.
+// A declaration also depends on the path of generated wrappers inside it.
+// Deferred expansion must use the same key as the reservation traversal.
+function sourceContext(path, hasDeclaration) {
+  const scope = path?.scope || path;
+  return hasDeclaration ? path : scope?.boundary || scope;
+}
+
 function trackCarriers(
   read = (record, key) => record[key],
   {
@@ -1176,14 +1191,19 @@ function trackCarriers(
         const path = childPath(entry.node, entry.type, parent, undefined, own);
         const carrier = path?.registry || fallback;
         if (templates && (own || path !== parent)) {
-          // The replay below visits ordinary children once per publisher.
-          // A nested root there has a fixed source even on a skipped path.
-          // Only a bound declaration can need the exact enclosing path.
-          if (entry.hasDeclaration) {
-            if (!templates.has(entry.node))
-              templates.set(entry.node, {paths: new Map()});
-            templates.get(entry.node).paths.set(parent, path);
-          } else if (own) templates.set(entry.node, {site: path});
+          // A shared template may enter and leave an outer coordinate
+          // under just one of its callers. Record every transition with
+          // the same incoming path used during deferred expansion.
+          if (!templates.has(entry.node))
+            templates.set(entry.node, {
+              paths: new Map(),
+              hasDeclaration: entry.hasDeclaration,
+            });
+          const template = templates.get(entry.node);
+          template.paths.set(
+            sourceContext(parent, template.hasDeclaration),
+            path,
+          );
         }
         // Materialization follows each dependency separately. Remember the
         // decision under that file edge, including a reused dependency AST.
@@ -1218,7 +1238,7 @@ function trackCarriers(
         const seen = entry.hasDeclaration
           ? (file.seen ??= new WeakMap())
           : ordinary;
-        const context = entry.hasDeclaration ? path : carrier;
+        const context = sourceContext(path, entry.hasDeclaration);
         if (!seen.has(children)) seen.set(children, new Set());
         const contexts = seen.get(children);
         if (contexts.has(context)) continue;
@@ -2337,6 +2357,7 @@ module.exports = {
   hasPhysicalSource,
   hasSourceBinding,
   inheritAuthoredInputs,
+  inheritGeneratedLocation,
   lazySourceRevisions,
   lookup,
   markChanged,
@@ -2352,6 +2373,7 @@ module.exports = {
   reserveFilename,
   savedScalarBody,
   scalarBodyCarrier,
+  sourceContext,
   sourceOrigin,
   trackCarriers,
   trackFilenames,

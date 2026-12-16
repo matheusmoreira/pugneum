@@ -3,6 +3,7 @@
 const makeError = require('pugneum-error');
 const {
   declarationUse,
+  sourceContext,
   sourceOrigin,
   remapScalarBody,
 } = require('pugneum-error/source-registry');
@@ -101,7 +102,8 @@ class MixinExpander {
       const template = templates.get(node);
       if (!template) return parent;
       return template.paths
-        ? template.paths.get(parent) ?? parent
+        ? template.paths.get(sourceContext(parent, template.hasDeclaration)) ??
+            parent
         : template.site;
     };
     this.callerWrapper = (wrapper, block, site) => {

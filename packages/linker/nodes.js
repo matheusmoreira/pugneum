@@ -1,3 +1,4 @@
+const {inheritGeneratedLocation} = require('pugneum-error/source-registry');
 const attributeInterpolationResolved = Symbol.for(
   'pugneum.attributeInterpolationResolved',
 );
@@ -96,6 +97,7 @@ function at(origin, value) {
   value.line = origin.line;
   value.column = origin.column;
   value.filename = origin.filename;
+  inheritGeneratedLocation(origin, value);
   return value;
 }
 

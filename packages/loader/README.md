@@ -76,7 +76,7 @@ object. After a failure discard the tree and the document's source map.
    chain throws `LOAD_DEPTH_EXCEEDED` before resolving or reading that edge
  - `compilationLimits` (object) or `compilationContext` (created by
    `pugneum-error`): a local budget or a build-wide shared budget. The loader
-   charges pre-clone/schema work, traversed AST nodes, dependency edges, and
+   charges schema validation, traversed AST nodes, dependency edges, and
    source bytes. Default filesystem reads preflight remaining bytes before
    allocation; custom readers are charged immediately after returning and
    before their result is decoded or parsed

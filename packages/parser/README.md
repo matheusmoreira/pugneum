@@ -30,9 +30,8 @@ Convert pugneum tokens into an abstract syntax tree (AST).
  - `source` (string): pugneum source code before tokenization; used in error handling
  - `warnings` (array): shared mutable sink for warnings from inline expressions
  - `mixinContext` (`Array<'def' | 'call'>`): lexical context inherited by a
-   fragment parse, ordered outermost to innermost. Pipeline stages use this
-   when included or generated source will be inserted into an existing mixin;
-   omit it for a complete standalone document
+   fragment parse, ordered outermost to innermost. The loader supplies this for files included
+   in a mixin. Omit it for a complete standalone document
 
 ```js
 const lex = require('pugneum-lexer');

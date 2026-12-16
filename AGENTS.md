@@ -40,7 +40,7 @@ source string
   → loader     resolves file dependencies (include/extends), recursively lexing+parsing them
   → linker.assemble  assembles inheritance, includes, and named blocks
   → filterer         applies filters (highlight.js, prismjs, table, etc.) with typed dispatch
-  → linker.resolve   resolves document-global references, footnotes, and table of contents
+  → linker.resolve   expands mixins and resolves references, footnotes, and table of contents
   → renderer   generates HTML string from final AST
 ```
 

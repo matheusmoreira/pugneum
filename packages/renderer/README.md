@@ -79,7 +79,7 @@ error. Established specialized diagnostics such as `INVALID_TAG_NAME` and
 an ASCII-letter start, followed by ASCII letters, digits, underscores, hyphens,
 or colons. Hyphen and colon runs are allowed internally; names end in a
 letter, digit, or underscore. The renderer
-checks this again for direct and generated AST callers and throws a located
+checks this again for direct AST callers and throws a located
 `PUGNEUM:INVALID_TAG_NAME` before writing malformed markup.
 
 ```js

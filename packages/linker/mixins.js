@@ -1,7 +1,6 @@
 'use strict';
 
 const makeError = require('pugneum-error');
-const walk = require('pugneum-walker');
 const {isFootnoteSeparator} = require('pugneum-renderer/markup');
 const diagnostics = require('./diagnostics');
 const {
@@ -15,7 +14,6 @@ const {
 const {
   asciiLowerCase,
   block,
-  documentLeaf,
   elementContext,
   htmlContext,
   isHtmlImage,
@@ -33,8 +31,6 @@ const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
 const attributeInterpolationResolved = Symbol.for(
   'pugneum.attributeInterpolationResolved',
 );
-const mixinCallStack = Symbol.for('pugneum.mixinCallStack');
-const mixinBindingScope = Symbol.for('pugneum.mixinBindingScope');
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const mixinArgumentInterpolation = Symbol.for(
   'pugneum.mixinArgumentInterpolation',
@@ -62,19 +58,20 @@ module.exports = expandMixinInstances;
 expandMixinInstances.resolveRetainedInterpolation =
   resolveRetainedInterpolation;
 
-// Lower renderer-time mixin declarations and calls into the concrete AST that
-// the document-global resolver will actually see. The caller supplies an owned
-// tree; declaration and caller fragments are cloned at every rendered slot so
-// repeated calls and repeated yields never share mutable output nodes.
+// Discover document features as each selected body is expanded. References
+// in unused mixins, ignored caller blocks and dead notes never enter the queue.
 function expandMixinInstances(ast, options, isolateCommentBlock) {
-  const expander = new MixinExpander(options || {}, isolateCommentBlock);
+  const expander = new MixinExpander(options, isolateCommentBlock);
   expander.expandBlock(ast);
-  expander.expandReachableFootnotes(ast);
+  const reachableFootnotes = expander.expandReachableFootnotes();
   return {
-    ast,
-    finish() {
-      expander.warnUnusedMixins();
-    },
+    ...expander.features,
+    reachableFootnotes,
+    unusedMixins: [...expander.mixinDeclarations].filter(
+      (mixin) =>
+        mixin.filename === options.filename &&
+        !expander.usedMixinDeclarations.has(mixin),
+    ),
   };
 }
 
@@ -85,12 +82,12 @@ class MixinExpander {
     this.isolateCommentBlock = isolateCommentBlock;
     this.mixinDeclarations = new Set();
     this.usedMixinDeclarations = new Set();
-    this.rootMixinScope = createMixinScope(null);
-    this.mixinScope = this.rootMixinScope;
+    this.mixinScope = createMixinScope(null);
     this.noteBindings = null;
     this.callStack = [];
-    this.footnoteDefinitions = Object.create(null);
-    this.expandedFootnotes = new WeakSet();
+    this.features = {references: false, toc: false, footnotes: false};
+    this.footnoteDefinitions = new Map();
+    this.footnoteNames = new Set();
     this.commentDepth = 0;
     this.imageAlternative = null;
     this.imageElement = null;
@@ -102,24 +99,6 @@ class MixinExpander {
 
   error(code, message, node) {
     throw makeError(code, message, this.locate(node));
-  }
-
-  warn(code, message, node) {
-    this.options.warnings.push(
-      makeError.warning(code, message, this.locate(node)),
-    );
-  }
-
-  warnUnusedMixins() {
-    for (const mixin of this.mixinDeclarations) {
-      if (mixin.filename !== this.options.filename) continue;
-      if (this.usedMixinDeclarations.has(mixin)) continue;
-      this.warn(
-        'UNUSED_MIXIN',
-        "Mixin '" + mixin.name + "' is defined but never called",
-        mixin,
-      );
-    }
   }
 
   expandBlock(block) {
@@ -204,8 +183,19 @@ class MixinExpander {
       case 'Filter':
         node.block = this.expandBody(node.block);
         break;
+      case 'Toc':
+        this.features.toc = true;
+        break;
+      case 'FootnoteRef':
+        this.features.footnotes = true;
+        this.footnoteNames.add(node.name);
+        break;
+      case 'References':
+        this.features.references = true;
+        break;
       case 'ReferenceLink':
       case 'ReferenceImage':
+        this.features.references = true;
         if (node.type === 'ReferenceImage') {
           const previous = this.imageAlternative;
           const parent = this.imageElement;
@@ -243,40 +233,27 @@ class MixinExpander {
         }
         break;
       case 'Footnotes': {
-        // Definition bodies render only when a reachable FootnoteRef selects
-        // them. Register now and expand those bodies in first-reference order.
-        const scopeCopies = new Map();
+        this.features.footnotes = true;
+        // Save lexical bindings once for all the definitions in this block.
+        const copies = new Map();
+        const capture = (scope) =>
+          snapshotMixinScope(scope, copies, this.noteBindings);
+        const scope = capture(this.mixinScope);
+        const stack = this.callStack.map((frame) => ({
+          ...frame,
+          namedBlocks:
+            frame.namedBlocks &&
+            Object.assign(Object.create(null), frame.namedBlocks),
+          callerScope: capture(frame.callerScope),
+          calleeScope: capture(frame.calleeScope),
+        }));
         for (const definition of node.definitions) {
-          setHidden(
-            definition,
-            mixinBindingScope,
-            snapshotMixinScope(this.mixinScope, scopeCopies, this.noteBindings),
-          );
-          if (this.callStack.length > 0) {
-            setHidden(
+          if (!this.footnoteDefinitions.has(definition.name))
+            this.footnoteDefinitions.set(definition.name, {
               definition,
-              mixinCallStack,
-              this.callStack.map((frame) => ({
-                ...frame,
-                namedBlocks:
-                  frame.namedBlocks &&
-                  Object.assign(Object.create(null), frame.namedBlocks),
-                callerScope: snapshotMixinScope(
-                  frame.callerScope,
-                  scopeCopies,
-                  this.noteBindings,
-                ),
-                calleeScope: snapshotMixinScope(
-                  frame.calleeScope,
-                  scopeCopies,
-                  this.noteBindings,
-                ),
-              })),
-            );
-          }
-          if (!(definition.name in this.footnoteDefinitions)) {
-            this.footnoteDefinitions[definition.name] = definition;
-          }
+              scope,
+              stack,
+            });
         }
         break;
       }
@@ -688,38 +665,19 @@ class MixinExpander {
     }
   }
 
-  expandReachableFootnotes(ast) {
-    if (Object.keys(this.footnoteDefinitions).length === 0) return;
-    const names = [];
-    const enqueued = Object.create(null);
-    const enqueue = (node) => {
-      if (node.type === 'FootnoteRef' && !(node.name in enqueued)) {
-        enqueued[node.name] = true;
-        names.push(node.name);
-      }
-    };
-    collectFootnoteRefs(ast, enqueue);
-
-    for (let index = 0; index < names.length; index++) {
-      const definition = this.footnoteDefinitions[names[index]];
-      if (!definition || this.expandedFootnotes.has(definition)) continue;
-      this.expandedFootnotes.add(definition);
-      const savedStack = this.callStack;
-      const savedScope = this.mixinScope;
-      this.callStack = definition[mixinCallStack]
-        ? definition[mixinCallStack].slice()
-        : [];
-      this.mixinScope = definition[mixinBindingScope] || this.rootMixinScope;
+  expandReachableFootnotes() {
+    const reached = [];
+    // Set iteration visits newly added references in first-use order.
+    for (const name of this.footnoteNames) {
+      const entry = this.footnoteDefinitions.get(name);
+      if (!entry) continue; // The footnote resolver reports missing definitions.
+      this.callStack = entry.stack.slice();
+      this.mixinScope = entry.scope;
       this.noteBindings = new WeakMap();
-      try {
-        this.expandBlock(definition.block);
-      } finally {
-        this.callStack = savedStack;
-        this.mixinScope = savedScope;
-        this.noteBindings = null;
-      }
-      collectFootnoteRefs(definition.block, enqueue);
+      this.expandBlock(entry.definition.block);
+      reached.push(entry.definition);
     }
+    return reached;
   }
 }
 
@@ -774,14 +732,6 @@ function bindMixinParameters(declared, args, resolveVariable) {
     );
   }
   return environment;
-}
-
-function collectFootnoteRefs(ast, enqueue) {
-  walk(ast, function (node) {
-    if (node.type === 'BlockComment' || node.type === 'Footnotes') return false;
-    enqueue(node);
-    if (documentLeaf(node)) return false;
-  });
 }
 
 // An ordinary Block is just a sequence. A parsed footnote body still

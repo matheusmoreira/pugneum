@@ -15,7 +15,7 @@ var link = require('../');
 // containment allows that as long as it stays within this root.
 var basedir = __dirname;
 
-test('document census formats only warnings retained from the final tree', (t) => {
+test('lint warnings are formatted only on the final tree', (t) => {
   const warning = makeError.warning;
   let formatted = 0;
   t.mock.method(makeError, 'warning', function (...args) {
@@ -954,7 +954,7 @@ function inheritanceProject(depth) {
 }
 
 describe('linker pass and inheritance scaling', () => {
-  test('mixin lowering skips footnote discovery without registered definitions', () => {
+  test('mixin lowering discovers reachable footnotes without rescanning the document', () => {
     const instrumented = instrumentLinkerWalks('mixins');
     const plain = Array(1000).fill('p Plain').join('\n');
     for (const source of [plain, plain + '\nfootnotes']) {
@@ -978,7 +978,7 @@ describe('linker pass and inheritance scaling', () => {
     const source = 'p ^[one]\nfootnotes\n  one First^[two]\n  two Second';
     const options = {source, warnings: []};
     const linked = instrumented.linker.resolve(parse(lex(source)), options);
-    assert.ok(instrumented.counts.walks > 0);
+    assert.deepStrictEqual(instrumented.counts, {walks: 0, nodes: 0});
     assert.deepStrictEqual(options.warnings, []);
     const ids = [];
     walk(linked, (node) => {
@@ -988,7 +988,7 @@ describe('linker pass and inheritance scaling', () => {
     assert.deepStrictEqual(ids, ['footnote-one', 'footnote-two']);
   });
 
-  test('feature-free resolution combines its census and lints in one walk', () => {
+  test('feature-free resolution needs just the final lint walk', () => {
     const instrumented = instrumentLinkerWalks();
     const source = 'p#dup first\nimg#dup(src=/image.png)';
     const warnings = [];
@@ -1014,7 +1014,7 @@ describe('linker pass and inheritance scaling', () => {
 
     const result = instrumented.linker.resolve(ast, options);
 
-    assert.strictEqual(instrumented.counts.walks, 4);
+    assert.strictEqual(instrumented.counts.walks, 3);
     assert.strictEqual(result.nodes.length, 1);
     assert.strictEqual(result.nodes[0].block.nodes[0].type, 'Tag');
     assert.deepStrictEqual(warnings, []);

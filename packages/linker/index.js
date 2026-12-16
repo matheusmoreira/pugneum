@@ -186,14 +186,7 @@ function isUsableIdAttribute(attribute) {
   );
 }
 
-function lintNode(
-  node,
-  sources,
-  warnings,
-  seenIds,
-  report = warn,
-  context = htmlContext,
-) {
+function lintNode(node, sources, warnings, seenIds, context) {
   if (!context.live) return;
   const name = staticElementName(node);
   if (name === null) return;
@@ -202,7 +195,7 @@ function lintNode(
     if (isStringIdAttribute(attr)) {
       const loc = attr.line != null ? attr : node;
       if (seenIds[attr.val]) {
-        report(
+        warn(
           'DUPLICATE_ID',
           "Duplicate id '" + attr.val + "' (ids must be unique)",
           loc,
@@ -219,7 +212,7 @@ function lintNode(
     name === 'img' &&
     !attrs.some((a) => asciiLowerCase(a.name) === 'alt')
   ) {
-    report(
+    warn(
       'IMG_WITHOUT_ALT',
       'img has no alt attribute (use alt="" for purely decorative images)',
       node,
@@ -233,54 +226,8 @@ function lintNode(
 function lintDocument(ast, sources, warnings) {
   const seenIds = Object.create(null);
   walkDocumentContent(ast, function (node, replace, control, context) {
-    lintNode(node, sources, warnings, seenIds, warn, context);
+    lintNode(node, sources, warnings, seenIds, context);
   });
-}
-
-// Isolate comment-local syntax, discover optional document features, and
-// tentatively lint the untransformed tree in one pass. Defer diagnostic
-// formatting until these records are known to belong to the final document.
-// Once a resolver is needed, stop collecting provisional records entirely.
-function censusDocumentSemantics(ast, sources) {
-  const features = {
-    references: false,
-    footnotes: false,
-    footnoteDefinitions: false,
-    toc: false,
-  };
-  const lintWarnings = [];
-  const seenIds = Object.create(null);
-  function deferWarning(code, message, node) {
-    lintWarnings.push({code, message, node});
-  }
-
-  ast = walkDocumentContent(ast, function (node, replace, control, context) {
-    switch (node.type) {
-      case 'References':
-      case 'ReferenceLink':
-      case 'ReferenceImage':
-        features.references = true;
-        break;
-      case 'Footnotes':
-        features.footnotes = true;
-        features.footnoteDefinitions = true;
-        break;
-      case 'FootnoteRef':
-        features.footnotes = true;
-        break;
-      case 'Toc':
-        features.toc = true;
-        break;
-    }
-
-    if (features.references || features.toc || features.footnotes) {
-      lintWarnings.length = 0;
-    } else {
-      lintNode(node, sources, null, seenIds, deferWarning, context);
-    }
-  });
-
-  return {ast, features, lintWarnings};
 }
 
 const DEFAULT_MAX_LINK_DEPTH = assemble.DEFAULT_MAX_DEPTH;
@@ -308,17 +255,10 @@ link.assemble = function (ast, options) {
 // its TOC entry). lintDocument runs last so it sees resolution-generated ids
 // (footnote ids, etc.).
 function resolveDocument(ast, options) {
-  const expansion = expandMixinInstances(ast, options, isolateCommentBlock);
-  ast = expansion.ast;
+  const features = expandMixinInstances(ast, options, isolateCommentBlock);
+  const {reachableFootnotes, unusedMixins} = features;
   const sources = options;
   const warnings = options.warnings;
-  const census = censusDocumentSemantics(ast, sources);
-  const features = census.features;
-  ast = census.ast;
-
-  const reachableFootnotes = features.footnoteDefinitions
-    ? findReachableFootnoteDefinitions(ast)
-    : [];
   const pendingLabels = [];
   if (features.references)
     ast = resolveReferences(
@@ -334,14 +274,16 @@ function resolveDocument(ast, options) {
   if (features.footnotes)
     ast = resolveFootnotes(ast, sources, warnings, reachableFootnotes);
 
-  if (features.references || features.toc || features.footnotes) {
-    lintDocument(ast, sources, warnings);
-  } else {
-    for (const record of census.lintWarnings) {
-      warn(record.code, record.message, record.node, sources, warnings);
-    }
+  lintDocument(ast, sources, warnings);
+  for (const mixin of unusedMixins) {
+    warn(
+      'UNUSED_MIXIN',
+      "Mixin '" + mixin.name + "' is defined but never called",
+      mixin,
+      sources,
+      warnings,
+    );
   }
-  expansion.finish();
   return ast;
 }
 link.resolve = function (ast, options) {
@@ -437,46 +379,6 @@ function resolveDefOrThrow(node, definitions, sources) {
     );
   }
   return def;
-}
-
-// Return definition records reachable from FootnoteRef nodes outside the
-// Footnotes container, then transitively through reached definition bodies.
-// This is deliberately a non-validating index: resolveFootnotes retains the
-// established diagnostic ordering for duplicate/invalid/undefined footnotes.
-function findReachableFootnoteDefinitions(ast) {
-  const definitions = Object.create(null);
-  const names = [];
-  const enqueued = Object.create(null);
-  function enqueue(node) {
-    if (node.type === 'FootnoteRef' && !(node.name in enqueued)) {
-      enqueued[node.name] = true;
-      names.push(node.name);
-    }
-  }
-
-  walkDocumentContent(ast, function (node) {
-    if (node.type === 'Footnotes') {
-      for (const definition of node.definitions) {
-        if (!(definition.name in definitions)) {
-          definitions[definition.name] = definition;
-        }
-      }
-      return false;
-    }
-    enqueue(node);
-  });
-
-  const reachable = [];
-  for (let index = 0; index < names.length; index++) {
-    const definition = definitions[names[index]];
-    if (!definition || !definition.block) continue;
-    reachable.push(definition);
-    walkDocumentContent(definition.block, function (node) {
-      if (node.type === 'Footnotes') return false;
-      enqueue(node);
-    });
-  }
-  return reachable;
 }
 
 // Endnotes occupy the Footnotes container's document position, in first-use

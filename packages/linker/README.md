@@ -67,7 +67,11 @@ trees with no filters. `link.assemble(ast, options)` performs only inheritance
 and inclusion. `link.resolve(ast, options)` performs only document-global
 resolution and linting. Before resolving those document facts, `link()` and
 `link.resolve()` lower mixin declarations and calls into independent call-site
-AST instances. Each stage consumes its input. Repeated yields, inheritance
+AST instances. Expansion records references to footnotes in first-use order.
+Each reached note can add more references to that same list.
+The linker checks IDs and missing image alternatives once on the resolved tree.
+
+Each stage consumes its input. Repeated yields, inheritance
 slots, and mixin calls get independent syntax. Keep application data outside
 the AST.
 

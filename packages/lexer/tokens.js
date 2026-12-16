@@ -116,11 +116,6 @@ function formatCodepoint(ch) {
   return 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
 }
 
-function isTagStart(ch) {
-  const code = ch.charCodeAt(0);
-  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
-}
-
 const tagTokenRe = /^([A-Za-z](?:[-:\w]*\w)?)/;
 const classTokenRe = /^\.([_a-z0-9\-]*[_a-z][_a-z0-9\-]*)/i;
 const idTokenRe = /^#([\w-]+)/;
@@ -647,37 +642,23 @@ class Lexer {
   }
 
   scan(regexp, type) {
-    let captures;
-    if ((captures = regexp.exec(this.input))) {
-      const len = captures[0].length;
-      const val = captures[1];
-      const diff = len - (val ? val.length : 0);
-      const tok = this.tok(type, val);
-      this.consume(len);
-      this.incrementColumn(diff);
-      return tok;
-    }
+    const match = regexp.exec(this.input);
+    if (!match) return;
+    const width = match[0].length;
+    this.consume(width);
+    if (type) this.emitToken(type, width, match[1]);
+    else this.incrementColumn(width);
+    return true;
   }
-  scanEndOfLine(regexp, type) {
-    const captures = regexp.exec(this.input);
-    if (!captures) return;
 
-    const rest = this.input.slice(captures[0].length);
-    const followedByColon = rest[0] === ':';
-    const followedByEndOfLine = /^[ \t]*(\n|$)/.test(rest);
-
-    if (!followedByColon && !followedByEndOfLine) return;
-
-    // Match accepted — consume input and emit token
-    const leadingSpaces = /^([ \t]+)/.exec(captures[0]);
-    const whitespaceLength = leadingSpaces ? leadingSpaces[1].length : 0;
-    this.incrementColumn(whitespaceLength);
-
+  lineToken(spelling, type = spelling) {
+    if (!this.input.startsWith(spelling)) return;
+    const rest = this.input.slice(spelling.length);
+    if (rest[0] !== ':' && !/^[ \t]*(\n|$)/.test(rest)) return;
     this.input = rest;
-
-    const tok = this.tok(type, captures[1]);
-    this.incrementColumn(captures[0].length - whitespaceLength);
-    return tok;
+    this.emitToken(type, spelling.length);
+    this.consumeEndOfLinePadding();
+    return true;
   }
 
   consumeEndOfLinePadding() {
@@ -689,28 +670,12 @@ class Lexer {
   }
 
   scanIndentation() {
-    let captures, re;
-
-    // established regexp
-    if (this.indentRe) {
-      captures = this.indentRe.exec(this.input);
-      // determine regexp
-    } else {
-      // tabs
-      re = /^\n(\t*) */;
-      captures = re.exec(this.input);
-
-      // spaces
-      if (captures && !captures[1].length) {
-        re = /^\n( *)/;
-        captures = re.exec(this.input);
-      }
-
-      // established
-      if (captures && captures[1].length) this.indentRe = re;
-    }
-
-    return captures;
+    if (this.indentRe) return this.indentRe.exec(this.input);
+    if (this.input[0] !== '\n') return null;
+    const pattern = this.input[1] === '\t' ? /^\n(\t*) */ : /^\n( *)/;
+    const match = pattern.exec(this.input);
+    if (match[1]) this.indentRe = pattern;
+    return match;
   }
 
   collectIndentedBlockLines(minIndent) {
@@ -739,7 +704,6 @@ class Lexer {
    */
 
   eos() {
-    if (this.input.length) return;
     if (this.interpolated) {
       this.error(
         'NO_END_BRACKET',
@@ -801,36 +765,24 @@ class Lexer {
       this.incrementColumn(1);
       return this.invalidTagName();
     }
-    if (!/^\\([A-Za-z](?:[-:\w]*\w)?)/.test(this.input)) return;
+    if (!/^\\[A-Za-z]/.test(this.input)) return;
     this.consume(1);
     this.incrementColumn(1);
-    return this.tag();
+    return this.scan(tagTokenRe, 'tag');
   }
 
   invalidTagName() {
     this.error('INVALID_TAG_NAME', 'Tag names must start with an ASCII letter');
   }
 
-  tag() {
-    const match = tagTokenRe.exec(this.input);
-    if (!match) return;
-    this.emitToken('tag', match[0].length, match[1]);
-    this.consume(match[0].length);
-    return true;
-  }
-
-  /**
-   * Filter.
-   */
-
   filter(inInclude = false) {
-    const tok =
+    const matched =
       this.scan(/^:([\w-]+(?:\.[\w-]+)*)/, 'filter') ||
       this.scan(/^:'([^'\r\n]+)'/, 'filter') ||
       this.scan(/^:"([^"\r\n]+)"/, 'filter');
 
     const quote = this.input[0] === ':' ? this.input[1] : null;
-    if (!tok && (quote === "'" || quote === '"')) {
+    if (!matched && (quote === "'" || quote === '"')) {
       const close = this.input.indexOf(quote, 2);
       const newline = this.input.search(/[\r\n]/);
       if (close === -1 || (newline !== -1 && newline < close)) {
@@ -842,34 +794,19 @@ class Lexer {
       }
     }
 
-    if (tok) {
-      this.tokens.push(tok);
-      this.incrementColumn(tok.val.length);
-      this.tokEnd(tok);
-      // Recognizing a filter selects literal input. An error inside its
-      // options must not turn the remaining body into rich text.
-      if (!inInclude) this.interpolationAllowed = false;
-      this.attrs();
-      if (!inInclude) {
-        this.consumeEndOfLinePadding();
-        this.pipelessText();
-      }
-      return true;
+    if (!matched) return;
+    // Set the body mode before scanning options, even if they are malformed.
+    if (!inInclude) this.interpolationAllowed = false;
+    this.attrs();
+    if (!inInclude) {
+      this.consumeEndOfLinePadding();
+      this.pipelessText();
     }
+    return true;
   }
 
-  /**
-   * Id.
-   */
-
   id() {
-    const tok = this.scan(idTokenRe, 'id');
-    if (tok) {
-      this.tokens.push(tok);
-      this.incrementColumn(tok.val.length);
-      this.tokEnd(tok);
-      return true;
-    }
+    if (this.scan(idTokenRe, 'id')) return true;
     if (/^#/.test(this.input) && !/^#[({]/.test(this.input)) {
       this.error(
         'INVALID_ID',
@@ -880,18 +817,8 @@ class Lexer {
     }
   }
 
-  /**
-   * Class.
-   */
-
   className() {
-    const tok = this.scan(classTokenRe, 'class');
-    if (tok) {
-      this.tokens.push(tok);
-      this.incrementColumn(tok.val.length);
-      this.tokEnd(tok);
-      return true;
-    }
+    if (this.scan(classTokenRe, 'class')) return true;
     if (/^\.[_a-z0-9\-]+/i.test(this.input)) {
       this.error(
         'INVALID_CLASS_NAME',
@@ -908,16 +835,13 @@ class Lexer {
     }
   }
 
-  /**
-   * Text.
-   */
   endInterpolation() {
-    if (this.interpolated && this.input[0] === ')') {
-      this.input = this.input.slice(1);
-      this.ended = true;
-      return true;
-    }
+    if (!this.interpolated) return;
+    this.consume(1);
+    this.ended = true;
+    return true;
   }
+
   // Inline text is a physical source span. Preserve every possible reading
   // of its delimiters, including escapes. Plain and literal text need no
   // further scanning.
@@ -929,14 +853,15 @@ class Lexer {
   }
 
   text() {
-    const tok =
-      this.scan(/^(?:\|[ \t]?|[ \t])([^\n]+)/, 'text') ||
-      this.scan(/^([ \t])/, 'text') ||
-      this.scan(/^\|([ \t]?)/, 'text');
-    if (tok) {
-      this.addLineText(tok.val);
-      return true;
-    }
+    const match =
+      /^(?:\|[ \t]?|[ \t])([^\n]+)/.exec(this.input) ||
+      /^([ \t])/.exec(this.input) ||
+      /^\|([ \t]?)/.exec(this.input);
+    if (!match) return;
+    this.consume(match[0].length);
+    this.incrementColumn(match[0].length - match[1].length);
+    this.addLineText(match[1]);
+    return true;
   }
 
   addLineText(value) {
@@ -954,46 +879,24 @@ class Lexer {
     this.addText(value);
   }
 
-  /**
-   * Dot.
-   */
-
   dot() {
-    let tok;
-    if ((tok = this.scanEndOfLine(/^\./, 'dot'))) {
-      // Inspect only the owning tag's suffix. A previous sibling, a class
-      // named script, or a mixin call named script must not select this mode.
-      let owner = this.tokens.length - 1;
-      while (owner >= 0 && tagSuffixTokens.has(this.tokens[owner].type)) {
-        owner--;
-      }
-      const tag = this.tokens[owner];
-      const interpolationAllowed = this.interpolationAllowed;
-      if (tag && tag.type === 'tag' && /^script$/i.test(tag.val)) {
-        this.interpolationAllowed = false;
-      }
-      this.tokens.push(this.tokEnd(tok));
-      this.consumeEndOfLinePadding();
-      try {
-        this.pipelessText();
-      } finally {
-        this.interpolationAllowed = interpolationAllowed;
-      }
-      return true;
-    }
+    if (!this.lineToken('.', 'dot')) return;
+    // Look before the dot and skip only the owning tag's suffix.
+    let owner = this.tokens.length - 2;
+    while (owner >= 0 && tagSuffixTokens.has(this.tokens[owner].type)) owner--;
+    const tag = this.tokens[owner];
+    const interpolationAllowed = this.interpolationAllowed;
+    if (tag?.type === 'tag' && /^script$/i.test(tag.val))
+      this.interpolationAllowed = false;
+    this.pipelessText();
+    this.interpolationAllowed = interpolationAllowed;
+    return true;
   }
 
-  /**
-   * Extends.
-   */
-
-  ['extends']() {
-    const tok = this.scan(/^extends(?=[ \t]|$|\n)/, 'extends');
-    if (tok) {
-      this.tokens.push(this.tokEnd(tok));
-      if (!this.path()) {
+  extends() {
+    if (this.scan(/^extends(?=[ \t]|$|\n)/, 'extends')) {
+      if (!this.path())
         this.error('NO_EXTENDS_PATH', 'missing path for extends');
-      }
       return true;
     }
     if (this.scan(/^extends(?![-:A-Za-z0-9_])/)) {
@@ -1044,49 +947,12 @@ class Lexer {
     return this.blockDirective(/^block[ \t]+([^\n]+)/, 'replace');
   }
 
-  /**
-   * Mixin Block.
-   */
-
-  mixinBlock() {
-    let tok;
-    if ((tok = this.scanEndOfLine(/^block/, 'mixin-block'))) {
-      this.tokens.push(this.tokEnd(tok));
-      this.consumeEndOfLinePadding();
-      return true;
-    }
-  }
-
-  /**
-   * Yield.
-   */
-
-  yield() {
-    const tok = this.scanEndOfLine(/^yield/, 'yield');
-    if (tok) {
-      this.tokens.push(this.tokEnd(tok));
-      this.consumeEndOfLinePadding();
-      return true;
-    }
-  }
-
-  /**
-   * Include.
-   */
-
   include() {
-    const tok = this.scan(/^include(?=:|[ \t]|$|\n)/, 'include');
-    if (tok) {
-      this.tokens.push(this.tokEnd(tok));
+    if (this.scan(/^include(?=:|[ \t]|$|\n)/, 'include')) {
       while (this.filter(true));
       if (!this.path()) {
-        if (/^[^ \t\n]+/.test(this.input)) {
-          // if there is more text
-          this.fail();
-        } else {
-          // if not
-          this.error('NO_INCLUDE_PATH', 'missing path for include');
-        }
+        if (/^[^ \t\n]+/.test(this.input)) this.fail();
+        this.error('NO_INCLUDE_PATH', 'missing path for include');
       }
       return true;
     }
@@ -1096,17 +962,17 @@ class Lexer {
     }
   }
 
-  /**
-   * Path
-   */
-
   path() {
-    const tok = this.scanEndOfLine(/^[ \t]([^\n]+)/, 'path');
-    if (tok && (tok.val = trimAsciiWhitespace(tok.val))) {
-      this.tokens.push(this.tokEnd(tok));
-      this.consumeEndOfLinePadding();
-      return true;
-    }
+    const match = /^[ \t]([^\n]+)/.exec(this.input);
+    if (!match) return;
+    const width = match[0].length;
+    const padding = /^[ \t]+/.exec(match[0])[0].length;
+    const path = trimAsciiWhitespace(match[1]);
+    this.consume(width);
+    this.incrementColumn(padding);
+    if (!path) return;
+    this.emitToken('path', width - padding, path);
+    return true;
   }
 
   raiseVariableError(variable) {
@@ -1331,20 +1197,6 @@ class Lexer {
     );
   }
 
-  /**
-   * References block.
-   */
-
-  references() {
-    const tok = this.scanEndOfLine(/^references/, 'references');
-    if (tok) {
-      this.tokens.push(this.tokEnd(tok));
-      this.consumeEndOfLinePadding();
-      this.referencesBlock();
-      return true;
-    }
-  }
-
   referencesBlock() {
     while (this.blank());
 
@@ -1434,18 +1286,13 @@ class Lexer {
     this.colno = consumedEnd.column;
   }
 
-  /**
-   * Doctype.
-   */
-
   doctype() {
-    const tok = this.scan(/^doctype[ \t]+html(?=[ \t]*(?:\n|$))/, 'text');
-    if (tok) {
-      tok.val = '<!DOCTYPE html>';
-      this.tokens.push(this.tokEnd(tok));
-      this.consumeEndOfLinePadding();
-      return true;
-    }
+    const match = /^doctype[ \t]+html(?=[ \t]*(?:\n|$))/.exec(this.input);
+    if (!match) return;
+    this.consume(match[0].length);
+    this.emitToken('text', match[0].length, '<!DOCTYPE html>');
+    this.consumeEndOfLinePadding();
+    return true;
   }
 
   /**
@@ -1481,33 +1328,6 @@ class Lexer {
         keywordEnd,
       );
       this.error('MALFORMED_GIVEN', 'given requires a block name');
-    }
-  }
-
-  /**
-   * Table of contents.
-   */
-
-  toc() {
-    const tok = this.scanEndOfLine(/^toc/, 'toc');
-    if (tok) {
-      this.tokens.push(this.tokEnd(tok));
-      this.consumeEndOfLinePadding();
-      return true;
-    }
-  }
-
-  /**
-   * Footnotes block.
-   */
-
-  footnotes() {
-    const tok = this.scanEndOfLine(/^footnotes/, 'footnotes');
-    if (tok) {
-      this.tokens.push(this.tokEnd(tok));
-      this.consumeEndOfLinePadding();
-      this.footnotesBlock();
-      return true;
     }
   }
 
@@ -1941,18 +1761,6 @@ class Lexer {
     }
   }
 
-  /**
-   * ':'
-   */
-
-  colon() {
-    const tok = this.scan(/^:[ \t]+/, ':');
-    if (tok) {
-      this.tokens.push(this.tokEnd(tok));
-      return true;
-    }
-  }
-
   fail() {
     const first = this.input[0];
     this.rejectNonAsciiStructuralWhitespace(first);
@@ -1988,7 +1796,7 @@ class Lexer {
       case '+':
         return this.call() || this.fail();
       case ':':
-        return this.filter() || this.colon() || this.fail();
+        return this.filter() || this.scan(/^:[ \t]+/, ':') || this.fail();
       case '.':
         return this.dot() || this.className() || this.fail();
       case '(':
@@ -2007,7 +1815,7 @@ class Lexer {
           this.append() ||
           this.prepend() ||
           this.block() ||
-          this.mixinBlock()
+          this.lineToken('block', 'mixin-block')
         ) {
           return true;
         }
@@ -2016,10 +1824,13 @@ class Lexer {
         if (this.doctype()) return true;
         break;
       case 'e':
-        if (this['extends']()) return true;
+        if (this.extends()) return true;
         break;
       case 'f':
-        if (this.footnotes()) return true;
+        if (this.lineToken('footnotes')) {
+          this.footnotesBlock();
+          return true;
+        }
         break;
       case 'g':
         if (this.given()) return true;
@@ -2034,21 +1845,23 @@ class Lexer {
         if (this.prepend()) return true;
         break;
       case 'r':
-        if (this.references()) return true;
+        if (this.lineToken('references')) {
+          this.referencesBlock();
+          return true;
+        }
         break;
       case 't':
-        if (this.toc()) return true;
+        if (this.lineToken('toc')) return true;
         break;
       case 'y':
-        if (this.yield()) return true;
+        if (this.lineToken('yield')) return true;
         break;
     }
 
     if (first === '_' || (first >= '0' && first <= '9')) {
       return this.invalidTagName();
     }
-    if (isTagStart(first)) return this.tag();
-    return this.fail();
+    return this.scan(tagTokenRe, 'tag') || this.fail();
   }
 
   getTokens() {

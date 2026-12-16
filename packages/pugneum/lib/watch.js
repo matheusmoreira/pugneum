@@ -6,7 +6,7 @@ const {EventEmitter} = require('node:events');
 const {sameIdentity} = require('pugneum-filesystem/path-identity');
 const build = require('./build');
 const {inputError, absolutePath, pathComponents} = require('./config');
-const {isBuildArtifact} = require('./inventory');
+const {isBuildArtifact, OUTPUT_MANIFEST} = require('./inventory');
 
 // Physical paths can keep their lookup spelling even when directory enumeration
 // uses another one. Resolve ancestry once per observed path in this snapshot.
@@ -341,7 +341,7 @@ function signature(
 
 function generatedPaths(result) {
   const paths = new Set();
-  for (const name of [...result.files, '.pugneum-manifest.json']) {
+  for (const name of [...result.files, OUTPUT_MANIFEST]) {
     let filename = path.resolve(result.outputDirectory, name);
     while (filename !== result.outputDirectory) {
       paths.add(filename);

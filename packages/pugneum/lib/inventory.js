@@ -5,7 +5,15 @@ const path = require('node:path');
 const {sameIdentity} = require('pugneum-filesystem/path-identity');
 const {inputError, absolutePath} = require('./config');
 
+const OUTPUT_MANIFEST = '.pugneum-manifest.json';
 const MAX_FILES = 1000000;
+
+// Use code unit order so page, asset and output lists are independent of locale.
+function stableDirectoryEntries(directory) {
+  return fs
+    .readdirSync(directory, {withFileTypes: true})
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
 
 function matchPart(pattern, text) {
   let p = 0,
@@ -100,9 +108,7 @@ function assetInventory(mappings, cwd, outputIdentity) {
       if (active.has(identity)) return;
       active.add(identity);
       try {
-        for (const entry of fs
-          .readdirSync(directory, {withFileTypes: true})
-          .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+        for (const entry of stableDirectoryEntries(directory)) {
           if (
             entry.isSymbolicLink() ||
             (entry.isDirectory() && isBuildArtifact(entry.name))
@@ -139,7 +145,7 @@ function createClaims() {
       normalized === '..' ||
       normalized.startsWith('..' + path.sep) ||
       filename.includes('\0') ||
-      normalized === '.pugneum-manifest.json'
+      normalized === OUTPUT_MANIFEST
     ) {
       throw inputError(`Invalid ${kind} output path: ${filename}`);
     }
@@ -163,6 +169,8 @@ function createClaims() {
 }
 
 module.exports = {
+  OUTPUT_MANIFEST,
+  stableDirectoryEntries,
   isExcluded,
   assetInventory,
   createClaims,

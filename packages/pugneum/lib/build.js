@@ -25,6 +25,8 @@ const {
   warningPolicy,
 } = require('./diagnostics');
 const {
+  OUTPUT_MANIFEST,
+  stableDirectoryEntries,
   isExcluded,
   assetInventory,
   createClaims,
@@ -35,7 +37,6 @@ const pgExtension = /\.pg$/;
 const CLI_INPUT_ERROR = 'PUGNEUM:CLI_INPUT_ERROR';
 const CLI_OUTPUT_ERROR = 'PUGNEUM:CLI_OUTPUT_ERROR';
 const CLI_FEED_ERROR = 'PUGNEUM:CLI_FEED_ERROR';
-const OUTPUT_MANIFEST = '.pugneum-manifest.json';
 const OUTPUT_MANIFEST_VERSION = 1;
 const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 const MAX_MANIFEST_FILES = 1000000;
@@ -64,19 +65,7 @@ function processDirectory(
   activeDirectories.add(inode);
 
   try {
-    // withFileTypes reads each entry's type from the same getdents the listing
-    // already performs, so no extra per-entry stat is needed. Dirent type
-    // checks use lstat semantics (a symlink reports isSymbolicLink, never the
-    // target's type), matching the per-entry skip the old code did with
-    // fs.lstatSync. Sort by code unit so failure and output order do not depend
-    // on the filesystem's directory enumeration order or process locale.
-    const entries = fs
-      .readdirSync(directory, {withFileTypes: true})
-      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-
-    for (let i = 0; i < entries.length; ++i) {
-      const entry = entries[i];
-
+    for (const entry of stableDirectoryEntries(directory)) {
       if (
         entry.isSymbolicLink() ||
         (entry.isDirectory() && isBuildArtifact(entry.name))
@@ -285,20 +274,12 @@ function removeStagingDirectory(directory, warnings) {
   }
 }
 
-function stableDirectoryEntries(directory) {
-  return fs
-    .readdirSync(directory, {withFileTypes: true})
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-}
-
 function collectStagedFiles(root) {
   const files = [];
 
   function visit(relativeDirectory) {
     const directory = path.join(root, relativeDirectory);
-    const entries = stableDirectoryEntries(directory);
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i];
+    for (const entry of stableDirectoryEntries(directory)) {
       const relative = path.join(relativeDirectory, entry.name);
       if (entry.isDirectory()) {
         visit(relative);
@@ -827,10 +808,10 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
           // only the resolution probe above represents an absent optional peer.
           rethrowFeedError(feedError);
         }
+        state.files = collectStagedFiles(stagingDirectory);
       }
     }
 
-    state.files = collectStagedFiles(stagingDirectory);
     validateOutputDependencies(state, pgOptions.dependencyCache, options.check);
     const manifest = serializeOutputManifest(
       state.files,

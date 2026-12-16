@@ -263,20 +263,12 @@ link.resolve = function (ast, options) {
 };
 
 function prepareLink(ast, options) {
-  options = validateOptions(options);
-  if (options.warnings === undefined) options.warnings = [];
-  const compilationContext = makeError.getCompilationContext(options);
-  const normalized = {
-    ...options,
-    filename: options.filename ?? ast?.filename,
-    compilationContext,
-  };
-  delete normalized.compilationLimits;
+  const normalized = normalizeOptions(ast, options);
   assemble.validateRoot(ast, normalized);
   try {
     validate(ast, {
       allowAliases: false,
-      compilationContext,
+      compilationContext: normalized.compilationContext,
       locate: (_, coordinates) => makeError.location(coordinates, normalized),
       maxDepth: MAX_AST_DEPTH,
     });
@@ -287,8 +279,7 @@ function prepareLink(ast, options) {
   return normalized;
 }
 
-function validateOptions(options) {
-  if (options === undefined) options = {};
+function normalizeOptions(ast, options = {}) {
   if (
     options === null ||
     typeof options !== 'object' ||
@@ -296,11 +287,12 @@ function validateOptions(options) {
   ) {
     throw new TypeError('options must be an object (non-null and non-array)');
   }
+  const {maxLinkDepth, sources} = options;
   if (
-    options.maxLinkDepth !== undefined &&
-    (!Number.isSafeInteger(options.maxLinkDepth) ||
-      options.maxLinkDepth < 0 ||
-      options.maxLinkDepth > DEFAULT_MAX_LINK_DEPTH)
+    maxLinkDepth !== undefined &&
+    (!Number.isSafeInteger(maxLinkDepth) ||
+      maxLinkDepth < 0 ||
+      maxLinkDepth > DEFAULT_MAX_LINK_DEPTH)
   ) {
     throw new TypeError(
       'options.maxLinkDepth must be an integer from 0 through ' +
@@ -308,10 +300,8 @@ function validateOptions(options) {
     );
   }
   if (
-    options.sources !== undefined &&
-    (options.sources === null ||
-      typeof options.sources !== 'object' ||
-      Array.isArray(options.sources))
+    sources !== undefined &&
+    (sources === null || typeof sources !== 'object' || Array.isArray(sources))
   ) {
     throw new TypeError('options.sources must be a non-null, non-array object');
   }
@@ -329,7 +319,15 @@ function validateOptions(options) {
       'options must permit the warnings output property or supply a warnings array',
     );
   }
-  return options;
+  options.warnings ??= [];
+  return {
+    filename: options.filename ?? ast?.filename,
+    source: options.source,
+    sources,
+    maxLinkDepth,
+    warnings: options.warnings,
+    compilationContext: makeError.getCompilationContext(options),
+  };
 }
 
 // Look up a reference definition by name, throwing the shared UNDEFINED_REFERENCE

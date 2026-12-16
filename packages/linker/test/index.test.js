@@ -2029,9 +2029,24 @@ describe('public boundary, depth, and ownership contracts', () => {
       () => link(ast, Object.freeze({})),
       /options must permit the warnings output property/,
     );
-    assert.doesNotThrow(() =>
-      link(ast, Object.freeze({warnings: [], maxLinkDepth: 0})),
+    const options = Object.freeze(
+      Object.defineProperties(
+        {},
+        {
+          warnings: {value: []},
+          maxLinkDepth: {value: 0},
+        },
+      ),
     );
+    link.resolve(parse(lex('img')), options);
+    assert.equal(options.warnings[0].code, 'PUGNEUM:IMG_WITHOUT_ALT');
+    const {loaded} = loadSource('include child.pg', {
+      filename: path.join(basedir, 'main.pg'),
+      read: () => 'p Child',
+    });
+    assert.throws(() => link(loaded, options), {
+      code: 'PUGNEUM:LINK_DEPTH_EXCEEDED',
+    });
   });
 
   test('maxLinkDepth is a bounded safe integer and private-looking input is ignored', () => {

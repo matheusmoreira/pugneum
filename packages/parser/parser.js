@@ -367,11 +367,11 @@ class Parser {
   checkReferenceName(name, token) {
     if (
       typeof name !== 'string' ||
-      !/^(?:\p{L}\p{M}*|[-./+\p{Nd}])+$/u.test(name)
+      !/^(?:\p{L}\p{M}*|[-_./+\p{Nd}])+$/u.test(name)
     ) {
       this.error(
         'INVALID_REFERENCE_NAME',
-        'Reference names may contain only letters, decimal digits, "-", ".", "/" and "+".',
+        'Reference names may contain only letters, decimal digits, "-", "_", ".", "/" and "+".',
         token,
       );
     }

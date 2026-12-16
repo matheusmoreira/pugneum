@@ -85,6 +85,7 @@ test('nested mixin arguments retain authored escape parity across the full pipel
 test('Reference keys retain their spelling and physical spans across folded lines', () => {
   for (const name of [
     'ação-2/v1.0',
+    'snake_case',
     'C++',
     'façade',
     'a\u0301',

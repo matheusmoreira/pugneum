@@ -115,8 +115,8 @@ nonempty URL. A link without an explicit label displays its decoded URL as
 literal text.
 
 Link and image reference names use Unicode letters (including combining
-accents), decimal digits and `-`, `.`, `/` or `+`. Definitions and uses match
-exactly, including case and Unicode spelling. Names have no escape syntax.
+accents), decimal digits and `-`, `_`, `.`, `/` or `+`. Definitions and uses
+match exactly, including case and Unicode spelling. Names have no escape syntax.
 A space, tab or folded line break starts the label or image alternative.
 A closing bracket ends a reference without a label.
 

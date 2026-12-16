@@ -282,7 +282,6 @@ test('definitions, links and images share one reference name grammar', () => {
   for (const name of [
     'List<T>',
     'A&copy;B',
-    'a_b',
     'a:b',
     'a#b',
     'a@b',

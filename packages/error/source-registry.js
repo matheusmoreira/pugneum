@@ -38,6 +38,7 @@ const scalarLocations = (revisions.scalarLocations ??= new WeakMap());
 const generatedEntries = (revisions.generatedEntries ??= new WeakMap());
 const generatedNames = (revisions.generatedNames ??= new WeakMap());
 const generatedLocations = (revisions.generatedLocations ??= new WeakMap());
+const physicalLocations = (revisions.physicalLocations ??= new WeakMap());
 const terminalOrigins = (revisions.terminalOrigins ??= new WeakMap());
 const registryCopiesByFamily = (revisions.syntaxCopies ??= new WeakMap());
 const publishedAliases = new WeakMap();
@@ -238,8 +239,7 @@ function rememberGeneratedLocation(record, token) {
   generatedLocations.set(record, {coordinate: token});
 }
 
-// Lowering creates a different kind of node at an existing location.
-// Transfer its source identity without copying any publishing role.
+// Rewriting a Filter can replace the coordinate inherited at parse time.
 function coordinateToken(record, role) {
   if (role === 'Block') {
     const output = Object.getOwnPropertyDescriptor(record, generatedOutput);
@@ -248,7 +248,16 @@ function coordinateToken(record, role) {
   return generatedLocations.get(record)?.coordinate;
 }
 
+// A file is authoritative only at its original spelling. A later rewrite
+// can give the same object a new generated coordinate.
+function rememberPhysicalLocation(record, filename) {
+  if (!physicalLocations.has(record)) physicalLocations.set(record, filename);
+}
+
+// Transfer the location of a lowered record without its publishing role.
 function inheritGeneratedLocation(origin, node, role) {
+  if (physicalLocations.has(origin))
+    rememberPhysicalLocation(node, physicalLocations.get(origin));
   const token = coordinateToken(origin, role);
   if (token) rememberGeneratedLocation(node, token);
 }
@@ -276,6 +285,8 @@ function isGeneratedBinding(block, registry) {
 
 function copySourceIdentities(copy, original, isRegistry, binding) {
   copyScalarInputs(copy, original);
+  if (physicalLocations.has(original))
+    rememberPhysicalLocation(copy, physicalLocations.get(original));
   const implicit = implicitInputs.get(original);
   if (implicit && !Object.getOwnPropertyDescriptor(copy, registryKey)?.value)
     implicitInputs.set(copy, new Set(implicit));
@@ -1002,20 +1013,38 @@ function trackCarriers(
   const coordinates = new WeakMap();
   function childPath(record, role, parent, fields, own) {
     const path = scopePath(record, role, parent?.scope || parent, fields, own);
-    if (!path?.outer || path.waiting) return path;
+    if (!path || path.waiting) return path;
     const token = coordinateToken(record, role);
-    if (!token) return path;
+    const physical = physicalLocations.get(record);
+    if (token ? !path.outer : !physical) return path;
     const key = read(record, 'filename', fields);
-    if (hasGeneratedToken(path.registry, key, token, readOrigins)) return path;
-    for (let outer = path.outer; outer; outer = outer.outer) {
-      const registry = outer.registry;
-      if (!hasGeneratedToken(registry, key, token, readOrigins)) continue;
-      coordinates.set(record, registry);
-      const frames = (path.frames ??= new WeakMap());
-      if (!frames.has(registry)) frames.set(registry, {registry, scope: path});
-      return frames.get(registry);
+    let registry;
+    if (!token) {
+      if (
+        key !== physical ||
+        !isGeneratedFilename(path.registry, key, readOrigins)
+      )
+        return path;
+      registry = independentInput;
+    } else {
+      // A shared template runs in its caller's enclosing document. A
+      // fragment can publish new children without redefining an existing
+      // generated coordinate. Prefer the actual registration, then the
+      // nearest generated occurrence of the same template filename.
+      for (let outer = path; outer; outer = outer.outer) {
+        if (hasGeneratedToken(outer.registry, key, token, readOrigins)) {
+          registry = outer.registry;
+          break;
+        }
+        if (!registry && isGeneratedFilename(outer.registry, key, readOrigins))
+          registry = outer.registry;
+      }
+      if (!registry || registry === path.registry) return path;
     }
-    return path;
+    coordinates.set(record, registry);
+    const frames = (path.frames ??= new WeakMap());
+    if (!frames.has(registry)) frames.set(registry, {registry, scope: path});
+    return frames.get(registry);
   }
   // Share ordinary paths within a scope. A generated Block also retains
   // the accepted fields a declaration can use to identify its publisher.
@@ -1075,7 +1104,11 @@ function trackCarriers(
       return referenceFor(record, declarationPath(record, parent, fields));
   }
   function pathFor(record, role, parent, fields) {
-    if (!hasSourceBinding(role) && !generatedLocations.has(record))
+    if (
+      !hasSourceBinding(role) &&
+      !generatedLocations.has(record) &&
+      !physicalLocations.has(record)
+    )
       return parent?.scope || parent;
     return childPath(
       record,
@@ -1792,10 +1825,13 @@ function trackLocations(
       refreshEntries();
       return sources(undefined, retained);
     },
-    // Cache invalidation includes rollbacks. Only committed physical writes
-    // and clears require a retained root to adopt a new overlay.
-    physicalOverlayChanged() {
-      return publications.get(overlay) !== initialPublication;
+    // A preloaded file can require a new name even when this pass only
+    // produced scalar values. Plain excerpt overlays remain temporary.
+    needsPhysicalProjection(retained) {
+      if (publications.get(overlay) !== initialPublication) return true;
+      for (const key of physicalNames(overlay) || [])
+        if (isGeneratedFilename(retained, key, readOrigins)) return true;
+      return false;
     },
     reserve(filename, carrier) {
       if (filename) pending.add({filename, carrier});
@@ -2374,6 +2410,7 @@ module.exports = {
   remapScalarBody,
   rememberFilterInput,
   rememberGeneratedLocation,
+  rememberPhysicalLocation,
   reserveFilename,
   savedScalarBody,
   scalarBodyCarrier,

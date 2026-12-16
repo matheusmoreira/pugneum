@@ -509,6 +509,18 @@ function loadAST(ast, options, depth) {
     {
       compilationContext: options.compilationContext,
       locate: (node) => locationFor(options, node),
+      // Remember which file supplied the location of every accepted record,
+      // including attributes and definitions that the walk does not visit.
+      [Symbol.for('pugneum.collectValidatedObjects')]: {
+        add(record, role) {
+          if (
+            role !== 'MixinParameter' &&
+            options.filename &&
+            options.source !== undefined
+          )
+            sourceRegistry.rememberPhysicalLocation(record, options.filename);
+        },
+      },
       parents,
     },
   );

@@ -1520,7 +1520,9 @@ function hasSourceChanges(context, options) {
   return (
     context.sourceState.generated ||
     (context.sourceState.retained &&
-      options[filterLocations].physicalOverlayChanged())
+      options[filterLocations].needsPhysicalProjection(
+        context.sourceState.retained,
+      ))
   );
 }
 

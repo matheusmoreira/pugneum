@@ -524,10 +524,38 @@ function syntaxProjection(ast, records, fields, attachments) {
   return requiresCopy || fields.size ? fields : undefined;
 }
 
-// A consumed invocation can be a prototype in a later syntax result.
-// Its pending deletions affect inherited lookup before physical cleanup.
+// Keep the slot for rollback without keeping the input alive. A later
+// assignment, even of the same value, belongs to the receiving object.
+const retiredInputs = Object.create(null);
+function isRetiredInput(key, descriptor) {
+  return descriptor?.get && descriptor.get === retiredInputs[key]?.get;
+}
+
+function retiredInput(key) {
+  return (retiredInputs[key] ??= {
+    configurable: true,
+    enumerable: false,
+    get() {
+      for (
+        let owner = Object.getPrototypeOf(this);
+        owner;
+        owner = Object.getPrototypeOf(owner)
+      ) {
+        const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+        if (descriptor && !isRetiredInput(key, descriptor))
+          return Reflect.get(owner, key, this);
+      }
+    },
+    set(value) {
+      writeFilterField(this, key, value);
+    },
+  });
+}
+
 function retainedProperties(changes) {
-  return (record, key) => !changes.get(record)?.remove.includes(key);
+  return (record, key) =>
+    !changes.get(record)?.remove.includes(key) ||
+    !isRetiredInput(key, Object.getOwnPropertyDescriptor(record, key));
 }
 
 // Syntax admission and final publication can both encounter one registry
@@ -563,13 +591,6 @@ function acceptGeneratedOutput(
 ) {
   let copies;
   const changes = context.rollback.changes;
-  // A callback may rebuild a consumed output for a different schema role.
-  // Its old input fields can now be live attachments of the new record.
-  if (validateCopy)
-    for (const [record, role] of records) {
-      const prior = changes.get(record);
-      if (prior && prior.output !== role) prior.remove = [];
-    }
   const {ownedRegistries} = context.sourceState;
   const locations = context.sourceState.options[filterLocations];
   const plans = {};
@@ -1918,7 +1939,8 @@ function writeFilterField(node, key, value) {
       value,
       writable: true,
       configurable: true,
-      enumerable: descriptor?.enumerable ?? true,
+      enumerable:
+        isRetiredInput(key, descriptor) || (descriptor?.enumerable ?? true),
     });
 }
 
@@ -1929,8 +1951,11 @@ function rewriteFilter(node, type, value, context, {location, accepted} = {}) {
   // Roll back to the first snapshot, but commit the latest rewrite. Later
   // source remaps can use the same snapshot without changing this plan.
   const change = rememberNode(node, context);
-  change.remove = remove;
-  change.output = scalar ? 'Text' : 'Block';
+  for (const key of remove) {
+    if (!Object.hasOwn(node, key)) continue;
+    Object.defineProperty(node, key, retiredInput(key));
+    if (!change.remove.includes(key)) change.remove.push(key);
+  }
   // Invalidate the old interpretation before any nested consumer runs. An
   // own null also shadows inherited annotations and keeps key order on undo.
   for (const key of filterFields.outputAnnotations)
@@ -1938,7 +1963,7 @@ function rewriteFilter(node, type, value, context, {location, accepted} = {}) {
       Object.defineProperty(node, key, {configurable: true, value: null});
   if (lineFlag in node) writeFilterField(node, lineFlag, undefined);
   if (retiresPublisher(node, context)) writeSourceRegistry(node, undefined);
-  writeFilterField(node, 'type', change.output);
+  writeFilterField(node, 'type', scalar ? 'Text' : 'Block');
   writeFilterField(node, scalar ? 'val' : 'nodes', value);
   if (location)
     for (const field of locationFields)
@@ -2741,9 +2766,10 @@ function applyFilters(ast, filters, options, context) {
         context.rootProjection.publishOrigins(context);
       // Deleting and re-adding an input field changes its enumeration order.
       // Its output type already selects the live children during this pass.
+      const retain = retainedProperties(context.rollback.changes);
       for (const {node, remove} of context.rollback.nodes)
         for (const key of remove)
-          if (!Reflect.deleteProperty(node, key))
+          if (!retain(node, key) && !Reflect.deleteProperty(node, key))
             throw new TypeError(`Cannot delete filter field '${key}'`);
       if (published) sourceRegistries.publishAuthoredInput(ast, published);
     }

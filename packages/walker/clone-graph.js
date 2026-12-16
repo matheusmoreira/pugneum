@@ -394,7 +394,10 @@ function selectedProperties(value, materialized, select) {
   for (const key of keys) {
     // Selection also runs on prototypes and during alias discovery. Keep
     // descriptor edits and other copy-time work in the property hook.
-    if (select && !select(value, key)) continue;
+    // An omitted own slot can still have a captured inherited value. Its
+    // enumerability comes from the surviving provider as well.
+    const selected = !select || select(value, key);
+    if (!selected && !materialized?.has(key)) continue;
     if (length !== undefined && typeof key === 'string') {
       const index = Number(key);
       if (
@@ -418,7 +421,7 @@ function selectedProperties(value, materialized, select) {
       if (omission === absent) ownDescriptors.set(key, absent);
       continue;
     }
-    let descriptor = Object.getOwnPropertyDescriptor(value, key);
+    let descriptor = selected && Object.getOwnPropertyDescriptor(value, key);
     if (Array.isArray(value) && key === 'length') {
       if (length !== undefined) descriptor.value = length;
     } else if (materialized?.has(key)) {

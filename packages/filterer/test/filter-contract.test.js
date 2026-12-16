@@ -184,3 +184,41 @@ test('a generated declaration keeps its document binding through a late file rea
   root.nodes.splice(0, 1, ...wrapper.nodes);
   assert.equal(images(root, [generated]), 'intro<img src="logo">');
 });
+
+test('a retained child keeps its declaration when its parent adds another source', () => {
+  const text = 'mixin card\n  img(src=x)';
+  for (const prior of [true, false]) {
+    const sources = {};
+    const parent = apply(
+      parse(':first'),
+      {first: generate('p Parent')},
+      {sources},
+    );
+    const child = apply(
+      parse(':first'),
+      {first: generate('p Child')},
+      {sources},
+    );
+    const [card, more] = parse(':card\n:more').nodes;
+    child.nodes.push(card);
+    const filters = {card: generate(text), more: generate('p More')};
+    if (prior) {
+      apply(child, filters, {sources});
+      child.nodes.push(card.nodes.pop());
+    }
+    parent.nodes.push(child, more);
+    Object.freeze(sources);
+    apply(parent, filters);
+    if (!prior) child.nodes.push(card.nodes.pop());
+    parent.nodes.splice(parent.nodes.indexOf(child), 1);
+    const warnings = [];
+    link.resolve(child, {filename, warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.source]),
+      [['PUGNEUM:UNUSED_MIXIN', text]],
+    );
+    child.nodes.push(...parse('+card').nodes);
+    assert.equal(images(child, [text]), '<p>Child</p><img src="x">');
+    assert.equal(images(parent, []), '<p>Parent</p><p>More</p>');
+  }
+});

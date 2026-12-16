@@ -1944,7 +1944,19 @@ describe('public boundary, depth, and ownership contracts', () => {
           return 'hello';
         },
       };
-      stage(block([leaf]), {warnings: []});
+      let tree = block([leaf]);
+      if (stage !== link.resolve) {
+        for (let i = 0; i < 4; i++) {
+          tree = block([
+            {
+              type: 'Include',
+              file: fileReference(tree, 'child' + i + '.pg'),
+              block: block([]),
+            },
+          ]);
+        }
+      }
+      stage(tree, {warnings: []});
       assert.equal(reads, 1);
     }
   });

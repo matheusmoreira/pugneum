@@ -278,7 +278,9 @@ function invokeHook(hook, ast, attachment, context, currentDepth) {
       request = {kind: 'self', value: ast};
       return;
     }
-    validateReplacement(ast, replacement, attachment, context, currentDepth);
+    // Only public hooks can supply unchecked replacements.
+    if (context.ownedObjects)
+      validateReplacement(ast, replacement, attachment, context, currentDepth);
     request = {kind, value: replacement};
   }
 
@@ -332,8 +334,8 @@ function validateReplacement(
     );
   }
   const owned = context.ownedObjects;
-  const outgoing = owned && new Set();
-  const incoming = owned && new Set();
+  const outgoing = new Set();
+  const incoming = new Set();
   const options = {
     allowAliases: false,
     maxDepth: context.maxDepth - currentDepth,
@@ -341,8 +343,7 @@ function validateReplacement(
   };
   // Public hooks can transfer objects from the subtree they replace, but
   // cannot take nodes or records that still belong to the surrounding tree.
-  if (owned)
-    validateAST(ast, {...options, [collectValidatedObjects]: outgoing});
+  validateAST(ast, {...options, [collectValidatedObjects]: outgoing});
   validateAST(replacement, {
     ...options,
     allowRootArray: isArray,
@@ -351,7 +352,7 @@ function validateReplacement(
       has(value) {
         return (
           context.ancestors.has(value) ||
-          (owned?.has(value) && !outgoing.has(value))
+          (owned.has(value) && !outgoing.has(value))
         );
       },
     },
@@ -369,10 +370,8 @@ function validateReplacement(
       }
     }
   }
-  if (owned) {
-    for (const value of outgoing) owned.delete(value);
-    for (const value of incoming) owned.add(value);
-  }
+  for (const value of outgoing) owned.delete(value);
+  for (const value of incoming) owned.add(value);
 }
 
 function isSelfReplacement(ast, replacement, arrayAllowed) {

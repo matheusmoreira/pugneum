@@ -3025,6 +3025,98 @@ test('direct edits to a shared origin change its reservation before the next all
   }
 });
 
+test('editing an origin through a generated declaration changes the next name and entry warnings', () => {
+  const link = require('pugneum-linker');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const filename = '<filter end output #4 from host.pg:4:1>';
+  for (const supplied of [false, true]) {
+    for (const replace of ['neither', 'registry', 'origins']) {
+      for (const claimed of [true, false]) {
+        const sources = supplied ? {} : undefined;
+        const doc = parseAt(':start\n:more\n:middle\n:end', 'host.pg');
+        const [start, , middle, end] = doc.nodes;
+        filter(
+          doc,
+          {
+            start: {type: 'pugneum', filter: () => 'mixin start\n  p First'},
+            more: {
+              type: 'pugneum',
+              filter() {
+                const map = filter.sources(start.nodes[0]);
+                if (!claimed) map[origins][start.filename] = filename;
+                if (replace === 'registry') Object.preventExtensions(map);
+                if (replace === 'origins')
+                  Object.preventExtensions(map[origins]);
+                return 'p More';
+              },
+            },
+            middle: {type: 'pugneum', filter: () => 'mixin middle\n  p Middle'},
+            end: {
+              type: 'pugneum',
+              filter() {
+                const map = filter.sources(middle.nodes[0]);
+                map[origins][start.filename] = claimed ? filename : 'host.pg';
+                return 'p End';
+              },
+            },
+          },
+          {sources},
+        );
+        const warnings = [];
+        link.resolve(doc, {filename, warnings});
+        const expected = claimed ? [start] : [start, middle];
+        assert.equal(
+          end.filename,
+          claimed ? filename.replace('#4', '#5') : filename,
+        );
+        assert.deepEqual(
+          warnings.map((w) => [w.code, w.filename]),
+          expected.map((node) => ['PUGNEUM:UNUSED_MIXIN', node.filename]),
+        );
+      }
+    }
+  }
+});
+
+test('a source map saved from a consumed Block still accepts edits to origin reservations', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const filename = '<filter end output #3 from host.pg:3:1>';
+  for (const claimed of [true, false]) {
+    const temporary = make('p Other');
+    const [start] = parseAt(':start', 'host.pg').nodes;
+    temporary.nodes.push(start);
+    let saved;
+    const doc = filter(parseAt(':outer:bring\n:middle\n:end', 'host.pg'), {
+      bring: {type: 'syntax', filter: () => [temporary]},
+      start: {type: 'pugneum', filter: () => 'p First'},
+      outer: {
+        type: 'text',
+        filter(text) {
+          saved = filter.sources(start);
+          if (!claimed) saved[origins][start.filename] = filename;
+          Object.defineProperty(saved[origins], 'unused', {
+            get: () => assert.fail('read unused origin'),
+          });
+          return text;
+        },
+      },
+      middle: {type: 'pugneum', filter: () => 'p Middle'},
+      end: {
+        type: 'pugneum',
+        filter() {
+          saved[origins][start.filename] = claimed ? filename : 'host.pg';
+          return 'p End';
+        },
+      },
+    });
+    assert.equal(filter.sources(doc), saved);
+    assert.equal(
+      doc.nodes[2].filename,
+      claimed ? filename.replace('#3', '#4') : filename,
+    );
+  }
+});
+
 test('only surviving terminal origins reserve a later generated filename', () => {
   const key = '<filter end output #2 from host.pg:2:1>';
   for (const mode of ['unrelated', 'retained', 'consumed']) {

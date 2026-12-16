@@ -747,6 +747,14 @@ function resolveToc(ast, sources, reachableFootnotes, pendingLabels) {
       // Duplicate-id linting sees every string id, while TOC links need a
       // nonempty fragment without ASCII whitespace.
       if (!idAttr || !isUsableIdAttribute(idAttr)) return;
+      // Use the reference alphabet so the ID itself is a literal fragment.
+      if (!/^(?:\p{L}\p{M}*|[-_./+\p{Nd}])+$/u.test(idAttr.val))
+        error(
+          'INVALID_TOC_ID',
+          'TOC heading IDs may contain only letters, decimal digits, "-", "_", ".", "/" and "+".',
+          idAttr.line != null ? idAttr : node,
+          sources,
+        );
 
       headings.push({
         level: Number(headingName[1]),
@@ -770,7 +778,7 @@ function resolveToc(ast, sources, reachableFootnotes, pendingLabels) {
           headingMarkup(body, heading.context, reachableFootnotes.length > 0),
           heading.context,
         )) ||
-      escapeText(heading.id);
+      heading.id;
   }
 
   const replacements = new Map();
@@ -1076,13 +1084,9 @@ function buildTocItems(headings, start, end, tocNode) {
       j++;
     }
 
-    // Keep literal percent signs and text-fragment delimiters in the ID.
-    const fragment = heading.id
-      .replaceAll('%', '%25')
-      .replace(/:~(?=:)/g, ':%7E');
     const link = nodes.tag(tocNode, {
       name: 'a',
-      attrs: [nodes.attribute(tocNode, 'href', '#' + fragment)],
+      attrs: [nodes.attribute(tocNode, 'href', '#' + heading.id)],
       nodes: [nodes.text(tocNode, heading.text)],
     });
 

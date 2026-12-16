@@ -95,16 +95,44 @@ describe('check mode', () => {
       assert.ok(result.diagnostics[index].message.includes(filename));
   });
 
-  test('generated TOC links target literal IDs containing URL syntax', (t) => {
+  test('TOC links use the reference alphabet and target their own heading', (t) => {
     const p = project(t);
-    const source =
-      'toc\nh2(id="café%20x") Heading\nh2(id="a:~:~:b") Overlap\nh2(id="章") Chapter';
+    const ids = ['café', '章', 'guide-2/v1.0', 'C++', 'a_b', 'a\u0301'];
+    const source = [
+      'toc',
+      ...ids.map((id) => 'h2(id="' + id + '") ' + id),
+    ].join('\n');
     const html = pg.render(source);
-    assert.ok(html.includes('href="#café%2520x"'));
-    assert.ok(html.includes('href="#a:%7E:%7E:b"'));
-    assert.ok(html.includes('href="#章"'));
+    for (const id of ids)
+      assert.ok(html.includes('<a href="#' + id + '">' + id + '</a>'));
     p.write('src/index.pg', source);
     assert.deepEqual(p.build().diagnostics, []);
+  });
+
+  test('only headings used by a TOC must have unambiguous IDs', () => {
+    for (const id of [
+      'v%2F',
+      'v%252F',
+      'caf%C3%A9',
+      'a:~:b',
+      'api:v2',
+      '<literal>',
+    ]) {
+      const heading = 'h2(id="' + id + '") Heading';
+      assert.equal(pg.render(heading), '<h2 id="' + id + '">Heading</h2>');
+      const source = 'toc\n' + heading;
+      assert.throws(() => pg.render(source), {
+        code: 'PUGNEUM:INVALID_TOC_ID',
+        line: 2,
+        column: 4,
+        source,
+      });
+    }
+    const html = pg.render(
+      'toc\nh2#main Main\np(id="api:v2") Text\ntemplate\n  h2(id="x%y") Stored',
+    );
+    assert.ok(html.includes('<p id="api:v2">Text</p>'));
+    assert.ok(html.includes('<h2 id="x%y">Stored</h2>'));
   });
 
   test('matches literal fragment IDs and names before decoded fallback', (t) => {

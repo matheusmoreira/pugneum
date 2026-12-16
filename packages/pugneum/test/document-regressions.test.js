@@ -715,12 +715,12 @@ test('TOC literal image alternatives and ID fallbacks retain their visible text'
       [
         'toc',
         `h2#image Before &amp; #(img(alt="${literal}")) &lt;after&gt;`,
-        `h2(id="${literal}")`,
+        'h2(id="café-2")',
       ].join('\n'),
     );
     assert.deepEqual(tocEntries(document), [
       ['#image', `Before & ${literal} <after>`],
-      ['#' + literal, literal],
+      ['#café-2', 'café-2'],
     ]);
     assert.deepEqual(warnings, []);
     assert.equal(tags(document, 'nav')[0].children[0].children.length, 2);

@@ -1081,6 +1081,10 @@ function trackCarriers(
   return {
     registries,
     coordinates,
+    coordinateSource(record) {
+      const path = paths.get(record);
+      return path?.scope ? path.registry : undefined;
+    },
     isolated,
     document,
     conditionalCopies,
@@ -1266,11 +1270,13 @@ function trackCarriers(
         if (!frame.type || frame.node !== parent) continue;
         const path = framePath(frame, fields);
         const role = references.has(record) ? 'Mixin' : 'Block';
-        return occurrenceSource(record, role, path, fields) || path?.registry;
+        return pathFor(record, role, path, fields)?.registry;
       }
-      const own = rootFor(record, 'Mixin');
-      if (own) return own;
-      return owners.get(parent || record);
+      const role = references.has(record) ? 'Mixin' : 'Block';
+      return (
+        pathFor(record, role, paths.get(parent), fields)?.registry ||
+        owners.get(parent || record)
+      );
     },
   };
 }
@@ -1726,7 +1732,9 @@ function trackLocations(
       return carriers.owners;
     },
     roots: carriers.roots,
-    coordinateSources: carriers.coordinates,
+    coordinateSource(record) {
+      return carriers.coordinateSource(record);
+    },
     // Generated declarations receive their source binding after validation.
     bindDeclaration(record, registry) {
       carriers.roots.set(record, registry);

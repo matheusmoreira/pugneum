@@ -495,7 +495,7 @@ function rootSourceProjection(state) {
         entry.incoming = incoming;
         // Moving a generated record across a scope keeps its coordinates
         // with the original source. This does not change its child scope.
-        const provider = locations.coordinateSources.get(node) || incoming;
+        const provider = locations.coordinateSource(node) || incoming;
         if (provider !== retained && provider !== options.sources) continue;
         const names = view.carrierNames?.get(provider);
         const filename = names?.get(coordinates?.filename);

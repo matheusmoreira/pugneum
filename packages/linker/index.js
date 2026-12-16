@@ -1,5 +1,6 @@
 const {Tokenizer, TokenizerMode} = require('parse5');
 const {
+  asciiLowerCase,
   compactSvg,
   emitAttributes,
   hasFootnoteContent,
@@ -22,7 +23,7 @@ const error = diagnostics.error;
 const warn = diagnostics.warn;
 
 const {
-  asciiLowerCase,
+  appendItems,
   elementContext,
   htmlContext,
   isHtmlImage,
@@ -65,16 +66,6 @@ function resolvedReferenceUrl(definition, use, sources) {
   );
 }
 
-function appendItems(target, items) {
-  for (let index = 0; index < items.length; index++) {
-    target.push(items[index]);
-  }
-}
-
-function commentText(node, value) {
-  return nodes.text(node, value);
-}
-
 function hasLabelContent(node, footnotes = true, toc = true) {
   if (node.type === 'References' || node.type === 'YieldBlock') return false;
   if (node.type === 'Footnotes') return footnotes;
@@ -94,10 +85,7 @@ function commentBlock(node, fallback) {
   if (node.block && hasLabelContent(node.block)) {
     return node.block;
   }
-  return nodes.block(
-    node,
-    fallback === '' ? [] : [commentText(node, fallback)],
-  );
+  return nodes.block(node, fallback === '' ? [] : [nodes.text(node, fallback)]);
 }
 
 // A buffered comment's body is rendered locally into one HTML comment string,
@@ -113,7 +101,7 @@ function isolateCommentBlock(block) {
       replace.revisit(commentBlock(node, ''));
     }
     if (node.type === 'FootnoteRef') {
-      replace.final(commentText(node, '^[' + node.name + ']'));
+      replace.final(nodes.text(node, '^[' + node.name + ']'));
     }
     if (
       node.type === 'References' ||

@@ -1,7 +1,10 @@
 'use strict';
 
 const makeError = require('pugneum-error');
-const {isFootnoteSeparator} = require('pugneum-renderer/markup');
+const {
+  asciiLowerCase,
+  isFootnoteSeparator,
+} = require('pugneum-renderer/markup');
 const diagnostics = require('./diagnostics');
 const {
   MAX_MIXIN_DEPTH,
@@ -16,7 +19,7 @@ const {
   selectedParts,
 } = require('pugneum-walker/mixin-slots');
 const {
-  asciiLowerCase,
+  appendItems,
   block,
   elementContext,
   htmlContext,
@@ -673,10 +676,6 @@ function projectedEncoding(attrs, resolve) {
 // needs to decide which lines emitted content after mixin expansion.
 function mixinContents(body) {
   return body.type === 'Block' && !body.isFootnoteBody ? body.nodes : [body];
-}
-
-function appendItems(target, items) {
-  for (const item of items) target.push(item);
 }
 
 // Deferred bodies retain the bindings visible at registration. Copy scope

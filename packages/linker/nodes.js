@@ -1,12 +1,10 @@
+const {
+  asciiLowerCase,
+  svgHtmlIntegrationPoint,
+} = require('pugneum-renderer/markup');
 const attributeInterpolationResolved = Symbol.for(
   'pugneum.attributeInterpolationResolved',
 );
-
-function asciiLowerCase(value) {
-  return value.replace(/[A-Z]/g, function (character) {
-    return String.fromCharCode(character.charCodeAt(0) + 32);
-  });
-}
 
 function staticElementName(node) {
   const name =
@@ -33,10 +31,7 @@ const storedHtmlElements = new Set([
 ]);
 
 function childNamespaceMode(parent, resolveEncoding) {
-  if (
-    parent.namespace === 'svg' &&
-    ['foreignobject', 'desc', 'title'].includes(parent.name)
-  )
+  if (parent.namespace === 'svg' && svgHtmlIntegrationPoint[parent.name])
     return 'html';
   if (parent.namespace === 'math') {
     if (['mi', 'mo', 'mn', 'ms', 'mtext'].includes(parent.name))
@@ -97,6 +92,10 @@ function at(origin, value, filename = origin.filename) {
   value.column = origin.column;
   value.filename = filename;
   return value;
+}
+
+function appendItems(target, items) {
+  for (const item of items) target.push(item);
 }
 
 function block(origin, children) {
@@ -264,7 +263,7 @@ function copySyntax(root, compilation, location, detail, defer) {
 module.exports = {
   copySyntax,
   slotChildField,
-  asciiLowerCase,
+  appendItems,
   childNamespaceMode,
   elementContext,
   htmlContext,

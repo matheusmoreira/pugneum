@@ -110,6 +110,8 @@ function syntaxOwnership(roles, fields, shared, sourceRegistries) {
     recordCopy(source, copy) {
       if (types.has(source)) types.set(copy, types.get(source));
       if (sourceRegistries.has(source)) sourceRegistries.add(copy);
+      const registry = ownership.coordinateSources?.get(source);
+      if (registry) ownership.coordinateSources.set(copy, registry);
       const template = ownership.templates?.get(source);
       if (template) ownership.templates.set(copy, template);
     },
@@ -552,6 +554,8 @@ function cloneAst(
     },
     copied(source, copy) {
       ownership.recordCopy(source, copy);
+      if (carriers && carrierNames.has(ownership.coordinateSources.get(source)))
+        remap = true;
       if (ownership.shared.has(source)) ownership.shared.add(copy);
       if (
         (file ? file.isolated : ownership.isolatedDeclarations)?.has(source)
@@ -615,13 +619,14 @@ function cloneAst(
         occurrence(entry, role) {
           if (role === 'MixinParameter') return;
           const record = entry.node;
-          const names =
+          entry.names =
             hasSourceBinding(entry.type) && carriers.has(record)
               ? carriers.get(record)
               : entry.parent
               ? entry.parent.names
               : inheritedNames;
-          entry.names = names;
+          const coordinate = ownership.coordinateSources.get(record);
+          const names = coordinate ? carrierNames.get(coordinate) : entry.names;
           if (
             !deferDependencies &&
             (entry.parent?.shared || ownership.shared.has(record))

@@ -566,6 +566,7 @@ function prepareLink(ast, options, resolveOnly = false) {
         composed.carrierNames,
       );
       ownership.registryCopies = composed.registryCopies;
+      ownership.coordinateSources = carriers.coordinates;
       ownership.isolatedDeclarations = carriers.isolated;
       ownership.document = carriers.document;
       ownership.conditionalCopies = carriers.conditionalCopies;

@@ -489,12 +489,15 @@ function rootSourceProjection(state) {
             remap(node, sourceRegistry, view.sources, context);
           } else {
             if (type !== 'Mixin') entry.local = own === retained;
-            continue;
+            incoming = undefined;
           }
         }
-        if (!incoming) continue;
         entry.incoming = incoming;
-        const names = view.carrierNames?.get(incoming);
+        // Moving a generated record across a scope keeps its coordinates
+        // with the original source. This does not change its child scope.
+        const provider = locations.coordinateSources.get(node) || incoming;
+        if (provider !== retained && provider !== options.sources) continue;
+        const names = view.carrierNames?.get(provider);
         const filename = names?.get(coordinates?.filename);
         remap(node, 'filename', filename, context);
         if (type === 'Block') {
@@ -1305,7 +1308,11 @@ function applyFilterResult(
       // A declaration can leave its enclosing Block through assembly or
       // inter-stage edits. Keep its provider and authored input together.
       for (const [record, role] of candidate.records) {
-        if (role !== 'Mixin' || record.call) continue;
+        if (role !== 'Mixin' || record.call) {
+          if (role !== 'MixinParameter')
+            sourceRegistries.rememberGeneratedLocation(record, generated.token);
+          continue;
+        }
         Object.defineProperty(record, sourceRegistry, {
           configurable: true,
           value: options.sources,

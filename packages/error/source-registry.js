@@ -230,6 +230,14 @@ function separateDeclaration(
   return !matched;
 }
 
+// Retain the registration, never the registry, on records returned by
+// the parser. These records can outlive a transparent generated Block or
+// become the root of a new filter pass. Ownership copies preserve this
+// identity without making the node a publisher.
+function rememberGeneratedLocation(record, token) {
+  generatedLocations.set(record, {coordinate: token});
+}
+
 // A compiler-selected map can belong to a Block or identify a declaration
 // waiting for its own publisher. Replacing the map or rewriting the
 // occurrence ends the association.
@@ -965,10 +973,34 @@ function trackCarriers(
     if (role !== 'Mixin' && hasSourceBinding(role)) return roots.get(record);
     if (role === 'Mixin') return referenceFor(record, references.get(record));
   }
-  // An ordinary publisher introduces a boundary even if all its generated
-  // outputs are siblings. Ordinary descendants share the same path. Keep
-  // the accepted fields of each generated Block for a later declaration.
+  // A publishing fragment can itself have been parsed from an outer
+  // source. Its own coordinates and the default for its children are
+  // independent. Follow only the publishers on this occurrence's path.
+  const coordinates = new WeakMap();
   function childPath(record, role, parent, fields, own) {
+    const path = scopePath(record, role, parent?.scope || parent, fields, own);
+    if (!path?.outer || path.waiting) return path;
+    const token =
+      role === 'Block'
+        ? Object.getOwnPropertyDescriptor(record, generatedOutput)?.value ??
+          generatedLocations.get(record)?.coordinate
+        : generatedLocations.get(record)?.coordinate;
+    if (!token) return path;
+    const key = read(record, 'filename', fields);
+    if (hasGeneratedToken(path.registry, key, token, readOrigins)) return path;
+    for (let outer = path.outer; outer; outer = outer.outer) {
+      const registry = outer.registry;
+      if (!hasGeneratedToken(registry, key, token, readOrigins)) continue;
+      coordinates.set(record, registry);
+      const frames = (path.frames ??= new WeakMap());
+      if (!frames.has(registry)) frames.set(registry, {registry, scope: path});
+      return frames.get(registry);
+    }
+    return path;
+  }
+  // Share ordinary paths within a scope. A generated Block also retains
+  // the accepted fields a declaration can use to identify its publisher.
+  function scopePath(record, role, parent, fields, own) {
     let waiting = parent?.waiting;
     if (role === 'Mixin' && own === independentInput)
       waiting = requireRegistration(
@@ -982,8 +1014,17 @@ function trackCarriers(
         waiting !== parent?.waiting ||
         (role !== 'Mixin' && !isGeneratedBinding(record, own)))
     ) {
-      const scopes = (waiting || unrestricted).boundaries;
-      if (!scopes.has(own)) scopes.set(own, {registry: own, waiting});
+      const boundary = parent?.boundary || parent;
+      const outer =
+        waiting || own === independentInput
+          ? undefined
+          : boundary?.registry === own
+          ? boundary.outer
+          : boundary;
+      const scopes = outer
+        ? (outer.boundaries ??= new WeakMap())
+        : (waiting || unrestricted).boundaries;
+      if (!scopes.has(own)) scopes.set(own, {registry: own, waiting, outer});
       parent = scopes.get(own);
     }
     if (!parent || role !== 'Block') return parent;
@@ -998,6 +1039,8 @@ function trackCarriers(
       children.set(record, {
         registry: parent.registry,
         waiting,
+        outer: parent.outer,
+        boundary: parent.boundary || parent,
         parent,
         record,
         fields,
@@ -1013,7 +1056,8 @@ function trackCarriers(
       return referenceFor(record, declarationPath(record, parent, fields));
   }
   function pathFor(record, role, parent, fields) {
-    if (!hasSourceBinding(role)) return parent;
+    if (!hasSourceBinding(role) && !generatedLocations.has(record))
+      return parent?.scope || parent;
     return childPath(
       record,
       role,
@@ -1036,6 +1080,7 @@ function trackCarriers(
   }
   return {
     registries,
+    coordinates,
     isolated,
     document,
     conditionalCopies,
@@ -1204,8 +1249,8 @@ function trackCarriers(
           if (implicit) implicitInputs.set(registries, implicit);
         }
       }
-      const effective = own || owners.get(parent) || fallback;
       path = childPath(record, role, path, fields, own);
+      const effective = path?.registry || own || owners.get(parent) || fallback;
       const changed =
         effective !== owners.get(record) || path !== paths.get(record);
       owners.set(record, effective);
@@ -1450,12 +1495,13 @@ function trackLocations(
       if (registry) exposed.add(registry);
       captureOrigins(registry);
     }
-    if (role !== 'Mixin' && carrier && carriers.roots.get(record)) {
-      if (!publishers.has(carrier)) {
-        publishers.set(carrier, new Set());
-        refresh(registryFamily(carrier));
+    const published = role !== 'Mixin' && carriers.roots.get(record);
+    if (published) {
+      if (!publishers.has(published)) {
+        publishers.set(published, new Set());
+        refresh(registryFamily(published));
       }
-      publishers.get(carrier).add(record);
+      publishers.get(published).add(record);
     }
     if (
       trackFilename &&
@@ -1687,6 +1733,7 @@ function trackLocations(
       return carriers.owners;
     },
     roots: carriers.roots,
+    coordinateSources: carriers.coordinates,
     // Generated declarations receive their source binding after validation.
     bindDeclaration(record, registry) {
       carriers.roots.set(record, registry);
@@ -2303,6 +2350,7 @@ module.exports = {
   publishAuthoredInput,
   remapScalarBody,
   rememberFilterInput,
+  rememberGeneratedLocation,
   reserveFilename,
   savedScalarBody,
   scalarBodyCarrier,

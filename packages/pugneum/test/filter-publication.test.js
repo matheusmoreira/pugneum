@@ -892,3 +892,30 @@ test('reference image lowering preserves its source across later fragment filter
     );
   }
 });
+
+test('a limit on a flattened generated child retains the enclosing document source', () => {
+  const doc = parseAt('main\n  :seed');
+  const [main] = doc.nodes;
+  filter(main, {seed: more});
+  main.block.nodes = parseAt(':make').nodes;
+  const source = 'img(src=x)';
+  filter(doc, {make: {type: 'pugneum', filter: () => source}});
+  const [wrapper] = main.block.nodes;
+  main.block.nodes = wrapper.nodes;
+  for (const stage of [
+    render,
+    link.resolve,
+    link.assemble,
+    (tree, opts) => filter(tree, {}, opts),
+  ]) {
+    assert.throws(() => stage(doc, {compilationLimits: {astNodes: 5}}), {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      resource: 'astNodes',
+      attempted: 6,
+      filename: wrapper.filename,
+      line: 1,
+      column: 1,
+      source,
+    });
+  }
+});

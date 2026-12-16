@@ -314,9 +314,10 @@ function filterInputs(fields) {
         : edge;
       if (edge !== projected) replace(key, projected);
     }
-    return descriptors
-      ? Object.create(Object.getPrototypeOf(record), descriptors)
-      : record;
+    if (!descriptors) return record;
+    const projected = Object.create(Object.getPrototypeOf(record), descriptors);
+    sourceRegistries.inheritGeneratedLocation(record, projected);
+    return projected;
   }
 
   function tree(record) {
@@ -2051,7 +2052,7 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
     const nodes = block.nodes.map((child) => {
       const input = view(child);
       if (input.type !== 'Text') return structured(child);
-      return {
+      const text = {
         type: 'Text',
         val: transitionFilterInput(takeText(child), targetType),
         isFootnoteSeparator: isFootnoteBody && input.isFootnoteSeparator,
@@ -2059,6 +2060,8 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
         line: input.line,
         column: input.column,
       };
+      sourceRegistries.inheritGeneratedLocation(child, text);
+      return text;
     });
     const body = {
       type: 'Block',
@@ -2068,8 +2071,9 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
       line: block.line ?? node.line,
       column: block.column ?? node.column,
     };
-    const carrier = options[filterLocations].owners.get(node.block);
-    if (carrier) body[sourceRegistry] = carrier;
+    // This temporary body represents the original occurrence, including
+    // the separate publisher used by children below its own coordinates.
+    options[filterLocations].inheritPath(body, node.block);
     const serialized = serializeFilterBody(
       body,
       node,

@@ -920,6 +920,7 @@ function trackCarriers(
   const entries = [];
   const expanded = new WeakMap();
   const paths = new WeakMap();
+  const serializationRoots = new WeakMap();
   const unrestricted = {boundaries: new WeakMap()};
   const references = new WeakMap();
   const isolated = new Map();
@@ -1012,6 +1013,7 @@ function trackCarriers(
   // independent. Follow only the publishers on this occurrence's path.
   const coordinates = new WeakMap();
   function childPath(record, role, parent, fields, own) {
+    if (serializationRoots.has(record)) return serializationRoots.get(record);
     const path = scopePath(record, role, parent?.scope || parent, fields, own);
     if (!path || path.waiting) return path;
     const token = coordinateToken(record, role);
@@ -1133,6 +1135,10 @@ function trackCarriers(
   return {
     registries,
     coordinates,
+    inheritPath(record, origin) {
+      const path = paths.get(origin);
+      if (path) serializationRoots.set(record, path);
+    },
     coordinateSource(record) {
       const path = paths.get(record);
       return path?.scope ? path.registry : undefined;
@@ -1808,6 +1814,7 @@ function trackLocations(
         return options.sources;
       return carriers.rootFor(record, role);
     },
+    inheritPath: carriers.inheritPath,
     pathFor: carriers.pathFor,
     atFailure(frame, fields) {
       refreshEntries();

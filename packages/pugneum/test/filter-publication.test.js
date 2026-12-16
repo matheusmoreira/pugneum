@@ -1474,3 +1474,94 @@ test('a registry copied on the first write redirects root and invocation aliases
     }
   }
 });
+
+test('a shared registry follows the generating block after a sibling is removed', () => {
+  for (const nested of [false, true])
+    for (const called of [false, true]) {
+      const donor = generate('p Prior');
+      const sources = filter.sources(donor);
+      const doc = parseAt(':b');
+      const [a, bring] = parseAt(':a\n:bring').nodes;
+      const container = nested ? donor : doc;
+      doc.nodes.unshift(donor);
+      container.nodes.unshift(a, bring);
+      const text = 'mixin card\n  img(src=x)';
+      doc.alias = a.alias = sources;
+      const data = Object.freeze({sources, table: sources[origins]});
+      filter(
+        doc,
+        {
+          a: {type: 'pugneum', filter: () => text},
+          bring: {
+            type: 'syntax',
+            filter: () => [Object.freeze({type: 'Text', val: '', data})],
+          },
+          b: {
+            type: 'pugneum',
+            filter() {
+              Object.preventExtensions(sources);
+              return 'p B';
+            },
+          },
+        },
+        {sources},
+      );
+      const card = a.nodes.pop();
+      if (!nested) doc.nodes.splice(doc.nodes.indexOf(donor), 1);
+      doc.nodes.unshift(card);
+      if (called) doc.nodes.push(...parseAt('+card').nodes);
+      const warnings = [];
+      link.resolve(doc, {filename: 'host.pg', warnings});
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.source]),
+        [[called ? 'PUGNEUM:IMG_WITHOUT_ALT' : 'PUGNEUM:UNUSED_MIXIN', text]],
+      );
+      const publisher = filter.sources(container);
+      assert.equal(filter.sources(card), publisher);
+      assert.equal(filter.sources(donor), sources);
+      assert.equal(doc.alias, filter.sources(doc));
+      assert.equal(a.alias, publisher);
+      assert.equal(bring.nodes[0].data.sources, publisher);
+      assert.equal(bring.nodes[0].data.table, publisher[origins]);
+      assert.equal(data.sources, sources);
+    }
+});
+
+test('an intermediate publisher keeps its own replacement origin table', () => {
+  for (const finalCopy of [true, false])
+    for (const overlay of [false, true]) {
+      const doc = generate('p Start');
+      if (!overlay) Object.freeze(filter.sources(doc));
+      const [a, b, c] = parseAt(':a\n:b\n:c').nodes;
+      doc.nodes.push(a, b);
+      if (finalCopy) doc.nodes.push(c);
+      filter(
+        doc,
+        {
+          a: {type: 'pugneum', filter: () => 'mixin a\n  img(src=a)'},
+          b: {
+            type: 'pugneum',
+            filter() {
+              a.alias = filter.sources(a.nodes[0]);
+              a.table = a.alias[origins];
+              Object.preventExtensions(a.table);
+              return 'p B';
+            },
+          },
+          c: {
+            type: 'pugneum',
+            filter() {
+              Object.preventExtensions(a.alias);
+              return 'p C';
+            },
+          },
+        },
+        overlay ? {sources: {}} : {},
+      );
+      const retained = filter.sources(a);
+      assert.equal(a.alias, retained);
+      assert.equal(a.table, retained[origins]);
+      assert.equal(a.table[b.filename], 'host.pg');
+      if (finalCopy) assert.equal(a.table[c.filename], undefined);
+    }
+});

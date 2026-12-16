@@ -467,7 +467,9 @@ test('pending paths remain reserved for independent filter calls on the same map
       {later: {type: 'text', binary, filter: () => 'ok'}},
       {sources},
     );
-    assert.equal(sources[selected], 'p generated');
+    assert.equal(Object.hasOwn(sources, selected), false);
+    assert.equal(filter.sources(fragment)[selected], 'p generated');
+    assert.equal(Object.hasOwn(filter.sources(fragment), pending), false);
     assert.equal(sources[pending], binary ? undefined : 'physical');
   }
 });

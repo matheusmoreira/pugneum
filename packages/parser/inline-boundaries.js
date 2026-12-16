@@ -132,9 +132,9 @@ function afterGroup(str, close, frame) {
     : close + 1;
 }
 
-function scanInlineGroupAt(str, start, cache, referenceText = false) {
+function scanInlineGroupAt(str, start, cache) {
   if (!isInlineStart(str, start)) return -1;
-  const frame = openingFrame(str, start, {referenceText, rich: true});
+  const frame = openingFrame(str, start);
   const close = scanCompleteInline(str, start + 2, frame, cache);
   return afterGroup(str, close, frame);
 }

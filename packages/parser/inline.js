@@ -64,17 +64,17 @@ const inlineShorthandByKind = {
   image: {handler: 'handleImageShorthand'},
   strong: {
     handler: 'handleInlineShorthand',
-    handlerArgs: ['strong'],
+    tag: 'strong',
   },
   emphasis: {
     handler: 'handleInlineShorthand',
-    handlerArgs: ['em'],
+    tag: 'em',
   },
-  del: {handler: 'handleInlineShorthand', handlerArgs: ['del']},
-  ins: {handler: 'handleInlineShorthand', handlerArgs: ['ins']},
-  sup: {handler: 'handleInlineShorthand', handlerArgs: ['sup']},
-  kbd: {handler: 'handleInlineShorthand', handlerArgs: ['kbd']},
-  sub: {handler: 'handleInlineShorthand', handlerArgs: ['sub']},
+  del: {handler: 'handleInlineShorthand', tag: 'del'},
+  ins: {handler: 'handleInlineShorthand', tag: 'ins'},
+  sup: {handler: 'handleInlineShorthand', tag: 'sup'},
+  kbd: {handler: 'handleInlineShorthand', tag: 'kbd'},
+  sub: {handler: 'handleInlineShorthand', tag: 'sub'},
   abbr: {handler: 'handleAbbrShorthand'},
   code: {handler: 'handleCodeShorthand'},
   interpolation: {handler: 'handleInterpolation'},
@@ -120,9 +120,7 @@ class InlineReader extends Lexer {
     this.depth = childContext.depth || 0;
   }
 
-  addText(type, value, prefix, escaped) {
-    prefix = prefix || '';
-    escaped = escaped || 0;
+  addText(type, value) {
     // Readers share boundaries only within this logical span. Every child
     // reads a slice at its parent's current offset. Diagnostic coordinates
     // can repeat, even across two lines folded into the same expression.
@@ -149,6 +147,8 @@ class InlineReader extends Lexer {
     while (true) {
       let earliest;
       let scanPos = 0;
+      let prefix = '';
+      let escaped = 0;
 
       for (;;) {
         earliest = this.findEarliestCandidate(value, scanPos, parenDepth);
@@ -160,14 +160,12 @@ class InlineReader extends Lexer {
         }
 
         parenDepth = earliest.parenDepth;
+        prefix += value.slice(scanPos, earliest.pos);
         if (earliest.kind !== 'escaped') {
-          prefix = prefix + value.substring(scanPos, earliest.pos);
-          value = value.substring(earliest.pos);
-          earliest.pos = 0;
+          value = value.slice(earliest.pos);
           break;
         }
 
-        const segment = value.substring(scanPos, earliest.pos);
         // Sigil-specific escapes like \*( produce literals containing brackets
         // that the end-of-interpolation scanner would count for depth. Track them.
         // Standalone delimiter escapes (\(, \), \\, \', \") produce single-char
@@ -180,63 +178,38 @@ class InlineReader extends Lexer {
           }
         }
 
-        prefix = prefix + segment + earliest.literal;
+        prefix += earliest.literal;
         scanPos = earliest.pos + 1 + earliest.literal.length;
         escaped++;
       }
 
+      // Each handler starts at its opening sigil. Account for preceding
+      // text and escapes once, including their original source width.
+      this.emitInlineText(type, prefix, escaped);
       if (earliest.kind === 'end') {
-        this.emitInlineText(
-          type,
-          prefix + value.substring(0, earliest.pos),
-          escaped,
-        );
         this.ended = true;
-        this.input = value.slice(earliest.pos + 1) + this.input;
+        this.input = value.slice(1) + this.input;
         return;
       }
-
-      value = this._processInlineElement(
-        type,
-        value,
-        prefix,
-        escaped,
-        earliest,
-      );
+      if (earliest.kind === 'invalid-variable')
+        this.raiseVariableError(earliest.variable);
+      if (earliest.kind === 'variable') {
+        value = this.handleVariableRef(value, earliest.variable);
+      } else {
+        const {handler, tag} = inlineShorthandByKind[earliest.kind];
+        value = this[handler](value, tag);
+      }
       sawInlineConstruct = true;
-      prefix = '';
-      escaped = 0;
     }
   }
 
   emitInlineText(type, value, escaped, preserveEmpty) {
     const tok = value || preserveEmpty ? this.tok(type, value) : null;
-    this.incrementColumn(value.length + (escaped || 0));
+    this.incrementColumn(value.length + escaped);
     if (tok) this.tokens.push(this.tokEnd(tok));
   }
 
-  _processInlineElement(type, value, prefix, escaped, earliest) {
-    if (earliest.kind === 'variable') {
-      return this.handleVariableRef(type, value, prefix, escaped, earliest);
-    }
-    if (earliest.kind === 'invalid-variable') {
-      this.incrementColumn(prefix.length + earliest.pos + escaped);
-      this.raiseVariableError(earliest.variable);
-    }
-
-    const descriptor = inlineShorthandByKind[earliest.kind];
-    return this[descriptor.handler](
-      type,
-      value,
-      prefix,
-      escaped,
-      earliest.pos,
-      ...(descriptor.handlerArgs || []),
-    );
-  }
-
-  findEarliestCandidate(value, startPos, initialParenDepth) {
-    startPos = startPos || 0;
+  findEarliestCandidate(value, startPos, parenDepth) {
     const interpolated = this.interpolated;
     const interpolationAllowed = this.interpolationAllowed;
 
@@ -246,7 +219,6 @@ class InlineReader extends Lexer {
     // candidate is the earliest — no need to run a separate full-tail indexOf
     // per construct and sort, which scanned O(constructs * tail) on every call
     // and made a line of N escapes/shorthands O(N^2).
-    let parenDepth = initialParenDepth || 0;
     for (let i = startPos; i < value.length; i++) {
       const ch = value[i];
 
@@ -483,13 +455,12 @@ class InlineReader extends Lexer {
     this.tokens.push(this.tokEnd(tok));
   }
 
-  handleInterpolation(type, value, prefix, escaped, pos) {
-    this.emitInlineText(type, prefix + value.substring(0, pos), escaped);
+  handleInterpolation(value) {
     let tok;
     tok = this.tok('start-interpolation');
     this.incrementColumn(2);
     this.tokens.push(this.tokEnd(tok));
-    const remainder = value.slice(pos + 2);
+    const remainder = value.slice(2);
     const end = findInterpolationEnd(
       remainder,
       this.referenceText,
@@ -585,11 +556,10 @@ class InlineReader extends Lexer {
     };
   }
 
-  handleLinkShorthand(type, value, prefix, escaped, pos) {
-    this.emitInlineText(type, prefix + value.substring(0, pos), escaped);
+  handleLinkShorthand(value) {
     let tok;
 
-    const rest = value.substring(pos + 1);
+    const rest = value.slice(1);
     const parsed = this.parseShorthandContent(
       rest,
       '@',
@@ -626,11 +596,10 @@ class InlineReader extends Lexer {
     return parsed.after;
   }
 
-  handleImageShorthand(type, value, prefix, escaped, pos) {
-    this.emitInlineText(type, prefix + value.substring(0, pos), escaped);
+  handleImageShorthand(value) {
     let tok;
 
-    const rest = value.substring(pos + 1);
+    const rest = value.slice(1);
     const parsed = this.parseShorthandContent(
       rest,
       '!',
@@ -695,11 +664,10 @@ class InlineReader extends Lexer {
     return afterImage;
   }
 
-  handleAbbrShorthand(type, value, prefix, escaped, pos) {
-    this.emitInlineText(type, prefix + value.substring(0, pos), escaped);
+  handleAbbrShorthand(value) {
     let tok;
 
-    const rest = value.substring(pos + 1);
+    const rest = value.slice(1);
     const parsed = this.parseShorthandContent(
       rest,
       '?',
@@ -738,13 +706,12 @@ class InlineReader extends Lexer {
     return parsed.after;
   }
 
-  handleInlineShorthand(type, value, prefix, escaped, pos, tag) {
-    const sigil = value[pos];
+  handleInlineShorthand(value, tag) {
+    const sigil = value[0];
     const name = parenShorthandBySigil[sigil];
-    this.emitInlineText(type, prefix + value.substring(0, pos), escaped);
     let tok;
 
-    const rest = value.substring(pos + 1);
+    const rest = value.slice(1);
     let range;
     try {
       range = parseTextUntil(
@@ -773,11 +740,10 @@ class InlineReader extends Lexer {
     return afterShorthand;
   }
 
-  handleCodeShorthand(type, value, prefix, escaped, pos) {
-    this.emitInlineText(type, prefix + value.substring(0, pos), escaped);
+  handleCodeShorthand(value) {
     let tok;
 
-    const rest = value.substring(pos + 1);
+    const rest = value.slice(1);
     let range;
     try {
       range = parseTextUntil(rest, 1, '`');
@@ -813,12 +779,11 @@ class InlineReader extends Lexer {
     return rest.substring(range.end + 1);
   }
 
-  handleReference(type, value, prefix, escaped, pos) {
-    this.emitInlineText(type, prefix + value.substring(0, pos), escaped);
-    const sigil = value[pos];
+  handleReference(value) {
+    const sigil = value[0];
     const image = sigil === '!';
     const kind = image ? 'image' : 'link';
-    const inner = value.substring(pos + 2);
+    const inner = value.slice(2);
     const result = parseBracketContent(
       inner,
       0,
@@ -872,11 +837,10 @@ class InlineReader extends Lexer {
     }
   }
 
-  handleFootnoteRef(type, value, prefix, escaped, pos) {
-    this.emitInlineText(type, prefix + value.substring(0, pos), escaped);
+  handleFootnoteRef(value) {
     let tok;
 
-    const inner = value.substring(pos + 2); // after ^[
+    const inner = value.slice(2); // after ^[
     const result = parseBracketContent(inner, 0, '^', this.inlineBoundaryCache);
     if (!result) {
       this.error(
@@ -913,24 +877,20 @@ class InlineReader extends Lexer {
     return inner.substring(result.end + 1);
   }
 
-  handleVariableRef(type, value, prefix, escaped, candidate) {
-    let tok;
-    const before = prefix + value.slice(0, candidate.pos);
-    this.emitInlineText(type, before, escaped);
-
-    tok = this.tok('start-interpolation');
+  handleVariableRef(value, variable) {
+    let tok = this.tok('start-interpolation');
     this.incrementColumn(2);
     this.tokens.push(this.tokEnd(tok));
 
-    tok = this.tok('variable', candidate.variable.name);
-    this.incrementColumn(candidate.variable.name.length);
+    tok = this.tok('variable', variable.name);
+    this.incrementColumn(variable.name.length);
     this.tokens.push(this.tokEnd(tok));
 
     tok = this.tok('end-interpolation');
     this.incrementColumn(1);
     this.tokens.push(this.tokEnd(tok));
 
-    return value.slice(candidate.pos + candidate.variable.length);
+    return value.slice(variable.length);
   }
 }
 

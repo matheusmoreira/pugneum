@@ -841,7 +841,7 @@ class Lexer {
    * Filter.
    */
 
-  filter(opts) {
+  filter(inInclude = false) {
     const tok =
       this.scan(/^:([\w-]+(?:\.[\w-]+)*)/, 'filter') ||
       this.scan(/^:'([^'\r\n]+)'/, 'filter') ||
@@ -860,7 +860,6 @@ class Lexer {
       }
     }
 
-    const inInclude = opts && opts.inInclude;
     if (tok) {
       this.tokens.push(tok);
       this.incrementColumn(tok.val.length);
@@ -1097,7 +1096,7 @@ class Lexer {
     const tok = this.scan(/^include(?=:|[ \t]|$|\n)/, 'include');
     if (tok) {
       this.tokens.push(this.tokEnd(tok));
-      while (this.filter({inInclude: true}));
+      while (this.filter(true));
       if (!this.path()) {
         if (/^[^ \t\n]+/.test(this.input)) {
           // if there is more text

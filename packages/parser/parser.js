@@ -37,11 +37,6 @@ const footnoteDefinitionTokens = new Set([
 ]);
 const inlineStartTokens = new Set([...footnoteDefinitionTokens, 'variable']);
 
-const filterOptionPolicy = {
-  allowDuplicateClass: false,
-  reservedNames: new Set(['filename']),
-};
-
 class Parser {
   constructor(tokens, {filename, source, mixinContext}) {
     this.tokens = tokens;
@@ -264,23 +259,13 @@ class Parser {
       : this.node('Comment', tok, {val: tok.val, buffer: tok.buffer});
   }
 
-  parseIncludeFilter() {
+  parseFilter(inInclude = false) {
     const tok = this.advance();
-    return this.node('IncludeFilter', tok, {
-      name: tok.val,
-      attrs: this.parseOptionalAttrs(new Set(), filterOptionPolicy),
-    });
-  }
+    const attrs = this.parseAttributes({filter: true});
+    if (inInclude)
+      return this.node('IncludeFilter', tok, {name: tok.val, attrs});
 
-  /**
-   * filter attrs? text-block
-   */
-
-  parseFilter() {
-    const tok = this.advance();
     let block;
-    const attrs = this.parseOptionalAttrs(new Set(), filterOptionPolicy);
-
     if (this.peek().type === 'text') {
       block = this.createBlock(this.peek().loc.start.line);
       const text = this.parseInlineNode();
@@ -423,9 +408,9 @@ class Parser {
     return this.node(image ? 'ReferenceImage' : 'ReferenceLink', tok, {
       name: tok.val,
       block,
-      attrs: this.parseOptionalAttrs(
-        new Set(image ? ['src', 'alt'] : ['href']),
-      ),
+      attrs: this.parseAttributes({
+        names: new Set(image ? ['src', 'alt'] : ['href']),
+      }),
     });
   }
 
@@ -515,7 +500,7 @@ class Parser {
     const node = this.node('Include', tok, {file: file});
     const filters = [];
     while (this.peek().type === 'filter') {
-      filters.push(this.parseIncludeFilter());
+      filters.push(this.parseFilter(true));
     }
     const path = this.expect('path');
 
@@ -654,40 +639,27 @@ class Parser {
     });
 
     let seenAttrs = false;
-    const attributeNames = new Set();
-    // Attribute and shorthand prefix.
-    out: while (true) {
-      switch (this.peek().type) {
-        case 'id':
-        case 'class':
-          const tok = this.advance();
-          if (tok.type === 'id') {
-            if (attributeNames.has('id')) {
-              this.duplicateAttribute('id', tok);
-            }
-            attributeNames.add('id');
-          }
-          tag.attrs.push(
-            this.withLocation(tok, {
-              name: tok.type,
-              val: tok.val,
-            }),
+    const names = new Set();
+    while (true) {
+      const tok = this.peek();
+      if (tok.type === 'id' || tok.type === 'class') {
+        this.advance();
+        if (tok.type === 'id') {
+          if (names.has('id')) this.duplicateAttribute('id', tok);
+          names.add('id');
+        }
+        tag.attrs.push(this.withLocation(tok, {name: tok.type, val: tok.val}));
+      } else if (tok.type === 'start-attributes') {
+        if (seenAttrs) {
+          this.error(
+            'MULTIPLE_ATTRIBUTES',
+            'Tags should not have multiple attribute blocks',
+            tok,
           );
-          continue;
-        case 'start-attributes':
-          if (seenAttrs) {
-            this.error(
-              'MULTIPLE_ATTRIBUTES',
-              'Tags should not have multiple attribute blocks',
-              this.peek(),
-            );
-          }
-          seenAttrs = true;
-          tag.attrs = tag.attrs.concat(this.attrs(attributeNames));
-          continue;
-        default:
-          break out;
-      }
+        }
+        seenAttrs = true;
+        this.parseAttributes({names, attrs: tag.attrs});
+      } else break;
     }
 
     return this.tagBody(tag);
@@ -742,39 +714,30 @@ class Parser {
     return tag;
   }
 
-  attrs(attributeNames, policy) {
-    this.expect('start-attributes');
-
-    const attrs = [];
-    attributeNames = attributeNames || new Set();
+  parseAttributes({names = new Set(), attrs = [], filter = false}) {
+    if (!this.accept('start-attributes')) return attrs;
     while (this.peek().type === 'attribute') {
       const tok = this.advance();
-      const name = policy ? tok.name : asciiLowerCase(tok.name);
-      const mergeClass =
-        name === 'class' && (!policy || policy.allowDuplicateClass !== false);
-
-      if (policy && policy.reservedNames.has(name)) {
+      const name = filter ? tok.name : asciiLowerCase(tok.name);
+      const mergeClass = !filter && name === 'class';
+      if (filter && name === 'filename') {
         this.error(
           'RESERVED_FILTER_OPTION',
-          'Filter option "' +
-            name +
-            '" is reserved for the invocation filename.',
+          'Filter option "filename" is reserved for the invocation filename.',
           tok,
         );
       }
       if (!mergeClass) {
-        if (attributeNames.has(name)) {
-          if (policy) {
+        if (names.has(name)) {
+          if (filter)
             this.error(
               'DUPLICATE_FILTER_OPTION',
               'Duplicate filter option "' + name + '" is not allowed.',
               tok,
             );
-          } else {
-            this.duplicateAttribute(name, tok);
-          }
+          this.duplicateAttribute(name, tok);
         }
-        attributeNames.add(name);
+        names.add(name);
       }
       attrs.push(
         copyAttributeInterpolationSource(
@@ -788,11 +751,6 @@ class Parser {
     }
     this.expect('end-attributes');
     return attrs;
-  }
-
-  parseOptionalAttrs(attributeNames, policy) {
-    if (this.peek().type !== 'start-attributes') return [];
-    return this.attrs(attributeNames, policy);
   }
 }
 

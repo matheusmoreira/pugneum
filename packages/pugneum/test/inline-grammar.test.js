@@ -144,16 +144,7 @@ test('generated text at expression heads leaves authored variables alone', () =>
       pg.render(defs + 'p ' + spaced),
     );
     assert.equal(parse.escapeInlineInterpolations(literal), literal);
-    assert.equal(
-      pg.render(defs + ':table\n  | ' + source + ' |'),
-      '<table><tbody><tr><td><b>' +
-        marker +
-        '</b> <i>' +
-        marker +
-        '</i> <em>' +
-        marker +
-        '</em></td></tr></tbody></table>',
-    );
+
     assert.deepEqual(lex('p ' + source), raw);
     if (marker === '#{v}') {
       const variables = parse
@@ -186,12 +177,6 @@ test('inline filters choose literal input before scanning the body', () => {
     const raw = JSON.parse(JSON.stringify(lex(source)));
     const expanded = parse.expandInline(raw, {source});
     assert.deepEqual(parse(raw, {source}), parse(expanded, {source}));
-    assert.equal(
-      pg.render(':table\n  | ' + item + ' | next |'),
-      '<table><tbody><tr><td>' +
-        html +
-        '</td><td>next</td></tr></tbody></table>',
-    );
   }
   const key = '@[k@[x]';
   const pair = key + '#(:text ]@[)';
@@ -299,9 +284,6 @@ test('a complete group reports its malformed child at the authored position', ()
         column,
       });
     }
-    assert.throws(() => pg.render(':table\n  | ' + group + ' | next |'), {
-      code,
-    });
   }
   assert.equal(parse.scanInlineGroup('*(#(b hi))', 0), 10);
   assert.equal(parse.scanInlineGroup('*(#(b hi)', 0), -1);
@@ -358,10 +340,6 @@ test('balanced punctuation in a reference name cannot silently change its target
           pg.render(defs + head + item, {warnings: []}),
           '<p>' + expected + '</p>',
         );
-      assert.equal(
-        pg.render(defs + ':table\n  | ' + item + ' |', {warnings: []}),
-        '<table><tbody><tr><td>' + expected + '</td></tr></tbody></table>',
-      );
     }
   }
   assert.equal(paragraph('@[doc#(a]#(i ok)').nodes[0].name, 'doc#(a');
@@ -392,11 +370,6 @@ test('brackets and backslashes have explicit spellings in reference names', () =
               input,
             );
           }
-          assert.equal(
-            pg.render(defs + ':table\n  | ' + group + ' |', {warnings: []}),
-            '<table><tbody><tr><td>' + html + '</td></tr></tbody></table>',
-            input,
-          );
         }
       }
     }
@@ -451,7 +424,7 @@ test('a call with attributes stays invalid after a reference across folded lines
   }
 });
 
-test('neither a paragraph nor a cell absorbs a malformed sibling into a name', () => {
+test('a paragraph does not absorb a malformed sibling into a name', () => {
   const defs =
     'references\n  k@[x /short\n  k@[x] /long\n  k@[x]*( /formatted\n';
   for (const [item, expected] of [
@@ -462,11 +435,7 @@ test('neither a paragraph nor a cell absorbs a malformed sibling into a name', (
     ],
   ]) {
     const bad = item.replace('(a b)', '(a A)');
-    for (const body of [
-      'p ' + bad,
-      'p.\n  ' + bad,
-      ':table\n  | ' + bad + ' | next |',
-    ])
+    for (const body of ['p ' + bad, 'p.\n  ' + bad])
       assert.throws(
         () => pg.render(defs + body, {warnings: []}),
         {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
@@ -478,12 +447,6 @@ test('neither a paragraph nor a cell absorbs a malformed sibling into a name', (
         '<p>' + expected + '</p>',
       );
     }
-    assert.equal(
-      pg.render(defs + ':table\n  | ' + item + ' | next |', {warnings: []}),
-      '<table><tbody><tr><td>' +
-        expected +
-        '</td><td>next</td></tr></tbody></table>',
-    );
   }
 });
 
@@ -523,24 +486,12 @@ test('a reference boundary ignores all later nested expressions', () => {
   }
 });
 
-function checkNeighbors(defs, first, second, left, right, quoteSecond = false) {
-  // Table cells require unmatched delimiters in examples to be quoted.
-  const quote = quoteSecond ? '"' : '';
+function checkNeighbors(defs, first, second, left, right) {
   const ordinary = first + ' ' + second;
   assert.equal(parse.scanInlineGroup(ordinary, 0), first.length);
   const outputs = [
     ['p ' + ordinary, '<p>' + left + ' ' + right + '</p>'],
     ['p.\n  ' + first + '\n  ' + second, '<p>' + left + '\n' + right + '</p>'],
-    [
-      ':table\n  | ' + first + ' | ' + quote + second + quote + ' |',
-      '<table><tbody><tr><td>' +
-        left +
-        '</td><td>' +
-        quote +
-        right +
-        quote +
-        '</td></tr></tbody></table>',
-    ],
   ];
   for (const [input, html] of outputs)
     assert.equal(pg.render(defs + input, {warnings: []}), html, input);
@@ -663,21 +614,6 @@ test('image attributes stay attached and invalid attributes report their own err
           render(folded(valid)),
           '<p>' + first + gap.trimEnd() + '\n  ' + html + '</p>',
         );
-        assert.equal(
-          render(':table\n  | ' + good + ' | next |'),
-          '<table><tbody><tr><td>' +
-            first +
-            gap +
-            html +
-            '</td><td>next</td></tr></tbody></table>',
-        );
-        assert.throws(() => render(':table\n  | ' + bad + ' | next |'), {
-          code:
-            'PUGNEUM:' +
-            (code === 'NO_END_BRACKET'
-              ? 'INVALID_TABLE_DELIMITER_CONTEXT'
-              : code),
-        });
       }
     }
   }
@@ -720,14 +656,6 @@ test('a name and an explicit image alternative both commit attached fields', () 
           warnings: [],
         }),
         html,
-      );
-      assert.equal(
-        pg.render(defs + ':table\n  | ' + complete + ' | next |', {
-          warnings: [],
-        }),
-        '<table><tbody><tr><td>' +
-          html.slice(3, -4) +
-          '</td><td>next</td></tr></tbody></table>',
       );
     }
   }
@@ -1123,15 +1051,6 @@ test('an image followed by a quoted field leaves the surrounding prose its requi
           );
           assert.equal(render(together), html + ' ' + render(next), together);
         }
-        assert.equal(
-          pg.render(defs + ':table\n  | ' + input + ' | next |', {
-            warnings: [],
-          }),
-          '<table><tbody><tr><td>' +
-            html +
-            '</td><td>next</td></tr></tbody></table>',
-          input,
-        );
       }
     }
   }
@@ -1244,12 +1163,6 @@ test('independent image wrappers keep their common parent open', () => {
           render('p.\r\n  ' + start + left + '\r\n    ' + right + end),
           '<p>' + expected + '</p>',
         );
-        assert.equal(
-          render(':table\n  | ' + s + ' | next |'),
-          '<table><tbody><tr><td>' +
-            expected +
-            '</td><td>next</td></tr></tbody></table>',
-        );
       }
 });
 
@@ -1353,11 +1266,7 @@ test('a failed owner keeps images in colon children and visible inline fields', 
         };
         assert.throws(() => parse(raw), expected, input);
         assert.throws(() => parse(parse.expandInline(raw)), expected, input);
-        for (const source of [
-          'p ' + input,
-          'p.\r\n  ' + input,
-          ':table\n  | ' + input + ' | next |',
-        ])
+        for (const source of ['p ' + input, 'p.\r\n  ' + input])
           assert.throws(
             () => pg.render(defs + source, {warnings: []}),
             {code},
@@ -1448,10 +1357,7 @@ test('an invalid head keeps its error position across different child kinds', ()
         assert.throws(() => parse(raw), error, input);
         assert.throws(() => parse(parse.expandInline(raw)), error, input);
         const folded = input.replace(' *(ok)', '\r\n  *(ok)');
-        for (const source of [
-          'p.\r\n  ' + folded,
-          ':table\n  | ' + input + ' | next |',
-        ])
+        for (const source of ['p.\r\n  ' + folded])
           assert.throws(
             () => pg.render(defs + source, {warnings: []}),
             {code: error.code},
@@ -1504,7 +1410,6 @@ test('a failed inline sibling cannot erase a live image from its owning tag', ()
           assert.throws(() => parse(parse.expandInline(raw)), error, input);
           for (const source of [
             'p.\r\n  ' + input.replace('b) ', 'b)\r\n    '),
-            ':table\n  | ' + input + ' | next |',
           ])
             assert.throws(
               () => pg.render(defs + source, {warnings: []}),
@@ -1613,12 +1518,6 @@ test('a shared wrapper keeps the delimiters of a complete nested child', () => {
           }),
           '<p>' + strong + '</p>',
         );
-        assert.equal(
-          pg.render(defs + ':table\n  | ' + body + ' | next |', {warnings: []}),
-          '<table><tbody><tr><td>' +
-            strong +
-            '</td><td>next</td></tr></tbody></table>',
-        );
       }
     }
 });
@@ -1711,11 +1610,7 @@ test('all reference and wrapper trials keep a child tag diagnostic', () => {
           input,
         );
       }
-      for (const source of [
-        'p ' + input,
-        'p.\r\n  ' + input,
-        ':table\n  | ' + input + ' | next |',
-      ])
+      for (const source of ['p ' + input, 'p.\r\n  ' + input])
         assert.throws(
           () => pg.render(defs + source, {warnings: []}),
           {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
@@ -1751,10 +1646,7 @@ test('a malformed tag with an image keeps both lexical and syntax errors', () =>
           const raw = lex('p ' + input);
           assert.throws(() => parse(raw), {code}, input);
           assert.throws(() => parse(parse.expandInline(raw)), {code}, input);
-          for (const source of [
-            'p.\r\n  ' + input,
-            ':table\n  | ' + input + ' | next |',
-          ])
+          for (const source of ['p.\r\n  ' + input])
             assert.throws(
               () => pg.render(defs + source, {warnings: []}),
               {code},
@@ -1821,10 +1713,7 @@ test('a real image preserves a malformed tag error even after quoted examples', 
             },
             input,
           );
-        for (const source of [
-          'p.\r\n  ' + input,
-          ':table\n  | ' + input + ' | next |',
-        ])
+        for (const source of ['p.\r\n  ' + input])
           assert.throws(
             () => pg.render(defs + source, {warnings: []}),
             {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
@@ -1907,10 +1796,6 @@ test('rejected groups retain the lexical fields of their descendants', () => {
             ' ' +
             render('p ' + accepted).slice(3),
         );
-        assert.throws(
-          () => render(':table\n  | ' + image + ' ' + rejected + ' | next |'),
-          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
-        );
       }
     }
   }
@@ -1941,7 +1826,7 @@ test('quoted examples remain data in fields following a reference', () => {
         for (const trial of [open, bad, good])
           checkFollowing(left.trim(), ' ', trial);
         const render = (s) => pg.render(defs + s, {warnings: []});
-        for (const head of ['p ', 'p.\r\n  ', ':table\n  | ']) {
+        for (const head of ['p ', 'p.\r\n  ']) {
           const make = (trial) =>
             head + left + trial + (head.startsWith(':') ? ' | next |' : '');
           assert.throws(() => render(make(bad)), {
@@ -1996,27 +1881,14 @@ test('a following reference validates its own active label', () => {
     ['i(a A)', 'i(a b)', 'DUPLICATE_ATTRIBUTE'],
   ]) {
     const sibling = '@[r #(' + bad + ' hi])]';
-    const good = '@[r #(' + valid + ' hi])]';
+
     assert.throws(() => paragraph(sibling), {code: 'PUGNEUM:' + code});
     for (const image of ['![k@[x]', '![r \\@[x]']) {
       const render = (s) => pg.render(defs + s, {warnings: []});
-      const html =
-        render('p ' + image).slice(3, -4) +
-        ' ' +
-        render('p ' + good).slice(3, -4);
+
       const error = {code: 'PUGNEUM:' + code};
       checkFollowing(image, ' ', sibling);
       assert.throws(() => render('p ' + image + ' ' + sibling), error);
-      assert.throws(
-        () => render(':table\n  | ' + image + ' ' + sibling + ' | next |'),
-        error,
-      );
-      assert.equal(
-        render(':table\n  | ' + image + ' ' + good + ' | next |'),
-        '<table><tbody><tr><td>' +
-          html +
-          '</td><td>next</td></tr></tbody></table>',
-      );
     }
   }
 });
@@ -2302,10 +2174,7 @@ test('a closed invalid variable at the head boundary preserves later images', ()
         const error = {code, line: 1, column: 3 + input.indexOf('b)')};
         assert.throws(() => parse(raw), error);
         assert.throws(() => parse(parse.expandInline(raw)), error);
-        for (const s of [
-          'p.\r\n  ' + input.replace(' !(p)', '\r\n  !(p)'),
-          ':table\n  | ' + input + ' | next |',
-        ])
+        for (const s of ['p.\r\n  ' + input.replace(' !(p)', '\r\n  !(p)')])
           assert.throws(() => pg.render(defs + s, {warnings: []}), {code});
       }
 });
@@ -2341,12 +2210,6 @@ test('escaped prose between complete wrappers preserves both children', () => {
       assert.equal(
         pg.render(defs + 'p.\r\n  ' + first + '\r\n  ' + end, {warnings: []}),
         '<p>' + render(first) + '\n' + render(end) + '</p>',
-      );
-      assert.equal(
-        pg.render(defs + ':table\n  | ' + full + ' | next |', {warnings: []}),
-        '<table><tbody><tr><td>' +
-          expected +
-          '</td><td>next</td></tr></tbody></table>',
       );
     }
   }
@@ -2424,13 +2287,7 @@ test('escaped prose keeps its grouping across an abbreviation title separator', 
       '<p>' + expected + '</p>',
       item,
     );
-    assert.equal(
-      pg.render(':table\n  | ' + item + ' | next |'),
-      '<table><tbody><tr><td>' +
-        expected +
-        '</td><td>next</td></tr></tbody></table>',
-      item,
-    );
+
     const incomplete = item.slice(0, -1);
     assert.equal(parse.scanInlineGroup(incomplete, 0), -1, incomplete);
     assert.throws(
@@ -2546,10 +2403,7 @@ test('punctuation in closed invalid variables stays inside the token', () => {
           );
           assert.equal(nodes[1].val, ')', plain);
         }
-        for (const source of [
-          'p.\r\n  ' + stem + '\r\n    !(p) ])',
-          ':table\n  | ' + input + ' | next |',
-        ])
+        for (const source of ['p.\r\n  ' + stem + '\r\n    !(p) ])'])
           assert.throws(
             () => pg.render(defs + source, {warnings: []}),
             {code},
@@ -2579,21 +2433,6 @@ test('only active variables shield punctuation from their enclosing groups', () 
     assert.equal(parse.scanInlineGroup(s + ')', 0), s.length + 1, s);
   }
 });
-
-// The inline escape prints a bracket without opening a table group.
-// Use whole-cell quotes to keep the free ] inside the ordinary pair.
-function checkUnmatchedCloser(defs, first, second, tail = '') {
-  const prefix = '  | ' + first + ' | ';
-  const line = prefix + second + tail + ' |';
-  assert.throws(
-    () => pg.render(defs + ':table\n' + line, {warnings: []}),
-    {
-      code: 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT',
-      column: prefix.length + second.indexOf(']') + 1,
-    },
-    line,
-  );
-}
 
 test('balanced intervening prose retains all its own closing parentheses', () => {
   const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
@@ -2631,7 +2470,6 @@ test('balanced intervening prose retains all its own closing parentheses', () =>
           first.indexOf(']') + 3,
           input,
         );
-        checkUnmatchedCloser(defs, first, right);
         checkNeighbors(defs, first, right, leftHtml, rightHtml, true);
         const balanced = right.replace(']', '');
         checkNeighbors(defs, first, balanced, leftHtml, render(balanced));
@@ -2729,20 +2567,9 @@ test('literalizing a failed group cannot change the diagnostic owner', () => {
   assert.throws(() => paragraph(generated), {
     code: 'PUGNEUM:MALFORMED_ATTRIBUTE',
   });
-  const defs = 'references\n  r /r\n';
-  for (const s of [
-    '| ' + prefix + line + ' |',
-    'caption ' + prefix + line + '\n  | X |',
-  ])
-    assert.throws(
-      () => pg.render(defs + ':table\n  ' + s),
-      {code: 'PUGNEUM:MALFORMED_ATTRIBUTE'},
-      s,
-    );
 });
 
 test('a brace beyond the enclosing group cannot finish a variable', () => {
-  const defs = 'references\n  r /r\n';
   for (const [left, content] of [
     ['*(#{x)', '<strong>#{x</strong>'],
     ['#(b#{x)', '<b>#{x</b>'],
@@ -2761,16 +2588,6 @@ test('a brace beyond the enclosing group cannot finish a variable', () => {
       assert.equal(
         parse.scanInlineGroup(generated, 0),
         parse.escapeInlineInterpolations(left).length,
-        line,
-      );
-      const row = ':table\n  | ' + line + ' |';
-      assert.equal(
-        pg.render(defs + row, {warnings: []}),
-        '<table><tbody><tr><td>' +
-          content +
-          '</td><td>' +
-          tail +
-          '</td></tr></tbody></table>',
         line,
       );
       if (!left.startsWith('?'))
@@ -2823,13 +2640,6 @@ test('an abbreviation prints explicitly escaped parentheses before its title', (
           assert.equal(
             pg.render('p.\r\n  ' + start + '\r\n    t|u)'),
             '<p>' + expected + '</p>',
-            item,
-          );
-          assert.equal(
-            pg.render(':table\n  | ' + item + ' | next |'),
-            '<table><tbody><tr><td>' +
-              expected +
-              '</td><td>next</td></tr></tbody></table>',
             item,
           );
         }
@@ -2892,13 +2702,6 @@ test('ordinary grouping can pass into the title without shortening a visible chi
           '<p>' + expected + '</p>',
           item,
         );
-        assert.equal(
-          pg.render(defs + ':table\n  | ' + item + ' | next |', {warnings: []}),
-          '<table><tbody><tr><td>' +
-            expected +
-            '</td><td>next</td></tr></tbody></table>',
-          item,
-        );
       }
     }
   assert.throws(() => paragraph('?(*(active title))'), {
@@ -2906,7 +2709,7 @@ test('ordinary grouping can pass into the title without shortening a visible chi
   });
 });
 
-test('local and shared bracket recovery agree on independent table cells', () => {
+test('local and shared bracket recovery agree on independent groups', () => {
   const defs = 'references\n  r /r\n';
   const html = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
   const first = '*(![r \\@[x])';
@@ -2924,19 +2727,7 @@ test('local and shared bracket recovery agree on independent table cells', () =>
       );
       assert.deepEqual(parse(raw), parse(expanded));
       assert.equal(html(row), parts.map(html).join(' | '), row);
-      checkUnmatchedCloser(defs, first, middle, ' | ' + last);
-      for (const cell of ['"' + middle + '"', middle.replace(']', '')]) {
-        const cells = [first, cell, last];
-        assert.equal(
-          pg.render(defs + ':table\n  | ' + cells.join(' | ') + ' |', {
-            warnings: [],
-          }),
-          '<table><tbody><tr><td>' +
-            cells.map(html).join('</td><td>') +
-            '</td></tr></tbody></table>',
-          row,
-        );
-      }
+
       const lines = parts.join('\r\n  ');
       assert.equal(parse.scanInlineGroup(lines, 0), first.length, lines);
       assert.equal(
@@ -3012,7 +2803,7 @@ test('a failed suffix leaves earlier marker classifications and argument quoting
   }
 });
 
-test('table boundaries use the literal marker grammar of generated cell text', () => {
+test('inline boundaries use the literal marker grammar of generated text', () => {
   for (const group of [
     '*(#{(}x)|y)',
     '#(b #{(}x)|y)',
@@ -3031,28 +2822,10 @@ test('table boundaries use the literal marker grammar of generated cell text', (
       {code: 'PUGNEUM:INVALID_VARIABLE_NAME'},
       group,
     );
-    for (const original of [group, generated]) {
-      const table =
-        ':table\n  caption ' +
-        original +
-        '\n  | first | ' +
-        original +
-        ' | next |';
-      assert.equal(
-        pg.render(table, {warnings: []}),
-        '<table><caption>' +
-          expected +
-          '</caption><tbody><tr><td>first</td><td>' +
-          expected +
-          '</td><td>next</td></tr></tbody></table>',
-        table,
-      );
-    }
   }
 });
 
 test('a generated literal cannot conceal an invalid tag with an image', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
   for (const first of ['![r \\@[x]', '![k@[x]'])
     for (const marker of [
       '#{(}',
@@ -3077,16 +2850,6 @@ test('a generated literal cannot conceal an invalid tag with an image', () => {
         const raw = lex('p ' + generated);
         assert.throws(() => parse(raw), error, item);
         assert.throws(() => parse(parse.expandInline(raw)), error, item);
-        for (const body of [
-          '| ' + item + ' | next |',
-          'caption ' + item + '\n  | v |',
-        ]) {
-          assert.throws(
-            () => pg.render(defs + ':table\n  ' + body, {warnings: []}),
-            error,
-            body,
-          );
-        }
       }
 });
 
@@ -3120,7 +2883,6 @@ test('generated group scans map inserted escapes and quotes to authored offsets'
 });
 
 test('nested marker punctuation cannot change the owner of a generated diagnostic', () => {
-  const defs = 'references\n  r /r\n';
   for (const marker of ['#{x@[}', '#{x![}', '#{x^[}', '#{x@[z]}', '#{((}'])
     for (const [open, close] of [
       ['*(word ', ')'],
@@ -3135,16 +2897,6 @@ test('nested marker punctuation cannot change the owner of a generated diagnosti
       assert.equal(generated.scanInlineGroup(0), first.length, generated.text);
       const error = {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'};
       assert.throws(() => paragraph(generated.text), error, generated.text);
-      for (const body of [
-        '| ' + item + ' | next |',
-        'caption ' + item + '\n  | v |',
-      ]) {
-        assert.throws(
-          () => pg.render(defs + ':table\n  ' + body, {warnings: []}),
-          error,
-          body,
-        );
-      }
     }
 });
 
@@ -3233,15 +2985,6 @@ test('an abbreviation title cannot take the closer from a complete following gro
           '<p>' + expected + '\n' + after + '</p>',
           item,
         );
-        assert.equal(
-          pg.render(':table\n  | ' + left + ' | ' + right + ' |'),
-          '<table><tbody><tr><td>' +
-            expected +
-            '</td><td>' +
-            after +
-            '</td></tr></tbody></table>',
-          item,
-        );
       }
       const title = left.replace(')]', '\\)]') + ' title)';
       assert.equal(
@@ -3283,84 +3026,7 @@ test('a chain of short abbreviations preserves each following group', () => {
   assert.deepEqual(parse(raw), parse(expanded));
 });
 
-test('verbatim table heads have no influence on generated cell prose', () => {
-  const content = '<strong>#{(}x)|y</strong>';
-  for (const tag of ['td', 'th'])
-    for (const title of ['ok', '!()', '#(i(a A)', '*(x'])
-      for (const sep of ['|', '│', '║']) {
-        const head = tag + '(title="' + title + '")';
-        const expect = '<' + tag + ' title="' + title + '">';
-        for (const previous of [false, true]) {
-          const row = [
-            sep,
-            head,
-            ...(previous ? ['first', sep] : []),
-            '*(#{(}x)|y)',
-            sep,
-            'next',
-            sep,
-          ].join(' ');
-          const current = previous ? 'td' : tag;
-          const want =
-            expect +
-            (previous ? 'first</' + tag + '><td>' : '') +
-            content +
-            '</' +
-            current +
-            '><td>next</td>';
-          assert.equal(
-            pg.render(':table\n  ' + row),
-            '<table><tbody><tr>' + want + '</tr></tbody></table>',
-            row,
-          );
-        }
-      }
-});
-
-test('a later table attribute cannot supply a closer to earlier cell prose', () => {
-  const defs = 'references\n  r /r\n';
-  for (const first of ['*(![r \\@[x])', '*(a \\@[x)']) {
-    const html = pg.render(defs + 'p ' + first, {warnings: []}).slice(3, -4);
-    for (const title of ['ok', 'foo]', 'x) ] )'])
-      for (const sep of ['|', '||', '│', '║']) {
-        const row = [sep, first, sep, 'td(title="' + title + '") ok', sep].join(
-          ' ',
-        );
-        assert.equal(
-          pg.render(defs + ':table\n  ' + row, {warnings: []}),
-          '<table><tbody><tr><td>' +
-            html +
-            '</td><td title="' +
-            title +
-            '">ok</td></tr></tbody></table>',
-          row,
-        );
-      }
-  }
-});
-
-test('a head-like phrase inside a group is ordinary inline text', () => {
-  for (const group of [
-    '*(x | td(title="a") y)',
-    '!(p left | th(title="a") right)',
-    '*(x | td(title="a") y | th(title="b") z)',
-    '*(x \\| td(title="a") y)',
-    '*(x | td(title="a]") y)',
-    '*(a (| td(title="a") | z))',
-  ]) {
-    const html = pg.render('p ' + group).slice(3, -4);
-    assert.equal(
-      pg.render(':table\n  | ' + group + ' | next |'),
-      '<table><tbody><tr><td>' +
-        html +
-        '</td><td>next</td></tr></tbody></table>',
-      group,
-    );
-  }
-});
-
 test('a group can close beyond a heading phrase without using any of its punctuation', () => {
-  const defs = 'references\n  r /r\n';
   for (const head of [
     'td(title="hey")',
     'th(title="!(p alt)")',
@@ -3371,24 +3037,11 @@ test('a group can close beyond a heading phrase without using any of its punctua
       '@[r \\@[example\\] left | ' + head + ' right]',
       '*(\\@[x\\) | ' + head + ' ]y)',
     ]) {
-      const html = pg
-        .render(defs + 'p ' + content, {warnings: []})
-        .slice(3, -4);
       assert.equal(parse.scanInlineGroup(content, 0), content.length, content);
-      assert.equal(
-        pg.render(defs + ':table\n  | ' + content + ' | td(title="]") end |', {
-          warnings: [],
-        }),
-        '<table><tbody><tr><td>' +
-          html +
-          '</td><td title="]">end</td></tr></tbody></table>',
-        content,
-      );
     }
 });
 
 test('every marker in a committed diagnostic keeps its own spelling and extent', () => {
-  const defs = 'references\n  r /r\n';
   const first = '![r \\@[x]';
   for (const marker of ['#{!(}', '#{#(}', '#{(}', '#{*(}'])
     for (const later of ['#{x1}', '#{x#{1}', '#{!(}']) {
@@ -3407,17 +3060,10 @@ test('every marker in a committed diagnostic keeps its own spelling and extent',
           {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE', column: 19},
           item,
         );
-      for (const body of ['| ' + item + ' |', 'caption ' + item + '\n  | ok |'])
-        assert.throws(
-          () => pg.render(defs + ':table\n  ' + body, {warnings: []}),
-          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
-          item,
-        );
     }
 });
 
 test('generated marker roles belong to the final reference label', () => {
-  const defs = 'references\n  r /r\n  k#{v} /key\n';
   for (const sigil of ['@', '!'])
     for (const text of ['', ' label']) {
       const key = sigil + '[k#{v}' + text + ']';
@@ -3428,20 +3074,6 @@ test('generated marker roles belong to the final reference label', () => {
       assert.equal(parse.escapeInlineInterpolations(view.text), generated);
       assert.equal(view.scanInlineGroup(0), item.length);
       assert.equal(parse.escapeInlineInterpolations(key), key);
-      const html = '<a href="/r">#{@[}] ' + key + '</a>';
-      const table = ':table\n  caption ' + item + '\n  | ' + item + ' | next |';
-      const expected =
-        '<table><caption>' +
-        html +
-        '</caption><tbody><tr><td>' +
-        html +
-        '</td><td>next</td></tr></tbody></table>';
-      for (const body of [
-        table,
-        'mixin demo(v)\n  ' + table.replaceAll('\n', '\n  ') + '\n+demo(BOUND)',
-      ]) {
-        assert.equal(pg.render(defs + body, {warnings: []}), expected, body);
-      }
     }
 });
 
@@ -3470,7 +3102,6 @@ test('diagnostic evidence preserves an introducer at each expression head', () =
 });
 
 test('calls newly exposed in a generated label keep their own arguments', () => {
-  const defs = 'references\n  r /r\n  k#{v} /key\nmixin ex(a)\n  b #{a}\n';
   const key = '@[k#{v}]';
   const label = '@[r #{@[}] ![k#{v} #(+ex(#{v}))]]';
   const generated = '@[r \\#{@[}] ![k\\#{v} #(+ex("\\#{v}"))]]';
@@ -3491,17 +3122,6 @@ test('calls newly exposed in a generated label keep their own arguments', () => 
     );
     assert.equal(parse.escapeInlineInterpolations(view.text), view.text);
   }
-  const input =
-    defs +
-    'mixin demo(v)\n  :table\n    | ' +
-    label +
-    ' | ' +
-    key +
-    ' |\n+demo(BOUND)';
-  assert.equal(
-    pg.render(input, {warnings: []}),
-    '<table><tbody><tr><td><a href="/r">#{@[}] ![k#{v} <b>#{v}</b>]</a></td><td><a href="/key">k#{v}</a></td></tr></tbody></table>',
-  );
 });
 
 test('brackets in a complete following group cannot erase a literal title', () => {
@@ -3538,15 +3158,6 @@ test('brackets in a complete following group cannot erase a literal title', () =
         '<p>' + left + '\n' + right + '</p>',
         input,
       );
-      assert.equal(
-        render(':table\n  | ' + first + ' | ' + second + ' |'),
-        '<table><tbody><tr><td>' +
-          left +
-          '</td><td>' +
-          right +
-          '</td></tr></tbody></table>',
-        input,
-      );
     }
   }
 });
@@ -3576,13 +3187,7 @@ test('an explicit term closer leaves every enclosing delimiter available', () =>
         '<p>🚲 ' + body + '</p>',
         item,
       );
-      assert.equal(
-        html(':table\n  | ' + item + ' | next |'),
-        '<table><tbody><tr><td>' +
-          body +
-          '</td><td>next</td></tr></tbody></table>',
-        item,
-      );
+
       const longer = before + '?(\\@[\\)]' + ' ' + right + ')' + after;
       assert.equal(parse.scanInlineGroup(longer, 0), longer.length, longer);
       assert.equal(
@@ -3623,13 +3228,9 @@ test('a literal opener before a wrapper closer preserves the next child and its 
       code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
       column: bad.indexOf('A') + 3,
     });
-  assert.throws(() => pg.render(':table\n  | ' + bad + ' |'), {
-    code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
-  });
 });
 
 test('committed diagnostics retain marker spans across formatting and label readers', () => {
-  const defs = 'references\n  r /r\n';
   const first = '![r \\@[x]';
   for (const [begin, end] of [
     ['*(', ')'],
@@ -3659,12 +3260,6 @@ test('committed diagnostics retain marker spans across formatting and label read
             code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
             column: 'p 🚲 '.length + view.text.indexOf('A') + 1,
           },
-          item,
-        );
-      for (const body of ['| ' + item + ' |', 'caption ' + item + '\n  | ok |'])
-        assert.throws(
-          () => pg.render(defs + ':table\n  ' + body, {warnings: []}),
-          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
           item,
         );
     }
@@ -3697,17 +3292,6 @@ test('a reference closing bracket cannot split a complete abbreviation', () => {
         assert.equal(parse.scanInlineGroup(joined, 0), first.length, joined);
         assert.equal(h(joined), h(first) + ' ' + h(last), joined);
       }
-      assert.equal(
-        pg.render(defs + ':table\n  | ' + left + ' | ' + right + ' |', {
-          warnings: [],
-        }),
-        '<table><tbody><tr><td>' +
-          label +
-          '</td><td>' +
-          title +
-          '</td></tr></tbody></table>',
-        item,
-      );
     }
 });
 
@@ -3796,15 +3380,6 @@ test('an earlier escape cannot shorten a complete following abbreviation', () =>
     assert.equal(
       render('p ~(' + pair + ')'),
       '<p><del>' + first + ' ' + full + '</del></p>',
-      pair,
-    );
-    assert.equal(
-      render(':table\n  | ' + left + ' | ' + title + ' |'),
-      '<table><tbody><tr><td>' +
-        first +
-        '</td><td>' +
-        full +
-        '</td></tr></tbody></table>',
       pair,
     );
   }
@@ -4045,13 +3620,6 @@ test('a bounded term keeps literal closers and openers inside a rich label', () 
             s,
           );
           assert.equal(h('p ' + s), '<p>' + html + '</p>', s);
-          assert.equal(
-            h(':table\n  | ' + s + ' | next |'),
-            '<table><tbody><tr><td>' +
-              html +
-              '</td><td>next</td></tr></tbody></table>',
-            s,
-          );
         }
     }
   const src = 'p.\r\n  @[r ?(\\@[\\)]\\@[)\r\n  y](title="T")';
@@ -4129,12 +3697,9 @@ test('literal and structural closers stay distinct at every wrapper depth', () =
   const first = '~(\\@[\\)])',
     second = '@[r \\@[\\]*((\\@[))]';
   const prefix = '*((' + first;
-  const pair = prefix + second + '))';
+
   const html = '<strong>(' + h(first) + h(second) + ')</strong>';
-  assert.equal(
-    pg.render('references\n  r /r\n:table\n  | ' + pair + ' |'),
-    '<table><tbody><tr><td>' + html + '</td></tr></tbody></table>',
-  );
+
   assert.equal(
     pg.render(
       'references\n  r /r\np.\r\n  ' + prefix + '\r\n  ' + second + '))',
@@ -4495,13 +4060,6 @@ test('successive escaped titles keep their shared label and attached fields', ()
             'p 🚲 '.length + label.length,
             s,
           );
-          assert.equal(
-            pg.render(defs + ':table\n  |' + s + '|next|'),
-            '<table><tbody><tr><td>' +
-              html +
-              '</td><td>next</td></tr></tbody></table>',
-            s,
-          );
         }
     }
   const original = '?(\\@[)] \\@[)';
@@ -4560,14 +4118,7 @@ test('a completed label keeps its attributes before a complete sibling', () => {
             pair,
           );
         }
-        assert.equal(
-          pg.render(defs + ':table\n  |' + a + '|' + b + '|'),
-          '<table><tbody><tr><td>' +
-            left +
-            '</td><td>' +
-            right +
-            '</td></tr></tbody></table>',
-        );
+
         assert.equal(
           pg.render(defs + 'p.\r\n  ' + a + '\r\n  ' + b),
           '<p>' + left + '\n' + right + '</p>',
@@ -4622,11 +4173,6 @@ test('only the actual label ending can own an attribute list', () => {
         [pre.length + word.length + 2, s.length + 1],
         s,
       );
-      assert.equal(
-        pg.render(defs + ':table\n  |' + s + '|'),
-        '<table><tbody><tr><td>' + expected + '</td></tr></tbody></table>',
-        s,
-      );
     }
 });
 
@@ -4678,14 +4224,6 @@ test('explicit closers separate siblings and allow real shared wrappers', () => 
           full,
         );
       }
-      assert.equal(
-        pg.render(':table\n  |' + left + '|' + right + '|'),
-        '<table><tbody><tr><td>' +
-          first +
-          '</td><td>' +
-          second +
-          '</td></tr></tbody></table>',
-      );
     }
 });
 
@@ -4725,11 +4263,6 @@ test('a shared wrapper needs explicit closers around its abbreviation and link',
           assert.equal(h(s), html, s);
           const raw = lex('p ' + s);
           assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
-          assert.equal(
-            pg.render(defs + ':table\n  |' + s + '|'),
-            '<table><tbody><tr><td>' + html + '</td></tr></tbody></table>',
-            s,
-          );
         }
       }
     }

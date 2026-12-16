@@ -1,98 +1,84 @@
-const normalize = require('./lib/normalize');
-const parse = require('./lib/parse');
-const generate = require('./lib/generate');
+'use strict';
+
 const error = require('pugneum-error');
+const escape = require('pugneum-filterer/escape-text');
+const parseTable = require('./lib/parse');
 
-exports.type = 'pugneum';
+exports.type = 'html';
 
-function snapshotLocation(value, fallback) {
-  value = value && typeof value === 'object' ? value : {};
-  return {
-    filename:
-      typeof value.filename === 'string' ? value.filename : fallback.filename,
-    line: Number.isSafeInteger(value.line) ? value.line : fallback.line,
-    column: Number.isSafeInteger(value.column) ? value.column : fallback.column,
-    source: typeof value.source === 'string' ? value.source : fallback.source,
-  };
+function tableAttributes(attrs, location) {
+  if (!attrs || typeof attrs !== 'object' || Array.isArray(attrs))
+    throw error(
+      'INVALID_TABLE_ATTRIBUTES',
+      'table attributes must be an object',
+      location,
+    );
+  let out = '';
+  for (const [key, value] of Object.entries(attrs)) {
+    if (key === 'filename' || value == null || value === false) continue;
+    if (
+      !/^[^\s"'<>/=\x00-\x1f]+$/u.test(key) ||
+      !['string', 'number', 'boolean'].includes(typeof value)
+    )
+      throw error(
+        'INVALID_TABLE_ATTRIBUTES',
+        'Invalid table attribute ' + key,
+        location,
+      );
+    out += ' ' + key;
+    if (value !== true) out += '="' + escape(String(value)) + '"';
+  }
+  return out;
 }
 
-function lineRecords(normalized, bodyOrigin) {
-  return normalized
-    .map(function ({text, offsets}, index) {
-      const start = Math.max(0, text.search(/\S/));
-      const origin = offsets[start];
-      return {
-        text: text.trim(),
-        offsets: offsets.slice(start).map((offset) => offset - origin),
-        location: {
-          filename: bodyOrigin.filename,
-          line: bodyOrigin.line + index,
-          column: bodyOrigin.column + origin,
-          source: bodyOrigin.source,
-        },
-      };
-    })
-    .filter(function (record) {
-      return record.text.length > 0;
-    });
+function style(align) {
+  return align ? ' style="text-align:' + align + '"' : '';
 }
 
-exports.filter = function pugneum_filter_table(text, attributes, context) {
-  if (typeof text !== 'string') {
+exports.filter = function table(text, attrs = {}, context) {
+  const invocation = context?.invocation;
+  if (typeof text !== 'string')
     throw error(
       'INVALID_TABLE_INPUT',
       'table body must be a string',
-      context && context.invocation,
+      invocation,
     );
-  }
-  if (attributes === undefined) attributes = Object.create(null);
-  if (
-    attributes === null ||
-    typeof attributes !== 'object' ||
-    Array.isArray(attributes)
-  ) {
-    throw error(
-      'INVALID_TABLE_ATTRIBUTES',
-      'table attributes must be an object when provided',
-      context && context.invocation,
-    );
-  }
-
-  const directLocation = {
-    filename:
-      typeof attributes.filename === 'string' ? attributes.filename : undefined,
+  const body = context?.body || {
+    filename: attrs?.filename,
     line: 1,
     column: 1,
     source: text,
   };
-  const invocationLocation = snapshotLocation(
-    context && context.invocation,
-    directLocation,
-  );
-  const bodyOrigin = snapshotLocation(
-    context && context.body,
-    invocationLocation,
-  );
-  const lines = lineRecords(normalize(text), bodyOrigin);
-
-  if (lines.length === 0) {
-    // Keep the explanation concise: the stable code already identifies the
-    // table boundary, and filterer preserves coded plugin diagnostics intact.
-    throw error('EMPTY_TABLE', 'empty table body', invocationLocation);
+  const attributes = tableAttributes(attrs, invocation || body);
+  const {caption, columns, sections} = parseTable(text, body, invocation);
+  const html = ['<table' + attributes + '>'];
+  if (caption) html.push('<caption>', escape(caption), '</caption>');
+  if (columns) {
+    html.push('<colgroup>');
+    for (const {align, group} of columns) {
+      if (group) html.push('</colgroup><colgroup>');
+      html.push('<col' + style(align) + '>');
+    }
+    html.push('</colgroup>');
   }
-
-  const parsed = parse(lines);
-
-  const hasRows = parsed.sections.some(function (s) {
-    return s.rows.length > 0;
-  });
-  if (!hasRows) {
-    throw error(
-      'TABLE_WITHOUT_ROWS',
-      'no data rows found',
-      parsed.lastLocation || bodyOrigin,
-    );
+  for (const {tag, rows} of sections) {
+    const header = tag === 'thead';
+    html.push('<' + tag + '>');
+    for (const row of rows) {
+      html.push('<tr>');
+      for (const [i, cell] of row.entries()) {
+        html.push(
+          header ? '<th scope="col"' : '<td',
+          style(columns?.[i]?.align),
+          '>',
+          escape(cell),
+          header ? '</th>' : '</td>',
+        );
+      }
+      html.push('</tr>');
+    }
+    html.push('</' + tag + '>');
   }
-
-  return generate(parsed, attributes, invocationLocation);
+  html.push('</table>');
+  return html.join('');
 };

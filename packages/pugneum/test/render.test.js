@@ -1798,9 +1798,6 @@ describe('link shorthand', () => {
         result.attribs.href,
         count % 2 ? literal : literal.replace('#{x}', 'Value'),
       );
-      const table = anchor(':table\n  | @(' + url + ') |');
-      assert.equal(table.attribs.href, literal);
-      assert.equal(htmlparser2.DomUtils.textContent(table), literal);
     }
     assert.equal(
       pg.render('p @(/plain <b>Explicit</b>)'),

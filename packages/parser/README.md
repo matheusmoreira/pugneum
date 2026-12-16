@@ -108,8 +108,7 @@ spellings.
 ### Inline grammar
 
 A lexer span preserves the original text. The parser finds the end of each
-group as it reads the line. The table filter uses the same rules to split
-rows. A pipe inside an inline group belongs to the group.
+group as it reads the line.
 
 For `p @[guide Read me](title="Go")`, the tag and final `eos` surround a
 single `inline-source` token whose `val` is `@[guide Read me](title="Go")`.
@@ -163,7 +162,7 @@ The title after the term remains data.
   `|` and no extra space. For example, `?(#(b#{v}) title)` becomes
   `?(#(b|\#{v}) title)` so the tag stays inside the abbreviation word.
 - `parse.prepareInlineText(source)` prepares literal interpolation text for a
-  generator such as the table filter. Its `text` equals the result of
+  generator. Its `text` equals the result of
   `parse.escapeInlineInterpolations(source)`. The returned object's
   `scanInlineGroup(start)` scans that generated spelling. Both the start and
   returned end are UTF-16 offsets in the original source. For example,

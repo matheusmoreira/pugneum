@@ -763,9 +763,10 @@ not currently receive independent footnote scopes.
 
 ## Table filter
 
-The `:table` filter parses pipe-delimited table syntax and
-generates full HTML tables with support for alignment,
-attributes, captions, colgroups, and structural sections:
+The `:table` filter generates HTML from pipe-delimited rows. It supports
+table attributes, captions, alignment, column groups and sections.
+Cells and captions display literal text, including inline shorthands and
+HTML. Use ordinary table tags for rich content.
 
 ```pugneum
 :table(class="data")

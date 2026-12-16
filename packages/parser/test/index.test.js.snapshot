@@ -20263,7 +20263,7 @@ exports[`table-attrs.pg 1`] = `
             "line": 2,
             "column": 3,
             "filename": "table-attrs.pg",
-            "val": "caption(class=\\"sr-only\\") System calls"
+            "val": "caption System calls"
           },
           {
             "type": "Text",
@@ -20277,7 +20277,7 @@ exports[`table-attrs.pg 1`] = `
             "line": 3,
             "column": 3,
             "filename": "table-attrs.pg",
-            "val": "| th(scope=\\"col\\") Name | th Count |"
+            "val": "| Name | Count |"
           },
           {
             "type": "Text",
@@ -20291,7 +20291,7 @@ exports[`table-attrs.pg 1`] = `
             "line": 4,
             "column": 3,
             "filename": "table-attrs.pg",
-            "val": "| ---                  | ---      |"
+            "val": "| --- | --- |"
           },
           {
             "type": "Text",
@@ -20305,7 +20305,7 @@ exports[`table-attrs.pg 1`] = `
             "line": 5,
             "column": 3,
             "filename": "table-attrs.pg",
-            "val": "tr(class=\\"highlight\\") | td(class=\\"mono\\") read | 42 |"
+            "val": "| read | 42 |"
           },
           {
             "type": "Text",
@@ -20653,7 +20653,7 @@ exports[`table-structure.pg 1`] = `
             "line": 9,
             "column": 3,
             "filename": "table-structure.pg",
-            "val": "| td(colspan=\\"2\\") Total    |    35 |"
+            "val": "| Total | all    |    35 |"
           }
         ],
         "line": 1,

@@ -404,7 +404,7 @@ test('literal nested references inherit their enclosing payload grammar', () => 
   }
 });
 
-test('reference suppression follows rich children through folding and table scanning', () => {
+test('reference suppression follows rich children through folding', () => {
   const definitions = 'references\n  x /x\n';
   for (const [inner, markup] of [
     ["*(@[demo](don't | split))", "<strong>@[demo](don't | split)</strong>"],
@@ -440,12 +440,6 @@ test('reference suppression follows rich children through folding and table scan
     assert.equal(
       pg.render(definitions + 'p.\n  ' + folded + '\n  next'),
       '<p>' + expected + '\nnext</p>',
-    );
-    assert.equal(
-      pg.render(definitions + ':table\n  | ' + inline + ' | next |'),
-      '<table><tbody><tr><td>' +
-        expected +
-        '</td><td>next</td></tr></tbody></table>',
     );
   }
   const short = '@[x #(i Read \\![draft ) example]';
@@ -562,10 +556,6 @@ test('horizontal separators agree across expansion, doctype and text boundaries'
     // One separator is structural; additional whitespace remains text data.
     assert.equal(pg.render(source), expected);
   }
-  assert.equal(
-    pg.render(':table\n  | td\tDemo | next |'),
-    '<table><tbody><tr><td>Demo</td><td>next</td></tr></tbody></table>',
-  );
 });
 
 test('quoted boolean names retain the dedicated Unicode separator diagnostic', () => {

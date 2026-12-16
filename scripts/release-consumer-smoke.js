@@ -750,9 +750,9 @@ function smokeTable() {
     '| Name | Count |',
     '| --- | --- |',
     '| Alice | 42 |',
-    '| *(left|right) | #{value} |',
+    '| *(left\\|right) | #{value} |',
   ].join('\n');
-  assert.strictEqual(table.type, 'pugneum');
+  assert.strictEqual(table.type, 'html');
   assert.match(table.filter(input), /thead/);
   const ast = block([
     {
@@ -774,9 +774,7 @@ function smokeTable() {
   assert.ok(html.includes('<caption>#{label}</caption>'));
   assert.match(html, /<th scope="col">Name<\/th>/);
   assert.match(html, /<td>Alice<\/td>/);
-  assert.ok(
-    html.includes('<td><strong>left|right</strong></td><td>#{value}</td>'),
-  );
+  assert.ok(html.includes('<td>*(left|right)</td><td>#{value}</td>'));
 }
 
 function makeCliProject(withFeed) {

@@ -11,46 +11,6 @@ function expandedTokens(source, options) {
   return parse.expandInline(lex(source, options), {...options, source});
 }
 
-test('table attribute spans follow unquoted value boundaries', () => {
-  function table(source) {
-    return pg.render(':table\n  ' + source.replace(/\n/g, '\n  '));
-  }
-  const head = 'th(data-open=( scope=row data-close=)) Header';
-  const header = '<th data-open="(" scope="row" data-close=")">Header</th>';
-  assert.equal(pg.render(head), header);
-  assert.ok(table('| ' + head + ' |\n| --- |\n| Data |').includes(header));
-
-  assert.ok(
-    table(
-      '| :--- |\n| td(data-open=( style=color:red data-close=)) Cell |',
-    ).includes(
-      '<td data-open="(" style="text-align:left;color:red" data-close=")">Cell</td>',
-    ),
-  );
-  assert.ok(
-    table(
-      '| :---(data-open=( style=color:red data-close=)) |\n| Cell |',
-    ).includes(
-      '<col data-open="(" style="text-align:left;color:red" data-close=")">',
-    ),
-  );
-  assert.ok(
-    table(
-      '| ---: | :---: | :--- |\n| td(data-open=( colspan=2 data-close=)) Span | Next |',
-    ).includes('<td style="text-align:left">Next</td>'),
-  );
-  assert.ok(
-    table(
-      '| :--- | ---: |\n| td(data-open=( rowspan=2 data-close=)) Tall | Right1 |\n| Right2 |',
-    ).includes('<td style="text-align:right">Right2</td>'),
-  );
-  assert.ok(
-    table(
-      '| th(data-note=mentions\\ scope=row) Header |\n| --- |\n| Data |',
-    ).includes('<th scope="col" data-note="mentions scope=row">Header</th>'),
-  );
-});
-
 test('invalid mixin parameter characters retain their physical UTF-16 column', () => {
   for (const [parameter, invalid] of [
     ['$bad', '$'],
@@ -95,12 +55,6 @@ test('quoted decoding cannot turn authored literal text into a nested argument b
       const source = definition + '  ' + call + '\n+outer(VALUE)';
       assert.equal(pg.render(source), '<span>#{x} VALUE</span>');
       assert.equal(render(parse(lex(source))), '<span>#{x} VALUE</span>');
-      const table =
-        definition + '  :table\n    | #(' + call + ') |\n+outer(VALUE)';
-      assert.equal(
-        pg.render(table),
-        '<table><tbody><tr><td><span>#{x} #{x}</span></td></tr></tbody></table>',
-      );
     }
     for (let count = 0; count <= 8; count++) {
       const value = '\\'.repeat(count) + String.raw`#{\x}`;
@@ -121,8 +75,6 @@ test('nested mixin arguments retain authored escape parity across the full pipel
       const call = '#(+show(' + quote + value + quote + '))';
       const definition = 'mixin show(value)\n  span #{value}\nmixin outer(x)\n';
       const plain = definition + '  p ' + call + '\n+outer(VALUE)';
-      const table =
-        definition + '  :table\n    | ' + call + ' |\n+outer(VALUE)';
       const prefix = 'Type ' + '\\'.repeat(Math.floor(count / 2));
       assert.equal(
         pg.render(plain),
@@ -131,125 +83,7 @@ test('nested mixin arguments retain authored escape parity across the full pipel
           (count % 2 ? '#{x}' : 'VALUE') +
           ' here</span></p>',
       );
-      assert.equal(
-        pg.render(table),
-        '<table><tbody><tr><td><span>' +
-          prefix +
-          '#{x} here</span></td></tr></tbody></table>',
-      );
     }
-});
-
-test('malformed markers preserve the ordinary spelling of literal attributes and resources', () => {
-  const references = 'references\n  r /r\n';
-  for (const marker of ['#{x1}', '#{}', '#{']) {
-    for (let count = 0; count <= 4; count++) {
-      const value = '\\'.repeat(count) + marker;
-      const contents = [
-        '@(/p' + value + ')',
-        '@(/p' + value + ' go)',
-        '!(/p' + value + ' alt ' + value + ')',
-        '?(word title ' + value + ')',
-        '#(b(title="' + value + '") example)',
-        '![r label ' + value + '](title="' + value + '")',
-      ].join(' ');
-      const ordinary = references + 'p ' + contents;
-      const expected = pg.render(ordinary).slice(3, -4);
-      const table =
-        references +
-        ':table\n  caption ' +
-        contents +
-        '\n  | ' +
-        contents +
-        ' | td(class="cell") ' +
-        contents +
-        ' |';
-      const html = pg.render(table);
-      assert.equal(
-        html,
-        '<table><caption>' +
-          expected +
-          '</caption><tbody><tr><td>' +
-          expected +
-          '</td><td class="cell">' +
-          expected +
-          '</td></tr></tbody></table>',
-        table,
-      );
-    }
-  }
-});
-
-test('table calls preserve mixed arguments and leave code examples literal', () => {
-  const definition = 'mixin show(a b c d)\n  b #{a}|#{b}|#{c}|#{d}\n';
-  const call = String.raw`+show("quoted #{v}" C:\art\sample O'Reilly(#{v} end)"q)`;
-  const example = '`(#(+show(#{v})))';
-  const row = '| #(em: ' + call + ') | ' + example + ' |';
-  const expected =
-    '<table><tbody><tr><td><em><b>' +
-    String.raw`quoted #{v}|C:\art\sample|O'Reilly(#{v}|end)"q` +
-    '</b></em></td><td><code>#(+show(#{v}))</code></td></tr></tbody></table>';
-  assert.equal(pg.render(definition + ':table\n  ' + row), expected);
-  assert.equal(
-    pg.render(
-      definition + 'mixin outer(v)\n  :table\n    ' + row + '\n+outer(x)',
-    ),
-    expected,
-  );
-});
-
-test('tables preserve literal names while protecting adjacent values and labels', () => {
-  for (const [slashes, spelling] of [
-    ['', ''],
-    ['\\', '\\'],
-    ['\\', '\\\\'],
-    ['\\\\', '\\\\\\\\'],
-  ]) {
-    const reference = 'ref' + slashes + '#{x}';
-    const use = 'ref' + spelling + '#{x}';
-    const attr = 'data-' + slashes + '#{x}';
-    const content = [
-      '@[' + use + ']',
-      '@[' + use + ' #{x}]',
-      '![' + use + ' #{x}](' + attr + '=#{x})',
-      '!(/#{x} icon)(' + attr + '="#{x}")',
-      '#(b("' + attr + '"="#{x}") #{x})',
-    ].join(' ');
-    const html = [
-      '<a href="/ok">' + reference + '</a>',
-      '<a href="/ok">#{x}</a>',
-      '<img src="/ok" alt="#{x}" ' + attr + '="#{x}">',
-      '<img src="/#{x}" alt="icon" ' + attr + '="#{x}">',
-      '<b ' + attr + '="#{x}">#{x}</b>',
-    ].join(' ');
-    const definitions = 'references\n  ' + reference + ' /ok\n';
-    const table =
-      ':table\n  caption ' +
-      content +
-      '\n  | ' +
-      content +
-      ' | td(class="cell") ' +
-      content +
-      ' |';
-    const expected =
-      '<table><caption>' +
-      html +
-      '</caption><tbody><tr><td>' +
-      html +
-      '</td><td class="cell">' +
-      html +
-      '</td></tr></tbody></table>';
-    assert.equal(pg.render(definitions + table), expected);
-    assert.equal(
-      pg.render(
-        definitions +
-          'mixin outer(x)\n  ' +
-          table.replaceAll('\n', '\n  ') +
-          '\n+outer(bound)',
-      ),
-      expected,
-    );
-  }
 });
 
 // Only a use has an enclosing bracket. A definition spells the word literally.
@@ -295,10 +129,6 @@ test('reference keys keep shorthand-looking punctuation out of their label gramm
         ),
         '<p>' + expected + '</p>',
       );
-      assert.equal(
-        pg.render(definitions + ':table\n  | ' + item + ' |'),
-        '<table><tbody><tr><td>' + expected + '</td></tr></tbody></table>',
-      );
     }
     assert.equal(
       pg.render(definitions + 'p @[' + spelling + ']'),
@@ -335,16 +165,6 @@ test('opaque reference keys keep the closers of independent elements separate', 
       assert.equal(
         pg.render(definitions + 'p.\r\n  ' + first + '\r\n  ' + sibling),
         '<p>' + html + '\n' + siblingHtml + '</p>',
-      );
-      assert.equal(
-        pg.render(
-          definitions + ':table\n  | ' + first + ' | ' + sibling + ' |',
-        ),
-        '<table><tbody><tr><td>' +
-          html +
-          '</td><td>' +
-          siblingHtml +
-          '</td></tr></tbody></table>',
       );
     }
   }
@@ -405,12 +225,6 @@ function assertIndependentGroups(definitions, items, html) {
   assert.equal(
     renderItems('p.\r\n  ' + items.join('\r\n  ')),
     '<p>' + html.join('\n') + '</p>',
-  );
-  assert.equal(
-    renderItems(':table\n  | ' + items.join(' | ') + ' |'),
-    '<table><tbody><tr><td>' +
-      html.join('</td><td>') +
-      '</td></tr></tbody></table>',
   );
 }
 
@@ -545,12 +359,6 @@ test('ordinary prose parentheses leave complete inline heads outside a mixed key
       pg.render(refs + 'p.\r\n  ' + source, {warnings: []}),
       '<p>' + expected + '</p>',
     );
-    assert.equal(
-      pg.render(refs + ':table\n  | ' + source + ' | OK |', {warnings: []}),
-      '<table><tbody><tr><td>' +
-        expected +
-        '</td><td>OK</td></tr></tbody></table>',
-    );
   }
 });
 
@@ -572,12 +380,6 @@ test('prose can close after complete siblings of a mixed key', () => {
     assert.equal(
       pg.render(refs + 'p.\r\n  ' + source, {warnings: []}),
       '<p>' + expected + '</p>',
-    );
-    assert.equal(
-      pg.render(refs + ':table\n  | ' + source + ' | OK |', {warnings: []}),
-      '<table><tbody><tr><td>' +
-        expected +
-        '</td><td>OK</td></tr></tbody></table>',
     );
   }
 });
@@ -1221,10 +1023,6 @@ test('an unfinished code span cannot use the closer reserved by a preceding imag
     pg.render(refs + 'p.\r\n  *(' + first + '\r\n    ' + second + ')'),
     '<p>' + expected + '</p>',
   );
-  assert.equal(
-    pg.render(refs + ':table\n  | ' + group + ' |'),
-    '<table><tbody><tr><td>' + expected + '</td></tr></tbody></table>',
-  );
 });
 
 test('a third group cannot supply a closer to either of two earlier images', () => {
@@ -1584,7 +1382,7 @@ test('a title and a following reference leave ordinary prose pairs inside their 
   }
 });
 
-test('nested image examples keep fields separate in this cell and the next', () => {
+test('nested image examples keep fields separate across adjacent groups', () => {
   const refs = 'references\n  r /r\n';
   const image = '![r \\@[x]';
   const tag = '<img src="/r" alt="@[x';
@@ -1773,19 +1571,11 @@ test('a reference after an opaque key ends at its first unescaped label bracket'
         pg.render(definitions + 'p.\r\n  ' + first + '\r\n  ' + second),
         '<p>' + firstHtml + '\n' + secondHtml + '</p>',
       );
-      assert.equal(
-        pg.render(definitions + ':table\n  | ' + first + ' | ' + second + ' |'),
-        '<table><tbody><tr><td>' +
-          firstHtml +
-          '</td><td>' +
-          secondHtml +
-          '</td></tr></tbody></table>',
-      );
     }
   }
 });
 
-test('table calls retain backslashes before already-literal malformed markers', () => {
+test('calls retain backslashes before already-literal malformed markers', () => {
   const declaration = 'mixin echo(value other)\n  span #{value}|#{other}\n';
   for (const marker of ['#{oops1}', '#{}', '#{']) {
     for (let count = 0; count <= 4; count++) {
@@ -1794,27 +1584,7 @@ test('table calls retain backslashes before already-literal malformed markers', 
         const call = '#(+echo(' + value + (mixed ? ' #{valid}' : '') + '))';
         const expected =
           '<span>' + value + '|' + (mixed ? '#{valid}' : '') + '</span>';
-        const row = '| ' + call + ' | td(class="cell") ' + call + ' |';
-        const table = ':table\n  caption ' + call + '\n  ' + row;
-        const html =
-          '<table><caption>' +
-          expected +
-          '</caption><tbody><tr><td>' +
-          expected +
-          '</td><td class="cell">' +
-          expected +
-          '</td></tr></tbody></table>';
-        assert.equal(pg.render(declaration + table), html, call);
-        assert.equal(
-          pg.render(
-            declaration +
-              'mixin outer(valid)\n  ' +
-              table.replaceAll('\n', '\n  ') +
-              '\n+outer(bound)',
-          ),
-          html,
-          call,
-        );
+
         if (!mixed) {
           assert.equal(
             pg.render(declaration + 'p ' + call),
@@ -1830,30 +1600,7 @@ test('table calls retain backslashes before already-literal malformed markers', 
   }
 });
 
-test('mixed table prose and mixin calls keep malformed and valid markers literal', () => {
-  const declarations =
-    'references\n  r /r\nmixin show(a b)\n  span #{a}|#{b}\n';
-  const contents =
-    '🌿 #{x} #{bad1} @(/#{bad1} link #{}) ?(#{bad1} title #{}) ' +
-    '@[r ref #{bad1}] !(/#{x} alt #{bad1}) #(+show(#{bad1} #{x}))';
-  const table = ':table\n  | ' + contents + ' |';
-  const html =
-    '<table><tbody><tr><td>🌿 #{x} #{bad1} <a href="/#{bad1}">link #{}</a> ' +
-    '<abbr title="title #{}">#{bad1}</abbr> <a href="/r">ref #{bad1}</a> ' +
-    '<img src="/#{x}" alt="alt #{bad1}"> <span>#{bad1}|#{x}</span></td></tr></tbody></table>';
-  assert.equal(pg.render(declarations + table), html);
-  assert.equal(
-    pg.render(
-      declarations +
-        'mixin outer(x)\n  ' +
-        table.replace('\n', '\n  ') +
-        '\n+outer(bound)',
-    ),
-    html,
-  );
-});
-
-test('whitespace-led inline text shares its boundary with tables and pipeless text', () => {
+test('whitespace-led inline text shares its boundary with pipeless text', () => {
   for (const space of [' ', '\t']) {
     const group = '#(' + space + "*(don't))";
     assert.equal(parse.scanInlineGroup(group + ' tail', 0), group.length);
@@ -1863,10 +1610,6 @@ test('whitespace-led inline text shares its boundary with tables and pipeless te
         pg.render('p.' + newline + '  ' + group + newline + '  Next'),
         "<p><strong>don't</strong>\nNext</p>",
       );
-    assert.equal(
-      pg.render(':table\n  | ' + group + ' | Next |'),
-      "<table><tbody><tr><td><strong>don't</strong></td><td>Next</td></tr></tbody></table>",
-    );
   }
   for (const newline of ['\n', '\r', '\r\n']) {
     for (const indent of ['', '    ']) {
@@ -1908,7 +1651,7 @@ test('whitespace-led inline text shares its boundary with tables and pipeless te
   }
 });
 
-test('direct variables keep their inline boundary and become literal text in generated tables', () => {
+test('direct variables keep their inline boundary when escaped', () => {
   for (const [group, markup] of [
     ['#(span#{x})', '<span>VALUE</span>'],
     ['#(span: #{x})', '<span>VALUE</span>'],
@@ -1926,21 +1669,6 @@ test('direct variables keep their inline boundary and become literal text in gen
     }
     const create = parse.escapeInlineInterpolations(group);
     assert.equal(parse.escapeInlineInterpolations(create), create);
-    const table = ':table\n  caption ' + group + '\n  | ' + group + ' |';
-    const cell = markup.replaceAll('VALUE', '#{x}');
-    const expected =
-      '<table><caption>' +
-      cell +
-      '</caption><tbody><tr><td>' +
-      cell +
-      '</td></tr></tbody></table>';
-    assert.equal(pg.render(table), expected);
-    assert.equal(
-      pg.render(
-        'mixin demo(x)\n  ' + table.replaceAll('\n', '\n  ') + '\n+demo(Bound)',
-      ),
-      expected,
-    );
   }
   const folded =
     '\ufeffmixin demo(x)\r\n  p.\r\n    🌱 #(span#{x} tail\r\n      *(end)) after\r\n+demo(x)';
@@ -1953,10 +1681,6 @@ test('direct variables keep their inline boundary and become literal text in gen
   assert.throws(() => expandedTokens('p #(span#{bad1} end)'), {
     code: 'PUGNEUM:INVALID_VARIABLE_NAME',
   });
-  assert.equal(
-    pg.render(':table\n  | #(b("data-#{x}"="#{x}")#{bad1} end) |'),
-    '<table><tbody><tr><td><b data-#{x}="#{x}">#{bad1} end</b></td></tr></tbody></table>',
-  );
 });
 
 test('hand-authored unquoted calls keep their top-level and nested binding rules', () => {
@@ -1995,12 +1719,6 @@ test('reference image alternatives decode literal openers and closers separately
       assert.equal(
         pg.render(prefix + 'p.\r\n  ' + item + '\r\n  Next'),
         '<p>' + expected + '\nNext</p>',
-      );
-      assert.equal(
-        pg.render(prefix + ':table\n  | ' + item + ' | next |'),
-        '<table><tbody><tr><td>' +
-          expected +
-          '</td><td>next</td></tr></tbody></table>',
       );
     }
     const short = start + 'example]';
@@ -2046,12 +1764,7 @@ test('an escaped image label cannot borrow its closer from sibling code or attri
         '<p>' + image + '\n<code>]</code></p>',
       );
     }
-    assert.equal(
-      pg.render(prefix + ':table\n  | ' + item + ' | ' + code + ' |'),
-      '<table><tbody><tr><td>' +
-        image +
-        '</td><td><code>]</code></td></tr></tbody></table>',
-    );
+
     const withTitle = '![r Type \\' + sigil + '[ here](title="]")';
     assert.equal(parse.scanInlineGroup(withTitle, 0), withTitle.length);
     assert.equal(
@@ -2087,12 +1800,6 @@ test('escaping a closing bracket keeps the remaining image alternative literal',
       assert.equal(
         pg.render(references + 'p.\r\n  ' + folded + '\r\n  Next'),
         '<p>' + image + '\nNext</p>',
-      );
-      assert.equal(
-        pg.render(references + ':table\n  | ' + item + ' | next |'),
-        '<table><tbody><tr><td>' +
-          image +
-          '</td><td>next</td></tr></tbody></table>',
       );
     }
     const link = '@[r ' + example + "(don't) now]";
@@ -2144,12 +1851,6 @@ test('a literal image cannot spend its enclosing shorthand closer on a possible 
           pg.render(definitions + 'p.\r\n  ' + folded + '\r\n  Next'),
           '<p>' + html + '\nNext</p>',
         );
-        assert.equal(
-          pg.render(definitions + ':table\n  | ' + group + ' | next |'),
-          '<table><tbody><tr><td>' +
-            html +
-            '</td><td>next</td></tr></tbody></table>',
-        );
       }
     }
   }
@@ -2196,12 +1897,6 @@ test('an image cannot use an ordinary parenthesis inside the containing prose', 
         group.replace('A ', 'A\r\n    ') +
         '\r\n  next';
       assert.equal(pg.render(folded), '<p>🌱 ' + html + '\nnext</p>');
-      assert.equal(
-        pg.render(definitions + ':table\n  | ' + group + ' | next |'),
-        '<table><tbody><tr><td>' +
-          html +
-          '</td><td>next</td></tr></tbody></table>',
-      );
     }
 
   // Closing the image before the formatting makes the strong a sibling.
@@ -2241,14 +1936,6 @@ test('a literal image leaves the next independent inline group outside its wrapp
       pg.render(definitions + 'p.\r\n  ' + group + '\r\n  ' + sibling),
       '<p>' + first + '\n' + html + '</p>',
     );
-    assert.equal(
-      pg.render(definitions + ':table\n  | ' + group + ' | ' + sibling + ' |'),
-      '<table><tbody><tr><td>' +
-        first +
-        '</td><td>' +
-        html +
-        '</td></tr></tbody></table>',
-    );
   }
   const incomplete = '*(![r \\@[x] *(open])';
   assert.equal(parse.scanInlineGroup(incomplete, 0), -1);
@@ -2285,14 +1972,6 @@ test('an image cannot use a protected parenthesis to absorb a following element'
     assert.equal(
       pg.render(definitions + 'p.\r\n  ' + first + '\r\n  ' + second),
       '<p>' + firstHtml + '\n' + secondHtml + '</p>',
-    );
-    assert.equal(
-      pg.render(definitions + ':table\n  | ' + first + ' | ' + second + ' |'),
-      '<table><tbody><tr><td>' +
-        firstHtml +
-        '</td><td>' +
-        secondHtml +
-        '</td></tr></tbody></table>',
     );
   }
 });
@@ -2383,14 +2062,6 @@ test('a closing image bracket distinguishes attached fields from following code'
       pg.render(definitions + 'p.\r\n  ' + first + '\r\n  ' + code),
       '<p>' + firstHtml + '\n' + codeHtml + '</p>',
     );
-    assert.equal(
-      pg.render(definitions + ':table\n  | ' + first + ' | ' + code + ' |'),
-      '<table><tbody><tr><td>' +
-        firstHtml +
-        '</td><td>' +
-        codeHtml +
-        '</td></tr></tbody></table>',
-    );
   }
 });
 
@@ -2445,12 +2116,6 @@ test('images with literal brackets leave siblings and adjacent groups independen
       pg.render(definitions + 'p.\r\n  ' + sources.join('\r\n  ')),
       '<p>' + html.join('\n') + '</p>',
     );
-    assert.equal(
-      pg.render(definitions + ':table\n  | ' + sources.join(' | ') + ' |'),
-      '<table><tbody><tr><td>' +
-        html.join('</td><td>') +
-        '</td></tr></tbody></table>',
-    );
   }
 });
 
@@ -2467,12 +2132,6 @@ test('an escaped reference opener can stand alone in a rich inline element', () 
         (token) => token.val === 'Next line',
       );
       assert.deepEqual(next.loc.start, {line: 3, column: 3});
-      assert.equal(
-        pg.render(':table\n  | ' + item + ' | next |'),
-        '<table><tbody><tr><td>' +
-          expected +
-          '</td><td>next</td></tr></tbody></table>',
-      );
     }
   }
 });
@@ -2574,10 +2233,7 @@ test('only a quote at the start of a mixin argument groups its text', () => {
     ),
     '<p>' + expected + '\nnext</p>',
   );
-  assert.equal(
-    pg.render(definition + ':table\n  | ' + inline + ' |'),
-    '<table><tbody><tr><td>' + expected + '</td></tr></tbody></table>',
-  );
+
   assert.deepEqual(lex(`+label('' calc((1+2)) can"t)`)[0].args, [
     '',
     'calc((1+2))',

@@ -49254,10 +49254,10 @@ exports[`table-attrs.pg 1`] = `
       "filename": "table-attrs.pg",
       "end": {
         "line": 2,
-        "column": 40
+        "column": 23
       }
     },
-    "val": "caption(class=\\"sr-only\\") System calls"
+    "val": "caption System calls"
   },
   {
     "type": "newline",
@@ -49283,10 +49283,10 @@ exports[`table-attrs.pg 1`] = `
       "filename": "table-attrs.pg",
       "end": {
         "line": 3,
-        "column": 38
+        "column": 19
       }
     },
-    "val": "| th(scope=\\"col\\") Name | th Count |"
+    "val": "| Name | Count |"
   },
   {
     "type": "newline",
@@ -49312,10 +49312,10 @@ exports[`table-attrs.pg 1`] = `
       "filename": "table-attrs.pg",
       "end": {
         "line": 4,
-        "column": 38
+        "column": 16
       }
     },
-    "val": "| ---                  | ---      |"
+    "val": "| --- | --- |"
   },
   {
     "type": "newline",
@@ -49341,10 +49341,10 @@ exports[`table-attrs.pg 1`] = `
       "filename": "table-attrs.pg",
       "end": {
         "line": 5,
-        "column": 55
+        "column": 16
       }
     },
-    "val": "tr(class=\\"highlight\\") | td(class=\\"mono\\") read | 42 |"
+    "val": "| read | 42 |"
   },
   {
     "type": "newline",
@@ -50080,10 +50080,10 @@ exports[`table-structure.pg 1`] = `
       "filename": "table-structure.pg",
       "end": {
         "line": 9,
-        "column": 39
+        "column": 29
       }
     },
-    "val": "| td(colspan=\\"2\\") Total    |    35 |"
+    "val": "| Total | all    |    35 |"
   },
   {
     "type": "end-pipeless-text",

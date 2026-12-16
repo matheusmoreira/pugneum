@@ -224,15 +224,8 @@ const expectedReleaseManifests = Object.freeze({
     name: 'pugneum-filter-table',
     version: '2.0.0',
     files: ['index.js', 'lib/'],
-    dependencies: {
-      'pugneum-error': '^3.0.0',
-      'pugneum-lexer': '^2.0.0',
-      'pugneum-parser': '^2.0.0',
-    },
-    devDependencies: {
-      'pugneum-filterer': '^2.0.0',
-      'pugneum-renderer': '^2.0.0',
-    },
+    dependencies: {'pugneum-error': '^3.0.0'},
+    devDependencies: {'pugneum-filterer': '^2.0.0'},
     peerDependencies: {'pugneum-filterer': '^2.0.0'},
   },
   'packages/feed': {

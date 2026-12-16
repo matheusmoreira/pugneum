@@ -115,7 +115,7 @@ test('the first unescaped closing bracket ends a reference name', () => {
   }
 });
 
-test('literal openers leave the next complete group and table cell alone', () => {
+test('literal openers leave the next complete group alone', () => {
   const a = '@[r *(\\@[)](title=")")';
   const left = '<a href="/r" title=")"><strong>@[</strong></a>';
   for (const [b, right] of [
@@ -125,14 +125,7 @@ test('literal openers leave the next complete group and table cell alone', () =>
   ]) {
     for (const gap of ['', ' ', ' | '])
       check(a + gap + b, a.length, left + gap + right);
-    assert.equal(
-      pg.render(definitions + ':table\n  |' + a + '|' + b + '|'),
-      '<table><tbody><tr><td>' +
-        left +
-        '</td><td>' +
-        right +
-        '</td></tr></tbody></table>',
-    );
+
     assert.equal(
       pg.render(definitions + 'p.\r\n  ' + a + '\r\n  ' + b),
       '<p>' + left + '\n' + right + '</p>',
@@ -286,16 +279,6 @@ test('a generated marker cannot swallow a malformed sibling in prose', () => {
           {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE', column: where + 3},
           item,
         );
-      for (const body of [
-        'caption ' + item + '\n  | ok |',
-        '| "' + item + '" | next |',
-        '| ' + item + ' | next |',
-      ])
-        assert.throws(
-          () => pg.render(definitions + ':table\n  ' + body, {warnings: []}),
-          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'},
-          body,
-        );
     }
   }
 });
@@ -335,15 +318,6 @@ test('generated diagnostics use the parser for every active shorthand', () => {
         item,
       );
       assert.throws(() => parse(lex('p ' + view.text)), error, item);
-      for (const body of [
-        '| ' + item + ' | next |',
-        'caption ' + item + '\n  | ok |',
-      ])
-        assert.throws(
-          () => pg.render(definitions + ':table\n  ' + body, {warnings: []}),
-          error,
-          body,
-        );
     }
   }
 });
@@ -377,13 +351,6 @@ test('generated diagnostics leave independent punctuation and data alone', () =>
     const item = '*(#{!(} ' + data + ' ))';
     const text = item.replace('#{', '\\#{');
     assert.equal(parse.escapeInlineInterpolations(item), text, item);
-    assert.equal(
-      pg.render(':table\n  | ' + item + ' | next |', {warnings: []}),
-      '<table><tbody><tr><td>' +
-        render(text) +
-        '</td><td>next</td></tr></tbody></table>',
-      item,
-    );
   }
 });
 
@@ -420,27 +387,7 @@ test('an invalid variable used as literal text can be a complete colon child', (
   }
 });
 
-test('pending literal punctuation cannot replace an element error with a row error', () => {
-  for (const [element, code] of [
-    ['#(i(a A) !(p))', 'PUGNEUM:DUPLICATE_ATTRIBUTE'],
-    ['!(p)(a A)', 'PUGNEUM:DUPLICATE_ATTRIBUTE'],
-    ['#(+show().extra)', 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES'],
-    ['#(i#a#b)', 'PUGNEUM:DUPLICATE_ID'],
-  ])
-    for (const before of ['', '*(a) ', '🚲 #{v} ']) {
-      const body = before + '#{(} ' + element + ' )';
-      for (const sep of ['|', '│']) {
-        const row = [sep, body, sep, 'next', sep].join(' ');
-        assert.throws(
-          () => pg.render(':table\n  ' + row, {warnings: []}),
-          {code},
-          row,
-        );
-      }
-    }
-});
-
-test('table argument quoting preserves a quoted abbreviation term', () => {
+test('argument quoting preserves a quoted abbreviation term', () => {
   const define = 'mixin show(x)\n  b #{x}\n';
   for (const quote of ["'", '"'])
     for (const [before, after, tag] of [
@@ -477,21 +424,6 @@ test('table argument quoting preserves a quoted abbreviation term', () => {
           '<p>' + html + '</p>',
           item,
         );
-        const table =
-          ':table\n  caption ' + item + '\n  | ' + item + ' | next |';
-        const expected =
-          '<table><caption>' +
-          html +
-          '</caption><tbody><tr><td>' +
-          html +
-          '</td><td>next</td></tr></tbody></table>';
-        for (const source of [
-          table,
-          'mixin outer(x)\n  ' +
-            table.replaceAll('\n', '\n  ') +
-            '\n+outer(Bound)',
-        ])
-          assert.equal(pg.render(define + source), expected, source);
       }
 });
 
@@ -539,13 +471,6 @@ test('children keep matching quotes inside a rich abbreviation term', () => {
           '<p>' + expected + ' <strong>next</strong></p>',
           input,
         );
-        assert.equal(
-          pg.render(define + ':table\n  | ' + outer + ' | next |'),
-          '<table><tbody><tr><td>' +
-            expected +
-            '</td><td>next</td></tr></tbody></table>',
-          outer,
-        );
       }
     }
     const incomplete = '?(' + q + call + ' title)';
@@ -579,13 +504,6 @@ test('a quoted term can contain both quote styles after generation', () => {
     const first = term.replace(' inner)', '\r\n     inner)');
     const body = defs + 'p.\r\n  ' + first + '\r\n  Done';
     assert.equal(pg.render(body), '<p>' + html + '\nDone</p>', body);
-    assert.equal(
-      pg.render(defs + ':table\n  | ' + term + ' | next |'),
-      '<table><tbody><tr><td>' +
-        html +
-        '</td><td>next</td></tr></tbody></table>',
-      term,
-    );
   }
 });
 
@@ -601,19 +519,6 @@ test('a title brace cannot finish a marker inside the visible term', () => {
         assert.throws(() => parse(lex('p ' + item)), {
           code: 'PUGNEUM:NO_END_BRACKET',
         });
-        const html =
-          '<abbr title="' +
-          title +
-          '">' +
-          prefix.replace('\\', '') +
-          '#{x</abbr>';
-        assert.equal(
-          pg.render(':table\n  | ' + item + ' | next |'),
-          '<table><tbody><tr><td>' +
-            html +
-            '</td><td>next</td></tr></tbody></table>',
-          item,
-        );
       }
 });
 
@@ -660,17 +565,6 @@ test('generated literal bindings introduce no whitespace inside an abbreviation 
         const raw = lex('p ' + expected);
         assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), input);
         assert.equal(pg.render('p ' + expected), '<p>' + html + '</p>', input);
-        assert.equal(
-          pg.render(
-            ':table\n  caption ' + input + '\n  | ' + input + ' | next |',
-          ),
-          '<table><caption>' +
-            html +
-            '</caption><tbody><tr><td>' +
-            html +
-            '</td><td>next</td></tr></tbody></table>',
-          input,
-        );
       }
     }
   }
@@ -704,12 +598,6 @@ test('only the expression containing a marker can settle its punctuation', () =>
           body,
         );
         assert.throws(() => parse(lex('p ' + view.text)), error, body);
-        for (const source of [
-          'caption ' + body + '\n  | ok |',
-          '| ' + body + ' | next |',
-          '│ ' + body + ' │ next │',
-        ])
-          assert.throws(() => pg.render(':table\n  ' + source), error, source);
       }
     }
   }
@@ -731,25 +619,11 @@ test('the end of an unfinished expression retains pending diagnostic evidence', 
       assert.equal(view.text, '\\#{!\\(}' + gap + start + ' )', body);
       assert.equal(parse.escapeInlineInterpolations(view.text), view.text);
       assert.throws(() => parse(lex('p ' + view.text)), failure, body);
-      assert.throws(
-        () => pg.render(':table\n  caption ' + body + '\n  | ok |'),
-        failure,
-        body,
-      );
-      assert.throws(
-        () => pg.render(":table\n  | '" + body + "' | next |"),
-        {code: 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT'},
-        body,
-      );
+
       const valid = '#{!(}' + gap + fixed + ' )';
       const protectedView = parse.prepareInlineText(valid);
       assert.equal(protectedView.scanProtectedMarker(0), -1, valid);
       assert.equal(protectedView.text, '\\' + valid, valid);
-      assert.match(
-        pg.render(':table\n  caption ' + valid + '\n  | ok |'),
-        /<caption>#\{<img src="}"/,
-        valid,
-      );
     }
   }
 });
@@ -763,11 +637,7 @@ test('an incomplete generated group cannot replace a later child error', () => {
     assert.equal(view.scanProtectedMarker(2), 6, body);
     assert.equal(view.text, '*(\\#{\\(}x)' + tail, body);
     assert.throws(() => parse(lex('p ' + view.text)), failure, body);
-    for (const source of [
-      'caption ' + body + '\n  | ok |',
-      '| ' + body + ' | next |',
-    ])
-      assert.throws(() => pg.render(':table\n  ' + source), failure, source);
+
     const balanced = '*(#{(}x)|y)' + tail;
     const active = parse.prepareInlineText(balanced);
     assert.equal(active.text, '*(\\#{(}x)|y)' + tail, balanced);
@@ -803,24 +673,7 @@ test('a complete marker child keeps its quotes beside a diagnostic', () => {
           () => parse(parse.expandInline(raw)),
         ])
           assert.throws(read, {code}, item);
-        for (const line of [
-          'caption ' + item + '\n  | ok |',
-          '| ' + item + ' | next |',
-        ])
-          assert.throws(() => pg.render(':table\n  ' + line), {code}, line);
       }
-      const good = start + '!(p)' + end;
-      assert.equal(
-        pg.render(':table\n  | ' + good + ' |'),
-        '<table><tbody><tr><td><abbr title="t">#{<' +
-          tag +
-          '>' +
-          text +
-          '</' +
-          tag +
-          '>} <img src="p" alt=""></abbr></td></tr></tbody></table>',
-        good,
-      );
     }
   }
 });
@@ -837,15 +690,7 @@ test('a generated reference cannot swallow a malformed sibling of its label', ()
     const raw = lex('p ' + view.text);
     for (const read of [() => parse(raw), () => parse(parse.expandInline(raw))])
       assert.throws(read, failure, item);
-    for (const line of [
-      'caption ' + item + '\n  | ok |',
-      '| ' + item + ' | next |',
-    ])
-      assert.throws(
-        () => pg.render(definitions + ':table\n  ' + line),
-        failure,
-        line,
-      );
+
     const good = before + '!(photo) )]';
     const valid = parse.prepareInlineText(good);
     assert.equal(valid.scanProtectedMarker(4), -1, good);
@@ -880,8 +725,6 @@ test('marker protection respects complete child spans even when another marker c
         for (const run of [
           () => parse(lex('p ' + view.text)),
           () => parse(parse.expandInline(lex('p ' + view.text))),
-          () => pg.render(':table\n  caption ' + item + '\n  | ok |'),
-          () => pg.render(':table\n  | ' + item + ' | next |'),
         ])
           assert.throws(run, bad, item);
       }
@@ -902,15 +745,6 @@ test('a completed child keeps the quotes in its attached attributes', () => {
         assert.ok(view.text.includes(child), item);
         assert.equal(view.scanInlineGroup(0), item.length, item);
         assert.throws(() => parse(lex('p ' + view.text)), failure, item);
-        for (const line of [
-          'caption ' + item + '\n  | ok |',
-          '| ' + item + ' | next |',
-        ])
-          assert.throws(
-            () => pg.render(definitions + ':table\n  ' + line),
-            failure,
-            line,
-          );
       }
     }
 });

@@ -168,6 +168,31 @@ test('a rebuilt tag shadows a deeper name when syntax is copied', () => {
   );
 });
 
+test('a rebuilt tag inherits an untouched name after input cleanup', () => {
+  for (const split of [true, false]) {
+    const doc = parseAt(':verbatim:text\n  A');
+    const input = doc.nodes[0].block.nodes[0];
+    Object.setPrototypeOf(input, {name: 'em'});
+    if (split) filter(doc, {});
+    doc.nodes.push(...parseAt(':reuse').nodes);
+    filter(doc, {
+      reuse: {
+        type: 'syntax',
+        filter() {
+          const [tag] = parseAt('p B').nodes;
+          delete tag.name;
+          Object.assign(input, tag);
+          const next = Object.create(input);
+          Object.assign(next, parseAt('strong C').nodes[0]);
+          return [input, next];
+        },
+      },
+    });
+    assert.equal(render(doc), 'A<em>B</em><strong>C</strong>');
+    assert.equal(Object.hasOwn(input, 'name'), false);
+  }
+});
+
 test('a reused attribute can supply the same name as its old invocation', () => {
   const doc = parseAt(':verbatim:text\n  A\n:reuse');
   const input = doc.nodes[0].block.nodes[0];

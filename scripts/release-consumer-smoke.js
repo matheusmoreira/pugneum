@@ -548,10 +548,6 @@ function smokeRenderer() {
   assert.strictEqual(warnings[0].code, 'PUGNEUM:UNUSED_MIXIN');
 }
 
-function syntaxNode(value) {
-  return tag('b', [text(value)]);
-}
-
 function smokeFilterer() {
   const lex = require('pugneum-lexer');
   const parse = require('pugneum-parser');
@@ -571,18 +567,27 @@ function smokeFilterer() {
     '    ignored',
     '  :generated',
     '    ignored',
-    '  :syntax',
-    '    ignored',
   ].join('\n');
-  const options = {filename, source, warnings: []};
+  const options = {
+    filename,
+    source,
+    sources: {[filename]: source},
+    warnings: [],
+  };
   const filters = {
     textual: {type: 'text', filter: () => '<unsafe> & "quoted"'},
     htmlish: {type: 'html', filter: () => '<strong>raw</strong>'},
-    generated: {type: 'pugneum', filter: () => 'em generated'},
-    syntax: {type: 'syntax', filter: () => [syntaxNode('syntax')]},
+    generated: {type: 'pugneum', filter: () => 'em generated\nb syntax'},
   };
   const ast = parse(lex(source, options), options);
-  const html = render(filter(ast, filters, options), options);
+  assert.equal(filter(ast, filters, options), ast);
+  const generated = ast.nodes[0].block.nodes[2].nodes[0];
+  assert.equal(
+    filter.sources(ast)[generated.filename],
+    'em generated\nb syntax',
+  );
+  assert.deepEqual(options.sources, {[filename]: source});
+  const html = render(ast, options);
   assert.match(html, /&lt;unsafe&gt; &amp; &quot;quoted&quot;/);
   assert.match(html, /<strong>raw<\/strong>/);
   assert.match(html, /<em>generated<\/em>/);
@@ -630,22 +635,19 @@ function smokeFilterer() {
   }
   const structuredCases = [
     [
-      'syntax',
       'mixin inner(value)\n  strong #{value}\nmixin wrapper(value)\n  button: +inner("#{value}")\n+wrapper("Save")',
       '<button><strong>Save</strong></button>',
     ],
     [
-      'syntax',
       'svg\n  circle\n    title Ring',
       '<svg><circle><title>Ring</title></circle></svg>',
     ],
     [
-      'pugneum',
       'p @(https://example.test/a*(b))',
       '<p><a href="https://example.test/a*(b)">https://example.test/a*(b)</a></p>',
     ],
   ];
-  for (const [type, generated, expected] of structuredCases) {
+  for (const [generated, expected] of structuredCases) {
     const source = ':outer:inner';
     const options = {filename, source, warnings: []};
     const ast = parse(lex(source, options), options);
@@ -653,11 +655,7 @@ function smokeFilterer() {
       ast,
       {
         outer: {type: 'html', filter: (input) => input},
-        inner: {
-          type,
-          filter: () =>
-            type === 'pugneum' ? generated : parse(lex(generated)).nodes,
-        },
+        inner: {type: 'pugneum', filter: () => generated},
       },
       options,
     );
@@ -689,6 +687,25 @@ function smokeFilterer() {
   const badSource = ':bad\n  ignored';
   const badOptions = {filename, source: badSource};
   const bad = parse(lex(badSource, badOptions), badOptions);
+  let called = false;
+  assert.throws(
+    () =>
+      filter(
+        bad,
+        {
+          bad: {
+            type: 'syntax',
+            filter() {
+              called = true;
+              return [];
+            },
+          },
+        },
+        badOptions,
+      ),
+    {code: 'PUGNEUM:INVALID_FILTER_TYPE'},
+  );
+  assert.equal(called, false);
   assert.throws(
     () =>
       filter(

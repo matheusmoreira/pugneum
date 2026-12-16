@@ -751,26 +751,30 @@ describe('error handling', () => {
     }
   });
 
-  test('README direct-render boundary matches the implemented node visitors', () => {
+  test('each documented direct node renders without an upstream stage', () => {
     var readme = fs.readFileSync(path.join(packageRoot, 'README.md'), 'utf8');
-    var implementation = fs.readFileSync(
-      path.join(packageRoot, 'index.js'),
-      'utf8',
-    );
     var directRow = readme.match(/^\| Direct renderer \| (.+) \|$/m);
     assert.ok(directRow, 'README must contain the direct-renderer node row');
     var documented = Array.from(
       directRow[1].matchAll(/`([A-Za-z]+)`/g),
       (match) => match[1],
     ).sort();
-    var implemented = Array.from(
-      implementation.matchAll(/^  visit([A-Z][A-Za-z]+)\(/gm),
-      (match) => match[1],
-    )
-      .filter((name) => name !== 'Node' && name !== 'Attributes')
-      .sort();
+    const examples = [
+      [block([text('x')]), 'x'],
+      [comment('x', true, [text('y')]), '<!--xy-->'],
+      [comment('x', true), '<!--x-->'],
+      [namedBlock('slot', 'replace', [text('x')]), 'x'],
+      [tag('p'), '<p></p>'],
+      [text('x'), 'x'],
+      [{type: 'YieldBlock'}, ''],
+    ];
 
-    assert.deepStrictEqual(documented, implemented);
+    assert.deepStrictEqual(
+      documented,
+      examples.map(([node]) => node.type).sort(),
+    );
+    for (const [node, expected] of examples)
+      assert.equal(render(node), expected);
     assert.match(
       readme,
       /`lex` -> `parse` -> `load` -> `link\.assemble` -> `filter` -> `link\.resolve` -> `render`/,

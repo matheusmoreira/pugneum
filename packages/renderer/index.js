@@ -33,6 +33,7 @@ function validate(node, options, compilation) {
   try {
     walk.validate(node, {
       compilationContext: compilation,
+      maxDepth: walk.MAX_AST_DEPTH,
       locate: (_, coordinates) => makeError.location(coordinates, options),
     });
   } catch (failure) {

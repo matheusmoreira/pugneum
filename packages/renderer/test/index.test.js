@@ -1051,6 +1051,17 @@ describe('aggregate compilation limits', () => {
     }
   });
 
+  test('direct rendering stops at the walker depth limit', () => {
+    const {MAX_AST_DEPTH} = require('pugneum-walker');
+    let ast = text('leaf');
+    for (let i = 0; i < MAX_AST_DEPTH; i++) ast = block([ast]);
+    assert.equal(render(ast), 'leaf');
+    assert.throws(() => render(block([ast])), {
+      code: 'PUGNEUM:INVALID_AST',
+      msg: new RegExp('structural depth exceeds maximum of ' + MAX_AST_DEPTH),
+    });
+  });
+
   test('bounds direct-AST validation before recursive rendering', () => {
     const ast = block([text('first'), text('second'), text('third')]);
 

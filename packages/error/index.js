@@ -311,7 +311,7 @@ function normalizeMessage(message) {
   }
 }
 
-function normalizeCoordinate(value) {
+function normalizeCoordinate(value, minimum) {
   var type = typeof value;
   if (type !== 'number' && type !== 'string' && type !== 'bigint') {
     return undefined;
@@ -324,23 +324,7 @@ function normalizeCoordinate(value) {
   } catch (_error) {
     return undefined;
   }
-  return Number.isSafeInteger(number) && number >= 1 ? number : undefined;
-}
-
-function normalizeByteOffset(value) {
-  var type = typeof value;
-  if (type !== 'number' && type !== 'string' && type !== 'bigint') {
-    return undefined;
-  }
-  if (type === 'string' && value.trim() === '') return undefined;
-
-  var number;
-  try {
-    number = Number(value);
-  } catch (_error) {
-    return undefined;
-  }
-  return Number.isSafeInteger(number) && number >= 0 ? number : undefined;
+  return Number.isSafeInteger(number) && number >= minimum ? number : undefined;
 }
 
 function snapshotOptions(options) {
@@ -353,17 +337,17 @@ function snapshotOptions(options) {
   var rawFilename = options.filename;
   var rawSource = options.source;
   var rawByteOffset = options.byteOffset;
-  var line = normalizeCoordinate(rawLine);
+  var line = normalizeCoordinate(rawLine, 1);
 
   return {
     line: line,
-    column: line === undefined ? undefined : normalizeCoordinate(rawColumn),
+    column: line === undefined ? undefined : normalizeCoordinate(rawColumn, 1),
     filename:
       typeof rawFilename === 'string' && rawFilename.length > 0
         ? rawFilename
         : undefined,
     source: typeof rawSource === 'string' ? rawSource : undefined,
-    byteOffset: normalizeByteOffset(rawByteOffset),
+    byteOffset: normalizeCoordinate(rawByteOffset, 0),
   };
 }
 

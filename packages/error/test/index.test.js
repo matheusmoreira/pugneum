@@ -196,12 +196,10 @@ describe('compilation context', function () {
         return warnings.length;
       },
     });
-    var wrapped = context.wrapWarnings(warnings);
-    assert.ok(Array.isArray(wrapped));
-    assert.strictEqual(wrapped.push(error.warning('FIRST', 'first')), 1);
-    assert.strictEqual(wrapped.push(error.warning('FIRST', 'duplicate')), 1);
-    assert.strictEqual(wrapped.push(error.warning('SECOND', 'second')), 2);
-    assert.deepStrictEqual(Array.from(wrapped), Array.from(warnings));
+    const options = {compilationContext: context, warnings};
+    error.recordWarning(options, error.warning('FIRST', 'first'));
+    error.recordWarning(options, error.warning('FIRST', 'duplicate'));
+    error.recordWarning(options, error.warning('SECOND', 'second'));
     assert.deepStrictEqual(
       warnings.map((warning) => [warning.code, warning.msg]),
       [
@@ -212,7 +210,7 @@ describe('compilation context', function () {
     assert.strictEqual(context.snapshot().used.diagnostics, 3);
     assert.throws(
       function () {
-        wrapped.push(error.warning('THIRD', 'third'));
+        error.recordWarning(options, error.warning('THIRD', 'third'));
       },
       function (failure) {
         return (
@@ -222,51 +220,30 @@ describe('compilation context', function () {
       },
     );
     assert.strictEqual(warnings.length, 2);
-    assert.strictEqual(wrapped.length, 2);
     assert.strictEqual(context.snapshot().used.diagnostics, 3);
-
-    // Reusing the caller's sink for a separate compilation is legal; only a
-    // wrapper already carrying another active context is rejected.
-    var next = error.createCompilationContext({diagnostics: 1});
-    assert.notStrictEqual(next.wrapWarnings(warnings), wrapped);
-    assert.throws(function () {
-      next.wrapWarnings(wrapped);
-    }, /already bound to another compilation context/);
   });
 
-  test('warning views retain multi-item returns, normalization and reordered prefixes', function () {
-    for (const custom of [false, true]) {
-      const warnings = [{code: 'INITIAL', msg: 'initial'}];
-      if (custom)
-        Object.defineProperty(warnings, 'push', {
-          value: function (...items) {
-            for (const item of items) {
-              if (!warnings.some((existing) => existing.code === item.code))
-                Array.prototype.push.call(warnings, {
-                  ...item,
-                  msg: 'normalized',
-                });
-            }
-            warnings.reverse();
-            return warnings.length + 10;
-          },
-        });
-      const context = error.createCompilationContext({diagnostics: 6});
-      const view = context.wrapWarnings(warnings);
-      assert.deepEqual(Array.from(view), Array.from(warnings));
-      const result = view.push({code: 'A', msg: 'a'}, {code: 'B', msg: 'b'});
-      assert.equal(result, custom ? 13 : 3);
-      assert.deepEqual(Array.from(view), Array.from(warnings));
-      warnings[0] = {code: 'REPLACED', msg: 'replacement'};
-      view.push({code: 'B', msg: 'duplicate'});
-      assert.deepEqual(Array.from(view), Array.from(warnings));
-      assert.equal(context.snapshot().used.diagnostics, 3);
-      warnings.length = 0;
-      view.push({code: 'AFTER_CLEAR', msg: 'new'});
-      assert.deepEqual(Array.from(view), Array.from(warnings));
-      assert.equal(view.length, 1);
-      assert.equal(context.snapshot().used.diagnostics, 4);
+  test('stages collect into plain local arrays and report warnings even on failure', () => {
+    const output = ['earlier'];
+    const options = {warnings: output};
+    const failure = new Error('stopped');
+    function stage(value, {warnings}) {
+      assert.deepEqual(warnings, []);
+      warnings.push(value);
+      assert.ok(!output.includes(value));
+      if (value === 'second') throw failure;
+      return 42;
     }
+    assert.equal(
+      error.collectWarnings(options, (local) => stage('first', local)),
+      42,
+    );
+    assert.deepEqual(output, ['earlier', 'first']);
+    assert.throws(
+      () => error.collectWarnings(options, (local) => stage('second', local)),
+      (error) => error === failure,
+    );
+    assert.deepEqual(output, ['earlier', 'first', 'second']);
   });
 });
 

@@ -31,6 +31,7 @@ function lex(str, options) {
 
   const lexer = new Lexer(str, {
     filename: options.filename,
+    compilationContext: options.compilationContext,
     warnings,
   });
   return lexer.getTokens();

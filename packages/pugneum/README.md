@@ -1430,6 +1430,11 @@ JSON omits raw source unless trusted code explicitly calls
 `toJSON({includeSource: true})`. Public boundary violations instead use
 `TypeError`, and direct entry-file I/O retains standard Node.js error codes.
 
+Each stage reports its warnings in order, including those collected before a
+fatal error. The first fatal error stops that page. Each included file is lexed
+and parsed when loaded. Later stages never send a tree back for parsing.
+`--check` can continue with independent pages.
+
 When `warnings` is omitted, `render` and `renderFile` collect warnings, remove
 duplicates, and print them to stderr automatically. They also print warnings
 collected before a later hard failure. Supplying a mutable array transfers

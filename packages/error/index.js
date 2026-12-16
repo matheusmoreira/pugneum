@@ -2,6 +2,9 @@ var DIAGNOSTIC_JSON_VERSION = 2;
 
 module.exports = makeError;
 module.exports.warning = makeWarning;
+module.exports.isWarningCollector = isWarningCollector;
+module.exports.recordWarning = recordWarning;
+module.exports.collectWarnings = collectWarnings;
 module.exports.location = location;
 module.exports.clearSourceCache = clearSourceCache;
 module.exports.DIAGNOSTIC_JSON_VERSION = DIAGNOSTIC_JSON_VERSION;
@@ -24,7 +27,6 @@ var DEFAULT_COMPILATION_LIMITS = Object.freeze({
 module.exports.DEFAULT_COMPILATION_LIMITS = DEFAULT_COMPILATION_LIMITS;
 
 var compilationContextBrand = Symbol.for('pugneum.compilationContext');
-var warningContextBrand = Symbol.for('pugneum.compilationWarningContext');
 
 var CONTEXT_RADIUS = 3;
 var TAB_SIZE = 8;
@@ -99,7 +101,6 @@ function compilationLimitError(resource, attempted, limit, location, detail) {
 function createCompilationContext(overrides) {
   var limits = normalizeCompilationLimits(overrides);
   var used = Object.create(null);
-  var warningWrappers = new WeakMap();
   for (var name of Object.keys(limits)) used[name] = 0;
 
   function assertResource(resource) {
@@ -161,78 +162,7 @@ function createCompilationContext(overrides) {
     });
   }
 
-  var context;
-  function wrapWarnings(warnings) {
-    if (
-      !Array.isArray(warnings) ||
-      !Object.isExtensible(warnings) ||
-      !Object.getOwnPropertyDescriptor(warnings, 'length').writable
-    ) {
-      throw new TypeError('warnings must be a mutable array');
-    }
-    var existingContextDescriptor = Object.getOwnPropertyDescriptor(
-      warnings,
-      warningContextBrand,
-    );
-    var existingContext =
-      existingContextDescriptor && existingContextDescriptor.value;
-    if (existingContext !== undefined) {
-      if (existingContext.context !== context) {
-        throw new TypeError(
-          'warnings are already bound to another compilation context',
-        );
-      }
-      return warnings;
-    }
-    var existing = warningWrappers.get(warnings);
-    if (existing) return existing;
-    // Use a forwarding Array instead of proxying the caller's collector.
-    // Hardened collectors may deliberately expose a non-configurable `push`;
-    // a Proxy is forbidden from returning a different function for such a
-    // property. Compiler stages only append diagnostics, so forwarding that
-    // operation preserves the caller-owned array and its validation/deduping
-    // behavior without weakening its property invariants.
-    var wrapper = [];
-    function synchronizeLength() {
-      var previousLength = wrapper.length;
-      wrapper.length = warnings.length;
-      for (let index = previousLength; index < warnings.length; index++) {
-        // Read through to the caller so a normalizing/deduplicating sink can
-        // also replace or reorder earlier records without recopying the prefix.
-        Object.defineProperty(wrapper, index, {
-          configurable: true,
-          enumerable: true,
-          get: function () {
-            return warnings[index];
-          },
-          set: function (value) {
-            warnings[index] = value;
-          },
-        });
-      }
-    }
-    synchronizeLength();
-    Object.defineProperty(wrapper, warningContextBrand, {value: {context}});
-    Object.defineProperty(wrapper, 'push', {
-      configurable: true,
-      value: function () {
-        var items = Array.from(arguments);
-        charge(
-          'diagnostics',
-          items.length,
-          items.length > 0 ? items[0] : undefined,
-          'recording diagnostics',
-        );
-        const result = warnings.push(...items);
-        synchronizeLength();
-        return result;
-      },
-    });
-    warningWrappers.set(warnings, wrapper);
-    return wrapper;
-  }
-
-  context = Object.freeze({
+  return Object.freeze({
     assertWithin,
     charge,
     limit: function (resource) {
@@ -241,10 +171,39 @@ function createCompilationContext(overrides) {
     },
     remaining,
     snapshot,
-    wrapWarnings,
     [compilationContextBrand]: true,
   });
-  return context;
+}
+
+function isWarningCollector(value) {
+  return (
+    Array.isArray(value) &&
+    Object.isExtensible(value) &&
+    Object.getOwnPropertyDescriptor(value, 'length').writable
+  );
+}
+
+// Count each compiler warning once, before any caller deduplication.
+function recordWarning(options, warning) {
+  options.compilationContext?.charge(
+    'diagnostics',
+    1,
+    warning,
+    'recording diagnostics',
+  );
+  options.warnings.push(warning);
+}
+
+// Keep stages independent, including when a stage fails after a warning.
+function collectWarnings(options, run) {
+  const warnings = [];
+  try {
+    return run({...options, warnings});
+  } finally {
+    if (options.warnings) {
+      for (const warning of warnings) options.warnings.push(warning);
+    }
+  }
 }
 
 // Each document owns one map of physical filenames to original text.

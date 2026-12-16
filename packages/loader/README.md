@@ -85,8 +85,9 @@ object. After a failure discard the tree and the document's source map.
  - `mixinContext` (`Array<'def' | 'call'>`): inherited lexical context for an
    entry fragment. The loader extends it from each include's AST ancestry
    before parsing that dependency
- - `warnings` (array): a shared diagnostics array threaded through to the
-   lexer/parser of included files
+ - `warnings` (array) collects diagnostics for included files. Each lexer
+   and parser call gets a fresh array. The loader appends its warnings to
+   the supplied array even when the call fails.
  - `sources` (object): **output** — a map of resolved path → source text that
    the loader populates (on the passed `options` object) and that the linker
    and renderer read to attach source context to their own diagnostics. A

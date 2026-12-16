@@ -674,12 +674,7 @@ const tagSuffixTokens = new Set([
 ]);
 
 function validateWarnings(warnings) {
-  if (
-    warnings !== undefined &&
-    (!Array.isArray(warnings) ||
-      !Object.isExtensible(warnings) ||
-      !Object.getOwnPropertyDescriptor(warnings, 'length').writable)
-  ) {
+  if (warnings !== undefined && !error.isWarningCollector(warnings)) {
     throw new Error('Expected "options.warnings" to be a mutable array');
   }
 }
@@ -720,10 +715,8 @@ class Lexer {
     this.tokenFilename = Object.hasOwn(options, 'tokenFilename')
       ? options.tokenFilename
       : this.filename;
-    // Shared sink for non-fatal diagnostics. The same array is threaded
-    // through the loader and child lexers so warnings from included files
-    // and nested inline content are collected in one place.
-    this.warnings = options.warnings === undefined ? [] : options.warnings;
+    this.warnings = options.warnings ?? [];
+    this.compilationContext = options.compilationContext;
     this.interpolated = childContext.interpolated || false;
     this.boundedText = childContext.boundedText || false;
     this.lineno = 1;
@@ -753,7 +746,8 @@ class Lexer {
 
   warn(code, message) {
     const location = this.sourceLocation(this.lineno, this.colno);
-    this.warnings.push(
+    error.recordWarning(
+      this,
       error.warning(code, message, {
         line: location.line,
         column: location.column,

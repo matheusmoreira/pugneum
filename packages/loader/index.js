@@ -324,7 +324,12 @@ function loadDependencies(ast, options, depth) {
             value: options[loadState],
           });
           // Reuse bytes only. Each occurrence is parsed in its own lexical context.
-          const fileAst = options.parse(options.lex(str, opts), opts);
+          const tokens = makeError.collectWarnings(opts, (local) =>
+            options.lex(str, local),
+          );
+          const fileAst = makeError.collectWarnings(opts, (local) =>
+            options.parse(tokens, local),
+          );
           file.ast = loadAST(fileAst, opts, depth + 1);
         }
       } finally {
@@ -978,9 +983,9 @@ function getOptions(options, entryFilename) {
   const compilation = makeError.getCompilationContext(normalized);
   delete normalized.compilationLimits;
   normalized.compilationContext = compilation;
-  if (normalized.warnings !== undefined) {
-    normalized.warnings = compilation.wrapWarnings(normalized.warnings);
-  }
+  const warnings = normalized.warnings;
+  if (warnings !== undefined && !makeError.isWarningCollector(warnings))
+    throw new TypeError('warnings must be a mutable array');
   if (normalized.mixinContext === undefined) normalized.mixinContext = [];
   if (normalized.resolve === undefined) normalized.resolve = resolve;
   if (normalized.read === undefined) normalized.read = read;

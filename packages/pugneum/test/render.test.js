@@ -2646,6 +2646,79 @@ describe('warnings', () => {
     }
   });
 
+  it('reports warnings in stage order and stops at the first fatal stage', () => {
+    const prefix = 'a(title=‘a’) A\np #(i(title=“b”) B)';
+    for (const [tail, code, lines] of [
+      [' #{bad1}\nimg', 'INVALID_VARIABLE_NAME', [1, 2]],
+      ['\nimg\np @[missing]\nbr\n  p bad', 'UNDEFINED_REFERENCE', [1, 2]],
+      ['\nimg\nbr\n  p bad', 'VOID_ELEMENT_WITH_CONTENT', [1, 2, 3]],
+    ]) {
+      const warnings = [];
+      const compilationContext = pg.createCompilationContext();
+      assert.throws(
+        () => pg.render(prefix + tail, {warnings, compilationContext}),
+        {code: 'PUGNEUM:' + code},
+      );
+      assert.deepEqual(
+        warnings.map((w) => w.line),
+        lines,
+      );
+      assert.equal(
+        compilationContext.snapshot().used.diagnostics,
+        lines.length,
+      );
+    }
+  });
+
+  it('finishes entry diagnostics before loading and isolates dependency warnings', () => {
+    const warnings = [];
+    let seen;
+    const compilationContext = pg.createCompilationContext();
+    const source = 'a(title=‘a’) A\np #(i(title=“b”) B)\ninclude part.pg\nimg';
+    assert.throws(
+      () =>
+        pg.render(source, {
+          compilationContext,
+          filename: 'entry.pg',
+          warnings,
+          allowUncontainedPathsForTrustedInput: true,
+          resolve: () => 'part.pg',
+          read(filename, options) {
+            seen = {
+              entry: warnings.map((w) => w.line),
+              loader: options.warnings.slice(),
+            };
+            return 'p(title=“c”) #{bad1}';
+          },
+        }),
+      {code: 'PUGNEUM:INVALID_VARIABLE_NAME', filename: 'part.pg'},
+    );
+    assert.deepEqual(seen, {entry: [1, 2], loader: []});
+    assert.deepEqual(
+      warnings.map((w) => w.filename),
+      ['entry.pg', 'entry.pg', 'part.pg'],
+    );
+    assert.equal(compilationContext.snapshot().used.diagnostics, 3);
+  });
+
+  it('stops at the warning limit inside an inline expression', () => {
+    const warnings = [];
+    const source = 'a(title=‘a’) A\np #(i(title=“b”) B)\nimg';
+    assert.throws(
+      () => pg.render(source, {warnings, compilationLimits: {diagnostics: 1}}),
+      {
+        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+        resource: 'diagnostics',
+        line: 2,
+        column: 13,
+      },
+    );
+    assert.deepEqual(
+      warnings.map((w) => w.line),
+      [1],
+    );
+  });
+
   it('emits collected warnings even when a later stage throws', () => {
     // When render() owns the warnings array, diagnostics collected before a
     // hard error must still reach stderr (finally), not be discarded.

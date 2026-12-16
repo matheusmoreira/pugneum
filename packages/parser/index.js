@@ -140,6 +140,7 @@ function prepare(tokens, options) {
     filename,
     tokenFilename,
     warnings: options.warnings,
+    compilationContext: options.compilationContext,
   });
   return {tokens: expanded, filename, source, mixinContext};
 }

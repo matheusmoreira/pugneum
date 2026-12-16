@@ -368,6 +368,7 @@ class InlineReader extends Lexer {
         filename: this.filename,
         tokenFilename: this.tokenFilename,
         warnings: this.warnings,
+        compilationContext: this.compilationContext,
       },
       {
         interpolated: options.interpolated,

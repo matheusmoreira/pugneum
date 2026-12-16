@@ -1606,11 +1606,13 @@ describe('custom resolve and read', () => {
       },
       lex(source, nestedOptions) {
         lexes++;
+        assert.deepEqual(nestedOptions.warnings, []);
         nestedOptions.warnings.push({...dependencyWarning});
         return lex(source, nestedOptions);
       },
       parse(tokens, nestedOptions) {
         parses++;
+        assert.deepEqual(nestedOptions.warnings, []);
         return parse(tokens, nestedOptions);
       },
     };

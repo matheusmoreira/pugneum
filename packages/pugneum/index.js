@@ -5,14 +5,6 @@ const resolve = path.resolve;
 const error = require('pugneum-error');
 const compileEntry = require('./lib/compile');
 
-function isMutableArray(value) {
-  return (
-    Array.isArray(value) &&
-    Object.isExtensible(value) &&
-    Object.getOwnPropertyDescriptor(value, 'length').writable
-  );
-}
-
 function normalizeOptions(options, overrides) {
   if (options == null) options = {};
   if (
@@ -25,7 +17,7 @@ function normalizeOptions(options, overrides) {
 
   const hasWarnings = Object.prototype.hasOwnProperty.call(options, 'warnings');
   const warnings = hasWarnings ? options.warnings : undefined;
-  if (hasWarnings && !isMutableArray(warnings)) {
+  if (hasWarnings && !error.isWarningCollector(warnings)) {
     throw new TypeError('Expected "options.warnings" to be a mutable array');
   }
 

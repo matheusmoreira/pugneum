@@ -173,7 +173,7 @@ function isUsableIdAttribute(attribute) {
   );
 }
 
-function lintNode(node, sources, warnings, seenIds, context) {
+function lintNode(node, sources, seenIds, context) {
   if (!context.live) return;
   const name = staticElementName(node);
   if (name === null) return;
@@ -187,7 +187,6 @@ function lintNode(node, sources, warnings, seenIds, context) {
           "Duplicate id '" + attr.val + "' (ids must be unique)",
           loc,
           sources,
-          warnings,
         );
       } else {
         seenIds[attr.val] = true;
@@ -204,16 +203,15 @@ function lintNode(node, sources, warnings, seenIds, context) {
       'img has no alt attribute (use alt="" for purely decorative images)',
       node,
       sources,
-      warnings,
     );
   }
 }
 
 // Whole-document lints. Run once by link() on the final, fully assembled tree.
-function lintDocument(ast, sources, warnings) {
+function lintDocument(ast, sources) {
   const seenIds = Object.create(null);
   walkDocumentContent(ast, function (node, replace, control, context) {
-    lintNode(node, sources, warnings, seenIds, context);
+    lintNode(node, sources, seenIds, context);
   });
 }
 
@@ -245,30 +243,22 @@ function resolveDocument(ast, options) {
   const features = expandMixinInstances(ast, options, isolateCommentBlock);
   const {reachableFootnotes, unusedMixins} = features;
   const sources = options;
-  const warnings = options.warnings;
   const pendingLabels = [];
   if (features.references)
-    ast = resolveReferences(
-      ast,
-      sources,
-      warnings,
-      reachableFootnotes,
-      pendingLabels,
-    );
+    ast = resolveReferences(ast, sources, reachableFootnotes, pendingLabels);
   if (features.toc)
-    ast = resolveToc(ast, sources, warnings, reachableFootnotes, pendingLabels);
+    ast = resolveToc(ast, sources, reachableFootnotes, pendingLabels);
   else completeReferenceLabels(pendingLabels, reachableFootnotes, false);
   if (features.footnotes)
-    ast = resolveFootnotes(ast, sources, warnings, reachableFootnotes);
+    ast = resolveFootnotes(ast, sources, reachableFootnotes);
 
-  lintDocument(ast, sources, warnings);
+  lintDocument(ast, sources);
   for (const mixin of unusedMixins) {
     warn(
       'UNUSED_MIXIN',
       "Mixin '" + mixin.name + "' is defined but never called",
       mixin,
       sources,
-      warnings,
     );
   }
   return ast;
@@ -285,7 +275,6 @@ function prepareLink(ast, options) {
     ...options,
     filename: options.filename ?? ast?.filename,
     compilationContext,
-    warnings: compilationContext.wrapWarnings(options.warnings),
   };
   delete normalized.compilationLimits;
   assemble.validateRoot(ast, normalized);
@@ -337,11 +326,7 @@ function validateOptions(options) {
     }
   }
   if (options.warnings !== undefined) {
-    if (
-      !Array.isArray(options.warnings) ||
-      !Object.isExtensible(options.warnings) ||
-      !Object.getOwnPropertyDescriptor(options.warnings, 'length').writable
-    ) {
+    if (!makeError.isWarningCollector(options.warnings)) {
       throw new TypeError('options.warnings must be an extensible array');
     }
   } else if (!Object.isExtensible(options)) {
@@ -415,13 +400,7 @@ function completeReferenceLabels(labels, reachedNotes, hasHeadings) {
       block.nodes.push(fallback);
 }
 
-function resolveReferences(
-  ast,
-  sources,
-  warnings,
-  reachableFootnotes,
-  pendingLabels,
-) {
+function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
   const definitions = Object.create(null);
   const used = Object.create(null);
   walkReferenceContent(ast, reachableFootnotes, function (node) {
@@ -536,7 +515,6 @@ function resolveReferences(
         "Reference '" + name + "' is defined but never used",
         definitions[name].node,
         sources,
-        warnings,
       );
     }
   }
@@ -578,7 +556,7 @@ function allocateDocumentId(preferred, allocatedIds) {
   return id;
 }
 
-function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
+function resolveFootnotes(ast, sources, reachableFootnotes) {
   const definitions = Object.create(null);
   const allocatedIds = new Set();
   const definitionContexts = new WeakMap();
@@ -745,7 +723,6 @@ function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
         "Footnote '" + name + "' is defined but never referenced",
         definitions[name],
         sources,
-        warnings,
       );
     }
   }
@@ -820,7 +797,7 @@ function resolveFootnotes(ast, sources, warnings, reachableFootnotes) {
   });
 }
 
-function resolveToc(ast, sources, warnings, reachableFootnotes, pendingLabels) {
+function resolveToc(ast, sources, reachableFootnotes, pendingLabels) {
   const headings = [];
   const tocNodes = [];
 
@@ -869,7 +846,6 @@ function resolveToc(ast, sources, warnings, reachableFootnotes, pendingLabels) {
         'toc has no entries: no headings with an explicit id were found',
         node,
         sources,
-        warnings,
       );
       replacements.set(node, []);
     } else {

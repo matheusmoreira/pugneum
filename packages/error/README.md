@@ -157,11 +157,14 @@ console.log(compilation.snapshot());
 `charge(resource, amount, location?, detail?)` consumes work atomically.
 `assertWithin(resource, attempted, location?, detail?)` checks a prospective
 absolute amount without consuming it. `limit(resource)`, `remaining(resource)`,
-and `snapshot()` expose immutable numeric state. `wrapWarnings(array)` returns
-an append-forwarding array that charges `diagnostics` while preserving the
-caller's collector, including collectors with hardened or deduplicating
-`push` methods. Indexed reads reflect the caller's records; each forwarded
-append synchronizes the view's length, without copying existing records.
+and `snapshot()` expose immutable numeric state.
+
+`error.collectWarnings(options, run)` calls the stage with an empty
+warning array. On return or failure it appends each warning to the caller’s
+collector. `error.recordWarning(options, warning)` charges the diagnostics
+budget before appending a warning, so a later deduplication cannot hide work.
+`error.isWarningCollector(value)` checks for an extensible array with a
+writable length.
 
 Exceeding a limit throws a located
 `PUGNEUM:COMPILATION_LIMIT_EXCEEDED` diagnostic with enumerable `resource`,

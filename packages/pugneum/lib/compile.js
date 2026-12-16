@@ -18,7 +18,6 @@ module.exports = function compileEntry(input, options, ownsWarnings = false) {
     const compilation = error.getCompilationContext(options);
     delete options.compilationLimits;
     options.compilationContext = compilation;
-    options.warnings = compilation.wrapWarnings(options.warnings);
     compilation.charge(
       'sourceBytes',
       typeof input === 'string'
@@ -34,12 +33,14 @@ module.exports = function compileEntry(input, options, ownsWarnings = false) {
     );
     const source = load.decodeSource(input, options.filename);
     options.source = source;
-    const ast = parse(lex(source, options), options);
-    const loaded = load(ast, {...options, lex, parse});
-    const assembled = link.assemble(loaded, options);
-    const filtered = filter(assembled, options.filters, options);
-    const resolved = link.resolve(filtered, options);
-    return render(resolved, options);
+    const stage = (run) => error.collectWarnings(options, run);
+    const tokens = stage((local) => lex(source, local));
+    const ast = stage((local) => parse(tokens, local));
+    const loaded = stage((local) => load(ast, {...local, lex, parse}));
+    const assembled = stage((local) => link.assemble(loaded, local));
+    const filtered = stage((local) => filter(assembled, local.filters, local));
+    const resolved = stage((local) => link.resolve(filtered, local));
+    return stage((local) => render(resolved, local));
   } finally {
     try {
       if (ownsWarnings) require('../').emitWarnings(options.warnings);

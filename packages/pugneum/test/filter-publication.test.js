@@ -1883,3 +1883,48 @@ test('a copied registration follows a shared body across prior filename allocati
         }
       }
 });
+
+test('a renamed child returning to its original publisher keeps its source across stages', () => {
+  const pg = require('../');
+  for (const line of ['br bad', 'img(src=copy)'])
+    for (const edited of [false, true]) {
+      const source = 'mixin card\n  ' + line + '\n+card';
+      const doc = generate(source);
+      const key = doc.nodes[0].filename;
+      const sources = {};
+      pg.render('p File', {filename: key, sources, warnings: []});
+      const copy = link.assemble(doc, {sources});
+      const [a] = doc.nodes[0].nodes;
+      const [b] = copy.nodes[0].nodes;
+      a.block = b.block;
+      const [tag] = a.block.nodes;
+      const file = edited ? 'manual.pg' : tag.filename;
+      if (edited) tag.filename = file;
+      pg.render('p Another', {filename: file, sources, warnings: []});
+      const expected = edited ? 'p Another' : source;
+      const filename = edited ? file : key + ' [fragment 3]';
+      if (line === 'br bad') {
+        for (const tree of [
+          doc,
+          link.assemble(doc, {sources}),
+          link.resolve(doc, {sources}),
+        ])
+          assert.throws(() => render(tree, {sources}), {
+            code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+            filename,
+            source: expected,
+          });
+      } else {
+        const warnings = [];
+        assert.equal(
+          render(link(doc, {warnings, sources})),
+          '<img src="copy">',
+        );
+        assert.deepEqual(
+          warnings.map((w) => [w.filename, w.source]),
+          [[filename, expected]],
+        );
+      }
+      assert.equal(tag.filename, file);
+    }
+});

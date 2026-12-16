@@ -190,7 +190,20 @@ test('a rebuilt tag inherits an untouched name after input cleanup', () => {
     });
     assert.equal(render(doc), 'A<em>B</em><strong>C</strong>');
     assert.equal(Object.hasOwn(input, 'name'), false);
+    assert.ok(Object.keys(doc.nodes[1].nodes[0]).includes('name'));
   }
+});
+
+test('spreading a rewritten invocation skips retired inputs', () => {
+  const doc = parseAt(':verbatim:text\n  A\n:reuse');
+  const input = doc.nodes[0].block.nodes[0];
+  Object.setPrototypeOf(input, {
+    get name() {
+      assert.fail('a text result has no name');
+    },
+  });
+  filter(doc, {reuse: {type: 'syntax', filter: () => [{...input}]}});
+  assert.equal(render(doc), 'AA');
 });
 
 test('a reused attribute can supply the same name as its old invocation', () => {
@@ -212,6 +225,7 @@ test('a reused attribute can supply the same name as its old invocation', () => 
   });
   assert.equal(render(doc), 'A<p text="Two"></p><p text="One"></p>');
   assert.equal(input.name, 'text');
+  assert.ok(Object.keys(input).includes('name'));
 });
 
 test('a rebuilt name getter runs once per receiver across rollback and retry', () => {

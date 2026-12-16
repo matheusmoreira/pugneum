@@ -1457,6 +1457,10 @@ keeps only the first occurrence of each warning identity as records are pushed.
 It can be passed as `warnings` and later to `emitWarnings`, avoiding retention
 of duplicate formatted diagnostics while preserving first-seen order.
 
+A filter pass delivers warnings from generated text in order when it ends,
+even on failure. A nested render can deliver its warnings first. The
+compiler charges each warning against the diagnostics limit when it occurs.
+
 Compiler warnings currently use these codes:
 
 | Code | Meaning |

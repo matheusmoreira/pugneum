@@ -616,3 +616,41 @@ test('a reused filter root applies the new output allocation to its own coordina
     });
   }
 });
+
+test('a later pass moves flattened child coordinates with their generated source', () => {
+  const pg = require('../');
+  const doc = parseAt('');
+  const child = generate('p Earlier');
+  doc.nodes.push(child);
+  const text = 'img(src=current)\npre\n  | p Item';
+  child.nodes.push(...parseAt(':extra').nodes);
+  filter(doc, {extra: {type: 'pugneum', filter: () => text}});
+  const wrapper = child.nodes.pop();
+  const [image, pre] = wrapper.nodes;
+  child.nodes.push(image, pre);
+  pre.type = 'Filter';
+  pre.name = 'piece';
+  const sources = {};
+  filter(
+    doc,
+    {
+      piece: {
+        type: 'html',
+        filter(body, {filename}) {
+          return pg.render(body, {filename, sources, warnings: []});
+        },
+      },
+    },
+    {sources},
+  );
+  assert.equal(sources[wrapper.filename], 'p Item');
+  assert.notEqual(image.filename, wrapper.filename);
+  assert.equal(filter.sources(doc)[image.filename], text);
+  const warnings = [];
+  const result = link.resolve(doc, {filename: 'host.pg', warnings, sources});
+  assert.equal(render(result), '<p>Earlier</p><img src="current"><p>Item</p>');
+  assert.deepEqual(
+    warnings.map((w) => [w.code, w.filename, w.source]),
+    [['PUGNEUM:IMG_WITHOUT_ALT', image.filename, text]],
+  );
+});

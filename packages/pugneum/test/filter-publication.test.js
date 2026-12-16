@@ -919,3 +919,30 @@ test('a limit on a flattened generated child retains the enclosing document sour
     });
   }
 });
+
+test('a shared publisher can have a different enclosing source at each call', () => {
+  for (const reverse of [false, true]) {
+    const left = generate('mixin a\n  p Origin\n+a');
+    const right = generate('mixin b\n  p Other\n+b');
+    const [a] = left.nodes[0].nodes;
+    const [b] = right.nodes[0].nodes;
+    a.block.nodes = parseAt(':extra').nodes;
+    const source = 'img(src=x)';
+    filter(a.block, {extra: {type: 'pugneum', filter: () => source}});
+    b.block = a.block;
+    const root = parseAt('');
+    root.nodes = reverse ? [right, left] : [left, right];
+    const warnings = [];
+    assert.equal(
+      render(link.resolve(root, {warnings})),
+      '<img src="x"><img src="x">',
+    );
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.source]),
+      [
+        ['PUGNEUM:IMG_WITHOUT_ALT', source],
+        ['PUGNEUM:IMG_WITHOUT_ALT', source],
+      ],
+    );
+  }
+});

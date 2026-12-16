@@ -83,7 +83,7 @@ test('successful AST preflights leave source accessors unread', () => {
   }
 });
 
-test('owned loading and generated syntax retain sources at traversal preflights', () => {
+test('owned loading and foreign leaves retain sources at traversal preflights', () => {
   const filename = 'entry.pg',
     source = '\np source';
   for (const astNodes of [2, 12]) {
@@ -103,9 +103,16 @@ test('owned loading and generated syntax retain sources at traversal preflights'
   }
   const child = 'child.pg',
     childSource = 'child source';
-  for (const astNodes of [11, 14]) {
-    const invocation = ':emit';
+  for (const astNodes of [8, 38, 51]) {
+    const invocation = '\np\n  :emit';
     const ast = parse(lex(invocation, {filename}), {filename});
+    ast.nodes[0].block.nodes.push({
+      type: 'Text',
+      val: 'ok',
+      filename: child,
+      line: 7,
+      column: 2,
+    });
     let reads = 0;
     const sources = Object.defineProperty({}, child, {
       get() {
@@ -117,14 +124,7 @@ test('owned loading and generated syntax retain sources at traversal preflights'
       () =>
         filter(
           ast,
-          {
-            emit: {
-              type: 'syntax',
-              filter: () => [
-                {type: 'Text', val: 'ok', filename: child, line: 7, column: 2},
-              ],
-            },
-          },
+          {emit: {type: 'pugneum', filter: () => 'p generated'}},
           {
             filename,
             source: invocation,
@@ -145,25 +145,26 @@ test('owned loading and generated syntax retain sources at traversal preflights'
   }
 });
 
-test('locationless generated leaves inherit the filter invocation during each validation', () => {
+test('generated leaves retain their own coordinates during each validation', () => {
   const filename = 'entry.pg',
     source = '\np\n  :emit';
-  for (const astNodes of [11, 13, 14, 16, 19]) {
+  const generated = '\n\n\n\n\n\np ok';
+  for (const astNodes of [16, 22, 28, 35, 46]) {
     const ast = parse(lex(source, {filename}), {filename});
     assert.throws(
       () =>
         filter(
           ast,
-          {emit: {type: 'syntax', filter: () => [{type: 'Text', val: 'leaf'}]}},
+          {emit: {type: 'pugneum', filter: () => generated}},
           {filename, source, compilationLimits: {astNodes}},
         ),
       {
         code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
         resource: 'astNodes',
-        filename,
-        line: 3,
+        filename: '<filter emit output #1 from entry.pg:3:3>',
+        line: 7,
         column: 3,
-        source,
+        source: generated,
       },
     );
   }

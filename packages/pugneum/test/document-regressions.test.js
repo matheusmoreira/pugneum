@@ -7,6 +7,7 @@ const lex = require('pugneum-lexer');
 const parse = require('pugneum-parser');
 const link = require('pugneum-linker');
 const render = require('pugneum-renderer');
+const filter = require('pugneum-filterer');
 const walk = require('pugneum-walker');
 const pg = require('../');
 
@@ -14,6 +15,20 @@ function compile(source, options = {}) {
   const warnings = [];
   const html = pg.render(source, {...options, warnings});
   return {html, warnings, document: parseDocument(html)};
+}
+
+function compileAst(ast) {
+  const warnings = [];
+  const options = {warnings};
+  filter(ast, {}, options);
+  const html = render(link.resolve(ast, options), options);
+  return {html, warnings, document: parseDocument(html)};
+}
+
+function imageAlternative(body) {
+  const ast = parse(lex('references\n  pic /p\n| ![pic]'));
+  ast.nodes[1].block = body;
+  return compileAst(ast);
 }
 
 function tags(document, name) {
@@ -36,21 +51,7 @@ test('invariant annotation child namespaces do not resolve unused encoding', () 
       (forwarding ? '      ' : '    ') + name,
       (forwarding ? '        ' : '      ') + 'img(alt=Available) Child',
     ].join('\n');
-    return compile('references\n  pic /p\n:emit', {
-      filters: {
-        emit: {
-          type: 'syntax',
-          filter: () => [
-            {
-              type: 'ReferenceImage',
-              name: 'pic',
-              attrs: [],
-              block: parse(lex(body)),
-            },
-          ],
-        },
-      },
-    });
+    return imageAlternative(parse(lex(body)));
   }
   for (const forwarding of [false, true]) {
     for (const name of ['svg', 'SVG', 'math', 'MATH']) {
@@ -109,23 +110,6 @@ test('resource padding alone does not become an explicit link label', () => {
 });
 
 test('literal display text retains its value when projected into an image alternative', () => {
-  function imageAlternative(body) {
-    return compile('references\n  pic /p\n:emit', {
-      filters: {
-        emit: {
-          type: 'syntax',
-          filter: () => [
-            {
-              type: 'ReferenceImage',
-              name: 'pic',
-              attrs: [],
-              block: body,
-            },
-          ],
-        },
-      },
-    });
-  }
   for (const value of ['/a&b', '/a<b>', '/a"b', '/a&amp;b', '/&#x3c;', '/章']) {
     const source = 'p @(' + JSON.stringify(value) + ')';
     const link = tags(compile(source).document, 'a')[0];
@@ -158,9 +142,7 @@ test('discarded footnote-marker and image-label children create no document fact
     const source = [
       'toc',
       'h2#shown Visible',
-      ...(image ? [] : ['  :emit']),
       'p ^[live]',
-      ...(image ? [':emit'] : []),
       ...(image ? ['references', '  icon /icon.png'] : []),
       'footnotes',
       '  live Known',
@@ -182,9 +164,10 @@ test('discarded footnote-marker and image-label children create no document fact
     const node = image
       ? {type: 'ReferenceImage', name: 'icon', attrs: [], block: hidden}
       : {type: 'FootnoteRef', name: 'live', block: hidden};
-    const result = compile(source, {
-      filters: {emit: {type: 'syntax', filter: () => [node]}},
-    });
+    const ast = parse(lex(source));
+    if (image) ast.nodes.splice(3, 0, node);
+    else ast.nodes[1].block.nodes.push(node);
+    const result = compileAst(ast);
     assert.deepEqual(tocEntries(result.document), [['#shown', 'Visible']]);
     assert.ok(!result.html.includes('#ghost'));
     assert.deepEqual(
@@ -326,15 +309,12 @@ test('TOC labels project raw HTML without duplicating heading markup', () => {
     ':verbatim\n    ' + markup,
     '| ' + markup,
     ':html',
-    ':syntax',
+    ':generated',
   ]) {
     const result = compile('toc\nh2#topic\n  ' + body, {
       filters: {
         html: {type: 'html', filter: () => markup},
-        syntax: {
-          type: 'syntax',
-          filter: () => [{type: 'Text', val: markup}],
-        },
+        generated: {type: 'pugneum', filter: () => '| ' + markup},
       },
     });
     assert.deepEqual(tocEntries(result.document), [['#topic', 'More & less']]);
@@ -354,14 +334,10 @@ test('TOC raw HTML projection preserves split markup, entities and stored conten
   const result = compile('toc\nh2#topic\n  :split', {
     filters: {
       split: {
-        type: 'syntax',
-        filter: () => [
-          {type: 'Text', val: '<a id="learn" href="/more">Mo'},
-          ...parse(lex('span re')).nodes,
-          {type: 'Text', val: ' &am'},
-          {type: 'Text', val: 'p; less</a>'},
-        ],
+        type: 'pugneum',
+        filter: () => '| <a id="learn" href="/more">Mo\nspan re\n|  &am\n:tail',
       },
+      tail: {type: 'html', filter: () => 'p; less</a>'},
     },
   });
   assert.deepEqual(tocEntries(result.document), [['#topic', 'More & less']]);
@@ -436,12 +412,10 @@ test('TOC labels join only emitted lines of a reused footnote body', () => {
     const source =
       'footnotes\n  n\n    #(+empty)\n    ' + line + '\n    #(+empty)';
     const body = parse(lex(source)).nodes[0].definitions[0].block;
-    const result = compile('mixin empty\n  block\ntoc\nh2#a\n  :body', {
-      filters: {body: {type: 'syntax', filter: () => [body]}},
-    });
-    assert.deepEqual(tocEntries(result.document), [['#a', expected]]);
     const ast = parse(lex('mixin empty\n  block\ntoc\nh2#a'));
     ast.nodes.at(-1).block = body;
+    const result = compileAst(link.assemble(ast));
+    assert.deepEqual(tocEntries(result.document), [['#a', expected]]);
     assert.deepEqual(tocEntries(parseDocument(render(link.resolve(ast)))), [
       ['#a', expected],
     ]);
@@ -468,10 +442,13 @@ test('reference alternatives join visible footnote lines before TOC extraction',
       const tree = parse(lex(prefix + 'h2#a'));
       tree.nodes.at(-1).block.nodes.push(image());
       const staged = parseDocument(render(link.resolve(tree)));
-      const generated = compile(prefix + 'h2#a\n  :image', {
-        filters: {image: {type: 'syntax', filter: () => [image()]}},
+      const filtered = filter(parse(lex(prefix + ':heading')), {
+        heading: {type: 'pugneum', filter: () => 'h2#a ![r]'},
       });
-      for (const document of [staged, generated.document]) {
+      const heading = filtered.nodes.at(-1).nodes[0];
+      heading.block.nodes[0] = image();
+      const generated = parseDocument(render(link.resolve(filtered)));
+      for (const document of [staged, generated]) {
         assert.equal(tags(document, 'img')[0].attribs.alt, expected);
         assert.deepEqual(tocEntries(document), [['#a', expected]]);
       }
@@ -563,10 +540,13 @@ test('discarded image lines leave no loose content in a named-only call', () => 
     lex('footnotes\n  n\n    ^[x]\n    ^[y]'),
   ).nodes[0].definitions[0].block;
   image.block.nodes.push(call);
-  const {document} = compile(
-    'mixin label\n  block title\nreferences\n  r /r Default\ntoc\nh2#section\n  :image',
-    {filters: {image: {type: 'syntax', filter: () => [image]}}},
+  const ast = parse(
+    lex(
+      'mixin label\n  block title\nreferences\n  r /r Default\ntoc\nh2#section',
+    ),
   );
+  ast.nodes.at(-1).block.nodes.push(image);
+  const {document} = compileAst(ast);
   assert.equal(tags(document, 'img')[0].attribs.alt, 'Default');
   assert.deepEqual(tocEntries(document), [['#section', 'Default']]);
 });
@@ -737,31 +717,28 @@ test('static InterpolatedTag elements share Tag document semantics', () => {
     expected.warnings.map((w) => w.code),
     ['PUGNEUM:DUPLICATE_ID', 'PUGNEUM:IMG_WITHOUT_ALT'],
   );
-  for (const syntaxFilter of [false, true]) {
-    const ast = walk(parse(lex(source)), (node, replace) => {
+  for (const input of [
+    parse(lex(source)),
+    filter(parse(lex(':static')), {
+      static: {type: 'pugneum', filter: () => source},
+    }),
+  ]) {
+    const ast = walk(input, (node, replace) => {
       if (node.type === 'Tag') {
         const {name, ...fields} = node;
         replace.revisit({...fields, type: 'InterpolatedTag', expr: name});
       }
     });
-    let actual;
-    if (syntaxFilter) {
-      actual = compile(':static\n  ignored', {
-        filters: {static: {type: 'syntax', filter: () => ast.nodes}},
-      });
-    } else {
-      const warnings = [];
-      const resolved = link.resolve(ast, {warnings});
-      let preserved = 0;
-      walk(resolved, (node) => {
-        if (node.type === 'InterpolatedTag') preserved++;
-      });
-      assert.equal(preserved, 8);
-      actual = {html: render(resolved), warnings};
-    }
-    assert.equal(actual.html, expected.html);
+    const warnings = [];
+    const resolved = link.resolve(ast, {warnings});
+    let preserved = 0;
+    walk(resolved, (node) => {
+      if (node.type === 'InterpolatedTag') preserved++;
+    });
+    assert.equal(preserved, 8);
+    assert.equal(render(resolved), expected.html);
     assert.deepEqual(
-      actual.warnings.map((w) => w.code),
+      warnings.map((w) => w.code),
       expected.warnings.map((w) => w.code),
     );
   }

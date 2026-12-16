@@ -21,17 +21,23 @@ test('void formatting survives included and filter-generated block grouping', ()
       }),
       '<br>',
     );
-  for (const [nodes, substantive] of [
-    [[], false],
-    [[{type: 'Text', val: ' \t\r\n\f '}], false],
-    [[{type: 'Text', val: '\u00a0'}], true],
-    [[{type: 'Tag', name: 'span', attrs: [], block: group([])}], true],
+  for (const [nodes, generated, substantive] of [
+    [[], '', false],
+    [[{type: 'Text', val: ' \t\r\n\f '}], '|  \t', false],
+    [[{type: 'Text', val: '\u00a0'}], '| \u00a0', true],
+    [[{type: 'Tag', name: 'span', attrs: [], block: group([])}], 'span', true],
   ]) {
-    const plugin = {type: 'syntax', filter: () => [group([group(nodes)])]};
-    const compile = () => pg.render('br\n  :group', {filters: {group: plugin}});
-    if (substantive)
-      assert.throws(compile, {code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT'});
-    else assert.equal(compile(), '<br>');
+    const ast = parse(lex('br'));
+    ast.nodes[0].block = group([group(nodes)]);
+    const plugin = {type: 'pugneum', filter: () => generated};
+    for (const compile of [
+      () => render(link.resolve(ast)),
+      () => pg.render('br\n  :group', {filters: {group: plugin}}),
+    ]) {
+      if (substantive)
+        assert.throws(compile, {code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT'});
+      else assert.equal(compile(), '<br>');
+    }
   }
 });
 

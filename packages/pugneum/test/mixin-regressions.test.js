@@ -10,6 +10,11 @@ const render = require('pugneum-renderer');
 const pg = require('../');
 const link = require('pugneum-linker');
 
+function resolveAndRender(ast) {
+  const options = {warnings: []};
+  return render(link.resolve(ast, options), options);
+}
+
 function assertBoth(source, expected) {
   const options = {filename: 'slots.pg', source, warnings: []};
   assert.equal(render(parse(lex(source, options), options), options), expected);
@@ -62,12 +67,7 @@ test('scalar node bodies retain their content through resolution and rendering',
       expected,
     );
     assert.equal(
-      pg.render(':generated', {
-        warnings: [],
-        filters: {
-          generated: {type: 'syntax', filter: () => structuredClone(nodes)},
-        },
-      }),
+      resolveAndRender({type: 'Block', nodes: structuredClone(nodes)}),
       expected,
     );
   }
@@ -80,13 +80,7 @@ test('scalar bodies obey void, SVG and named-slot rules in both public pipelines
   function check(nodes, expected) {
     for (const run of [
       () => render(block(...structuredClone(nodes)), {warnings: []}),
-      () =>
-        pg.render(':generated', {
-          warnings: [],
-          filters: {
-            generated: {type: 'syntax', filter: () => structuredClone(nodes)},
-          },
-        }),
+      () => resolveAndRender(block(...structuredClone(nodes))),
     ]) {
       if (typeof expected === 'string') assert.equal(run(), expected);
       else assert.throws(run, expected);
@@ -183,41 +177,23 @@ test('mixin slot discovery includes deferred footnote bodies', () => {
   for (const named of [false, true]) {
     for (const other of [false, true]) {
       const source =
-        'mixin wrap\n  p ^[x]\n  :gen\n' +
+        'mixin wrap\n  p ^[x]\n  footnotes\n    x fallback\n' +
         (other ? '  block other\n' : '') +
         '+wrap\n' +
         (named ? '  block slot\n    | supplied' : '  | supplied');
-      const html = pg.render(source, {
-        warnings: [],
-        filters: {
-          gen: {
-            type: 'syntax',
-            filter: () => [
-              {
-                type: 'Footnotes',
-                definitions: [
-                  {
-                    name: 'x',
-                    block: {
-                      type: 'Block',
-                      nodes: [
-                        named
-                          ? {
-                              type: 'NamedBlock',
-                              name: 'slot',
-                              mode: 'replace',
-                              nodes: [{type: 'Text', val: 'fallback'}],
-                            }
-                          : {type: 'MixinBlock'},
-                      ],
-                    },
-                  },
-                ],
-              },
-            ],
-          },
-        },
-      });
+      const ast = parse(lex(source));
+      const body = ast.nodes[0].block.nodes[1].definitions[0].block;
+      body.nodes = [
+        named
+          ? {
+              type: 'NamedBlock',
+              name: 'slot',
+              mode: 'replace',
+              nodes: body.nodes,
+            }
+          : {type: 'MixinBlock'},
+      ];
+      const html = resolveAndRender(ast);
       assert.match(html, /supplied/);
       assert.doesNotMatch(html, /fallback/);
     }
@@ -269,28 +245,21 @@ test('outer calls defer discarded nested declarations and caller contributions',
 });
 
 test('discarded comment slots cannot consume unnamed caller content', () => {
-  const source = 'mixin widget\n  block title\n  :hidden\n+widget\n  p extra';
+  const source = 'mixin widget\n  block title\n+widget\n  p extra';
   for (const wrapper of [false, true]) {
-    const filters = {
-      hidden: {
-        type: 'syntax',
-        filter: () => {
-          const comment = {
-            type: 'BlockComment',
-            buffer: false,
-            val: 'annotation',
-            block: {type: 'Block', nodes: [{type: 'MixinBlock'}]},
-          };
-          return [wrapper ? {type: 'Block', nodes: [comment]} : comment];
-        },
-      },
+    const ast = parse(lex(source));
+    const comment = {
+      type: 'BlockComment',
+      buffer: false,
+      val: 'annotation',
+      block: {type: 'Block', nodes: [{type: 'MixinBlock'}]},
     };
+    ast.nodes[0].block.nodes.push(
+      wrapper ? {type: 'Block', nodes: [comment]} : comment,
+    );
     for (const run of [
-      () => pg.render(source, {filters, warnings: []}),
-      () =>
-        render(require('pugneum-filterer')(parse(lex(source)), filters), {
-          warnings: [],
-        }),
+      () => resolveAndRender(ast),
+      () => render(ast, {warnings: []}),
     ])
       assert.throws(run, {
         code: 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
@@ -304,80 +273,45 @@ test('comment-local footnote declarations cannot advertise mixin slots', () => {
       ? {type: 'NamedBlock', name: 'ghost', mode: 'replace', nodes: []}
       : {type: 'MixinBlock'};
     const source =
-      'mixin card\n  block title\n  :generated\n+card\n' +
+      'mixin card\n  block title\n+card\n' +
       (named ? '  block ghost\n    p supplied' : '  p supplied');
-    assert.throws(
-      () =>
-        pg.render(source, {
-          warnings: [],
-          filters: {
-            generated: {
-              type: 'syntax',
-              filter: () => [
-                {
-                  type: 'BlockComment',
-                  buffer: true,
-                  val: ' note',
-                  block: {
-                    type: 'Block',
-                    nodes: [
-                      {
-                        type: 'Footnotes',
-                        definitions: [
-                          {
-                            name: 'unused',
-                            block: {type: 'Block', nodes: [slot]},
-                          },
-                        ],
-                      },
-                    ],
-                  },
-                },
-              ],
-            },
-          },
-        }),
-      {
-        code: named
-          ? 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'
-          : 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
-      },
-    );
+    const ast = parse(lex(source));
+    const notes = parse(lex('footnotes\n  unused body'));
+    notes.nodes[0].definitions[0].block.nodes = [slot];
+    ast.nodes[0].block.nodes.push({
+      type: 'BlockComment',
+      buffer: true,
+      val: ' note',
+      block: notes,
+    });
+    assert.throws(() => resolveAndRender(ast), {
+      code: named
+        ? 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'
+        : 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+    });
   }
 });
 
 test('a discarded footnote-marker body cannot advertise named or unnamed mixin slots', () => {
   for (const named of [false, true]) {
     const source =
-      'mixin card\n  block title\n  :mark\n+card\n' +
+      'mixin card\n  block title\n+card\n' +
       (named ? '  block ghost\n    p supplied' : '  p supplied') +
       '\nfootnotes\n  note body';
     const slot = named
       ? {type: 'NamedBlock', name: 'ghost', mode: 'replace', nodes: []}
       : {type: 'MixinBlock'};
-    assert.throws(
-      () =>
-        pg.render(source, {
-          warnings: [],
-          filters: {
-            mark: {
-              type: 'syntax',
-              filter: () => [
-                {
-                  type: 'FootnoteRef',
-                  name: 'note',
-                  block: {type: 'Block', nodes: [slot]},
-                },
-              ],
-            },
-          },
-        }),
-      {
-        code: named
-          ? 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'
-          : 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
-      },
-    );
+    const ast = parse(lex(source));
+    ast.nodes[0].block.nodes.push({
+      type: 'FootnoteRef',
+      name: 'note',
+      block: {type: 'Block', nodes: [slot]},
+    });
+    assert.throws(() => resolveAndRender(ast), {
+      code: named
+        ? 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'
+        : 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+    });
   }
 });
 
@@ -390,50 +324,26 @@ test('mixin slots follow the buffered comment at the invocation site', () => {
       'mixin card',
       '  block title',
       '  p ^[note]',
-      '  :notes',
+      '  footnotes',
+      '    note body',
       'mixin example',
       '  +card',
       ...(named ? ['    block ghost', '      p supplied'] : ['    p supplied']),
     ];
-    function options() {
-      return {
-        warnings: [],
-        filters: {
-          notes: {
-            type: 'syntax',
-            filter: () => [
-              {
-                type: 'Footnotes',
-                definitions: [
-                  {
-                    name: 'note',
-                    block: {type: 'Block', nodes: [structuredClone(slot)]},
-                  },
-                ],
-              },
-            ],
-          },
-        },
-      };
+    function compile(...calls) {
+      const ast = parse(lex([...lines, ...calls].join('\n')));
+      const note = ast.nodes[0].block.nodes[2].definitions[0];
+      note.block.nodes = [structuredClone(slot)];
+      return resolveAndRender(ast);
     }
-    assert.match(
-      pg.render([...lines, '+example'].join('\n'), options()),
-      /supplied/,
-    );
+    assert.match(compile('+example'), /supplied/);
     for (const priorCall of [false, true]) {
       const calls = priorCall ? ['+example'] : [];
-      assert.throws(
-        () =>
-          pg.render(
-            [...lines, ...calls, '// Example', '  #(+example)'].join('\n'),
-            options(),
-          ),
-        {
-          code: named
-            ? 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'
-            : 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
-        },
-      );
+      assert.throws(() => compile(...calls, '// Example', '  #(+example)'), {
+        code: named
+          ? 'PUGNEUM:UNEXPECTED_NAMED_BLOCK'
+          : 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+      });
     }
   }
 });
@@ -441,46 +351,17 @@ test('mixin slots follow the buffered comment at the invocation site', () => {
 test('deferred footnotes snapshot effective slots while retaining supplied names', () => {
   for (const mode of ['append', 'prepend']) {
     const source =
-      'mixin card\n  block slot\n    p ^[note]\n    :generated\n+card\n  ' +
+      'mixin card\n  block slot\n    p ^[note]\n    footnotes\n      note body\n+card\n  ' +
       mode +
       ' slot\n    p contribution';
-    const html = pg.render(source, {
-      warnings: [],
-      filters: {
-        generated: {
-          type: 'syntax',
-          filter: () => [
-            {
-              type: 'Footnotes',
-              definitions: [
-                {
-                  name: 'note',
-                  block: {
-                    type: 'Block',
-                    nodes: [
-                      {
-                        type: 'NamedBlock',
-                        name: 'slot',
-                        mode: 'replace',
-                        nodes: [{type: 'Text', val: 'default'}],
-                      },
-                      {
-                        type: 'Given',
-                        name: 'slot',
-                        block: {
-                          type: 'Block',
-                          nodes: [{type: 'Text', val: 'present'}],
-                        },
-                      },
-                    ],
-                  },
-                },
-              ],
-            },
-          ],
-        },
-      },
-    });
+    const ast = parse(lex(source));
+    const notes = ast.nodes[0].block.nodes[0].nodes[1];
+    notes.definitions[0].block = parse(
+      lex(
+        'mixin card\n  block slot\n    | default\n  given slot\n    | present',
+      ),
+    ).nodes[0].block;
+    const html = resolveAndRender(ast);
     assert.equal((html.match(/<p>contribution<\/p>/g) || []).length, 1);
     assert.match(html, /defaultpresent/);
   }
@@ -576,38 +457,22 @@ test('sibling footnotes isolate local and caller-contributed helper bindings', (
         '  b ROOT',
         'mixin wrapper',
         '  p ' + order.map((name) => '^[' + name + ']').join(' '),
-        '  :notes',
+        '  footnotes',
+        '    a first',
+        '    b second',
         '+wrapper',
         ...(contributed ? ['  mixin helper', '    b A-LOCAL'] : []),
       ].join('\n');
-      const html = pg.render(source, {
-        warnings: [],
-        filters: {
-          notes: {
-            type: 'syntax',
-            filter: () => [
-              {
-                type: 'Footnotes',
-                definitions: [
-                  {
-                    name: 'a',
-                    block: {
-                      type: 'Block',
-                      nodes: [
-                        ...(contributed
-                          ? [{type: 'MixinBlock'}]
-                          : nodes('mixin helper\n  b A-LOCAL')),
-                        ...nodes('+helper'),
-                      ],
-                    },
-                  },
-                  {name: 'b', block: {type: 'Block', nodes: nodes('+helper')}},
-                ],
-              },
-            ],
-          },
-        },
-      });
+      const ast = parse(lex(source));
+      const [first, second] = ast.nodes[1].block.nodes[1].definitions;
+      first.block.nodes = [
+        ...(contributed
+          ? [{type: 'MixinBlock'}]
+          : nodes('mixin helper\n  b A-LOCAL')),
+        ...nodes('+helper'),
+      ];
+      second.block.nodes = nodes('+helper');
+      const html = resolveAndRender(ast);
       assert.deepEqual(
         [...html.matchAll(/<b>(.*?)<\/b>/g)].map((match) => match[1]),
         order.map((name) => (name === 'a' ? 'A-LOCAL' : 'ROOT')),
@@ -734,24 +599,16 @@ test('included and filter-generated Blocks preserve named caller contributions',
         expected,
       );
     }
-    for (const type of ['pugneum', 'syntax']) {
-      assert.equal(
-        pg.render(declaration + '+card\n  :contributions\n    ignored', {
-          filename: 'filters.pg',
-          warnings: [],
-          filters: {
-            contributions: {
-              type,
-              filter: () =>
-                type === 'pugneum'
-                  ? fragment
-                  : [{type: 'Block', nodes: parse(lex(fragment)).nodes}],
-            },
-          },
-        }),
-        expected,
-      );
-    }
+    assert.equal(
+      pg.render(declaration + '+card\n  :contributions\n    ignored', {
+        filename: 'filters.pg',
+        warnings: [],
+        filters: {
+          contributions: {type: 'pugneum', filter: () => fragment},
+        },
+      }),
+      expected,
+    );
   }
 });
 
@@ -909,20 +766,12 @@ test('caller-supplied helpers can yield before their first named site', () => {
 });
 
 test('discovery isolates deferred declarations across callee and caller scopes', () => {
-  const note = (nodes) => ({
-    type: 'syntax',
-    filter: () => [
-      {
-        type: 'Footnotes',
-        definitions: [{name: 'n', block: {type: 'Block', nodes}}],
-      },
-    ],
-  });
   const inherited = [
     'mixin relay',
     '  block',
     'mixin outer',
-    '  :note',
+    '  footnotes',
+    '    n body',
     '  +relay',
     '    block wanted',
     '      | D',
@@ -935,15 +784,13 @@ test('discovery isolates deferred declarations across callee and caller scopes',
   ];
   for (const reached of [false, true]) {
     const lines = inherited.slice();
-    if (reached) lines.splice(7, 0, '  p ^[n]');
-    const html = pg.render(lines.join('\n'), {
-      warnings: [],
-      filters: {
-        note: note([
-          {type: 'NamedBlock', name: 'inject', mode: 'replace', nodes: []},
-        ]),
-      },
-    });
+    if (reached) lines.splice(8, 0, '  p ^[n]');
+    const ast = parse(lex(lines.join('\n')));
+    const note = ast.nodes[1].block.nodes[0].definitions[0];
+    note.block.nodes = [
+      {type: 'NamedBlock', name: 'inject', mode: 'replace', nodes: []},
+    ];
+    const html = resolveAndRender(ast);
     assert.ok(html.includes('PASS'));
     assert.ok(!html.includes('changed'));
   }
@@ -957,7 +804,8 @@ test('discovery isolates deferred declarations across callee and caller scopes',
     '      block',
     '  block stable',
     '  p ^[n]',
-    '  :note',
+    '  footnotes',
+    '    n body',
     '+wrap',
     '  block inside',
     '    | Supplied',
@@ -965,10 +813,9 @@ test('discovery isolates deferred declarations across callee and caller scopes',
   const body = parse(
     lex('mixin relay\n  block\n+layer\n  block inside\n    | Default'),
   );
-  const html = pg.render(local, {
-    warnings: [],
-    filters: {note: note(body.nodes)},
-  });
+  const ast = parse(lex(local));
+  ast.nodes[0].block.nodes.at(-1).definitions[0].block = body;
+  const html = resolveAndRender(ast);
   assert.ok(html.includes('Supplied'));
   assert.ok(!html.includes('Default'));
 });
@@ -1019,24 +866,11 @@ test('repeated caller-block occurrences keep their own slot decisions on replay'
       '        | D',
       'references',
       '  pic /pic',
-      ':emit',
+      '| ![pic]',
     ].join('\n');
-    const html = pg.render(input, {
-      warnings: [],
-      filters: {
-        emit: {
-          type: 'syntax',
-          filter: () => [
-            {
-              type: 'ReferenceImage',
-              name: 'pic',
-              attrs: [],
-              block: parse(lex('+outer\n  block option\n    | X')),
-            },
-          ],
-        },
-      },
-    });
+    const ast = parse(lex(input));
+    ast.nodes.at(-1).block = parse(lex('+outer\n  block option\n    | X'));
+    const html = resolveAndRender(ast);
     assert.equal(
       html,
       svgFirst ? '<img src="/pic" alt="DXI">' : '<img src="/pic" alt="XID">',

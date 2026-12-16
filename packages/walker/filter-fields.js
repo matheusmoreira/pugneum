@@ -19,8 +19,8 @@ const text = {
   remove,
   lineFlag: 'isFootnoteSeparator',
 };
-const syntax = {
-  write: ['type', 'nodes'],
+const pugneum = {
+  write: ['type', 'nodes', ...location],
   remove: [...remove, 'val'],
   lineFlag: 'isFootnoteBody',
 };
@@ -45,8 +45,7 @@ exports.outputAnnotations = outputAnnotations;
 exports.Filter = fields(['type', 'name', 'attrs', 'block', ...location], {
   text,
   html: text,
-  syntax,
-  pugneum: {...syntax, write: [...syntax.write, ...location]},
+  pugneum,
 });
 exports.RawInclude = fields(['type', 'file', 'filters'], {
   text: raw,

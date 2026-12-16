@@ -1517,32 +1517,8 @@ function trackLocations(
     }
     return entry?.table;
   }
-  // Input attribution uses the accepted table. Registration must write
-  // through the edge still present after that lookup. A caller can remove
-  // it or supply a different table, even from an origin entry getter.
-  function registrationDestination(registry) {
-    const entry = captureOrigins(registry);
-    let table = readOrigins(registry);
-    let descriptor = Object.getOwnPropertyDescriptor(registry, originsKey);
-    if (descriptor?.get && descriptor.get !== entry.getter) {
-      // Only a new provider needs a read. It can in turn replace itself.
-      const seen = new Map([[entry.getter, table]]);
-      while (descriptor?.get && !seen.has(descriptor.get)) {
-        table = Reflect.apply(descriptor.get, registry, []);
-        seen.set(descriptor.get, table);
-        descriptor = Object.getOwnPropertyDescriptor(registry, originsKey);
-      }
-      if (descriptor?.get) table = seen.get(descriptor.get);
-    }
-    if (descriptor && !descriptor.get) table = descriptor.value;
-    // A provider can also make the outer registry read-only. Copy the
-    // table it left attached, without evaluating the provider again.
-    if (!Object.isExtensible(registry)) {
-      registry = copyRegistry([registry], undefined, () => table);
-      descriptor = Object.getOwnPropertyDescriptor(registry, originsKey);
-      table = descriptor.value;
-    }
-    return {registry, descriptor, table};
+  function outputSources(registry) {
+    return copyRegistry([registry], undefined, readOrigins);
   }
   const carriers = trackCarriers(read, {refresh, readOrigins, observe});
   const initialSources = options.sources;
@@ -2329,7 +2305,7 @@ function trackLocations(
     afterCallback,
     refreshEntries,
     readOrigins,
-    registrationDestination,
+    outputSources,
     dependsOnPublisher(record) {
       return deferred.has(record);
     },

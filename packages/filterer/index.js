@@ -8,12 +8,9 @@ const filterFields = require('pugneum-walker/filter-fields');
 module.exports = applyFilters;
 
 const packagePrefix = 'pugneum-filter-';
-const generatedSourceOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const sourceRegistry = Symbol.for('pugneum.sourceRegistry');
-const {syntaxOwners} = sourceRegistries;
 const filterLocations = Symbol('filterLocations');
 const collectValidatedFields = Symbol.for('pugneum.collectValidatedFields');
-const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
 const readLazySource = Symbol.for('pugneum.readLazySource');
 const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
 const byteLength = Object.getOwnPropertyDescriptor(
@@ -44,7 +41,7 @@ const mixinArgumentInterpolation = Symbol.for(
   'pugneum.mixinArgumentInterpolation',
 );
 
-const validFilterTypes = new Set(['text', 'html', 'pugneum', 'syntax']);
+const validFilterTypes = new Set(['text', 'html', 'pugneum']);
 
 // These constructs require loading or template assembly, both of which run
 // BEFORE the filterer. Generated output cannot introduce them resolvably at
@@ -181,7 +178,7 @@ function invalidGeneratedAst(validationError, name, type, invocation, options) {
 }
 
 function validateGeneratedAst(
-  ast,
+  root,
   name,
   type,
   invocation,
@@ -189,64 +186,25 @@ function validateGeneratedAst(
   context,
   invocationDepth,
   mixinContext,
-  fields,
-  registries,
-  syntax,
 ) {
-  const syntaxParents = syntax?.parents;
   const accepted = {
-    fields: fields || new WeakMap(),
-    attachments: fields ? syntax.attachments : syntaxAttachments(),
+    fields: new WeakMap(),
+    attachments: inputAttachments(),
     inBody: context.inBody,
   };
-  const input = context.inputs.view(invocation);
-  const root = Array.isArray(ast)
-    ? {
-        type: 'Block',
-        nodes: ast,
-        filename: input.filename,
-        line: input.line,
-        column: input.column,
-      }
-    : ast;
   const records = new Map();
   const locations = options[filterLocations];
-  // A failed preflight still needs the providers seen up to the failure.
-  // Successful validation leaves the candidate unpublished until acceptance.
-  const project = (coordinates, owner) =>
-    !syntax || syntax.local(owner)
-      ? nodeCoordinates(coordinates, input, syntax?.filename)
-      : nodeCoordinates(coordinates);
-  const preview = syntaxParents && {
-    invocation,
-    records,
-    parents: syntaxParents,
-    fields,
-    // A failed charge can precede the validator's normal final comparison
-    // of captured data properties against their current descriptors.
-    retain() {
-      if (fields) cloneGraph.retainObservedData(fields);
-    },
-    project,
-    completed: context.sourceState.completedSources,
-  };
-  const locate = (record, coordinates, parent) => {
-    if (preview)
-      return locations.preflightSyntax(
-        record,
-        coordinates,
-        parent === root ? invocation : parent || invocation,
-        preview,
-      );
-    return locations.preflight(
+  const input = context.inputs.view(invocation);
+  const project = (coordinates) => nodeCoordinates(coordinates, input);
+  const locate = (record, coordinates, parent) =>
+    locations.preflight(
       record,
       coordinates,
       parent || invocation,
-      fields,
+      undefined,
       undefined,
       project,
     );
-  };
   let unsupported;
   try {
     const remainingDepth = walk.MAX_AST_DEPTH - invocationDepth;
@@ -261,38 +219,23 @@ function validateGeneratedAst(
       locate,
       forbiddenNodes: context.ownedNodes,
       maxDepth: remainingDepth,
-      [collectCloneFields]: fields,
       [collectValidatedFields]: accepted.fields,
-      [Symbol.for('pugneum.collectSourceRegistries')]: registries,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         attachment: accepted.attachments.add,
         add(record, role, parent) {
-          // A syntax result can be replaced by an owned copy. Register only
-          // the accepted tree, with the invocation as its actual parent.
-          if (syntaxParents) {
-            if (record !== root)
-              syntaxParents.set(record, parent === root ? invocation : parent);
-          } else {
-            context.inputs.add(record, role, parent, accepted);
-            locations.add(record, role, parent || invocation, fields);
-            ownRecord(context.ownedNodes, record, parent || invocation);
-          }
+          context.inputs.add(record, role, parent, accepted);
+          locations.add(record, role, parent || invocation);
+          ownRecord(context.ownedNodes, record, parent || invocation);
           if (record !== root) records.set(record, role);
         },
       },
     });
-    // Syntax providers can change a declaration's live publisher during
-    // validation. Recheck it before projecting or charging for this output.
-    if (fields) locations.afterCallback();
-    // Accessor-backed syntax is inspected on its owned projection below.
-    // Revalidating caller records would read accepted scalar providers twice.
-    if (!fields?.size)
-      unsupported = inspectGeneratedAst(
-        root,
-        mixinContext,
-        context.compilation,
-        locate,
-      );
+    unsupported = inspectGeneratedAst(
+      root,
+      mixinContext,
+      context.compilation,
+      locate,
+    );
   } catch (validationError) {
     throw invalidGeneratedAst(validationError, name, type, invocation, options);
   }
@@ -312,7 +255,7 @@ const locationFields = filterFields.location;
 
 // Collect the walker's actual schema attachments. Their accepted values can
 // be inherited or accessor-backed, and may also occur in application data.
-function syntaxAttachments() {
+function inputAttachments() {
   const keys = new WeakMap();
   return {
     add(record, key) {
@@ -323,14 +266,12 @@ function syntaxAttachments() {
   };
 }
 
-// Each validation owns its accepted fields and edges. A later syntax result
-// may reuse a consumed record, so select the validation by live attachment.
 // A shallow view keeps child identities for the transaction. Validation
 // and serialization can use a complete view of the same accepted subtree.
 function filterInputs(fields) {
   const live = new WeakMap();
   const output = new WeakMap();
-  const initial = {fields, attachments: syntaxAttachments()};
+  const initial = {fields, attachments: inputAttachments()};
   let retainedCoordinates = false;
 
   function listView(list, key, descend, fields) {
@@ -387,7 +328,7 @@ function filterInputs(fields) {
   // survive from the old validation. A Block keeps the new validation's
   // list slots and descendants, including through a compiler-made wrapper.
   function bindOutput(record, accepted, inputFields) {
-    const shape = filterFields.Filter.outputs[accepted ? 'syntax' : 'text'];
+    const shape = filterFields.Filter.outputs[accepted ? 'pugneum' : 'text'];
     const retained = new Map();
     for (const key of shape.write) retained.set(key, record[key]);
     retained.set(shape.lineFlag, undefined);
@@ -411,15 +352,9 @@ function filterInputs(fields) {
       )
         live.set(record, accepted);
     },
-    wrap(record, parent) {
-      const accepted = live.get(parent);
-      if (accepted) bindOutput(record, accepted);
-    },
     attachment(record, key) {
       if (live.has(record)) initial.attachments.add(record, key);
     },
-    // Coordinate inheritance and private source publication finish accepting
-    // the candidate. Replace only the fields the compiler actually writes.
     project(record, key, value) {
       const fields = live.get(record)?.fields;
       if (!fields) return;
@@ -461,364 +396,33 @@ function filterInputs(fields) {
   };
 }
 
-const schemaRecordRoles = new Set([
-  'Attribute',
-  'MixinParameter',
-  'FootnoteDefinition',
-  'ReferenceDefinition',
-]);
-
-function syntaxProjection(ast, records, fields, attachments) {
-  const arrays = new Set([ast]);
-  let requiresCopy = false;
-  function select(record, key, edge) {
-    const captured = fields.get(record);
-    if (captured?.has(key)) {
-      const value = captured.get(key);
-      if (edge && Array.isArray(value)) arrays.add(value);
-      return;
-    }
-    const descriptor = Object.getOwnPropertyDescriptor(record, key);
-    if (!descriptor && !(key in record)) return;
-    const value = cloneGraph.readField(record, key, fields);
-    if (edge && Array.isArray(value)) arrays.add(value);
-    if (descriptor?.configurable && descriptor.writable) return;
-    if (!fields.has(record)) fields.set(record, new Map());
-    fields.get(record).set(key, value);
-  }
-  for (const [record, role] of records) {
-    if (!Object.isExtensible(record)) requiresCopy = true;
-    if (!schemaRecordRoles.has(role)) select(record, 'type', false);
-    for (const key of attachments.get(record)) select(record, key, true);
-    for (const key of role === 'Filter'
-      ? filterFields.Filter.input
-      : locationFields)
-      select(record, key, false);
-    if (role === 'Filter') {
-      for (const key of filterFields.Filter.destinations)
-        if (
-          Object.getOwnPropertyDescriptor(record, key)?.configurable === false
-        )
-          requiresCopy = true;
-    } else if (role === 'Block' && !canCarrySources(record)) {
-      // A retired binding or compiler-installed map can be locked between
-      // passes. New children may require a different private map.
-      const registry = Object.getOwnPropertyDescriptor(
-        record,
-        sourceRegistry,
-      )?.value;
-      if (!registry || sourceRegistries.isGeneratedBinding(record, registry))
-        requiresCopy = true;
-    }
-  }
-  for (const array of arrays)
-    for (
-      let i = 0, length = cloneGraph.readField(array, 'length', fields);
-      i < length;
-      i++
-    )
-      select(array, String(i), false);
-  cloneGraph.retainObservedData(fields);
-  return requiresCopy || fields.size ? fields : undefined;
-}
-
-// Syntax admission and final publication can both encounter one registry
-// shared by declarations that chose different publishers. A miss contributes
-// a group too. Only unanimous choices can redirect every alias in the graph.
-function planDeclarationAliases(plans, registry, groups, alias) {
-  for (const [target, declarations] of groups || []) {
-    if (!target || target === registry) continue;
-    if (groups.size === 1) {
-      alias((plans.shared ??= new Map()), registry, target);
-      continue;
-    }
-    const plan = new Map();
-    alias(plan, registry, target);
-    plans.scoped ??= new Map();
-    for (const record of declarations) plans.scoped.set(record, plan);
-  }
-}
-
-function acceptGeneratedOutput(
-  ast,
-  {records, accepted},
-  invocation,
-  context,
-  validateCopy,
-  {
-    fields: schemaFields,
-    registries,
-    bindings,
-    projection: fields,
-    parents,
-  } = {},
-) {
-  let copies;
-  const changes = context.rollback.changes;
-  const {ownedRegistries} = context.sourceState;
-  const locations = context.sourceState.options[filterLocations];
-  const plans = {};
-  // Classify the entire candidate first. A Block publishes its own map even
-  // when an earlier copy could currently satisfy a declaration's reference.
-  const incoming = new Set();
-  const roots = new Map();
-  const tableOf = (registry) =>
-    sourceRegistries.originsOf(registry, schemaFields, locations.readOrigins);
-  if (registries?.size) {
-    for (const [record, role] of records) {
-      if (role !== 'Block' && role !== 'Mixin') continue;
-      // A later provider can remove an earlier accepted binding. The
-      // declaration, its alias boundary and its publisher must agree.
-      const registry = cloneGraph.readField(
-        record,
-        sourceRegistry,
-        schemaFields,
-      );
-      if (!registries.has(registry)) continue;
-      roots.set(record, registry);
-      if (role !== 'Block') continue;
-      incoming.add(registry);
-      const origins = tableOf(registry);
-      if (origins) incoming.add(origins);
-    }
-  }
-  // A graph can share an already owned map by identity. A reference to a
-  // different map can share only its current live publisher. Related maps
-  // may have diverged or disappeared since the last syntax callback.
-  if (registries)
-    for (const {sources, previous, origins} of context.sourceState
-      .originDescriptors)
-      if (previous && (ownedRegistries.has(sources) || registries.has(sources)))
-        (plans.shared ??= new Map()).set(previous, origins);
-  let incomingAliases;
-  function alias(map, registry, published) {
-    map.set(registry, published);
-    const origins = tableOf(registry);
-    if (origins && !incoming.has(origins)) map.set(origins, tableOf(published));
-    if (incoming.has(published)) (incomingAliases ??= new Set()).add(map);
-  }
-  let projected;
-  for (const registry of registries || []) {
-    let published;
-    if (!incoming.has(registry)) {
-      published = locations.publisher(registry);
-      if (!published) {
-        projected ??= locations.projectedDeclarations(
-          invocation,
-          records,
-          parents,
-          schemaFields,
-          {incoming, roots},
-          context.sourceState.completedSources,
-        );
-        planDeclarationAliases(plans, registry, projected.get(registry), alias);
-      }
-    }
-    if (published && published !== registry)
-      alias((plans.shared ??= new Map()), registry, published);
-    if (plans.shared?.has(registry)) fields ||= schemaFields;
-    if (ownedRegistries.has(registry)) {
-      const origins = tableOf(registry);
-      if (registries.has(origins)) ownedRegistries.add(origins);
-    }
-  }
-  const {shared: aliases, scoped} = plans;
-  if (scoped) fields ||= schemaFields;
-  if (fields) {
-    const {output} = context.sourceState;
-    const shared = (value) =>
-      ownedRegistries.has(value) || (output.has(value) && !incoming.has(value));
-    copies = new Map();
-    ast = cloneGraph(ast, {
-      copies,
-      // An incoming publisher belongs to this same copy. Its aliases can
-      // occur before the publishing Block, even in a frozen container.
-      prepareAliases(allocate) {
-        for (const plan of incomingAliases || [])
-          for (const [original, target] of plan)
-            if (incoming.has(target)) plan.set(original, allocate(target));
-      },
-      edgeCopies:
-        scoped &&
-        cloneGraph.scopedAliases(
-          scoped,
-          records,
-          parents,
-          registries,
-          fields,
-          (record, role) => role === 'Mixin' && roots.has(record),
-        ),
-      sharedCopies: {
-        has: (value) => aliases?.has(value) || shared(value),
-        get(value) {
-          if (aliases?.has(value)) return aliases.get(value);
-          if (shared(value)) return value;
-        },
-      },
-      sourceRegistries: registries,
-      copied(original, copy) {
-        if (context.sourceState.rootDeclarations.has(original))
-          context.sourceState.rootDeclarations.add(copy);
-        if (registries.has(original)) {
-          ownedRegistries.add(copy);
-          bindings.set(copy, original);
-        }
-      },
-      compilationContext: context.compilation,
-      location: nodeLocation(invocation, context.sourceState.options),
-      detail: 'taking ownership of immutable syntax output',
-      extensible: (record) => records.has(record),
-      materialize: (record) => cloneGraph.materializedFields(record, fields),
-      property(record, key, descriptor) {
-        if (
-          (records.get(record) === 'Filter' &&
-            filterFields.Filter.destinations.has(key)) ||
-          (key === sourceRegistry &&
-            (records.get(record) === 'Mixin' ||
-              records.get(record) === 'Block'))
-        )
-          descriptor.configurable = true;
-        return true;
-      },
-    });
-    // A structural getter can return different objects on separate reads.
-    // Check the exact retained graph against the roles accepted at preflight.
-    const {records: actual, accepted: owned} = validateCopy(ast);
-    let changed = actual.size !== records.size;
-    for (const [record, role] of records)
-      if (actual.get(copies.get(record)) !== role) changed = true;
-    if (changed)
-      throw error(
-        'INVALID_FILTER_OUTPUT',
-        'Syntax filter structural fields changed while taking ownership of its output',
-        nodeLocation(invocation, context.sourceState.options),
-      );
-    // A reference to a document registry can occur solely in application
-    // data. Keep the ownership boundary even without a publishing node.
-    const owner = {};
-    for (const [original, copy] of copies) {
-      if (registries.has(original)) continue;
-      syntaxOwners.set(copy, owner);
-      const prototype = Object.getPrototypeOf(copy);
-      if (prototype && prototype !== Object.getPrototypeOf(original))
-        syntaxOwners.set(prototype, owner);
-    }
-    records = actual;
-    accepted = owned;
-  } else if (registries) {
-    for (const registry of registries) ownedRegistries.add(registry);
-  }
-  const input = context.inputs.view(invocation);
-  function inheritLocation(record, projected) {
-    const location = nodeCoordinates(record, input, projected);
+// Parser-created nodes may omit coordinates on annotations. They belong
+// to this pass, so fill in missing locations directly after validation.
+function inheritGeneratedLocations(records, fallback, context) {
+  for (const record of records.keys()) {
+    const location = nodeCoordinates(record, fallback);
     for (const field of locationFields) {
       const value = record[field];
       if (
         location[field] != null &&
         (value == null || (field === 'filename' && value !== location.filename))
       ) {
-        const descriptor = Object.getOwnPropertyDescriptor(record, field);
-        // A snapshot taken before this attachment already owns these fields.
-        if (validateCopy && !copies && !changes.has(record))
-          context.rollback.locations.push({record, field, descriptor});
-        Object.defineProperty(record, field, {
-          configurable: true,
-          enumerable: descriptor?.enumerable ?? true,
-          writable: true,
-          value: location[field],
-        });
+        record[field] = location[field];
         context.inputs.project(record, field, location[field]);
       }
     }
   }
-  for (const [record, role] of records) {
-    if (parents) {
-      const parent = parents.get(record);
-      ownRecord(context.ownedNodes, record, parent);
-      context.inputs.add(record, role, parent, accepted);
-    }
-    // A mutable syntax result transfers the invocation itself. Its metadata
-    // can still belong to a private graph from an earlier public pass.
-    if (validateCopy && !copies && filterFields[role]?.outputs)
-      context.sourceState.fixed.add(record);
-    if (!validateCopy) inheritLocation(record);
-    // Fresh syntax text has no authored body. A previously finalized
-    // scalar retains its own origin, subject to the usual value check.
-    if (validateCopy && !(role === 'Text' && Object.hasOwn(record, scalarBody)))
-      context.inputOrigins.set(record, null);
-  }
-  return {ast, records, inheritLocation, accepted};
 }
 
-function createSourceState(options, root, retained, ownedRegistries) {
-  // A syntax result can refer to the output destination before it has
-  // any entries. An incoming Block still owns its own publisher.
-  const output = new WeakSet();
-  const current = options.sources;
-  if (
-    current &&
-    (typeof current === 'object' || typeof current === 'function')
-  ) {
-    output.add(current);
-    const table = Object.getOwnPropertyDescriptor(
-      current,
-      generatedSourceOrigins,
-    )?.value;
-    if (table && typeof table === 'object') output.add(table);
-  }
-  return {
-    output,
-    next: 1,
-    root,
-    retained,
-    fixed: new WeakSet(),
-    replacements: new Map(),
-    rootDeclarations: new WeakSet(),
-    ownedRegistries,
-    options,
-    optionsSourcesDescriptor: Object.getOwnPropertyDescriptor(
-      options,
-      'sources',
-    ),
-    entries: [],
-    completedSources: new Set(),
-    originDescriptors: [],
-  };
-}
-
-// When the new root registry moves a retained source, coordinates inherited
-// from the old root must move with it. A nested publisher keeps its local
-// names only while it keeps its map. Final schema validation supplies the
-// coordinates it accepted, including those on attributes and definitions.
-function rootSourceProjection(state, fields) {
-  const {root, retained, options, fixed} = state;
-  if (!root) return;
-  // A pass can create its first registry and copy it again before the
-  // root has a binding. Follow the actual destinations of those writes.
-  // A map still published by a nested Block keeps its own declarations.
+// Replacing a retained document map can rename an earlier generated
+// source. Move only compiler-owned bindings and their coordinates. An
+// independently published child Block keeps its own input scope.
+function rootSourceProjection(state) {
+  const {root, retained, options} = state;
+  if (!retained) return;
   const locations = options[filterLocations];
-  const displaced = new Set();
-  const surviving = new Set();
-  const replacedTables = new Map();
-  for (const [sources, origins] of state.replacements) {
-    if (sources !== retained && locations.publisher(sources))
-      surviving.add(sources);
-    else displaced.add(sources);
-    if (origins) replacedTables.set(origins, sources);
-  }
-  for (const {sources, previous} of state.originDescriptors)
-    if (previous) replacedTables.set(previous, sources);
-  if (
-    (!retained || options.sources === retained) &&
-    !state.replacements.size &&
-    !replacedTables.size
-  )
-    return;
-  fixed.add(root);
   const occurrences = [];
-  const attachments = syntaxAttachments();
-  const references = new Map();
-  const prototype = Symbol('prototype');
+
   function remap(node, key, value, context) {
     if (value === undefined) return;
     const descriptor = Object.getOwnPropertyDescriptor(node, key);
@@ -833,292 +437,51 @@ function rootSourceProjection(state, fields) {
         nodeLocation(node, options),
       );
     rememberNode(node, context);
-    if (key === prototype) {
-      cloneGraph.installPrototype(
-        node,
-        value,
-        (context.rollback.prototypes ??= new Map()),
-      );
-    } else if (descriptor && Object.hasOwn(descriptor, 'value'))
+    if (descriptor && Object.hasOwn(descriptor, 'value'))
       Object.defineProperty(node, key, {value});
     else writeFilterField(node, key, value);
   }
-  // A frozen metadata property, a Map key or a cycle can all refer to the
-  // map through the same graph as the declaration. Project that graph once
-  // with the final substitutions. Keep separately accepted children shared.
-  function projectSyntax(context, sources) {
-    const owned = new Set();
-    const edges = [];
-    const lists = new Set();
-    for (const {node} of occurrences) {
-      // A root or transferred invocation keeps its own data and native
-      // stack edges even when admission never needed to make a copy.
-      if (fixed.has(node) || syntaxOwners.has(node)) owned.add(node);
-      // Even an empty list may carry its own metadata and appear in more
-      // than one field. Use every validated attachment, including new lists
-      // inserted between passes and accessor-backed structural fields.
-      for (const key of attachments.get(node)) {
-        const value = cloneGraph.readField(node, key, fields);
-        if (Array.isArray(value)) {
-          lists.add(value);
-          if (syntaxOwners.has(value)) owned.add(value);
-        } else if (!syntaxOwners.has(value)) continue;
-        edges.push({parent: node, key, value});
-      }
-    }
-    const aliases = new Map();
-    const publishedOrigins = locations.readOrigins(sources);
-    function alias(plan, registry) {
-      plan.set(registry, sources);
-      const origins = locations.readOrigins(registry);
-      if (origins) plan.set(origins, publishedOrigins);
-    }
-    if (retained) alias(aliases, retained);
-    for (const registry of displaced) aliases.set(registry, sources);
-    // An independently published intermediate registry can itself have
-    // replaced its table. Keep the alias with that exact publisher.
-    for (const [table, registry] of replacedTables) {
-      const local = registry !== retained && locations.publisher(registry);
-      aliases.set(
-        table,
-        local ? locations.readOrigins(registry) : publishedOrigins,
-      );
-    }
-    const plans = {shared: aliases};
-    for (const [registry, groups] of references)
-      planDeclarationAliases(plans, registry, groups, alias);
-    // A surviving destination also serves an independent Block. Redirect
-    // only references in the document scope and its own declarations.
-    if (surviving.size) {
-      const plan = new Map();
-      for (const registry of surviving) plan.set(registry, sources);
-      for (const [table, registry] of replacedTables)
-        if (surviving.has(registry)) plan.set(table, publishedOrigins);
-      plans.scoped ??= new Map();
-      plans.scoped.set(root, plan);
-      for (const {node} of occurrences)
-        if (
-          state.rootDeclarations.has(node) &&
-          surviving.has(locations.roots.get(node))
-        )
-          plans.scoped.set(node, plan);
-    }
-    const {scoped} = plans;
-    // Work backwards from the substituted maps. Copy only the parts of
-    // the private graph that lead to one, keeping unrelated data intact.
-    // Roots and rewritten invocations stay in place even in metadata cycles.
-    // Discover references through the same accepted fields and list bounds
-    // that the published graph will expose.
-    const materialize = (record) =>
-      cloneGraph.materializedFields(record, fields);
-    if (scoped) {
-      // A declaration may have gained an ordinary wrapper between passes.
-      // Carry its scope through every structural edge, but discover metadata
-      // only on the private records and the fixed receivers being projected.
-      const records = new Map();
-      const declarations = new WeakMap();
-      for (const {node, type, parent, publisher} of occurrences) {
-        const declaration =
-          scoped.has(node) ||
-          (surviving.size && type === 'Block' && publisher) ||
-          (type === 'Mixin' && locations.roots.get(node))
-            ? node
-            : declarations.get(parent?.node);
-        declarations.set(node, declaration);
-        if (owned.has(node)) records.set(node, type);
-      }
-      // A caller-owned wrapper can retain an owned list. Start discovery
-      // from the accepted attachment so that the list receives every
-      // incoming scope without traversing the wrapper's application data.
-      for (const edge of edges) {
-        if (owned.has(edge.parent) || !owned.has(edge.value)) continue;
-        declarations.set(edge, declarations.get(edge.parent));
-        records.set(edge, undefined);
-      }
-      cloneGraph.scopedAliases(
-        scoped,
-        records,
-        declarations,
-        {has: (value) => aliases.has(value) || !syntaxOwners.has(value)},
-        fields,
-        (node) => declarations.get(node) === node,
-      );
-    }
-    const affected = new Set();
-    const parents = new Map();
-    const owns = (value) => syntaxOwners.has(value) || aliases.has(value);
-    function follow(parent, value, key, stack) {
-      // A scoped edge changes its owner. Marking its target would redirect
-      // unrelated references to the same registry or origin table.
-      const target = scoped?.get(parent)?.get(value);
-      if (target && target !== value) {
-        if (fixed.has(parent)) edges.push({parent, key, value, stack, target});
-        else affected.add(parent);
-        return;
-      }
-      if (!owns(value) && !lists.has(value)) return;
-      if (syntaxOwners.has(value) && !aliases.has(value)) owned.add(value);
-      if (fixed.has(parent)) {
-        if (key !== undefined || stack) edges.push({parent, key, value, stack});
-        return;
-      }
-      if (!parents.has(value)) parents.set(value, new Set());
-      parents.get(value).add(parent);
-    }
-    for (const {parent, value} of edges)
-      if (owned.has(parent)) follow(parent, value);
-    for (const list of lists) {
-      const length = cloneGraph.readField(list, 'length', fields);
-      for (let i = 0; i < length; i++)
-        follow(list, cloneGraph.readField(list, String(i), fields));
-    }
-    const prototypes = new WeakMap();
-    const nativeStacks = cloneGraph.stackReferences(follow);
-    for (const value of owned) {
-      follow(value, Object.getPrototypeOf(value), prototype);
-      if (fixed.has(value)) {
-        // Discover the visible native stack independently of its storage.
-        // Leave application getters and their descriptors alone.
-        const stack = cloneGraph.visibleStack(value, prototypes, materialize);
-        if (stack) nativeStacks.visit(value, stack);
-        const keys = attachments.get(value);
-        for (const key of Reflect.ownKeys(value)) {
-          if ((value === root && key === sourceRegistry) || keys.includes(key))
-            continue;
-          const descriptor = Object.getOwnPropertyDescriptor(value, key);
-          follow(value, descriptor.value, key);
-        }
-      } else {
-        for (const child of cloneGraph.objectReferences(
-          value,
-          prototypes,
-          materialize,
-          undefined,
-          nativeStacks.visit,
-        ))
-          follow(value, child);
-      }
-    }
-    for (const [value, replacement] of aliases)
-      if (value !== replacement) affected.add(value);
-    for (const value of affected)
-      for (const parent of parents.get(value) || []) affected.add(parent);
 
-    const copies = new Map(aliases);
-    const stacks = new Map();
-    const shared = (value) => aliases.has(value) || !affected.has(value);
-    for (const {parent, key, value, stack, target} of edges) {
-      if (affected.has(parent) || (!target && !affected.has(value))) continue;
-      if (!target && !copies.has(value))
-        cloneGraph(value, {
-          copies,
-          edgeCopies: scoped,
-          sharedCopies: {
-            has: shared,
-            get: (value) =>
-              aliases.get(value) || (shared(value) ? value : undefined),
-          },
-          compilationContext: context.compilation,
-          location: nodeLocation(parent, options),
-          detail: 'publishing syntax source aliases',
-          stackLayers: nativeStacks.layers,
-          materialize,
-        });
-      const replacement = target || copies.get(value);
-      if (stack) stacks.set(parent, {value, replacement});
-      else remap(parent, key, replacement, context);
-    }
-    // Install all projected prototypes before deciding where a stack lives.
-    cloneGraph.publishStacks(stacks, {
-      save(record, restore) {
-        // Restoring property descriptors cannot undo private receiver state.
-        rememberNode(record, context).restoreStack ??= restore;
-      },
-      install(record, layer) {
-        remap(record, prototype, layer, context);
-        syntaxOwners.set(layer, syntaxOwners.get(record));
-      },
-    });
-    return copies;
-  }
-  // Validation and composition can both materialize a provider that edits
-  // an earlier registration. Choose once for both aliases and coordinates.
-  function selectPublishers() {
-    for (const entry of occurrences) {
-      const {node, type} = entry;
-      if (type !== 'Mixin' && type !== 'Block') continue;
-      entry.publisher = locations.rootFor(node, type);
-      const registry = locations.roots.get(node);
-      if (type !== 'Mixin' || !registry || registry === retained) continue;
-      if (displaced.has(registry)) {
-        // An implicit root only becomes a publisher at the end of the pass.
-        entry.publisher ??= registry;
-        continue;
-      }
-      const target = entry.publisher === retained ? retained : undefined;
-      if (!references.has(registry)) references.set(registry, new Map());
-      const groups = references.get(registry);
-      if (!groups.has(target)) groups.set(target, []);
-      groups.get(target).push(node);
-    }
-  }
   return {
-    fields,
-    // The validator captures coordinates and incoming fields on occurrences.
     add() {},
-    attachment: attachments.add,
     occurrence(entry) {
       occurrences.push(entry);
     },
     publish(context) {
-      const view = retained
-        ? locations.publicationSources(retained)
-        : {sources: options.sources};
-      selectPublishers();
+      const view = locations.publicationSources(retained);
       const names = view.carrierNames?.get(retained);
-      const copies = projectSyntax(context, view.sources);
-      const inherited = new WeakSet();
       for (const entry of occurrences) {
         if (entry.role === 'MixinParameter') continue;
-        const {node: original, coordinates, type} = entry;
-        const node = copies?.get(original) || original;
-        const own = entry.publisher;
-        // Extractable declarations and reaccepted outputs from this root
-        // follow its new map even when only a source override changed.
-        if (
-          own &&
-          (own === retained ||
-            displaced.has(own) ||
-            (surviving.has(own) && state.rootDeclarations.has(original))) &&
-          original !== root &&
-          (type === 'Mixin' ||
-            (type === 'Block' &&
+        const {node, coordinates, type, parent} = entry;
+        const own =
+          type === 'Block' || type === 'Mixin'
+            ? locations.rootFor(node, type)
+            : undefined;
+        entry.local = parent?.local;
+        if (node !== root && own) {
+          if (
+            own === retained &&
+            !entry.local &&
+            (type === 'Mixin' ||
               hasGeneratedSource(
-                original,
+                node,
                 retained,
                 coordinates?.filename,
                 locations.readOrigins,
-              )))
-        )
-          remap(node, sourceRegistry, view.sources, context);
-        // Project descendants exactly when their final publisher received
-        // the replacement map. An independently attached child can still
-        // retain the previous registry and its original local coordinates.
-        if (original !== root) {
-          if (own) {
-            if (
-              Object.getOwnPropertyDescriptor(node, sourceRegistry)?.value !==
-              view.sources
-            )
-              continue;
-          } else if (!inherited.has(entry.parent)) continue;
-        }
-        inherited.add(entry);
+              ))
+          ) {
+            remap(node, sourceRegistry, view.sources, context);
+          } else {
+            if (type === 'Block') entry.local = own === retained;
+            continue;
+          }
+        } else if (node !== root && !parent?.inherited) continue;
+        entry.inherited = true;
         const filename = names?.get(coordinates?.filename);
         remap(node, 'filename', filename, context);
         if (type === 'Block') {
           const remember = (location) => rememberNode(location, context);
-          if (sourceRegistries.isGeneratedBinding(original, retained))
+          if (sourceRegistries.isGeneratedBinding(node, retained))
             sourceRegistries.bindGeneratedSource(node, view.sources, remember);
           sourceRegistries.acceptGeneratedAllocation(
             node,
@@ -1136,14 +499,6 @@ function rootSourceProjection(state, fields) {
           );
       }
       return view.sources;
-    },
-    publishOrigins(context) {
-      // A writable registry can replace a frozen origin table in place.
-      if (!replacedTables.size) return;
-      locations.readOrigins(retained);
-      locations.refreshEntries();
-      selectPublishers();
-      projectSyntax(context, retained);
     },
   };
 }
@@ -1184,138 +539,13 @@ function hasGeneratedSource(record, registry, filename, readOrigins) {
   );
 }
 
-// A reaccepted output inherits its original registration across copies and
-// local renames. Only give it a separate publisher if freshly authored syntax
-// needs a new scope. Otherwise it still follows replacements of the root map.
-function syntaxSources(node, records, parents, locations, context) {
-  return locations.syntaxSources(
-    node,
-    records,
-    context.sourceState.completedSources,
-    {
-      remember: (location) => rememberNode(location, context),
-      publish(record, registry, declaration) {
-        // Only Blocks publish. If a direct declaration body needs a private
-        // map, put its original node inside a transparent Block.
-        let block = record;
-        if (declaration) {
-          block = {type: 'Block', nodes: [record], ...nodeCoordinates(record)};
-          rememberNode(declaration, context);
-          writeFilterField(declaration, 'block', block);
-          context.inputs.project(declaration, 'block', block);
-          context.inputs.wrap(block, declaration);
-          const children = context.ownedNodes.get(declaration);
-          children[children.indexOf(record)] = block;
-          context.ownedNodes.set(block, [record]);
-          parents.set(block, declaration);
-          parents.set(record, block);
-        } else rememberNode(record, context);
-        locations.roots.set(block, registry);
-        retainBlockSources(block, registry, locations, parents.get(block));
-        context.inputs.project(block, sourceRegistry, registry);
-        return block;
-      },
-      project(record, role, names) {
-        const filename = names.get(record.filename);
-        if (filename !== undefined) {
-          rememberNode(record, context);
-          writeFilterField(record, 'filename', filename);
-          context.inputs.project(record, 'filename', filename);
-        }
-        if (role === 'Text')
-          sourceRegistries.remapScalarBody(record, names, (location) =>
-            rememberNode(location, context),
-          );
-      },
-    },
-  );
-}
-
 function assertCanRetainSources(root, node, options) {
-  if (
-    canCarrySources(root) ||
-    (Object.isExtensible(options.sources) &&
-      root[sourceRegistry] === options.sources)
-  )
-    return;
+  if (canCarrySources(root)) return;
   throw error(
     'INVALID_AST',
     'Cannot retain generated sources on the filter root',
     nodeLocation(node, options),
   );
-}
-
-// A callback can run another public pass on the same registry. Keep the
-// writer of each live key until its pass finishes, including when a deleted
-// name is reused for an independent registration.
-const pendingSourceWrites = new WeakMap();
-
-function rememberSourceWrite(target, entry) {
-  let writes = pendingSourceWrites.get(target);
-  if (!writes) pendingSourceWrites.set(target, (writes = new Map()));
-  writes.set(entry.identity, entry);
-  entry.targets.push(target);
-}
-
-function finishSourceWrites(state, rollback = false) {
-  for (let index = state.entries.length - 1; index >= 0; index--) {
-    const entry = state.entries[index];
-    const {sources, identity} = entry;
-    for (const target of entry.targets) {
-      const writes = pendingSourceWrites.get(target);
-      if (writes?.get(identity) !== entry) continue;
-      writes.delete(identity);
-      if (!writes.size) pendingSourceWrites.delete(target);
-      if (!rollback) continue;
-      if (target === sources) {
-        if (!sourceRegistries.hasPhysicalSource(sources, identity))
-          Reflect.deleteProperty(sources, identity);
-        sourceRegistries.forgetScalarInput(sources, identity);
-      } else {
-        Reflect.deleteProperty(target, identity);
-        sourceRegistries.rememberTerminal(target, identity);
-      }
-    }
-    if (rollback) sourceRegistries.markChanged(sources);
-  }
-}
-
-function restoreSourceState(state) {
-  finishSourceWrites(state, true);
-  for (let index = state.originDescriptors.length - 1; index >= 0; index--) {
-    const record = state.originDescriptors[index];
-    // Another public filter pass can commit to this same registry from a
-    // callback. Leave its active table and independently registered keys live.
-    if (
-      Object.getOwnPropertyDescriptor(record.sources, generatedSourceOrigins)
-        ?.value !== record.origins ||
-      Reflect.ownKeys(record.origins).some(
-        (key) => !record.previous || !Object.hasOwn(record.previous, key),
-      )
-    )
-      continue;
-    if (record.descriptor) {
-      // A callback can make the installed descriptor permanent. As for
-      // key deletion above, continue restoring the other registrations
-      // and keep the failure that caused this rollback.
-      Reflect.defineProperty(
-        record.sources,
-        generatedSourceOrigins,
-        record.descriptor,
-      );
-    } else {
-      Reflect.deleteProperty(record.sources, generatedSourceOrigins);
-    }
-  }
-
-  Reflect.deleteProperty(state.options, 'sources');
-  if (state.optionsSourcesDescriptor) {
-    Object.defineProperty(
-      state.options,
-      'sources',
-      state.optionsSourcesDescriptor,
-    );
-  }
 }
 
 function rememberNode(node, context) {
@@ -1334,7 +564,6 @@ function rememberNode(node, context) {
 
 function rollbackFilterPass(context) {
   restoreBinaryInputs(context.rollback.buffers);
-  for (const restore of context.rollback.prototypes?.values() || []) restore();
   for (let index = context.rollback.nodes.length - 1; index >= 0; index--) {
     const record = context.rollback.nodes[index];
     for (const key of Reflect.ownKeys(record.node)) {
@@ -1343,16 +572,9 @@ function rollbackFilterPass(context) {
       }
     }
     Object.defineProperties(record.node, record.descriptors);
-    record.restoreStack?.();
-  }
-  for (let index = context.rollback.locations.length - 1; index >= 0; index--) {
-    const {record, field, descriptor} = context.rollback.locations[index];
-    if (descriptor) Object.defineProperty(record, field, descriptor);
-    else Reflect.deleteProperty(record, field);
   }
   for (let index = context.rollback.lazyReads.length - 1; index >= 0; index--)
     context.rollback.lazyReads[index]();
-  restoreSourceState(context.sourceState);
 }
 
 function readIncludeText(file, context) {
@@ -1552,44 +774,14 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     authoredOrigin = next;
   }
 
-  // Input lookup can change the writable destination for either map.
-  const {
-    registry: sources,
-    descriptor,
-    table,
-  } = locations.registrationDestination(current);
-  if (current !== sources) state.replacements.set(current, accepted);
-  options.sources = sources;
-  let origins = table;
-  if (!descriptor || origins == null || !Object.isExtensible(origins)) {
-    const previous = origins;
-    origins = sourceRegistries.copyEntries(Object.create(null), previous);
-    // A copied origin still belongs to the pass that registered it, even
-    // when a nested pass made the copy and commits its own keys here.
-    for (const entry of pendingSourceWrites.get(previous)?.values() || [])
-      if (entry.sources === sources && Object.hasOwn(origins, entry.identity))
-        rememberSourceWrite(origins, entry);
-    state.originDescriptors.push({
-      sources,
-      previous,
-      origins,
-      descriptor,
-    });
-    Object.defineProperty(sources, generatedSourceOrigins, {
-      configurable: true,
-      value: origins,
-    });
-    sourceRegistries.markChanged(sources);
-    if (state.ownedRegistries.has(sources)) state.ownedRegistries.add(origins);
-  }
-  state.output.add(sources);
-  state.output.add(origins);
-
-  locations.reserveOrigins(
-    inputRegistry,
-    inputOrigins,
-    table !== accepted ? table : undefined,
-  );
+  // The supplied registry is input. Copy its descriptors on the first
+  // generated write, keeping lazy source readers bound to the caller.
+  // Later writes stay private to this filter pass.
+  if (!state.generated && !state.retained)
+    options.sources = locations.outputSources(current);
+  const sources = options.sources;
+  const origins = locations.readOrigins(sources);
+  locations.reserveOrigins(inputRegistry, inputOrigins);
   const origin = filename || '<anonymous>';
   const line = input.line ?? '?';
   const column = input.column ?? '?';
@@ -1603,10 +795,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     Object.prototype.hasOwnProperty.call(origins, identity) ||
     (retained && Object.hasOwn(retained, identity))
   );
-  const entry = {sources, origins, identity, targets: []};
-  state.entries.push(entry);
-  rememberSourceWrite(sources, entry);
-  rememberSourceWrite(origins, entry);
+  state.generated = true;
   writeFilterField(sources, identity, result);
   // Identity retains the immediate invocation; warning ownership uses the
   // terminal authored source even through several generated filter levels.
@@ -1626,9 +815,9 @@ function registerGeneratedSource(result, name, invocation, options, state) {
 // emits the frame when `source` is a non-empty string containing the line
 // (see packages/error/index.js). `options.sources` is the loader-populated
 // filename→source map; `options.source` is the entry-file source.
-function nodeCoordinates(node, fallback, projected) {
+function nodeCoordinates(node, fallback) {
   const local = node?.filename;
-  const filename = !local || local === projected ? fallback?.filename : local;
+  const filename = local || fallback?.filename;
   const origin = filename === fallback?.filename ? fallback : undefined;
   return {
     line: node ? node.line ?? origin?.line : 0,
@@ -1885,7 +1074,7 @@ function validateFilterType(resolved, name, node, options) {
   ) {
     throw error(
       'MISSING_FILTER_TYPE',
-      `Filter '${name}' must declare a type (text, html, pugneum, or syntax)`,
+      `Filter '${name}' must declare a type (text, html, or pugneum)`,
       nodeLocation(node, options),
     );
   }
@@ -1897,7 +1086,7 @@ function validateFilterType(resolved, name, node, options) {
       'INVALID_FILTER_TYPE',
       `Filter '${name}' has unknown type '${thrownDetail(
         resolved.type,
-      )}' (must be text, html, pugneum, or syntax)`,
+      )}' (must be text, html, or pugneum)`,
       setupLocation(node, options),
     );
   }
@@ -1929,16 +1118,6 @@ function validateStringOutput(result, name, type, node, options) {
     throw error(
       'INVALID_FILTER_OUTPUT',
       `Filter '${name}' (type ${type}) must return a string`,
-      nodeLocation(node, options),
-    );
-  }
-}
-
-function validateArrayOutput(result, name, type, node, options) {
-  if (!Array.isArray(result)) {
-    throw error(
-      'INVALID_FILTER_OUTPUT',
-      `Filter '${name}' (type ${type}) must return an array of AST nodes`,
       nodeLocation(node, options),
     );
   }
@@ -2007,8 +1186,6 @@ function rewriteFilter(node, type, value, context, {location, accepted} = {}) {
   const role = context.inputs.view(node).type;
   const {remove, lineFlag} = filterFields[role].outputs[type];
   const scalar = type === 'text' || type === 'html';
-  // A consumed invocation can return through a later syntax callback.
-  // Remove inputs now so reuse follows ordinary property lookup and writes.
   rememberNode(node, context);
   for (const key of remove)
     if (!Reflect.deleteProperty(node, key))
@@ -2058,7 +1235,6 @@ function applyFilterResult(
         mixinContext,
       );
       const ast = generated.ast;
-      context.enteredFilters.get(node).generated = generated.filename;
       const locations = options[filterLocations];
       const enclosing = locations.owners.get(node);
       // Reparsed output keeps its known source even if a moved declaration
@@ -2096,7 +1272,7 @@ function applyFilterResult(
         line: 1,
         column: 1,
       };
-      acceptGeneratedOutput(ast, candidate, generatedLocation, context, false);
+      inheritGeneratedLocations(candidate.records, generatedLocation, context);
       // A newly parsed source belongs to this pass's registry, even inside
       // independently retained syntax. Keep the carrier on the rewritten
       // Block, or on the parser's own Block if the invocation cannot hold it.
@@ -2123,10 +1299,6 @@ function applyFilterResult(
           configurable: true,
           value: options.sources,
         });
-        // Sharing a registry with an unrelated Block does not make that
-        // Block the owner of this declaration.
-        if (!enclosing && !foreign && !wrap)
-          context.sourceState.rootDeclarations.add(record);
         // This binding was installed after preflight. A later callback can
         // still move the registry before the declaration leaves this pass.
         locations.bindDeclaration(record, options.sources);
@@ -2147,106 +1319,13 @@ function applyFilterResult(
         );
       break;
     }
-    case 'syntax': {
-      validateArrayOutput(result, name, type, node, options);
-      const fields = new Map();
-      const registries = new Set();
-      const locations = options[filterLocations];
-      // Only coordinate inheritance compares the pre-copy bindings. Reads
-      // after acceptance always use the live publisher in the accepted tree.
-      const bindings = new WeakMap();
-      const parents = new WeakMap();
-      const syntax = {
-        fields,
-        registries,
-        bindings,
-        attachments: syntaxAttachments(),
-        parents,
-        filename: invocation.filename,
-        local: (carrier) =>
-          locations.sameSource(node, bindings.get(carrier) || carrier),
-      };
-      const validate = (output, schemaFields) =>
-        validateGeneratedAst(
-          output,
-          name,
-          type,
-          node,
-          options,
-          context,
-          nodeDepth,
-          mixinContext,
-          schemaFields,
-          schemaFields && registries,
-          syntax,
-        );
-      const candidate = validate(result, fields);
-      context.compilation.charge(
-        'astNodes',
-        candidate.records.size + 1,
-        nodeLocation(node, options),
-        `accepting AST output from filter '${name}'`,
-      );
-      // Annotation fields such as a mixin parameter's coordinates are
-      // first read when planning the owned copy. They are still supplied
-      // by the syntax callback and can change the invocation's provider.
-      try {
-        syntax.projection = syntaxProjection(
-          result,
-          candidate.records,
-          fields,
-          syntax.attachments,
-        );
-      } catch (cause) {
-        throw invalidGeneratedAst(cause, name, type, node, options);
-      }
-      locations.afterCallback();
-      const {ast, records, inheritLocation, accepted} = acceptGeneratedOutput(
-        result,
-        candidate,
-        node,
-        context,
-        validate,
-        syntax,
-      );
-      locations.addSyntax(records, parents);
-      // A local key identifies a source only inside its publisher. Restore
-      // projected echoes and fill missing coordinates under the same binding.
-      // Parameter locations are annotations in their declaration's scope.
-      for (const [record, role] of records) {
-        const scope = role === 'MixinParameter' ? parents.get(record) : record;
-        if (syntax.local(locations.owners.get(scope)))
-          inheritLocation(record, invocation.filename);
-      }
-      const sources = syntaxSources(node, records, parents, locations, context);
-      const wrap =
-        sources &&
-        (node === context.sourceState.root || !canCarrySources(node));
-      const block = wrap
-        ? {
-            type: 'Block',
-            nodes: ast,
-            ...nodeCoordinates(context.inputs.view(node)),
-          }
-        : node;
-      if (wrap) ownRecord(context.ownedNodes, block, node);
-      rewriteFilter(node, type, wrap ? [block] : ast, context, {accepted});
-      if (wrap) context.inputs.wrap(block, node);
-      if (sources) {
-        retainBlockSources(block, sources, locations, wrap ? node : undefined);
-        sourceRegistries.bindGeneratedSource(block, sources, (location) =>
-          rememberNode(location, context),
-        );
-      }
-      break;
-    }
     default:
       // validateFilterType runs before every applyFilterResult call, so this
       // is unreachable in normal flow; guard it so the dispatcher is
       // self-defending if a new call path forgets that ordering.
       throw error(
         'INVALID_FILTER_TYPE',
-        `Filter '${name}' has unknown type '${type}' (must be text, html, pugneum, or syntax)`,
+        `Filter '${name}' has unknown type '${type}' (must be text, html, or pugneum)`,
         nodeLocation(node, options),
       );
   }
@@ -2256,15 +1335,14 @@ function applyFilterResult(
 // options object is threaded through (overriding only the per-source bits) so
 // that lexer/parser options such as `warnings` reach this re-lex the same way
 // they reach the loader's re-lex of included files. lexer/parser are required
-// lazily so a build using no pugneum/syntax filters never loads them.
+// lazily so a build using no pugneum filters never loads them.
 //
 // When this structured result remains in the AST, reference/footnote/toc nodes
 // reach the document-level resolve pass that runs after filtering. A structured
 // inner result is instead checked and serialized by getBodyAsTypedValue before that
 // pass; document-global constructs are rejected at that explicit boundary. A
 // loader construct (include/extends/raw-include) cannot be resolved downstream
-// because loading already ran. Both this parsed tree and direct syntax output
-// pass through validateGeneratedAst before insertion.
+// because loading already ran. Validate the parsed tree before insertion.
 function parsePugneum(result, name, node, options, sourceState, mixinContext) {
   const lex = require('pugneum-lexer');
   const parse = require('pugneum-parser');
@@ -2350,9 +1428,6 @@ function leaveFilter(node, context) {
   const entry = context.enteredFilters.get(node);
   if (!entry) return;
   context.enteredFilters.delete(node);
-  // A syntax result can still refer to any active generated ancestor.
-  if (entry.generated)
-    context.sourceState.completedSources.add(entry.generated);
   const removed = context.filterStack.pop();
   if (removed !== entry) {
     throw new Error('Internal filter expansion stack mismatch');
@@ -2425,7 +1500,7 @@ function finalizeTypedFilterOutput(node, context) {
 
 function hasSourceChanges(context, options) {
   return (
-    context.sourceState.entries.length ||
+    context.sourceState.generated ||
     (context.sourceState.retained &&
       options[filterLocations].physicalOverlayChanged())
   );
@@ -2510,16 +1585,11 @@ function transformFilterTree(
       finalizeTypedFilterOutput(node, context);
   const projection =
     rootCall &&
-    rootSourceProjection(context.sourceState, context.inputs.output);
-  if (projection) {
+    hasSourceChanges(context, options) &&
+    rootSourceProjection(context.sourceState);
+  if (projection)
     validation[Symbol.for('pugneum.collectValidatedObjects')] = projection;
-    // A read-only root can finish without publishing a new map. Capture
-    // additional ownership fields only for an actual projection.
-    const fields = hasSourceChanges(context, options)
-      ? collectCloneFields
-      : collectValidatedFields;
-    validation[fields] = projection.fields;
-  } else if (rootCall && context.inputs.retainedCoordinates)
+  if (rootCall && context.inputs.retainedCoordinates)
     validation[collectValidatedFields] = context.inputs.output;
   walk.validate(rootCall ? ast : context.inputs.tree(ast), validation);
   return projection;
@@ -2540,15 +1610,9 @@ function applyFilters(ast, filters, options, context) {
     // Resolve it through the validated edges, even for a standalone mixin.
     const sourceRoot = readRoot('type') === 'Mixin' ? undefined : ast;
     const retained = sourceRoot && sourceRoot[sourceRegistry];
-    const remapRoot =
-      retained &&
-      ((overlay && retained !== overlay) || !Object.isExtensible(retained));
-    if (retained) {
-      // Both an independent overlay and a read-only retained map require
-      // a new root registry. Project the existing declarations in either case.
-      // Keep the overlay live for physical writes by filtered includes.
-      options.sources = remapRoot ? sourceRegistries.merge() : retained;
-    }
+    // A retained document can be the input to another compilation.
+    // Accumulate new output separately and compose the maps on success.
+    if (retained) options.sources = sourceRegistries.merge();
     const compilation = error.getCompilationContext(options);
     delete options.compilationLimits;
     options.compilationContext = compilation;
@@ -2557,45 +1621,29 @@ function applyFilters(ast, filters, options, context) {
     }
     const ownedNodes = new WeakMap();
     const files = [];
-    const ownedRegistries = new WeakSet();
     const inputs = filterInputs(fields);
     const locations = sourceRegistries.trackLocations(
       ast,
       options,
-      (record, key, accepted) => {
-        const value =
-          record === sourceRoot && key === sourceRegistry
-            ? retained
-            : cloneGraph.readField(
-                record,
-                key,
-                accepted || inputs.fields(record),
-              );
-        // During input validation the tracker can observe the table as soon
-        // as it receives the binding. Syntax candidates acquire ownership
-        // separately, once their actual copies have been selected.
-        if (accepted === fields && key === sourceRegistry && value)
-          ownedRegistries.add(value);
-        return value;
-      },
-      // Reusing a retained map for output does not make it an explicit
-      // downstream override of independently retained fragments.
+      (record, key, accepted) =>
+        record === sourceRoot && key === sourceRegistry
+          ? retained
+          : cloneGraph.readField(
+              record,
+              key,
+              accepted || inputs.fields(record),
+            ),
       overlay ?? null,
-      (registry, table) => {
-        if (ownedRegistries.has(registry) && typeof table === 'object')
-          ownedRegistries.add(table);
-      },
     );
     locations.input = inputs.view;
     Object.defineProperty(options, filterLocations, {value: locations});
-    // Save fixed receivers at admission. Whether they need projection can
-    // only be established after all callbacks and registrations have run.
-    const sourceState = createSourceState(
-      options,
-      sourceRoot,
+    const sourceState = {
+      root: sourceRoot,
       retained,
-      ownedRegistries,
-    );
+      options,
+      next: 1,
+      generated: false,
+    };
     // A saved input belongs to the Text value accepted at preflight.
     // Keep this snapshot separate from the final, rewritten graph.
     walk.validate(ast, {
@@ -2610,12 +1658,11 @@ function applyFilters(ast, filters, options, context) {
           inputs.add(record, role, parent);
           locations.add(
             record,
-            remapRoot && record === ast ? 'Block' : role,
+            retained && record === ast ? 'Block' : role,
             parent,
             fields,
           );
           ownRecord(ownedNodes, record, parent);
-          if (filterFields[role]?.outputs) sourceState.fixed.add(record);
           if (role === 'FileReference') files.push(record);
         },
       },
@@ -2637,7 +1684,6 @@ function applyFilters(ast, filters, options, context) {
         nodes: [],
         changes: new WeakMap(),
         lazyReads: [],
-        locations: [],
         buffers: new Map(),
         reads: new WeakMap(),
         files,
@@ -2827,9 +1873,8 @@ function applyFilters(ast, filters, options, context) {
           value: sources,
         });
         published = sources;
-      } else if (projection) projection.publishOrigins(context);
+      }
       if (published) sourceRegistries.publishAuthoredInput(ast, published);
-      finishSourceWrites(context.sourceState);
     }
     return ast;
   } catch (failure) {
@@ -2946,8 +1991,6 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
     const literal = !type && targetType === 'text' && child[literalText];
     // Previously finalized scalar output still has its original display text.
     // An edited node or a structure-to-HTML boundary keeps the current value.
-    // The edge consumes the original typed value. A subsequent syntax
-    // callback can transfer this same record back into the document.
     if (type) finalizeTypedFilterOutput(child, context);
     return {
       type,
@@ -3011,7 +2054,7 @@ function getBodyAsTypedValue(node, options, context, targetType, mixinContext) {
 }
 
 function serializeFilterBody(node, invocation, options, context, mixinContext) {
-  // Any non-Text node (a Block produced by a nested pugneum/syntax filter, or
+  // Any non-Text node (a Block produced by a nested pugneum filter, or
   // any other structured node) is rendered to its HTML serialization so a
   // string-consuming outer filter receives the inner output as HTML. Refuse
   // nodes whose meaning depends on the later document-wide linker pass rather

@@ -528,3 +528,91 @@ test('filtering a mixin commits the generated names selected inside its body', (
     }
   }
 });
+
+test('a nested render on a later pass reserves the existing generated frame', () => {
+  const pg = require('../');
+  const text = 'pre\n  | p Item\nimg(src=orig)\nmixin idle\n  p Unused';
+  const filename = 'host.pg';
+  const sources = {},
+    warnings = [];
+  const doc = generate(text, sources);
+  const [wrapper] = doc.nodes;
+  const [pre] = wrapper.nodes;
+  const original = wrapper.filename;
+  pre.type = 'Filter';
+  pre.name = 'piece';
+  filter(
+    doc,
+    {
+      piece: {
+        type: 'html',
+        filter(body, attrs) {
+          assert.equal(attrs.filename, original);
+          return pg.render(body, {
+            filename: attrs.filename,
+            sources,
+            warnings: [],
+          });
+        },
+      },
+    },
+    {sources},
+  );
+  assert.equal(sources[original], 'p Item');
+  assert.notEqual(wrapper.filename, original);
+  assert.equal(filter.sources(doc)[wrapper.filename], text);
+  assert.equal(
+    render(link.resolve(doc, {filename, warnings, sources})),
+    '<p>Item</p><img src="orig">',
+  );
+  assert.deepEqual(
+    warnings.map((w) => [w.code, w.filename, w.line, w.source]),
+    [
+      ['PUGNEUM:IMG_WITHOUT_ALT', wrapper.filename, 3, text],
+      ['PUGNEUM:UNUSED_MIXIN', wrapper.filename, 4, text],
+    ],
+  );
+});
+
+test('a reused filter root applies the new output allocation to its own coordinates', () => {
+  const pg = require('../');
+  const output = ':piece\n  p Inner\n:probe\nbr invalid';
+  for (const reuse of [false, true]) {
+    const [root] = parseAt(':old').nodes;
+    if (reuse) {
+      filter(root, {old: more});
+      delete root.nodes;
+    }
+    Object.assign(root, parseAt(':make').nodes[0]);
+    const sources = {};
+    let selected;
+    filter(
+      root,
+      {
+        make: {type: 'pugneum', filter: () => output},
+        piece: {
+          type: 'html',
+          filter(body, {filename}) {
+            return pg.render(body, {filename, sources, warnings: []});
+          },
+        },
+        probe: {
+          type: 'text',
+          filter(_, {filename}) {
+            selected = filename;
+            return '';
+          },
+        },
+      },
+      {sources},
+    );
+    assert.equal(filter.sources(root)[selected], output);
+    assert.equal(root.filename, selected);
+    assert.throws(() => render(root, {sources}), {
+      code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+      filename: selected,
+      line: 4,
+      source: output,
+    });
+  }
+});

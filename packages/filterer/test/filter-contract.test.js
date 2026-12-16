@@ -356,3 +356,95 @@ test('new declarations survive flattening under an independently filtered child'
     );
   }
 });
+
+test('ordinary generated children keep their registration under another publisher', () => {
+  const walk = require('pugneum-walker');
+  for (const outer of ['document', 'tag']) {
+    const doc = parse(outer === 'tag' ? 'main' : '');
+    const child = outer === 'tag' ? doc.nodes[0] : parse('');
+    if (outer === 'document') doc.nodes.push(child);
+    const body = outer === 'tag' ? child.block : child;
+    body.nodes.push(...parse(':seed').nodes);
+    apply(child, {seed: generate('p Prior')});
+    const original = apply.sources(child);
+    const source = 'br invalid';
+    body.nodes.push(...parse(':extra').nodes);
+    apply(doc, {extra: generate(source)});
+    const wrapper = body.nodes.pop();
+    body.nodes.push(...wrapper.nodes);
+    assert.equal(apply.sources(child), original);
+    assert.equal(apply.sources(doc)[wrapper.filename], source);
+    for (const tree of [
+      doc,
+      walk(doc, null, {clone: true}),
+      link.resolve(doc),
+      link.assemble(doc),
+    ]) {
+      assert.throws(() => render(tree), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        filename: wrapper.filename,
+        source,
+      });
+    }
+  }
+});
+
+test('filtering a generated fragment preserves the sources of its earlier children', () => {
+  for (const kind of ['tag', 'mixin', 'body']) {
+    const start = kind === 'tag' ? 'main' : 'mixin card';
+    const source = start + '\n  img(src=initial)';
+    const extra = 'img(src=new)';
+    const root = apply(parse(':make' + (kind === 'tag' ? '' : '\n+card')), {
+      make: generate(source),
+    });
+    const first = root.nodes[0].nodes[0];
+    first.block.nodes.push(...parse(':extra').nodes);
+    apply(kind === 'body' ? first.block : first, {extra: generate(extra)});
+    const pair = '<img src="initial"><img src="new">';
+    for (const result of [root, link.assemble(root)]) {
+      assert.equal(
+        images(result, [source, extra]),
+        kind === 'tag' ? '<main>' + pair + '</main>' : pair,
+      );
+    }
+  }
+});
+
+test('a standalone mixin can retain generated sources on a single-node body', () => {
+  const doc = parse('mixin card\n  main\n    :make\n+card');
+  const [card] = doc.nodes;
+  const [tag] = card.block.nodes;
+  card.block = tag;
+  const source = 'br invalid';
+  apply(card, {make: generate(source)});
+  const [wrapper] = tag.block.nodes;
+  tag.block.nodes = wrapper.nodes;
+  assert.equal(apply.sources(card), undefined);
+  assert.throws(() => render(link.resolve(doc)), {
+    code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+    filename: wrapper.filename,
+    source,
+  });
+});
+
+test('filtering a shared mixin body leaves its surrounding declaration with the document', () => {
+  const source = 'mixin card\n  p old';
+  for (const direct of [false, true]) {
+    const input = apply(parse(':make'), {make: generate(source)});
+    input.nodes = input.nodes[0].nodes;
+    input.nodes[0].block = apply(parse(':one'), {one: generate('p one')});
+    const root = link.assemble(input);
+    const [card] = root.nodes;
+    const original = apply.sources(card);
+    card.block.nodes.push(...parse(':two').nodes);
+    apply(direct ? card : card.block, {two: generate('p two')});
+    assert.equal(apply.sources(card), original);
+    card.block = parse('p replacement');
+    const warnings = [];
+    link.resolve(root, {filename, warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.source]),
+      [['PUGNEUM:UNUSED_MIXIN', source]],
+    );
+  }
+});

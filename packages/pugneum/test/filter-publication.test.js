@@ -946,3 +946,445 @@ test('a shared publisher can have a different enclosing source at each call', ()
     );
   }
 });
+
+test('variable substitutions keep the same generated frame as literal text', () => {
+  const pg = require('../');
+  for (const label of ['Value', '#{label}']) {
+    for (const shared of [false, true]) {
+      const source = 'mixin card(label)\n  main ' + label + '\n+card(Value)';
+      const doc = generate(source);
+      const [card] = doc.nodes[0].nodes;
+      if (shared) {
+        const [other] = parseAt('mixin other(label)\n  p Other').nodes;
+        other.block = card.block;
+        doc.nodes.push(other);
+      }
+      const sources = {};
+      const name = card.filename;
+      pg.render('p Side', {filename: name, sources, warnings: []});
+      const result = link.resolve(doc, {sources, warnings: []});
+      const [main] = result.nodes[0].nodes;
+      assert.notEqual(main.filename, name);
+      main.block.nodes.push(...parseAt(':more').nodes);
+      filter(main, {more});
+      const expected = {
+        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+        filename: main.filename,
+        source,
+        line: 2,
+        column: label === 'Value' ? 8 : 10,
+      };
+      assert.throws(
+        () => render(result, {compilationLimits: {outputBytes: 6}}),
+        expected,
+      );
+      for (const stage of [
+        link.assemble,
+        link.resolve,
+        render,
+        (tree, opts) => filter(tree, {}, opts),
+      ])
+        assert.throws(
+          () => stage(result, {compilationLimits: {astNodes: 8}}),
+          expected,
+        );
+      assert.equal(render(result), '<main>Value<p>More</p></main>');
+    }
+  }
+});
+
+test('a caller block retained by slot selection keeps its generated location', () => {
+  for (const stage of [link, link.resolve]) {
+    const input =
+      'mixin shell\n  main\n    block heading\n    block\n+shell\n  :child';
+    const source = 'p Words';
+    const doc = stage(
+      filter(parseAt(input), {child: {type: 'pugneum', filter: () => source}}),
+    );
+    const [main] = doc.nodes;
+    const [wrapper] = main.block.nodes;
+    main.block.nodes.push(...parseAt(':more').nodes);
+    filter(main, {more});
+    for (const astNodes of [6, 8])
+      assert.throws(() => render(doc, {compilationLimits: {astNodes}}), {
+        code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+        source,
+        filename: wrapper.filename,
+        line: 1,
+        column: 1,
+      });
+    assert.equal(render(doc), '<main><p>Words</p><p>More</p></main>');
+  }
+});
+
+test('a shared body projects attribute locations independently of the tag', () => {
+  const walk = require('pugneum-walker');
+  for (const shared of [false, true]) {
+    for (const parameter of ['value', 'missing']) {
+      const source =
+        'mixin card(value)\n  p(title="#{' + parameter + '}") A\n+card(OK)';
+      const doc = generate(source);
+      const [card] = doc.nodes[0].nodes;
+      const [tag] = card.block.nodes;
+      card.block = generate('a B');
+      card.block.nodes[0].nodes[0].attrs.push(tag.attrs[0]);
+      const [alias] = parseAt('mixin alias\n  p Unused').nodes;
+      alias.block = shared ? card.block : walk(card.block, null, {clone: true});
+      doc.nodes.push(alias);
+      if (parameter === 'missing') {
+        for (const stage of [link.resolve, render])
+          assert.throws(() => stage(doc, {warnings: []}), {
+            code: 'PUGNEUM:UNDEFINED_VARIABLE',
+            source,
+            line: 2,
+            column: 5,
+          });
+      } else {
+        const resolved = link.resolve(doc, {warnings: []});
+        assert.equal(render(resolved), '<a title="OK">B</a>');
+        const [a] = resolved.nodes[0].nodes[0].nodes;
+        const map = filter.sources(resolved);
+        assert.equal(map[a.filename], 'a B');
+        assert.equal(map[a.attrs[0].filename], source);
+      }
+    }
+  }
+});
+
+test('a shared generated body selects its enclosing file for old children', () => {
+  const pg = require('../');
+  for (const reverse of [false, true]) {
+    const leftText = 'mixin badge\n  img(src=badge)\n+badge';
+    for (const rightText of [leftText, leftText.replaceAll('badge', 'icon')]) {
+      const left = generate(leftText);
+      const right = generate(rightText);
+      const [a] = left.nodes[0].nodes;
+      const [b] = right.nodes[0].nodes;
+      b.block = a.block;
+      const sources = {};
+      pg.render('p File', {filename: a.filename, sources, warnings: []});
+      a.block.nodes.push(...parseAt(':more').nodes);
+      filter(a.block, {more});
+      const doc = parseAt('');
+      doc.nodes = reverse ? [right, left] : [left, right];
+      const warnings = [];
+      const result = link.resolve(doc, {sources, warnings});
+      assert.equal(render(result), '<img src="badge"><p>More</p>'.repeat(2));
+      assert.deepEqual(
+        warnings.map((w) => w.source),
+        reverse ? [rightText, leftText] : [leftText, rightText],
+      );
+      assert.ok(warnings.every((w) => w.filename !== a.filename));
+    }
+  }
+});
+
+test('a loaded subtree keeps its physical coordinates inside a generated document', () => {
+  const load = require('pugneum-loader');
+  const walk = require('pugneum-walker');
+  for (const stage of [link, link.resolve])
+    for (const flatten of [false, true]) {
+      const text = 'img(src=generated)';
+      const doc = generate(text);
+      const key = doc.nodes[0].filename;
+      const source = ':where\nimg(src=physical)\nmixin lib\n  p library';
+      const options = {
+        filename: key,
+        source,
+        lex,
+        parse,
+        sources: {},
+        canonicalize: (name) => name,
+      };
+      const file = load(parse(lex(source, options), options), options);
+      const copied = walk(file, null, {clone: true});
+      doc.nodes.push(...(flatten ? copied.nodes : [file]));
+      const warnings = [];
+      const opts = {filename: 'host.pg', warnings, sources: options.sources};
+      let at;
+      filter(
+        doc,
+        {
+          where: {
+            type: 'text',
+            filter(_, attrs, {invocation}) {
+              at = invocation;
+              return attrs.filename === key ? 'physical' : 'generated';
+            },
+          },
+        },
+        opts,
+      );
+      assert.equal(at.source, source);
+      assert.equal(at.filename, key);
+      const linked = stage(doc, opts);
+      assert.equal(
+        render(linked),
+        '<img src="generated">physical<img src="physical">',
+      );
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.source]),
+        [
+          ['PUGNEUM:IMG_WITHOUT_ALT', text],
+          ['PUGNEUM:IMG_WITHOUT_ALT', source],
+        ],
+      );
+      assert.notEqual(warnings[0].filename, key);
+      assert.equal(warnings[1].filename, key);
+    }
+});
+
+test('a scalar pass retains earlier and later physical reservations alike', () => {
+  const pg = require('../');
+  for (const earlier of [true, false]) {
+    const sources = {};
+    const text = 'pre\nimg(src=x)';
+    const doc = generate(text);
+    const [wrapper] = doc.nodes;
+    const key = wrapper.filename;
+    const [pre] = wrapper.nodes;
+    Object.assign(pre, {type: 'Filter', name: 'check'});
+    const publish = () =>
+      pg.render('p Loaded', {filename: key, sources, warnings: []});
+    if (earlier) publish();
+    filter(
+      doc,
+      {
+        check: {
+          type: 'text',
+          filter() {
+            if (!earlier) publish();
+            return 'ok';
+          },
+        },
+      },
+      {sources},
+    );
+    const name = wrapper.filename;
+    assert.notEqual(name, key);
+    assert.equal(pre.filename, name);
+    assert.equal(filter.sources(doc)[key], 'p Loaded');
+    assert.equal(filter.sources(doc)[name], text);
+    for (const value of [undefined, 'Chosen']) {
+      const warnings = [];
+      link.resolve(doc, {
+        warnings,
+        sources: value ? {[name]: value} : undefined,
+      });
+      assert.deepEqual(
+        warnings.map((w) => [w.source, w.filename]),
+        [[value ?? text, name]],
+      );
+    }
+  }
+});
+
+test('early serialization keeps the child scope of a separately filtered body', () => {
+  const pg = require('../');
+  for (const separate of [true, false])
+    for (const [source, code] of [
+      ['br bad', 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT'],
+      ['p @[ref]', 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT'],
+    ]) {
+      const doc = generate('pre\n  p Old');
+      const [pre] = doc.nodes[0].nodes;
+      pre.block.nodes.push(...parseAt(':inner').nodes);
+      filter(separate ? pre.block : doc, {
+        inner: {type: 'pugneum', filter: () => source},
+      });
+      const wrapper = pre.block.nodes[1];
+      const sources = {};
+      pg.render('p Physical', {
+        filename: wrapper.filename,
+        sources,
+        warnings: [],
+      });
+      const [outer] = parseAt(':wrap').nodes;
+      outer.block = pre.block;
+      doc.nodes[0].nodes = [outer];
+      let calls = 0;
+      const run = () =>
+        filter(
+          doc,
+          {
+            wrap: {
+              type: 'html',
+              filter(value) {
+                calls++;
+                return value;
+              },
+            },
+          },
+          {sources},
+        );
+      assert.throws(run, (e) => {
+        assert.equal(e.code, code);
+        assert.equal(e.source, source);
+        assert.notEqual(e.filename, wrapper.filename);
+        return true;
+      });
+      assert.equal(calls, 0);
+      assert.equal(outer.type, 'Filter');
+      wrapper.nodes = parseAt('p Good').nodes;
+      assert.equal(render(run()), '<p>Old</p><p>Good</p>');
+      assert.equal(calls, 1);
+    }
+});
+
+test('nested renders and generated warnings reach the collector under distinct names', () => {
+  const pg = require('../');
+  const child = 'p(title=“Inner”) Inner';
+  const text =
+    'p(title=“Outer”) Outer\n:piece\n  ' + child + '\nimg(src=outer)';
+  for (const fail of [false, true])
+    for (const warnings of [[], pg.createWarningCollector()]) {
+      const sources = {};
+      let key;
+      const filters = {
+        make: {type: 'pugneum', filter: () => text},
+        piece: {
+          type: 'html',
+          filter(body, {filename}) {
+            key = filename;
+            return pg.render(body, {filename, sources, warnings});
+          },
+        },
+        late: {type: 'pugneum', filter: () => 'p @[broken'},
+      };
+      const run = () =>
+        pg.render(fail ? ':make\n:late' : ':make', {
+          filename: 'host.pg',
+          filters,
+          sources,
+          warnings,
+          compilationLimits: {diagnostics: 2},
+        });
+      if (fail) assert.throws(run, {code: 'PUGNEUM:NO_END_BRACKET'});
+      else
+        assert.equal(
+          run(),
+          '<p title="“Outer”">Outer</p><p title="“Inner”">Inner</p><img src="outer">',
+        );
+      const quote = 'PUGNEUM:TYPOGRAPHIC_QUOTE_DELIMITER';
+      const expected = [
+        [quote, child],
+        [quote, text],
+      ];
+      if (!fail) expected.push(['PUGNEUM:IMG_WITHOUT_ALT', text]);
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.source]),
+        expected,
+      );
+      assert.equal(warnings[0].filename, key);
+      const name = warnings[1].filename;
+      assert.notEqual(name, key);
+      assert.equal(warnings[1].toJSON().location.filename, name);
+      assert.ok(warnings[1].message.startsWith(name + ':1:9'));
+      if (!fail) assert.equal(warnings[2].filename, name);
+      assert.equal(sources[key], child);
+    }
+});
+
+test('warnings from early serialization follow later loader reservations', () => {
+  const pg = require('../');
+  const text = 'mixin idle\n  p Never\np(title=“Outer”) Contents';
+  const input = ':wrap:make\n:reserve';
+  const make = {type: 'pugneum', filter: () => text};
+  const wrap = {type: 'html', filter: (s) => s};
+  const first = [];
+  filter(parseAt(':wrap:make'), {make, wrap}, {warnings: first});
+  const key = first[0].filename;
+  const sources = {};
+  const warnings = pg.createWarningCollector();
+  const reserve = {
+    type: 'text',
+    filter() {
+      pg.render('p File', {filename: key, sources, warnings: []});
+      return '';
+    },
+  };
+  const doc = filter(
+    parseAt(input),
+    {make, wrap, reserve},
+    {
+      sources,
+      warnings,
+      filename: 'host.pg',
+      compilationLimits: {diagnostics: 2},
+    },
+  );
+  const name = warnings[0].filename;
+  assert.equal(filter.sources(doc)[key], 'p File');
+  assert.equal(filter.sources(doc)[name], text);
+  assert.deepEqual(
+    warnings.map((w) => [w.code, w.filename, w.source]),
+    [
+      ['PUGNEUM:TYPOGRAPHIC_QUOTE_DELIMITER', name, text],
+      ['PUGNEUM:UNUSED_MIXIN', name, text],
+    ],
+  );
+  assert.equal(render(doc), '<p title="“Outer”">Contents</p>');
+});
+
+test('pending filter warnings consume the budget immediately and publish once', () => {
+  const pg = require('../');
+  const warnings = pg.createWarningCollector();
+  const input = ':make\n:after';
+  const text = 'p(x=“A”) A\np(x=“B”) B';
+  const doc = parseAt(input);
+  let reached = false;
+  const filters = {
+    make: {type: 'pugneum', filter: () => text},
+    after: {
+      type: 'text',
+      filter() {
+        reached = true;
+        return '';
+      },
+    },
+  };
+  const run = () =>
+    filter(doc, filters, {warnings, compilationLimits: {diagnostics: 1}});
+  assert.throws(run, {
+    code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+    resource: 'diagnostics',
+    attempted: 2,
+    line: 2,
+    source: text,
+  });
+  assert.equal(reached, false);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].line, 1);
+  assert.equal(doc.nodes[0].type, 'Filter');
+  filters.make.filter = () => 'p(x=“A”) A';
+  run();
+  assert.equal(reached, true);
+  assert.equal(warnings.length, 1);
+});
+
+test('definition warnings select the record source inside a shared mixin', () => {
+  for (const [kind, local, moved] of [
+    ['references', 'here /here', 'old /old'],
+    ['footnotes', 'here More', 'old Words'],
+  ]) {
+    const source = 'mixin c\n  ' + kind + '\n    ' + moved + '\n+c';
+    const child = kind + '\n  ' + local;
+    const doc = generate(source);
+    const [card] = doc.nodes[0].nodes;
+    const [old] = card.block.nodes[0].definitions;
+    card.block = generate(child);
+    card.block.nodes[0].nodes[0].definitions.push(old);
+    const [alias] = parseAt('mixin alias\n  p Unused').nodes;
+    alias.block = card.block;
+    doc.nodes.push(alias);
+    const warnings = [];
+    assert.equal(render(link.resolve(doc, {warnings})), '');
+    assert.deepEqual(
+      warnings.map((w) => [w.line, w.source]),
+      [
+        [2, child],
+        [3, source],
+      ],
+    );
+  }
+});

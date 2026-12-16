@@ -394,11 +394,8 @@ describe('error paths', () => {
     );
   });
 
-  test('INVALID_TOKEN messages distinguish the ref-link/ref-image/footnote scan loops', () => {
-    // parseRefLinkContent, parseRefImageContent and the parseFootnotes inner
-    // loop each have their own INVALID_TOKEN default with a distinct noun.
-    // These reach() through a hand-built token stream only; assert the message
-    // so each branch is individually pinned (they were previously untested).
+  test('INVALID_TOKEN messages identify reference links, images and footnotes', () => {
+    // Hand-built streams exercise invalid tokens the lexer never produces.
     const loc = {start: {line: 1, column: 1}};
     const expectMsg = (tokens, re) =>
       assert.throws(

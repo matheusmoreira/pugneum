@@ -358,8 +358,8 @@ const inlineShorthandByKind = {
   abbr: {handler: 'handleAbbrShorthand'},
   code: {handler: 'handleCodeShorthand'},
   interpolation: {handler: 'handleInterpolation'},
-  reference: {handler: 'handleRefLink'},
-  'ref-image': {handler: 'handleRefImage'},
+  reference: {handler: 'handleReference'},
+  'ref-image': {handler: 'handleReference'},
   'footnote-ref': {handler: 'handleFootnoteRef'},
 };
 
@@ -1192,114 +1192,63 @@ class InlineReader extends Lexer {
     return rest.substring(range.end + 1);
   }
 
-  handleRefLink(type, value, prefix, escaped, pos) {
+  handleReference(type, value, prefix, escaped, pos) {
     this.emitInlineText(type, prefix + value.substring(0, pos), escaped);
-    let tok;
-
-    const inner = value.substring(pos + 2); // after @[
-    const result = parseBracketContent(inner, 0, '@', this.inlineBoundaryCache);
+    const sigil = value[pos];
+    const image = sigil === '!';
+    const kind = image ? 'image' : 'link';
+    const inner = value.substring(pos + 2);
+    const result = parseBracketContent(
+      inner,
+      0,
+      sigil,
+      this.inlineBoundaryCache,
+    );
     if (!result) {
       this.error(
         'NO_END_BRACKET',
-        'End of line reached with no closing ] for @[] reference link.',
+        `End of line reached with no closing ] for ${sigil}[] reference ${kind}.`,
       );
     }
-    const content = inner.substring(0, result.end);
-    let afterLink = inner.substring(result.end + 1);
-
-    // Extract identifier (first word) and optional link text
-    const {name, payload: linkText, payloadStart} = referenceFields(content);
-
+    const {name, payload, payloadStart} = referenceFields(
+      inner.substring(0, result.end),
+    );
     if (!name) {
-      this.error(
-        'INVALID_REF_LINK',
-        'Reference link @[] requires an identifier.',
-      );
+      const message = `Reference ${kind} ${sigil}[] requires an identifier.`;
+      if (image) this.error('INVALID_REF_IMAGE', message);
+      else this.error('INVALID_REF_LINK', message);
     }
 
-    tok = this.tok('start-ref-link');
-    tok.val = name;
-    this.incrementColumn(2); // @[
-    this.tokens.push(this.tokEnd(tok));
-
+    const start = this.tok('start-ref-' + kind);
+    start.val = name;
+    this.incrementColumn(2);
+    this.tokens.push(this.tokEnd(start));
     this.incrementColumn(payloadStart);
-    if (linkText) this.addReferenceText(linkText);
-
-    tok = this.tok('end-ref-link');
-    this.incrementColumn(1); // ]
-    this.tokens.push(this.tokEnd(tok));
-
-    // Support (attrs) immediately after ]: @[name text](class="x")
-    if (afterLink.startsWith('(')) {
-      const savedInput = this.input;
-      this.input = afterLink;
-      try {
-        this.attrs();
-        afterLink = this.input;
-      } finally {
-        this.input = savedInput;
-      }
-    }
-
-    return afterLink;
-  }
-
-  handleRefImage(type, value, prefix, escaped, pos) {
-    this.emitInlineText(type, prefix + value.substring(0, pos), escaped);
-    let tok;
-
-    const inner = value.substring(pos + 2); // after ![
-    const result = parseBracketContent(inner, 0, '!', this.inlineBoundaryCache);
-    if (!result) {
-      this.error(
-        'NO_END_BRACKET',
-        'End of line reached with no closing ] for ![] reference image.',
-      );
-    }
-    const content = inner.substring(0, result.end);
-    let afterImage = inner.substring(result.end + 1);
-
-    const {name, payload: altText, payloadStart} = referenceFields(content);
-
-    if (!name) {
-      this.error(
-        'INVALID_REF_IMAGE',
-        'Reference image ![] requires an identifier.',
-      );
-    }
-
-    tok = this.tok('start-ref-image');
-    tok.val = name;
-    this.incrementColumn(2); // ![
-    this.tokens.push(this.tokEnd(tok));
-
-    this.incrementColumn(payloadStart);
-    if (altText) {
+    if (payload && image) {
       // Alternative text admits static bindings but no formatting shorthands.
-      this.addMappedText(altText, this.sourceLocationMap(altText), {
+      this.addMappedText(payload, this.sourceLocationMap(payload), {
         referenceText: true,
         literalBindings: true,
       });
-      this.advanceLocation(altText);
+      this.advanceLocation(payload);
+    } else if (payload) {
+      this.addReferenceText(payload);
     }
 
-    tok = this.tok('end-ref-image');
-    this.incrementColumn(1); // ]
-    this.tokens.push(this.tokEnd(tok));
+    const end = this.tok('end-ref-' + kind);
+    this.incrementColumn(1);
+    this.tokens.push(this.tokEnd(end));
 
-    // Support (attrs) immediately after ]: ![name alt](class="x")
-    if (afterImage.startsWith('(')) {
-      const savedInput = this.input;
-      this.input = afterImage;
-      try {
-        this.attrs();
-        afterImage = this.input;
-      } finally {
-        this.input = savedInput;
-      }
+    const rest = inner.substring(result.end + 1);
+    if (!rest.startsWith('(')) return rest;
+    const savedInput = this.input;
+    this.input = rest;
+    try {
+      this.attrs();
+      return this.input;
+    } finally {
+      this.input = savedInput;
     }
-
-    return afterImage;
   }
 
   handleFootnoteRef(type, value, prefix, escaped, pos) {

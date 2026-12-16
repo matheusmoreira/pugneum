@@ -178,11 +178,11 @@ const inlineTokenGrammar = Object.freeze({
     footnoteDefinition: true,
   }),
   'start-ref-link': Object.freeze({
-    parser: 'parseRefLink',
+    parser: 'parseReference',
     footnoteDefinition: true,
   }),
   'start-ref-image': Object.freeze({
-    parser: 'parseRefImage',
+    parser: 'parseReference',
     footnoteDefinition: true,
   }),
   'start-footnote-ref': Object.freeze({
@@ -658,84 +658,39 @@ class Parser {
     });
   }
 
-  parseReferenceAttributes(image) {
-    return this.parseOptionalAttrs(new Set(image ? ['src', 'alt'] : ['href']));
-  }
-
-  parseRefLink() {
-    const tok = this.expect('start-ref-link');
-    return this.parseRefLinkContent(tok);
-  }
-
-  parseRefLinkContent(tok) {
-    const name = tok.val;
+  parseReference() {
+    const tok = this.advance();
+    const image = tok.type === 'start-ref-image';
+    const end = image ? 'end-ref-image' : 'end-ref-link';
     const block = this.emptyBlock(tok.loc.start.line);
 
-    while (this.peek().type !== 'end-ref-link') {
+    while (!this.accept(end)) {
       const next = this.peek();
-      if (referenceLabelTokens.has(next.type)) {
-        const node = this.parseInlineNode();
-        if (node) block.nodes.push(node);
-      } else {
+      if (!referenceLabelTokens.has(next.type)) {
+        const kind = image ? 'image' : 'link';
         this.error(
           'INVALID_TOKEN',
-          'Unexpected token in reference link: ' + next.type,
+          'Unexpected token in reference ' + kind + ': ' + next.type,
           next,
         );
       }
+      const node = this.parseInlineNode();
+      if (node) block.nodes.push(node);
     }
-    this.expect('end-ref-link');
 
-    // Collect optional (attrs) after ]
-    return this.node('ReferenceLink', tok, {
-      name: name,
-      block: block,
-      attrs: this.parseReferenceAttributes(false),
-    });
-  }
-
-  parseRefImage() {
-    const tok = this.expect('start-ref-image');
-    return this.parseRefImageContent(tok);
-  }
-
-  parseRefImageContent(tok) {
-    const name = tok.val;
-    const block = this.emptyBlock(tok.loc.start.line);
-
-    while (this.peek().type !== 'end-ref-image') {
-      const next = this.peek();
-      if (referenceLabelTokens.has(next.type)) {
-        const node = this.parseInlineNode();
-        if (node) block.nodes.push(node);
-      } else {
-        this.error(
-          'INVALID_TOKEN',
-          'Unexpected token in reference image: ' + next.type,
-          next,
-        );
-      }
-    }
-    this.expect('end-ref-image');
-
-    return this.node('ReferenceImage', tok, {
-      name: name,
-      block: block,
-      attrs: this.parseReferenceAttributes(true),
+    return this.node(image ? 'ReferenceImage' : 'ReferenceLink', tok, {
+      name: tok.val,
+      block,
+      attrs: this.parseOptionalAttrs(
+        new Set(image ? ['src', 'alt'] : ['href']),
+      ),
     });
   }
 
   parseFootnoteRef() {
     const tok = this.expect('start-footnote-ref');
-    return this.parseFootnoteRefContent(tok);
-  }
-
-  parseFootnoteRefContent(tok) {
-    const name = tok.val;
     this.expect('end-footnote-ref');
-    return this.node('FootnoteRef', tok, {
-      name: name,
-    });
+    return this.node('FootnoteRef', tok, {name: tok.val});
   }
 
   parseToc() {

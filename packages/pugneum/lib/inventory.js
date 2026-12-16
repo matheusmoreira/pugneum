@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {sameIdentity} = require('pugneum-filesystem/path-identity');
-const {inputError, absolutePath} = require('./config');
+const {inputError} = require('./config');
 
 const MAX_FILES = 1000000;
 
@@ -69,20 +69,68 @@ function isBuildArtifact(name) {
   );
 }
 
-function assetInventory(mappings, cwd, outputIdentity) {
+// Track only the active ancestors. Distinct entries can legitimately
+// expose the same directory, but a nested output must never become input.
+function visitFiles(root, outputIdentity, visitFile, exclude) {
+  const active = new Set();
+  function visit(relative) {
+    if (exclude && isExcluded(relative, exclude)) return;
+    const directory = path.join(root, relative);
+    const stat = fs.lstatSync(directory, {bigint: true});
+    if (stat.isSymbolicLink()) return;
+    if (sameIdentity(outputIdentity, stat)) {
+      if (!relative)
+        throw inputError('A source directory cannot be the output directory');
+      return;
+    }
+    const identity = stat.dev + ':' + stat.ino;
+    if (active.has(identity)) return;
+    active.add(identity);
+    for (const entry of stableDirectoryEntries(directory)) {
+      if (entry.isSymbolicLink()) continue;
+      const child = path.join(relative, entry.name);
+      if (entry.isDirectory()) {
+        if (!isBuildArtifact(entry.name)) visit(child);
+      } else visitFile(child, entry);
+    }
+    active.delete(identity);
+  }
+  visit('');
+}
+
+function pageInventory(root, outputIdentity, exclude) {
+  const pages = [];
+  const pgExtension = /\.pg$/;
+  visitFiles(
+    root,
+    outputIdentity,
+    (relative) => {
+      if (pgExtension.test(relative) && !isExcluded(relative, exclude)) {
+        pages.push({
+          relative,
+          filename: path.join(root, relative),
+          destination: relative.replace(pgExtension, '.html'),
+        });
+      }
+    },
+    exclude,
+  );
+  return pages;
+}
+
+function assetInventory(mappings, outputIdentity) {
   const files = [];
   function add(root, relative, destination) {
     if (files.length >= MAX_FILES)
       throw inputError('Asset inventory exceeds one million files');
     files.push({root, relative, destination});
   }
-  for (const mapping of mappings) {
-    const source = absolutePath(cwd, mapping.from);
+  for (const {from: source, to} of mappings) {
     const stat = fs.lstatSync(source);
-    const destination = mapping.to.split('/').join(path.sep);
+    const destination = to.split('/').join(path.sep);
     if (stat.isFile()) {
       if (destination !== '.' && path.basename(destination) === '.')
-        throw inputError(`Invalid asset output path: ${mapping.to}`);
+        throw inputError(`Invalid asset output path: ${to}`);
       add(
         fs.realpathSync.native(path.dirname(source)),
         path.basename(source),
@@ -93,40 +141,13 @@ function assetInventory(mappings, cwd, outputIdentity) {
     if (!fs.statSync(source).isDirectory())
       throw inputError(`Asset source must be a file or directory: ${source}`);
     const root = fs.realpathSync.native(source);
-    const active = new Set();
-    function visit(relative) {
-      const directory = path.join(root, relative);
-      const stat = fs.lstatSync(directory, {bigint: true});
-      if (stat.isSymbolicLink()) return;
-      if (sameIdentity(outputIdentity, stat)) {
-        if (!relative)
-          throw inputError('An asset source cannot be the output directory');
-        return;
-      }
-      const identity = stat.dev + ':' + stat.ino;
-      if (active.has(identity)) return;
-      active.add(identity);
-      try {
-        for (const entry of stableDirectoryEntries(directory)) {
-          if (
-            entry.isSymbolicLink() ||
-            (entry.isDirectory() && isBuildArtifact(entry.name))
-          )
-            continue;
-          const child = path.join(relative, entry.name);
-          if (entry.isDirectory()) visit(child);
-          else if (entry.isFile())
-            add(root, child, path.join(destination, child));
-          else
-            throw inputError(
-              `Asset is not a regular file: ${path.join(root, child)}`,
-            );
-        }
-      } finally {
-        active.delete(identity);
-      }
-    }
-    visit('');
+    visitFiles(root, outputIdentity, (relative, entry) => {
+      if (!entry.isFile())
+        throw inputError(
+          `Asset is not a regular file: ${path.join(root, relative)}`,
+        );
+      add(root, relative, path.join(destination, relative));
+    });
   }
   return files;
 }
@@ -167,7 +188,7 @@ function createClaims() {
 }
 
 module.exports = {
-  stableDirectoryEntries,
+  pageInventory,
   isExcluded,
   assetInventory,
   createClaims,

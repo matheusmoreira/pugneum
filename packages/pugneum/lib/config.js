@@ -175,7 +175,7 @@ function readConfiguration(configuration, cwd) {
     outputDirectory: absolutePath(cwd, outputDirectory),
     baseDirectory: absolutePath(cwd, baseDirectory || inputDirectory),
     exclude: exclude.slice(),
-    assets: assets.map((mapping) => ({...mapping})),
+    assets: assets.map(({from, to}) => ({from: absolutePath(cwd, from), to})),
     siteUrl: siteUrl && siteUrl.href,
     extensionless: extensionless === true,
     watchTargets: watchTargets.map((name) => absolutePath(cwd, name)),

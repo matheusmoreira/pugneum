@@ -24,73 +24,11 @@ const {
   exitCode,
   warningPolicy,
 } = require('./diagnostics');
-const {
-  stableDirectoryEntries,
-  isExcluded,
-  assetInventory,
-  createClaims,
-  isBuildArtifact,
-} = require('./inventory');
+const {pageInventory, assetInventory, createClaims} = require('./inventory');
 const filesystemErrors = createRootedFilesystem.ERROR_CODES;
-const pgExtension = /\.pg$/;
 const CLI_INPUT_ERROR = 'PUGNEUM:CLI_INPUT_ERROR';
 const CLI_OUTPUT_ERROR = 'PUGNEUM:CLI_OUTPUT_ERROR';
 const CLI_FEED_ERROR = 'PUGNEUM:CLI_FEED_ERROR';
-
-function isPugneum(file) {
-  return pgExtension.test(file);
-}
-
-function processDirectory(
-  directory,
-  f,
-  activeDirectories,
-  excludedIdentity,
-  excluded = () => false,
-) {
-  if (excluded(directory)) return;
-
-  activeDirectories = activeDirectories || new Set();
-  const stat = fs.lstatSync(directory, {bigint: true});
-  if (stat.isSymbolicLink() || sameIdentity(excludedIdentity, stat)) return;
-  // Inode (dev:ino) loop guard: defence-in-depth against directory cycles that
-  // the per-entry symlink skip would not catch (e.g. hardlinked dirs / bind
-  // mounts). On ordinary filesystems the symlink skips already prevent cycles.
-  const inode = stat.dev + ':' + stat.ino;
-  if (activeDirectories.has(inode)) return;
-  activeDirectories.add(inode);
-
-  try {
-    for (const entry of stableDirectoryEntries(directory)) {
-      if (
-        entry.isSymbolicLink() ||
-        (entry.isDirectory() && isBuildArtifact(entry.name))
-      )
-        continue;
-
-      if (entry.isDirectory()) {
-        processDirectory(
-          path.join(directory, entry.name),
-          f,
-          activeDirectories,
-          excludedIdentity,
-          excluded,
-        );
-      } else {
-        if (
-          isPugneum(entry.name) &&
-          !excluded(path.join(directory, entry.name))
-        ) {
-          f(path.join(directory, entry.name));
-        }
-      }
-    }
-  } finally {
-    // The inode is a recursion-stack guard, not a global de-duplication key:
-    // separate directory entries can legitimately expose the same identity.
-    activeDirectories.delete(inode);
-  }
-}
 
 function outputError(message, cause) {
   const error = new Error(message, cause ? {cause} : undefined);
@@ -104,12 +42,10 @@ function rethrowInputBoundary(error, relative) {
     error.code === filesystemErrors.NOT_REGULAR_FILE ||
     error.code === filesystemErrors.NOT_DIRECTORY
   ) {
-    const inputError = new Error(
+    throw inputError(
       `Input path escapes input directory or is not a regular file: ${relative}`,
-      {cause: error},
+      error,
     );
-    inputError.code = CLI_INPUT_ERROR;
-    throw inputError;
   }
   throw error;
 }
@@ -434,7 +370,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   state.watchDirectories = [
     config.inputDirectory,
     config.baseDirectory,
-    ...config.assets.map((mapping) => absolutePath(cwd, mapping.from)),
+    ...config.assets.map((mapping) => mapping.from),
     ...config.watchTargets,
   ];
   // Remember root identity before any validation probe can fail. Recursive
@@ -479,9 +415,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     pgOptions.compilationContext =
       pg.createCompilationContext(compilationLimits);
   } catch (error) {
-    const inputError = new Error(errorMessage(error), {cause: error});
-    inputError.code = CLI_INPUT_ERROR;
-    throw inputError;
+    throw inputError(errorMessage(error), error);
   }
   // baseDirectory is the include-containment root; default it to the input
   // tree so default-deny is always on even when the config omits it.
@@ -501,8 +435,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   assertOutside(baseDirectory, 'the include base directory');
   for (const filename of state.dependencies)
     assertOutside(filename, 'the configuration file');
-  for (const mapping of assets)
-    assertOutside(absolutePath(cwd, mapping.from), 'an asset source');
+  for (const mapping of assets) assertOutside(mapping.from, 'an asset source');
   for (const target of config.watchTargets)
     assertOutside(target, 'a watch input');
   // An initial compilation failure may preview a previous publication here,
@@ -523,28 +456,13 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   // Freeze the source inventory before creating a sibling staging directory.
   // This keeps a nested output/staging layout from becoming input during the
   // same build and makes the later compile order deterministic.
-  const inputs = [];
-  processDirectory(
-    resolvedInputDir,
-    (input) => inputs.push(input),
-    undefined,
-    outputIdentity,
-    (filename) =>
-      isExcluded(path.relative(resolvedInputDir, filename), exclude),
-  );
-
-  const copied = assetInventory(assets, cwd, outputIdentity);
+  const pages = pageInventory(resolvedInputDir, outputIdentity, exclude);
+  const copied = assetInventory(assets, outputIdentity);
   for (const asset of copied)
     state.dependencies.add(path.join(asset.root, asset.relative));
-  for (const mapping of assets)
-    state.watchDirectories.push(absolutePath(cwd, mapping.from));
-  for (const input of inputs) state.dependencies.add(input);
+  for (const page of pages) state.dependencies.add(page.filename);
   const claim = createClaims();
-  for (const input of inputs)
-    claim(
-      path.relative(resolvedInputDir, input).replace(pgExtension, '.html'),
-      'page',
-    );
+  for (const page of pages) page.destination = claim(page.destination, 'page');
   for (const asset of copied)
     asset.destination = claim(asset.destination, 'asset');
   let publish;
@@ -614,16 +532,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       stage(asset.destination, 'asset', bytes);
     }
 
-    for (let i = 0; i < inputs.length; i++) {
-      const input = inputs[i];
-      // Compute the relative path against the SAME base the walk uses
-      // (resolvedInputDir, the realpath). Using the raw inputDirectory here would
-      // diverge whenever the input dir is a symlink (or has a symlinked parent
-      // component): path.relative resolves it lexically against cwd while every
-      // walked input is symlink-resolved, yielding a spurious ../-laden path that
-      // trips the output-escape guard below and aborts the whole build.
-      const relative = path.relative(resolvedInputDir, input);
-      const outputPath = relative.replace(pgExtension, '.html');
+    for (const {filename, relative, destination} of pages) {
       try {
         let source;
         try {
@@ -631,17 +540,14 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
             inputFiles,
             relative,
             pgOptions.compilationContext,
-            input,
+            filename,
             'reading the entry source',
           );
         } catch (error) {
           rethrowInputBoundary(error, relative);
         }
-        const output = compileEntry(
-          source,
-          Object.assign({}, pgOptions, {filename: input}),
-        );
-        stage(outputPath, 'page', output);
+        const output = compileEntry(source, {...pgOptions, filename});
+        stage(destination, 'page', output);
       } catch (error) {
         if (!options.check) throw error;
         state.failures.push(error);

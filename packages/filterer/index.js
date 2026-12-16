@@ -455,10 +455,7 @@ function rootSourceProjection(state) {
       for (const entry of occurrences) {
         if (entry.role === 'MixinParameter') continue;
         const {node, coordinates, type, parent} = entry;
-        const own =
-          type === 'Block' || type === 'Mixin'
-            ? locations.rootFor(node, type)
-            : undefined;
+        const own = locations.rootFor(node, type);
         // A foreign scope stops inherited renaming. A new output owns
         // its registration regardless of which scope contains it.
         entry.local = parent?.local;
@@ -478,7 +475,7 @@ function rootSourceProjection(state) {
             incoming = own;
             remap(node, sourceRegistry, view.sources, context);
           } else {
-            if (type === 'Block') entry.local = own === retained;
+            if (type !== 'Mixin') entry.local = own === retained;
             continue;
           }
         }
@@ -1242,7 +1239,7 @@ function applyFilterResult(
         locations.dependsOnPublisher(node) ||
         (enclosing
           ? enclosing !== options.sources
-          : !context.sourceState.publishes);
+          : !context.sourceState.blockRoot);
       // A writable invocation can still lack room for the private
       // registration. In that case retain the parser's own Block.
       const wrap =
@@ -1641,9 +1638,10 @@ function applyFilters(ast, filters, options, context) {
     Object.defineProperty(options, filterLocations, {value: locations});
     const sourceState = {
       root: sourceRoot,
-      // Only Blocks publish to their descendants. A directly filtered
-      // invocation becomes a Block when it generates Pugneum.
-      publishes: rootType === 'Block' || rootType === 'Filter',
+      // Rewriting a direct invocation turns its root into a Block.
+      // Other fragments retain a local binding on their generated
+      // Blocks as well, so they can be used independently.
+      blockRoot: rootType === 'Block' || rootType === 'Filter',
       retained,
       options,
       next: 1,

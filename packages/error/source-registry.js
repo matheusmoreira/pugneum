@@ -747,8 +747,31 @@ function markDeclarationPath(entry) {
     outer.hasDeclaration = true;
 }
 
-// A retained Block publishes a registry. A generated declaration can
-// identify that registry after moving, but cannot republish a removed map.
+// The structural roots that can retain a filtered subtree publish its
+// registry. A Filter becomes a Block before publication. A Mixin instead
+// holds a reference to its publisher. Keep the distinction by occurrence
+// since a record can also serve as an attribute or argument.
+const bindingRoles = new Set([
+  'Block',
+  'BlockComment',
+  'Extends',
+  'FileReference',
+  'FootnoteRef',
+  'Footnotes',
+  'Given',
+  'Include',
+  'InterpolatedTag',
+  'Mixin',
+  'NamedBlock',
+  'ReferenceImage',
+  'ReferenceLink',
+  'Tag',
+]);
+
+function hasSourceBinding(role) {
+  return bindingRoles.has(role);
+}
+
 function trackCarriers(
   read = (record, key) => record[key],
   {
@@ -939,7 +962,7 @@ function trackCarriers(
   // Resolve by occurrence, since a node can double as an attribute. At
   // reservation time the owning Block may have been visited after the mixin.
   function rootFor(record, role) {
-    if (role === 'Block') return roots.get(record);
+    if (role !== 'Mixin' && hasSourceBinding(role)) return roots.get(record);
     if (role === 'Mixin') return referenceFor(record, references.get(record));
   }
   // An ordinary publisher introduces a boundary even if all its generated
@@ -957,7 +980,7 @@ function trackCarriers(
       own &&
       (own !== parent?.registry ||
         waiting !== parent?.waiting ||
-        (role === 'Block' && !isGeneratedBinding(record, own)))
+        (role !== 'Mixin' && !isGeneratedBinding(record, own)))
     ) {
       const scopes = (waiting || unrestricted).boundaries;
       if (!scopes.has(own)) scopes.set(own, {registry: own, waiting});
@@ -985,12 +1008,12 @@ function trackCarriers(
   // A validated schema can be replayed under several enclosing Blocks.
   // Supply the actual incoming path, including on a skipped subtree.
   function occurrenceSource(record, role, parent, fields) {
-    if (role === 'Block') return roots.get(record);
+    if (role !== 'Mixin' && hasSourceBinding(role)) return roots.get(record);
     if (role === 'Mixin' && roots.get(record))
       return referenceFor(record, declarationPath(record, parent, fields));
   }
   function pathFor(record, role, parent, fields) {
-    if (role !== 'Block' && role !== 'Mixin') return parent;
+    if (!hasSourceBinding(role)) return parent;
     return childPath(
       record,
       role,
@@ -1160,9 +1183,9 @@ function trackCarriers(
       if (role === 'MixinParameter') return;
       let own;
       let path = paths.get(parent);
-      // Blocks and declarations both use their effective binding. A
+      // Publishers and declarations both use their effective binding. A
       // validator may already have accepted an inherited or removed edge.
-      if (role === 'Block' || role === 'Mixin') {
+      if (hasSourceBinding(role)) {
         if (!roots.has(record))
           roots.set(record, read(record, registryKey, fields));
         if (role === 'Mixin') {
@@ -1172,11 +1195,11 @@ function trackCarriers(
           else localReferences.delete(record);
         }
         own = rootFor(record, role);
-        if (role === 'Block' && own) publish(own);
+        if (role !== 'Mixin' && own) publish(own);
         // Assembly can give an implicit document its first map. Carry
         // the root's accepted identity into that composition even if a
         // former publisher left an empty registry field on the Block.
-        if (role === 'Block' && !own && !parent && !owners.size) {
+        if (role !== 'Mixin' && !own && !parent && !owners.size) {
           const implicit = implicitInputs.get(record);
           if (implicit) implicitInputs.set(registries, implicit);
         }
@@ -1301,7 +1324,7 @@ function trackLocations(
     return false;
   }
 
-  // A Block owns its registry for as long as the Block survives. A moved
+  // A fragment owns its registry while its root survives. A moved
   // declaration only references it. Keep the dependent paths reversible
   // through both publication and consumption of structured filter bodies.
   const publishers = new Map();
@@ -1403,7 +1426,7 @@ function trackLocations(
       edges.delete(record);
       if (entry.children) for (const child of entry.children) stack.push(child);
       const registry = carriers.roots.get(record);
-      if (role === 'Block' && registry && unpublish(record, registry))
+      if (role !== 'Mixin' && registry && unpublish(record, registry))
         removed.add(registry);
       if (entry.reference) references.get(entry.reference).delete(entry);
       deferred.delete(record);
@@ -1420,12 +1443,12 @@ function trackLocations(
     const previous = carriers.owners.get(record);
     carriers.add(record, role, parent, fields);
     const carrier = carriers.owners.get(record);
-    if (role === 'Block' || role === 'Mixin') {
+    if (hasSourceBinding(role)) {
       const registry = carriers.roots.get(record);
       if (registry) exposed.add(registry);
       captureOrigins(registry);
     }
-    if (role === 'Block' && carrier && carriers.roots.get(record)) {
+    if (role !== 'Mixin' && carrier && carriers.roots.get(record)) {
       if (!publishers.has(carrier)) {
         publishers.set(carrier, new Set());
         refresh(registryFamily(carrier));
@@ -2265,6 +2288,7 @@ module.exports = {
   filterInputLocation,
   hasGeneratedToken,
   hasPhysicalSource,
+  hasSourceBinding,
   inheritAuthoredInputs,
   lazySourceRevisions,
   lookup,

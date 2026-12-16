@@ -1,6 +1,7 @@
 const walk = require('pugneum-walker');
 const {
   bindGeneratedSource,
+  hasSourceBinding,
   inheritAuthoredInputs,
   isGeneratedBinding,
   publishAuthoredInput,
@@ -525,7 +526,7 @@ function cloneAst(
       if (
         ownership.registryCopies &&
         key === retainedSources &&
-        (role === 'Block' || role === 'Mixin')
+        hasSourceBinding(role)
       )
         descriptor.configurable = true;
       if (filterFields[role]?.destinations?.has(key))
@@ -557,10 +558,7 @@ function cloneAst(
       ) {
         isolated.push(copy);
         carriers?.set(copy, undefined);
-      } else if (
-        carriers &&
-        (nodeTypes.get(source) === 'Block' || nodeTypes.get(source) === 'Mixin')
-      ) {
+      } else if (carriers && hasSourceBinding(nodeTypes.get(source))) {
         // Use the binding accepted for name allocation even if a later
         // getter removed it from the record or its prototype.
         const carrier = cloneGraph.readField(source, retainedSources, fields);
@@ -618,8 +616,7 @@ function cloneAst(
           if (role === 'MixinParameter') return;
           const record = entry.node;
           const names =
-            (entry.type === 'Block' || entry.type === 'Mixin') &&
-            carriers.has(record)
+            hasSourceBinding(entry.type) && carriers.has(record)
               ? carriers.get(record)
               : entry.parent
               ? entry.parent.names

@@ -914,13 +914,12 @@ describe('given keyword', () => {
     );
   });
 
-  test('given with comment strips name correctly', (t) => {
-    const tokens = lex('given source // optional\n  p text', {
-      filename: 'test',
+  test('given rejects a trailing comment at its opening slash', () => {
+    assert.throws(() => lex('given source // optional\n  p text'), {
+      code: 'PUGNEUM:TRAILING_BLOCK_COMMENT',
+      line: 1,
+      column: 14,
     });
-    const givenTok = tokens.find((t) => t.type === 'given');
-    assert.ok(givenTok);
-    assert.strictEqual(givenTok.val, 'source');
   });
 });
 

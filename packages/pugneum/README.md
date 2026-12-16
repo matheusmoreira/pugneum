@@ -175,6 +175,10 @@ p Hello
 <p>Hello</p>
 ```
 
+Put comments on their own line above `block`, `append`, `prepend` and
+`given` directives. A trailing `//` or `//-` is an error because an
+indented body could belong to either the comment or the block.
+
 Block comments indent their content:
 
 ```pugneum

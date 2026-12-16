@@ -8991,9 +8991,17 @@ exports[`inline-block-comment.pg 1`] = `
   "type": "Block",
   "nodes": [
     {
+      "type": "Comment",
+      "val": " Main content goes here",
+      "buffer": true,
+      "line": 1,
+      "column": 1,
+      "filename": "inline-block-comment.pg"
+    },
+    {
       "type": "NamedBlock",
       "nodes": [],
-      "line": 1,
+      "line": 2,
       "filename": "inline-block-comment.pg",
       "name": "content",
       "mode": "replace",
@@ -9001,16 +9009,16 @@ exports[`inline-block-comment.pg 1`] = `
     },
     {
       "type": "Comment",
-      "val": " Main content goes here",
+      "val": " adding something to content",
       "buffer": true,
-      "line": 1,
-      "column": 15,
+      "line": 3,
+      "column": 1,
       "filename": "inline-block-comment.pg"
     },
     {
       "type": "NamedBlock",
       "nodes": [],
-      "line": 2,
+      "line": 4,
       "filename": "inline-block-comment.pg",
       "name": "content",
       "mode": "append",
@@ -9018,28 +9026,20 @@ exports[`inline-block-comment.pg 1`] = `
     },
     {
       "type": "Comment",
-      "val": " adding something to content",
+      "val": " adding something to other end of content",
       "buffer": true,
-      "line": 2,
-      "column": 16,
+      "line": 5,
+      "column": 1,
       "filename": "inline-block-comment.pg"
     },
     {
       "type": "NamedBlock",
       "nodes": [],
-      "line": 3,
+      "line": 6,
       "filename": "inline-block-comment.pg",
       "name": "content",
       "mode": "prepend",
       "column": 1
-    },
-    {
-      "type": "Comment",
-      "val": " adding something to other end of content",
-      "buffer": true,
-      "line": 3,
-      "column": 17,
-      "filename": "inline-block-comment.pg"
     }
   ],
   "line": 0,

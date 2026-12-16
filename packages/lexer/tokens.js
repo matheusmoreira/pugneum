@@ -916,16 +916,24 @@ class Lexer {
     return value;
   }
 
+  slotName(raw, start) {
+    const comment = raw.indexOf('//');
+    if (comment !== -1) {
+      this.incrementColumn(start + comment);
+      this.error(
+        'TRAILING_BLOCK_COMMENT',
+        'Put the comment on its own line above the block directive.',
+      );
+    }
+    return this.directiveOperand(raw, start);
+  }
+
   blockDirective(regexp, mode) {
     let captures;
     if ((captures = regexp.exec(this.input))) {
-      const commentStart = captures[0].indexOf('//');
-      const consumed = commentStart === -1 ? captures[0].length : commentStart;
-      const nameStart = captures[0].length - captures[1].length;
-      const name = this.directiveOperand(
-        captures[0].slice(nameStart, consumed),
-        nameStart,
-      );
+      const consumed = captures[0].length;
+      const nameStart = consumed - captures[1].length;
+      const name = this.slotName(captures[1], nameStart);
       if (!name) return;
       const tok = this.tok('block', name);
       const len = nameStart + name.length;
@@ -1312,10 +1320,7 @@ class Lexer {
     let captures;
     if ((captures = /^given[ \t]+([^\n]+)/.exec(this.input))) {
       const namePos = captures[0].length - captures[1].length;
-      const name = this.directiveOperand(
-        captures[1].split('//', 1)[0],
-        namePos,
-      );
+      const name = this.slotName(captures[1], namePos);
       if (!name) {
         this.error('MALFORMED_GIVEN', 'given requires a block name');
       }

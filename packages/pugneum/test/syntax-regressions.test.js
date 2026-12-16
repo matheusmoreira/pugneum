@@ -825,36 +825,31 @@ test('mixin definition signatures accept horizontal tab separators', () => {
   });
 });
 
-test('named block comments retain their raw boundary with terminal padding', () => {
+test('a comment after a block directive cannot swallow its body', () => {
   for (const directive of [
     'block',
-    'append',
-    'prepend',
-    'block append',
-    'block prepend',
-  ])
-    for (const comment of ['//', '//-'])
-      for (const padding of ['  ', '\t']) {
-        const source = `${directive} content ${comment} Main content${padding}\np Body`;
-        const tokens = lex(source);
-        assert.deepStrictEqual(
-          tokens
-            .filter((token) => token.type === 'tag')
-            .map((token) => token.val),
-          ['p'],
-        );
-        assert.strictEqual(
-          tokens.find((token) => token.type === 'block').val,
-          'content',
-        );
-        const note = tokens.find((token) => token.type === 'comment');
-        assert.strictEqual(note.val, ' Main content' + padding);
-        assert.strictEqual(note.buffer, comment === '//');
-        const output = pg.render(source);
-        assert.ok(output.includes('<p>Body</p>'));
-        assert.strictEqual(output.includes('<!--'), comment === '//');
-        assert.ok(!output.includes('<Main>'));
-      }
+    'block links',
+    'append links',
+    'prepend links',
+    'block append links',
+    'block prepend links',
+    'given links',
+  ]) {
+    for (const comment of ['//', '//-']) {
+      const source = directive + ' ' + comment + ' note\n  a Home';
+      assert.throws(() => pg.render(source), {
+        code: 'PUGNEUM:TRAILING_BLOCK_COMMENT',
+        line: 1,
+        column: source.indexOf('//') + 1,
+        source,
+      });
+    }
+  }
+  assert.equal(pg.render('//- Defaults\nblock links\n  a Home'), '<a>Home</a>');
+  assert.equal(
+    pg.render('// Note\n  body\np Hello'),
+    '<!-- Notebody--><p>Hello</p>',
+  );
 });
 
 test('directive prefixes remain available in complete custom tag identifiers', () => {

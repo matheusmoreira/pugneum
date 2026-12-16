@@ -23508,7 +23508,7 @@ exports[`inheritance.extend.whitespace.pg 1`] = `
 exports[`inline-block-comment.pg 1`] = `
 [
   {
-    "type": "block",
+    "type": "comment",
     "loc": {
       "start": {
         "line": 1,
@@ -23517,23 +23517,7 @@ exports[`inline-block-comment.pg 1`] = `
       "filename": "inline-block-comment.pg",
       "end": {
         "line": 1,
-        "column": 14
-      }
-    },
-    "val": "content",
-    "mode": "replace"
-  },
-  {
-    "type": "comment",
-    "loc": {
-      "start": {
-        "line": 1,
-        "column": 15
-      },
-      "filename": "inline-block-comment.pg",
-      "end": {
-        "line": 1,
-        "column": 40
+        "column": 26
       }
     },
     "val": " Main content goes here",
@@ -23563,23 +23547,37 @@ exports[`inline-block-comment.pg 1`] = `
       "filename": "inline-block-comment.pg",
       "end": {
         "line": 2,
-        "column": 15
+        "column": 14
       }
     },
     "val": "content",
-    "mode": "append"
+    "mode": "replace"
+  },
+  {
+    "type": "newline",
+    "loc": {
+      "start": {
+        "line": 3,
+        "column": 1
+      },
+      "filename": "inline-block-comment.pg",
+      "end": {
+        "line": 3,
+        "column": 1
+      }
+    }
   },
   {
     "type": "comment",
     "loc": {
       "start": {
-        "line": 2,
-        "column": 16
+        "line": 3,
+        "column": 1
       },
       "filename": "inline-block-comment.pg",
       "end": {
-        "line": 2,
-        "column": 46
+        "line": 3,
+        "column": 31
       }
     },
     "val": " adding something to content",
@@ -23589,12 +23587,12 @@ exports[`inline-block-comment.pg 1`] = `
     "type": "newline",
     "loc": {
       "start": {
-        "line": 3,
+        "line": 4,
         "column": 1
       },
       "filename": "inline-block-comment.pg",
       "end": {
-        "line": 3,
+        "line": 4,
         "column": 1
       }
     }
@@ -23603,29 +23601,43 @@ exports[`inline-block-comment.pg 1`] = `
     "type": "block",
     "loc": {
       "start": {
-        "line": 3,
+        "line": 4,
         "column": 1
       },
       "filename": "inline-block-comment.pg",
       "end": {
-        "line": 3,
-        "column": 16
+        "line": 4,
+        "column": 15
       }
     },
     "val": "content",
-    "mode": "prepend"
+    "mode": "append"
+  },
+  {
+    "type": "newline",
+    "loc": {
+      "start": {
+        "line": 5,
+        "column": 1
+      },
+      "filename": "inline-block-comment.pg",
+      "end": {
+        "line": 5,
+        "column": 1
+      }
+    }
   },
   {
     "type": "comment",
     "loc": {
       "start": {
-        "line": 3,
-        "column": 17
+        "line": 5,
+        "column": 1
       },
       "filename": "inline-block-comment.pg",
       "end": {
-        "line": 3,
-        "column": 60
+        "line": 5,
+        "column": 44
       }
     },
     "val": " adding something to other end of content",
@@ -23635,12 +23647,42 @@ exports[`inline-block-comment.pg 1`] = `
     "type": "newline",
     "loc": {
       "start": {
-        "line": 4,
+        "line": 6,
         "column": 1
       },
       "filename": "inline-block-comment.pg",
       "end": {
-        "line": 4,
+        "line": 6,
+        "column": 1
+      }
+    }
+  },
+  {
+    "type": "block",
+    "loc": {
+      "start": {
+        "line": 6,
+        "column": 1
+      },
+      "filename": "inline-block-comment.pg",
+      "end": {
+        "line": 6,
+        "column": 16
+      }
+    },
+    "val": "content",
+    "mode": "prepend"
+  },
+  {
+    "type": "newline",
+    "loc": {
+      "start": {
+        "line": 7,
+        "column": 1
+      },
+      "filename": "inline-block-comment.pg",
+      "end": {
+        "line": 7,
         "column": 1
       }
     }
@@ -23649,12 +23691,12 @@ exports[`inline-block-comment.pg 1`] = `
     "type": "eos",
     "loc": {
       "start": {
-        "line": 4,
+        "line": 7,
         "column": 1
       },
       "filename": "inline-block-comment.pg",
       "end": {
-        "line": 4,
+        "line": 7,
         "column": 1
       }
     }

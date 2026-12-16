@@ -18,7 +18,6 @@ test('caller content exposes each new wrapper with its incoming source', () => {
     callerBlockOccurrences,
     appendCallerContent,
   } = require('../mixin-slots');
-  const source = {};
   const group = {
     type: 'Block',
     filename: 'content.pg',
@@ -29,22 +28,11 @@ test('caller content exposes each new wrapper with its incoming source', () => {
     ],
   };
   const root = {type: 'Block', nodes: [group, group]};
-  const occurrences = () =>
-    callerBlockOccurrences(root, undefined, undefined, source);
-  const wrappers = [];
   const result = [];
-  for (const part of occurrences())
-    appendCallerContent(result, part, undefined, (wrapper, original, site) => {
-      assert.equal(original, group);
-      assert.equal(site, source);
-      wrappers.push(wrapper);
-    });
+  for (const part of callerBlockOccurrences(root))
+    appendCallerContent(result, part);
   assert.deepEqual(result, [group, group]);
   assert.notEqual(result[0], result[1]);
-  assert.deepEqual(wrappers, result);
-  const plain = [];
-  for (const part of occurrences()) appendCallerContent(plain, part);
-  assert.deepEqual(plain, result);
 });
 
 test('simple', function () {

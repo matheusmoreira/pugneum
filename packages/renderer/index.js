@@ -9,7 +9,6 @@ const {
   svgHtmlIntegrationPoint,
 } = require('./markup');
 const makeError = require('pugneum-error');
-const sourceRegistry = require('pugneum-error/source-registry');
 const walk = require('pugneum-walker');
 const {
   inspectMixinSlots,
@@ -17,9 +16,8 @@ const {
   resolveMixinBinding,
   callerBlockOccurrences,
   appendCallerContent,
+  selectedParts,
 } = require('pugneum-walker/mixin-slots');
-const {readField} = require('pugneum-walker/clone-graph');
-const collectValidatedFields = Symbol.for('pugneum.collectValidatedFields');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
@@ -53,11 +51,9 @@ const upstreamNodeStages = Object.freeze(
   }),
 );
 
-function requiredStage(node, type, read) {
+function requiredStage(node, type) {
   if (type === 'RawInclude') {
-    return read(read(node, 'filters'), 'length') > 0
-      ? 'filter'
-      : 'load -> link.assemble';
+    return node.filters.length > 0 ? 'filter' : 'load -> link.assemble';
   }
   return upstreamNodeStages[type];
 }
@@ -74,114 +70,16 @@ function attributeVariableAt(str, start) {
   return {end: end + 1, name: str.substring(start + 2, end)};
 }
 
-function mixinIdentity(identities, mixin) {
-  let identity = identities.get(mixin);
-  if (!identity) {
-    identity = {};
-    identities.set(mixin, identity);
-  }
-  return identity;
-}
-
 module.exports = compileToHTML;
 
 function compileToHTML(ast, options) {
   return new Compiler(ast, options).compile();
 }
 
-function reserveOccurrenceFilenames(
-  entries,
-  start,
-  locations,
-  compilation,
-  fields,
-) {
-  const seen = new WeakMap();
-  const compatible = new Map();
-  const pending = [];
-  function reserve(entry, path) {
-    const carrier = path?.registry;
-    locations.reserve(
-      sourceRegistry.localFilename(path, entry.coordinates?.filename),
-      carrier,
-    );
-    const input = sourceRegistry.filterInputLocation(
-      entry.node,
-      entry.type,
-      carrier,
-      readField,
-      fields,
-    );
-    if (input) locations.reserve(input.filename, input.carrier);
-  }
-  function revisit(entry, path) {
-    const expanded = entry.children ? entry : entry.reusedFrom;
-    if (!expanded || expanded.sourcePath === path) return;
-    const carrier = path?.registry;
-    const previous = expanded.carrier;
-    if (
-      !expanded.hasDeclaration &&
-      (previous === carrier || compatible.get(previous)?.has(carrier))
-    )
-      return;
-    if (!seen.has(expanded)) seen.set(expanded, new Set());
-    const contexts = seen.get(expanded);
-    const context = expanded.hasDeclaration ? path : carrier;
-    if (contexts.has(context)) return;
-    contexts.add(context);
-    if (
-      expanded.hasDeclaration ||
-      locations.mayExposeAuthoredName(previous, carrier)
-    )
-      pending.push({expanded, path});
-    else {
-      if (!compatible.has(previous)) compatible.set(previous, new Set());
-      compatible.get(previous).add(carrier);
-    }
-  }
-  for (let index = start; index < entries.length; index++) {
-    const entry = entries[index];
-    entry.sourcePath = locations.pathFor(
-      entry.node,
-      entry.type,
-      entry.parent?.sourcePath,
-      fields,
-    );
-    entry.carrier = entry.sourcePath?.registry;
-    reserve(entry, entry.sourcePath);
-  }
-  // A skipped subtree can turn a generated filename into an authored spelling
-  // in a different physical source. Only that additional work consumes budget.
-  for (let index = start; index < entries.length; index++) {
-    const entry = entries[index];
-    if (entry.reused) revisit(entry, entry.sourcePath);
-  }
-  while (pending.length) {
-    const {expanded, path} = pending.pop();
-    function observe(child) {
-      const current = locations.pathFor(child.node, child.type, path, fields);
-      if (current === child.sourcePath) return;
-      if (compilation)
-        compilation.charge(
-          'astNodes',
-          1,
-          locations.atPath(child.coordinates || {}, current),
-          'collecting AST source contexts',
-        );
-      reserve(child, current);
-      revisit(child, current);
-    }
-    for (const child of Object.values(expanded.children)) {
-      if (Array.isArray(child)) {
-        for (const item of child) observe(item);
-      } else observe(child);
-    }
-  }
-}
-
 class Compiler {
   constructor(node, options) {
     this.options = options = options || {};
+    this.entryFilename = options.filename ?? node?.filename;
     if (
       options.warnings !== undefined &&
       (!Array.isArray(options.warnings) ||
@@ -192,76 +90,8 @@ class Compiler {
     }
     this.node = node;
     this.compilation = makeError.getCompilationContext(options);
-    this.fields = new WeakMap();
-    // Rendering and slot discovery must follow the same scalar values and
-    // attachments as validation. The walker records list indices as strings.
-    this.read = (record, key) =>
-      readField(
-        record,
-        typeof key === 'number' ? String(key) : key,
-        this.fields,
-      );
-    this.locations =
-      options[Symbol.for('pugneum.sourceLocations')] ||
-      sourceRegistry.trackLocations(node, options, this.read);
-    this.typeOf = (node) => this.read(node, 'type');
-    this.isCall = (node) => this.read(node, 'call');
-    // Validation can skip a subtree already accepted at a sufficient depth.
-    // Reuse its accepted children while keeping fresh coordinates at the
-    // incoming edge. A deeper validation records its own children's readings.
-    const expanded = new WeakMap();
-    const entries = [];
-    let reserved = 0;
-    const reserve = (compilation) => {
-      reserveOccurrenceFilenames(
-        entries,
-        reserved,
-        this.locations,
-        compilation,
-        this.fields,
-      );
-      reserved = entries.length;
-      return entries.at(-1);
-    };
-    const occurrence = (entry, role) => {
-      if (role === 'MixinParameter') return;
-      entries.push(entry);
-      if (entry.type) entry.reusedFrom = expanded.get(entry.node);
-      sourceRegistry.markDeclarationPath(entry);
-      const parent = entry.parent;
-      if (!parent) this.rootOccurrence = entry;
-      else {
-        if (!parent.children) {
-          parent.children = Object.create(null);
-          expanded.set(parent.node, parent);
-        }
-        if (entry.field === undefined)
-          (parent.children.records ??= []).push(entry);
-        else if (entry.index === undefined)
-          parent.children[entry.field] = entry;
-        else (parent.children[entry.field] ??= [])[entry.index] = entry;
-      }
-    };
-    this.childSite = (node, parent, field, index) => {
-      const entry = parent?.occurrence;
-      const child = (entry?.children || entry?.reusedFrom?.children)?.[field];
-      const occurrence = index === undefined ? child : child?.[index];
-      const sourcePath = this.locations.pathFor(
-        node,
-        occurrence?.type,
-        parent?.sourcePath,
-        this.fields,
-      );
-      return {
-        occurrence,
-        sourcePath,
-        carrier: sourcePath?.registry,
-      };
-    };
-    this.callerSources = new WeakMap();
     this.namespace = 'html';
-    this.mixinIdentities = new WeakMap();
-    this.mixinDeclarations = new Map();
+    this.mixinDeclarations = new Set();
     this.usedMixinDeclarations = new Set();
     this.rootMixinScope = createMixinScope(null);
     this.mixinScope = this.rootMixinScope;
@@ -269,35 +99,15 @@ class Compiler {
       options.warnings === undefined ? [] : options.warnings,
     );
     this.callStack = [];
-    let failedPath;
     try {
       walk.validate(node, {
         compilationContext: this.compilation,
-        locate: (record, coordinates, parent) =>
-          this.locations.preflight(
-            record,
-            coordinates,
-            parent,
-            this.fields,
-            reserve,
-          ),
-        [Symbol.for('pugneum.collectValidatedObjects')]: {
-          add: (record, role, parent) =>
-            this.locations.add(record, role, parent, this.fields, false),
-          occurrence,
-          invalid: (_, frame) => {
-            failedPath = this.locations.atFailure(frame, this.fields);
-          },
-        },
         maxDepth: walk.MAX_AST_DEPTH,
-        // Rendering, including filter body serialization, leaves opaque
-        // list entries for a later ownership transfer.
-        [collectValidatedFields]: this.fields,
+        locate: (_, coordinates) => makeError.location(coordinates, options),
       });
     } catch (failure) {
-      if (!failure || failure.code !== 'INVALID_AST') throw failure;
-      reserve();
-      const location = this.locations.atPath(failure, failedPath);
+      if (failure?.code !== 'INVALID_AST') throw failure;
+      const location = makeError.location(failure, options);
       if (
         failure.kind === 'shape' &&
         ((failure.nodeType === 'Tag' && failure.field === 'name') ||
@@ -318,13 +128,10 @@ class Compiler {
       }
       throw makeError('INVALID_AST', failure.message, location);
     }
-    // Validation may have changed entries within an earlier publisher.
-    this.locations.refreshEntries();
-    reserve(this.compilation);
   }
 
-  locate(site = this.currentSite) {
-    return this.locations.atPath(site.occurrence.coordinates, site.sourcePath);
+  locate(node = this.currentNode) {
+    return makeError.location(node, this.options);
   }
 
   error(code, message, site) {
@@ -339,11 +146,7 @@ class Compiler {
     this.output = [];
     this.buf = this.output;
     this.pendingSurrogateLocation = null;
-    this.visit(this.node, undefined, {
-      occurrence: this.rootOccurrence,
-      sourcePath: this.rootOccurrence.sourcePath,
-      carrier: this.rootOccurrence.carrier,
-    });
+    this.visit(this.node);
     if (this.pendingSurrogateLocation)
       this.chargeOutput(3, this.pendingSurrogateLocation);
     this.warnUnusedMixins();
@@ -353,25 +156,13 @@ class Compiler {
   // Only flag mixins defined in the entry file: mixins from included files are
   // typically reusable library definitions that a given page may not call.
   warnUnusedMixins() {
-    for (const [identity, {mixin, site}] of this.mixinDeclarations) {
-      if (this.usedMixinDeclarations.has(identity)) continue;
-      const filename = this.locate(site).filename;
-      const {sources, carrierNames} = this.locations.sources();
-      const entry = this.locations.entryFilename(
-        this.options.filename,
-        carrierNames,
-      );
-      if (filename !== entry) {
-        if (
-          sourceRegistry.sourceOrigin(sources, filename) !==
-          sourceRegistry.sourceOrigin(sources, entry)
-        )
-          continue;
-      }
+    for (const mixin of this.mixinDeclarations) {
+      if (this.usedMixinDeclarations.has(mixin)) continue;
+      if (mixin.filename !== this.entryFilename) continue;
       this.warn(
         'UNUSED_MIXIN',
-        "Mixin '" + this.read(mixin, 'name') + "' is defined but never called",
-        site,
+        "Mixin '" + mixin.name + "' is defined but never called",
+        mixin,
       );
     }
   }
@@ -397,7 +188,7 @@ class Compiler {
     );
   }
 
-  buffer(str, target = this.buf, site = this.currentSite) {
+  buffer(str, target = this.buf, site = this.currentNode) {
     if (this.voidParent) {
       if (/[^ \t\r\n\f]/.test(str)) this.rejectVoidContent();
       return;
@@ -445,20 +236,15 @@ class Compiler {
     }
   }
 
-  visit(
-    node,
-    parent,
-    site = this.childSite(node, this.currentSite, 'block'),
-    finishLine,
-  ) {
-    if (finishLine && isFootnoteSeparator(node, this.typeOf(node), this.read)) {
+  visit(node, parent, finishLine) {
+    if (finishLine && isFootnoteSeparator(node, node.type)) {
       finishLine();
       return;
     }
     this.compilation.charge(
       'astNodes',
       1,
-      node && typeof node === 'object' ? this.locate(site) : {},
+      node && typeof node === 'object' ? this.locate(node) : {},
       'rendering AST nodes',
     );
     if (!node) {
@@ -467,7 +253,7 @@ class Compiler {
         const {filename, line} = this.locate();
         msg =
           'A child of ' +
-          this.typeOf(parent) +
+          parent.type +
           ' (' +
           (filename ? filename + ':' : '') +
           line +
@@ -479,25 +265,25 @@ class Compiler {
       throw new TypeError(msg);
     }
 
-    const type = this.typeOf(node);
+    const type = node.type;
     const visitor = this['visit' + type];
     if (!visitor) {
-      const stage = requiredStage(node, type, this.read);
+      const stage = requiredStage(node, type);
       if (stage) {
         this.error(
           'UNRESOLVED_AST_NODE',
           `AST node type '${type}' requires ${stage} before render`,
-          site,
+          node,
         );
       }
 
       let msg;
       if (parent) {
-        msg = 'A child of ' + this.typeOf(parent);
+        msg = 'A child of ' + parent.type;
       } else {
         msg = 'A top-level node';
       }
-      const {filename, line} = this.locate(site);
+      const {filename, line} = this.locate(node);
       msg +=
         ' (' +
         (filename ? filename + ':' : '') +
@@ -510,136 +296,56 @@ class Compiler {
       throw new TypeError(msg);
     }
 
-    const previousSite = this.currentSite;
-    this.currentSite = site;
+    const previousNode = this.currentNode;
+    this.currentNode = node;
     try {
       return visitor.call(this, node, finishLine);
     } finally {
-      this.currentSite = previousSite;
+      this.currentNode = previousNode;
     }
   }
 
   visitInterpolatedTag(interp) {
-    return this.renderTag(interp, this.read(interp, 'expr'));
+    return this.renderTag(interp, interp.expr);
   }
 
   visitNamedBlock(namedBlock, finishLine) {
-    if (this.callStack.length > 0) {
-      const frame = this.callStack.at(-1);
-      if (frame.namedBlocks) {
-        const name = this.read(namedBlock, 'name');
-        const callerBlocks = frame.namedBlocks[name];
-        if (callerBlocks) {
-          delete frame.namedBlocks[name];
-          let base = {
-            nodes: this.read(namedBlock, 'nodes'),
-            scope: 'callee',
-            site: this.currentSite,
-          };
-          const prepends = [];
-          const appends = [];
-          // A combined slot retains two lexical owners: defaults belong to the
-          // callee, while supplied fragments belong to the caller. Keep that
-          // boundary through composition instead of flattening both into one
-          // array and evaluating the default after the callee frame is gone.
-          // The named-block entry stays deleted while every fragment renders,
-          // preventing same-name content from recursively re-substituting.
-          try {
-            for (const [index, callerBlock] of callerBlocks.entries()) {
-              const fragment = {
-                nodes: this.read(callerBlock, 'nodes'),
-                scope: 'caller',
-                site: this.callerSources.get(callerBlocks)[index],
-              };
-              const mode = this.read(callerBlock, 'mode');
-              switch (mode) {
-                case 'replace':
-                  base = fragment;
-                  prepends.length = 0;
-                  appends.length = 0;
-                  break;
-                case 'append':
-                  appends.push(fragment);
-                  break;
-                case 'prepend':
-                  prepends.push(fragment);
-                  break;
-                default:
-                  this.error(
-                    'UNKNOWN_BLOCK_MODE',
-                    `Unknown block mode '${mode}'`,
-                    fragment.site,
-                  );
-              }
-            }
-
-            const renderFragment = (fragment) => {
-              const renderNodes = () =>
-                this.renderChildren(
-                  namedBlock,
-                  fragment.nodes,
-                  fragment.site,
-                  finishLine,
-                );
-              if (fragment.scope === 'caller') {
-                this.withCallerScope(renderNodes);
-              } else {
-                renderNodes();
-              }
-            };
-
-            for (let index = prepends.length - 1; index >= 0; index--) {
-              renderFragment(prepends[index]);
-            }
-            renderFragment(base);
-            for (const fragment of appends) {
-              renderFragment(fragment);
-            }
-          } finally {
-            frame.namedBlocks[name] = callerBlocks;
-          }
-          return;
-        }
+    const frame = this.callStack.at(-1);
+    const name = namedBlock.name;
+    const parts = frame?.namedBlocks?.[name];
+    if (!parts)
+      return this.visitBlock(namedBlock, frame ? finishLine : undefined);
+    delete frame.namedBlocks[name];
+    try {
+      for (const part of selectedParts(namedBlock, parts)) {
+        const render = () => this.renderChildren(part, finishLine);
+        if (part === namedBlock) render();
+        else this.withCallerScope(render);
       }
-      this.visitBlock(namedBlock, finishLine);
-      return;
+    } finally {
+      frame.namedBlocks[name] = parts;
     }
-    this.visitBlock(namedBlock);
   }
 
   visitBlock(block, finishLine) {
-    if (this.typeOf(block) === 'Block' && this.read(block, 'isFootnoteBody')) {
-      this.renderFootnoteBody(block);
-      return;
-    }
-    this.renderChildren(
-      block,
-      this.read(block, 'nodes'),
-      this.currentSite,
-      finishLine,
-    );
+    if (block.type === 'Block' && block.isFootnoteBody)
+      return this.renderFootnoteBody(block);
+    this.renderChildren(block, finishLine);
   }
 
-  renderChildren(parent, nodes, site, finishLine) {
-    const sources = this.callerSources.get(nodes);
-    const length = this.read(nodes, 'length');
-    for (let index = 0; index < length; index++) {
-      const node = this.read(nodes, index);
-      // Mixin declarations and slot contents are spliced into the current
-      // sequence. An actual child Block has its own separator semantics.
+  renderChildren(parent, finishLine) {
+    for (const child of parent.nodes)
       this.visit(
-        node,
+        child,
         parent,
-        sources?.[index] || this.childSite(node, site, 'nodes', index),
-        finishLine && this.typeOf(node) !== 'Block' ? finishLine : undefined,
+        child.type === 'Block' ? undefined : finishLine,
       );
-    }
   }
 
   renderFootnoteBody(block) {
     let wroteContent = false;
     const output = this.buf;
-    const site = this.currentSite;
+    const site = this.currentNode;
     this.captureOutput(() => {
       const line = this.buf;
       const finishLine = () => {
@@ -652,13 +358,13 @@ class Compiler {
         this.buffer(rendered, output, site);
         wroteContent = true;
       };
-      this.renderChildren(block, this.read(block, 'nodes'), site, finishLine);
+      this.renderChildren(block, finishLine);
       finishLine();
     });
   }
 
   visitTag(tag) {
-    return this.renderTag(tag, this.read(tag, 'name'));
+    return this.renderTag(tag, tag.name);
   }
 
   renderTag(tag, name) {
@@ -685,11 +391,9 @@ class Compiler {
     if (namespace === 'html' && ['svg', 'math'].includes(normalizedName))
       namespace = normalizedName;
     const isHtmlVoid = namespace === 'html' && htmlVoid[normalizedName];
-    const block = this.read(tag, 'block');
-    const attrs = this.read(tag, 'attrs');
-    const empty =
-      this.typeOf(block) === 'Block' &&
-      this.read(this.read(block, 'nodes'), 'length') === 0;
+    const block = tag.block;
+    const attrs = tag.attrs;
+    const empty = block.type === 'Block' && block.nodes.length === 0;
 
     this.buffer('<');
     this.buffer(name);
@@ -700,7 +404,7 @@ class Compiler {
       // body is active, buffer discards formatting and rejects the first
       // substantive chunk without capturing or charging nonexistent output.
       if (!empty) {
-        this.voidParent = {name, site: this.currentSite};
+        this.voidParent = {name, site: this.currentNode};
         try {
           this.visit(block, tag);
         } finally {
@@ -715,7 +419,7 @@ class Compiler {
     if (
       namespace === 'svg' &&
       empty &&
-      (this.read(tag, 'selfClosing') || compactSvg[normalizedName])
+      (tag.selfClosing || compactSvg[normalizedName])
     ) {
       this.buffer(' />');
       return;
@@ -726,11 +430,11 @@ class Compiler {
     this.namespace = namespace;
     let htmlEncoding = false;
     if (namespace === 'math' && normalizedName === 'annotation-xml') {
-      const length = this.read(attrs, 'length');
+      const length = attrs.length;
       for (let index = 0; index < length; index++) {
-        const attr = this.read(attrs, index);
-        if (asciiLowerCase(this.read(attr, 'name')) !== 'encoding') continue;
-        if (this.read(attr, 'val') === true) break;
+        const attr = attrs[index];
+        if (asciiLowerCase(attr.name) !== 'encoding') continue;
+        if (attr.val === true) break;
         const value = this.resolveAttrValue(attr, index);
         htmlEncoding =
           value !== null &&
@@ -753,18 +457,16 @@ class Compiler {
   }
 
   visitText(text) {
-    this.buffer(this.read(text, 'val'));
+    this.buffer(text.val);
   }
 
   // The single HTML-comment envelope: guard, delimiters, and the
   // security-relevant sanitize step (§13.1.6) live here so the plain and
   // block comment paths cannot drift apart.
   emitComment(node, extra) {
-    if (!this.read(node, 'buffer')) return;
+    if (!node.buffer) return;
     this.buffer('<!--');
-    this.buffer(
-      sanitizeCommentContent((this.read(node, 'val') || '') + (extra || '')),
-    );
+    this.buffer(sanitizeCommentContent((node.val || '') + (extra || '')));
     this.buffer('-->');
   }
 
@@ -781,12 +483,12 @@ class Compiler {
     // An unbuffered comment is opaque discarded source. Avoid evaluating its
     // descendants, which could otherwise throw or mutate compiler state even
     // though emitComment would discard the rendered bytes.
-    if (!this.read(comment, 'buffer')) return;
+    if (!comment.buffer) return;
     // The comment envelope itself is substantive, regardless of its body.
     if (this.voidParent) this.rejectVoidContent();
     this.emitComment(
       comment,
-      this.captureOutput(() => this.visit(this.read(comment, 'block'))),
+      this.captureOutput(() => this.visit(comment.block)),
     );
   }
 
@@ -795,7 +497,6 @@ class Compiler {
       attrs,
       (attr, index) => this.resolveAttrValue(attr, index),
       (chunk) => this.buffer(chunk),
-      this.read,
     );
   }
 
@@ -814,18 +515,17 @@ class Compiler {
     return frame.environment[name];
   }
 
-  resolveAttrValue(attr, index) {
-    const str = String(this.read(attr, 'val'));
-    if (attr[attributeInterpolationResolved]) return str;
+  resolveAttrValue(attr) {
+    if (attr[attributeInterpolationResolved]) return String(attr.val);
     return this.resolveInterpolatedValue(
-      str,
+      String(attr.val),
       attr,
       undefined,
-      this.childSite(attr, this.currentSite, 'attrs', index),
+      attr,
     );
   }
 
-  resolveInterpolatedValue(str, record, source, site = this.currentSite) {
+  resolveInterpolatedValue(str, record, source, site = this.currentNode) {
     if (source === undefined) {
       const retained = record[attributeInterpolationSource];
       source =
@@ -883,17 +583,15 @@ class Compiler {
   }
 
   visitMixin(mixin, finishLine) {
-    const name = this.read(mixin, 'name');
-    if (this.isCall(mixin)) {
+    const name = mixin.name;
+    if (mixin.call) {
       const binding = resolveMixinBinding(this.mixinScope, name);
       if (!binding) {
         this.error('UNDEFINED_MIXIN', `Undefined mixin '${name}'`);
       }
       const declared = binding.declaration;
-      this.usedMixinDeclarations.add(binding.use);
-      const block = this.read(mixin, 'block');
-      const blockSite =
-        block && this.childSite(block, this.currentSite, 'block');
+      this.usedMixinDeclarations.add(declared);
+      const block = mixin.block;
       let slots = binding.slots;
       if (!slots) {
         slots = inspectMixinSlots(
@@ -903,16 +601,10 @@ class Compiler {
           undefined,
           undefined,
           {
-            typeOf: this.typeOf,
-            isCall: this.isCall,
-            read: this.read,
             maxDepth: MAX_MIXIN_DEPTH,
             scope: this.mixinScope,
             callStack: this.callStack,
-            childSite: this.childSite,
-            blockSite,
-            callerSources: this.callerSources,
-            charge: (_, site) =>
+            charge: (site) =>
               this.compilation.charge(
                 'astNodes',
                 1,
@@ -929,11 +621,9 @@ class Compiler {
           };
       }
 
-      // Direct AST calls have no target for attributes. The validated list
-      // lengths suffice even when a provider supplies the list.
       const hasEntries = (key) => {
-        const list = this.read(mixin, key);
-        return list && this.read(list, 'length') > 0;
+        const list = mixin[key];
+        return list && list.length > 0;
       };
       if (hasEntries('attrs') || hasEntries('attributeBlocks')) {
         this.error(
@@ -943,10 +633,10 @@ class Compiler {
         );
       }
 
-      const rawArgs = this.read(mixin, 'args');
-      const count = this.read(rawArgs, 'length');
-      const parameters = this.read(declared, 'args');
-      const parameterCount = this.read(parameters, 'length');
+      const rawArgs = mixin.args;
+      const count = rawArgs.length;
+      const parameters = declared.args;
+      const parameterCount = parameters.length;
 
       if (count > parameterCount) {
         this.error(
@@ -977,19 +667,17 @@ class Compiler {
         "rendering mixin '" + name + "'",
       );
 
-      const interpolate =
-        this.callStack.length > 0 ||
-        this.options[Symbol.for('pugneum.enclosingMixinCall')];
+      const interpolate = this.callStack.length > 0;
       const environment = Object.create(null);
 
       for (let i = 0; i < parameterCount; ++i) {
-        const param = this.read(parameters, i);
-        const key = this.read(param, 'name');
+        const param = parameters[i];
+        const key = param.name;
         if (i >= count) {
-          environment[key] = this.read(param, 'default') ?? null;
+          environment[key] = param.default ?? null;
           continue;
         }
-        const argument = this.read(rawArgs, i);
+        const argument = rawArgs[i];
         if (!interpolate) {
           environment[key] = argument;
           continue;
@@ -1008,50 +696,31 @@ class Compiler {
 
       let namedBlocks = null;
       let unnamedBlock = null;
-      let unnamedSite;
       if (slots.usesNamedBlocks) {
         namedBlocks = Object.create(null);
         const unnamedNodes = [];
         if (block) {
-          for (const part of callerBlockOccurrences(
-            block,
-            this.typeOf,
-            undefined,
-            blockSite,
-            this.childSite,
-            undefined,
-            false,
-            this.read,
-          )) {
-            const {node, carrier: site} = part;
-            const type = this.typeOf(node);
-            if (
-              (type === 'Comment' || type === 'BlockComment') &&
-              !this.read(node, 'buffer')
-            )
+          for (const part of callerBlockOccurrences(block)) {
+            const {node} = part;
+            const type = node.type;
+            if ((type === 'Comment' || type === 'BlockComment') && !node.buffer)
               continue;
             if (type === 'NamedBlock') {
-              const nodes = (namedBlocks[this.read(node, 'name')] ??= []);
-              appendCallerContent(
-                nodes,
-                {node, carrier: site},
-                this.callerSources,
-              );
+              (namedBlocks[node.name] ??= []).push(node);
             } else if (slots.usesUnnamedBlock) {
-              appendCallerContent(unnamedNodes, part, this.callerSources);
+              appendCallerContent(unnamedNodes, part);
             } else if (
-              !(part.group?.lines && isFootnoteSeparator(node, type, this.read))
+              !(part.group?.lines && isFootnoteSeparator(node, type))
             ) {
               this.error(
                 'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
                 `Content outside named blocks in call to mixin '${name}' which uses named blocks`,
-                site,
+                node,
               );
             }
           }
         }
         if (unnamedNodes.length > 0) {
-          unnamedSite = this.callerSources.get(unnamedNodes)[0];
           unnamedBlock = {
             type: 'Block',
             nodes: unnamedNodes,
@@ -1067,47 +736,25 @@ class Compiler {
         declarationIdentity: binding.identity,
         environment,
         block,
-        blockSite,
         namedBlocks,
         suppliedBlockNames: new Set(Object.keys(namedBlocks || {})),
         unnamedBlock,
-        unnamedSite,
         callerScope,
         calleeScope,
       });
       this.mixinScope = calleeScope;
       try {
-        const body = this.read(declared, 'block');
-        this.visit(
-          body,
-          declared,
-          this.childSite(body, binding.site, 'block'),
-          finishLine,
-        );
+        const body = declared.block;
+        this.visit(body, declared, finishLine);
       } finally {
         this.mixinScope = callerScope;
         this.callStack.pop();
       }
     } else {
-      const identity = mixinIdentity(this.mixinIdentities, mixin);
-      const use = sourceRegistry.declarationUse(
-        identity,
-        this.currentSite.carrier,
-      );
-      if (!this.mixinDeclarations.has(use)) {
-        this.mixinDeclarations.set(use, {
-          mixin,
-          site: this.currentSite,
-        });
-      }
-      // Parser flags describe the declaration when it was first parsed, but
-      // includes and structured filters can replace its body before render.
-      // Cache capabilities from the final declaration shape instead.
+      this.mixinDeclarations.add(mixin);
       this.mixinScope.bindings[name] = {
         declaration: mixin,
-        site: this.currentSite,
-        identity,
-        use,
+        identity: mixin,
         scope: this.mixinScope,
         slots: null,
       };
@@ -1115,7 +762,7 @@ class Compiler {
   }
 
   visitVariable(variable) {
-    const value = this.resolveVariable(this.read(variable, 'name'));
+    const value = this.resolveVariable(variable.name);
     if (value === null) return;
     this.buffer(value);
   }
@@ -1131,16 +778,7 @@ class Compiler {
     this.withCallerScope((current) => {
       const target =
         current.namedBlocks !== null ? current.unnamedBlock : current.block;
-      if (target) {
-        this.visit(
-          target,
-          undefined,
-          current.namedBlocks !== null
-            ? current.unnamedSite
-            : current.blockSite,
-          finishLine,
-        );
-      }
+      if (target) this.visit(target, undefined, finishLine);
     });
   }
 
@@ -1149,8 +787,8 @@ class Compiler {
       this.error('GIVEN_OUTSIDE_CALL', 'Given used outside mixin call');
     }
     const frame = this.callStack.at(-1);
-    if (frame.suppliedBlockNames.has(this.read(given, 'name'))) {
-      this.visit(this.read(given, 'block'), undefined, undefined, finishLine);
+    if (frame.suppliedBlockNames.has(given.name)) {
+      this.visit(given.block, undefined, finishLine);
     }
   }
 
@@ -1160,7 +798,7 @@ class Compiler {
         this.error(
           'UNEXPECTED_NAMED_BLOCK',
           `Mixin '${mixinName}' does not define named block '${name}'`,
-          this.callerSources.get(callerBlocks[name])[0],
+          callerBlocks[name][0],
         );
       }
     }

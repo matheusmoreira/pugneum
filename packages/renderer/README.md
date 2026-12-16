@@ -42,7 +42,8 @@ var render = require('pugneum-renderer');
 ### `render(ast, options)`
 
 Compile the given pugneum abstract syntax tree,
-rendering it into an HTML string.
+rendering it into an HTML string. Use plain syntax records with stable data
+fields. The renderer reads each node’s original filename, line and column.
 
 `ast` must be a renderer-ready pugneum abstract syntax tree. The complete
 source pipeline used by the `pugneum` facade is:

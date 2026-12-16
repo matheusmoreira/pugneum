@@ -907,34 +907,12 @@ test('named contributions keep distinct discovery decisions', () => {
   }
 });
 
-test('direct rendering classifies mixin slots using the accepted discriminators', () => {
+test('direct rendering classifies mixin slots inside transparent blocks', () => {
   const source =
     'mixin card\n  block title\n    | Default\n+card\n  block title\n    | Supplied';
   const ast = parse(lex(source));
-  const [decl, call] = ast.nodes;
+  const call = ast.nodes[1];
   const group = {type: 'Block', nodes: call.block.nodes};
   call.block.nodes = [group];
-  function once(record, key) {
-    const value = record[key];
-    let seen = false;
-    Object.defineProperty(record, key, {
-      get() {
-        assert.equal(seen, false, key + ' read twice');
-        seen = true;
-        return value;
-      },
-    });
-  }
-  for (const node of [
-    decl,
-    decl.block,
-    decl.block.nodes[0],
-    call,
-    call.block,
-    group,
-    group.nodes[0],
-  ])
-    once(node, 'type');
-  for (const node of [decl, call]) once(node, 'call');
   assert.equal(render(ast, {warnings: []}), 'Supplied');
 });

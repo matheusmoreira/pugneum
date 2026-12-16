@@ -513,7 +513,7 @@ class MixinExpander {
       namedBlocks = Object.create(null);
       const unnamedNodes = [];
       if (mixin.block) {
-        for (const part of callerBlockOccurrences(mixin.block, undefined)) {
+        for (const part of callerBlockOccurrences(mixin.block)) {
           const {node} = part;
           if (this.imageAlternative && discardedImageLabelTypes.has(node.type))
             continue;

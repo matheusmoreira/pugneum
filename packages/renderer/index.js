@@ -11,6 +11,10 @@ const {
 const makeError = require('pugneum-error');
 const walk = require('pugneum-walker');
 const {
+  MAX_MIXIN_DEPTH,
+  validateMixinCall,
+  bindMixinParameters,
+  resolveRetainedInterpolation,
   inspectMixinSlots,
   createMixinScope,
   resolveMixinBinding,
@@ -18,22 +22,10 @@ const {
   appendCallerContent,
   selectedParts,
 } = require('pugneum-walker/mixin-slots');
-const attributeInterpolationSource = Symbol.for(
-  'pugneum.attributeInterpolationSource',
-);
-const attributeInterpolationValue = Symbol.for(
-  'pugneum.attributeInterpolationValue',
-);
-const mixinArgumentInterpolation = Symbol.for(
-  'pugneum.mixinArgumentInterpolation',
-);
 const attributeInterpolationResolved = Symbol.for(
   'pugneum.attributeInterpolationResolved',
 );
-const attributeVariableNameCharacter = /[-a-zA-Z_?]/;
 const tagNamePattern = /^[A-Za-z](?:[-:A-Za-z0-9_]*[A-Za-z0-9_])?$/;
-
-const MAX_MIXIN_DEPTH = 256;
 
 const upstreamNodeStages = Object.freeze(
   Object.assign(Object.create(null), {
@@ -56,18 +48,6 @@ function requiredStage(node, type) {
     return node.filters.length > 0 ? 'filter' : 'load -> link.assemble';
   }
   return upstreamNodeStages[type];
-}
-
-function attributeVariableAt(str, start) {
-  if (str[start] !== '#' || str[start + 1] !== '{') return null;
-
-  let end = start + 2;
-  while (end < str.length && attributeVariableNameCharacter.test(str[end])) {
-    end++;
-  }
-  if (end === start + 2 || str[end] !== '}') return null;
-
-  return {end: end + 1, name: str.substring(start + 2, end)};
 }
 
 module.exports = compileToHTML;
@@ -517,69 +497,9 @@ class Compiler {
 
   resolveAttrValue(attr) {
     if (attr[attributeInterpolationResolved]) return String(attr.val);
-    return this.resolveInterpolatedValue(
-      String(attr.val),
-      attr,
-      undefined,
-      attr,
+    return resolveRetainedInterpolation(String(attr.val), attr, (name) =>
+      this.resolveVariable(name, attr),
     );
-  }
-
-  resolveInterpolatedValue(str, record, source, site = this.currentNode) {
-    if (source === undefined) {
-      const retained = record[attributeInterpolationSource];
-      source =
-        typeof retained === 'string' &&
-        record[attributeInterpolationValue] === str
-          ? retained
-          : str;
-    }
-    if (!source.includes('#{')) return source;
-
-    const pieces = [];
-    let hasNull = false;
-    let index = 0;
-
-    while (index < source.length) {
-      let marker = index;
-      while (source[marker] === '\\') marker++;
-      const variable = attributeVariableAt(source, marker);
-
-      if (variable) {
-        const backslashes = marker - index;
-        pieces.push('\\'.repeat(Math.floor(backslashes / 2)));
-        if (backslashes % 2 !== 0) {
-          pieces.push(source.slice(marker, variable.end));
-        } else {
-          const value = this.resolveVariable(variable.name, site);
-          if (value === null) {
-            hasNull = true;
-          } else {
-            pieces.push(value);
-          }
-        }
-        index = variable.end;
-        continue;
-      }
-
-      if (marker !== index) {
-        pieces.push(source.slice(index, marker));
-        index = marker;
-      } else {
-        let literalEnd = index + 1;
-        while (
-          literalEnd < source.length &&
-          source[literalEnd] !== '\\' &&
-          (source[literalEnd] !== '#' || source[literalEnd + 1] !== '{')
-        ) {
-          literalEnd++;
-        }
-        pieces.push(source.slice(index, literalEnd));
-        index = literalEnd;
-      }
-    }
-
-    return hasNull ? null : pieces.join('');
   }
 
   visitMixin(mixin, finishLine) {
@@ -621,45 +541,9 @@ class Compiler {
           };
       }
 
-      const hasEntries = (key) => {
-        const list = mixin[key];
-        return list && list.length > 0;
-      };
-      if (hasEntries('attrs') || hasEntries('attributeBlocks')) {
-        this.error(
-          'UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
-          `Attributes on a call to mixin '${name}' are not supported; ` +
-            'apply classes, ids and attributes to an element inside the mixin instead',
-        );
-      }
-
-      const rawArgs = mixin.args;
-      const count = rawArgs.length;
-      const parameters = declared.args;
-      const parameterCount = parameters.length;
-
-      if (count > parameterCount) {
-        this.error(
-          'MIXIN_ARGUMENT_COUNT_MISMATCH',
-          `Too many arguments: mixin '${name}' declared ${parameterCount} called ${count}`,
-        );
-      }
-
-      for (const frame of this.callStack) {
-        if (frame.declarationIdentity === binding.identity) {
-          this.error(
-            'RECURSIVE_MIXIN',
-            `Recursive call to mixin '${name}' detected`,
-          );
-        }
-      }
-
-      if (this.callStack.length >= MAX_MIXIN_DEPTH) {
-        this.error(
-          'MIXIN_STACK_OVERFLOW',
-          `Mixin call stack depth exceeded ${MAX_MIXIN_DEPTH}`,
-        );
-      }
+      validateMixinCall(mixin, binding, this.callStack, (code, message) =>
+        this.error(code, message, mixin),
+      );
       this.compilation.charge(
         'mixinInvocations',
         1,
@@ -667,32 +551,13 @@ class Compiler {
         "rendering mixin '" + name + "'",
       );
 
-      const interpolate = this.callStack.length > 0;
-      const environment = Object.create(null);
-
-      for (let i = 0; i < parameterCount; ++i) {
-        const param = parameters[i];
-        const key = param.name;
-        if (i >= count) {
-          environment[key] = param.default ?? null;
-          continue;
-        }
-        const argument = rawArgs[i];
-        if (!interpolate) {
-          environment[key] = argument;
-          continue;
-        }
-        const retained = rawArgs[mixinArgumentInterpolation]?.[i];
-        const source =
-          typeof retained?.source === 'string' && retained.value === argument
-            ? retained.source
-            : argument;
-        environment[key] = this.resolveInterpolatedValue(
-          argument,
-          mixin,
-          source,
-        );
-      }
+      const environment = bindMixinParameters(
+        declared,
+        mixin.args,
+        this.callStack.length
+          ? (name) => this.resolveVariable(name, mixin)
+          : null,
+      );
 
       let namedBlocks = null;
       let unnamedBlock = null;

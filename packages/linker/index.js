@@ -13,8 +13,7 @@ const assemble = require('./assembly');
 const diagnostics = require('./diagnostics');
 const expandMixinInstances = require('./mixins');
 const nodes = require('./nodes');
-const resolveRetainedInterpolation =
-  expandMixinInstances.resolveRetainedInterpolation;
+const {resolveRetainedInterpolation} = require('pugneum-walker/mixin-slots');
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
 const literalText = Symbol.for('pugneum.literalText');

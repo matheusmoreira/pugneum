@@ -1,5 +1,17 @@
 'use strict';
 
+const attributeInterpolationSource = Symbol.for(
+  'pugneum.attributeInterpolationSource',
+);
+const attributeInterpolationValue = Symbol.for(
+  'pugneum.attributeInterpolationValue',
+);
+const mixinArgumentInterpolation = Symbol.for(
+  'pugneum.mixinArgumentInterpolation',
+);
+const attributeVariableNameCharacter = /[-a-zA-Z_?]/;
+const MAX_MIXIN_DEPTH = 256;
+
 function createMixinScope(parent) {
   return {bindings: Object.create(null), parent};
 }
@@ -10,6 +22,132 @@ function resolveMixinBinding(scope, name, noteBindings) {
     if (name in bindings) return bindings[name];
     scope = scope.parent;
   }
+}
+
+function validateMixinCall(mixin, binding, callStack, fail) {
+  if (mixin.attrs?.length || mixin.attributeBlocks?.length) {
+    fail(
+      'UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
+      `Attributes on a call to mixin '${mixin.name}' are not supported; ` +
+        'apply classes, ids and attributes to an element inside the mixin instead',
+    );
+  }
+
+  const parameterCount = binding.declaration.args.length;
+  if (mixin.args.length > parameterCount) {
+    fail(
+      'MIXIN_ARGUMENT_COUNT_MISMATCH',
+      `Too many arguments: mixin '${mixin.name}' declared ${parameterCount} called ${mixin.args.length}`,
+    );
+  }
+  for (const frame of callStack) {
+    if (frame.declarationIdentity === binding.identity) {
+      fail(
+        'RECURSIVE_MIXIN',
+        `Recursive call to mixin '${mixin.name}' detected`,
+      );
+    }
+  }
+  if (callStack.length >= MAX_MIXIN_DEPTH) {
+    fail(
+      'MIXIN_STACK_OVERFLOW',
+      `Mixin call stack depth exceeded ${MAX_MIXIN_DEPTH}`,
+    );
+  }
+}
+
+function bindMixinParameters(declared, args, resolveVariable) {
+  const environment = Object.create(null);
+  for (let index = 0; index < declared.args.length; index++) {
+    const parameter = declared.args[index];
+    if (index >= args.length) {
+      environment[parameter.name] = parameter.default ?? null;
+      continue;
+    }
+    const value = args[index];
+    if (!resolveVariable) {
+      environment[parameter.name] = value;
+      continue;
+    }
+    const retained = args[mixinArgumentInterpolation]?.[index];
+    const source =
+      typeof retained?.source === 'string' && retained.value === value
+        ? retained.source
+        : String(value);
+    environment[parameter.name] = resolveRetainedInterpolation(
+      String(value),
+      null,
+      resolveVariable,
+      source,
+    );
+  }
+  return environment;
+}
+
+function attributeVariableAt(str, start) {
+  if (str[start] !== '#' || str[start + 1] !== '{') return null;
+  let end = start + 2;
+  while (end < str.length && attributeVariableNameCharacter.test(str[end])) {
+    end++;
+  }
+  if (end === start + 2 || str[end] !== '}') return null;
+  return {end: end + 1, name: str.substring(start + 2, end)};
+}
+
+function resolveRetainedInterpolation(value, record, resolveVariable, source) {
+  if (source === undefined) {
+    const retained = record[attributeInterpolationSource];
+    source =
+      typeof retained === 'string' &&
+      record[attributeInterpolationValue] === value
+        ? retained
+        : value;
+  }
+  if (!source.includes('#{')) return source;
+
+  const pieces = [];
+  let hasNull = false;
+  let index = 0;
+  while (index < source.length) {
+    let marker = index;
+    while (source[marker] === '\\') marker++;
+    const variable = attributeVariableAt(source, marker);
+
+    if (variable) {
+      const backslashes = marker - index;
+      pieces.push('\\'.repeat(Math.floor(backslashes / 2)));
+      if (backslashes % 2 !== 0) {
+        pieces.push(source.slice(marker, variable.end));
+      } else {
+        const variableValue = resolveVariable(variable.name);
+        if (variableValue === null) {
+          hasNull = true;
+        } else {
+          pieces.push(variableValue);
+        }
+      }
+      index = variable.end;
+      continue;
+    }
+
+    if (marker !== index) {
+      pieces.push(source.slice(index, marker));
+      index = marker;
+    } else {
+      let literalEnd = index + 1;
+      while (
+        literalEnd < source.length &&
+        source[literalEnd] !== '\\' &&
+        (source[literalEnd] !== '#' || source[literalEnd + 1] !== '{')
+      ) {
+        literalEnd++;
+      }
+      pieces.push(source.slice(index, literalEnd));
+      index = literalEnd;
+    }
+  }
+
+  return hasNull ? null : pieces.join('');
 }
 
 // Includes can put transparent Block wrappers around slot contributions.
@@ -356,6 +494,10 @@ function selectedParts(declaration, contributions) {
 }
 
 module.exports = {
+  MAX_MIXIN_DEPTH,
+  validateMixinCall,
+  bindMixinParameters,
+  resolveRetainedInterpolation,
   inspectMixinSlots,
   callerBlockNodes,
   callerBlockOccurrences,

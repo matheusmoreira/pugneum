@@ -4,6 +4,10 @@ const makeError = require('pugneum-error');
 const {isFootnoteSeparator} = require('pugneum-renderer/markup');
 const diagnostics = require('./diagnostics');
 const {
+  MAX_MIXIN_DEPTH,
+  validateMixinCall,
+  bindMixinParameters,
+  resolveRetainedInterpolation,
   inspectMixinSlots,
   callerBlockOccurrences,
   appendCallerContent,
@@ -32,11 +36,6 @@ const attributeInterpolationResolved = Symbol.for(
   'pugneum.attributeInterpolationResolved',
 );
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
-const mixinArgumentInterpolation = Symbol.for(
-  'pugneum.mixinArgumentInterpolation',
-);
-const attributeVariableNameCharacter = /[-a-zA-Z_?]/;
-const MAX_MIXIN_DEPTH = 256;
 const discardedImageLabelTypes = new Set([
   'Comment',
   'BlockComment',
@@ -55,8 +54,6 @@ const commentLocalTypes = new Set([
 ]);
 
 module.exports = expandMixinInstances;
-expandMixinInstances.resolveRetainedInterpolation =
-  resolveRetainedInterpolation;
 
 // Discover document features as each selected body is expanded. References
 // in unused mixins, ignored caller blocks and dead notes never enter the queue.
@@ -376,43 +373,9 @@ class MixinExpander {
     const declared = binding.declaration;
     this.usedMixinDeclarations.add(binding.identity);
 
-    if (
-      (mixin.attrs && mixin.attrs.length > 0) ||
-      (mixin.attributeBlocks && mixin.attributeBlocks.length > 0)
-    ) {
-      this.error(
-        'UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
-        `Attributes on a call to mixin '${mixin.name}' are not supported; ` +
-          'apply classes, ids and attributes to an element inside the mixin instead',
-        location,
-      );
-    }
-
-    const rawArgs = mixin.args;
-    const parameterCount = declared.args.length;
-    if (rawArgs.length > parameterCount) {
-      this.error(
-        'MIXIN_ARGUMENT_COUNT_MISMATCH',
-        `Too many arguments: mixin '${mixin.name}' declared ${parameterCount} called ${rawArgs.length}`,
-        location,
-      );
-    }
-    for (const frame of this.callStack) {
-      if (frame.declarationIdentity === binding.identity) {
-        this.error(
-          'RECURSIVE_MIXIN',
-          `Recursive call to mixin '${mixin.name}' detected`,
-          location,
-        );
-      }
-    }
-    if (this.callStack.length >= MAX_MIXIN_DEPTH) {
-      this.error(
-        'MIXIN_STACK_OVERFLOW',
-        `Mixin call stack depth exceeded ${MAX_MIXIN_DEPTH}`,
-        location,
-      );
-    }
+    validateMixinCall(mixin, binding, this.callStack, (code, message) =>
+      this.error(code, message, location),
+    );
     this.compilation.charge(
       'mixinInvocations',
       1,
@@ -422,7 +385,7 @@ class MixinExpander {
 
     const environment = bindMixinParameters(
       declared,
-      rawArgs,
+      mixin.args,
       this.callStack.length
         ? (name) => this.resolveVariable(name, location)
         : null,
@@ -706,34 +669,6 @@ function projectedEncoding(attrs, resolve) {
   return [];
 }
 
-function bindMixinParameters(declared, args, resolveVariable) {
-  const environment = Object.create(null);
-  for (let index = 0; index < declared.args.length; index++) {
-    const parameter = declared.args[index];
-    if (index >= args.length) {
-      environment[parameter.name] = parameter.default ?? null;
-      continue;
-    }
-    const value = args[index];
-    if (!resolveVariable) {
-      environment[parameter.name] = value;
-      continue;
-    }
-    const retained = args[mixinArgumentInterpolation]?.[index];
-    const source =
-      typeof retained?.source === 'string' && retained.value === value
-        ? retained.source
-        : String(value);
-    environment[parameter.name] = resolveRetainedInterpolation(
-      String(value),
-      null,
-      resolveVariable,
-      source,
-    );
-  }
-  return environment;
-}
-
 // An ordinary Block is just a sequence. A parsed footnote body still
 // needs to decide which lines emitted content after mixin expansion.
 function mixinContents(body) {
@@ -770,70 +705,4 @@ function setHidden(target, key, value) {
     value,
     writable: true,
   });
-}
-
-function attributeVariableAt(str, start) {
-  if (str[start] !== '#' || str[start + 1] !== '{') return null;
-  let end = start + 2;
-  while (end < str.length && attributeVariableNameCharacter.test(str[end])) {
-    end++;
-  }
-  if (end === start + 2 || str[end] !== '}') return null;
-  return {end: end + 1, name: str.substring(start + 2, end)};
-}
-
-function resolveRetainedInterpolation(value, record, resolveVariable, source) {
-  if (source === undefined) {
-    const retained = record[attributeInterpolationSource];
-    source =
-      typeof retained === 'string' &&
-      record[attributeInterpolationValue] === value
-        ? retained
-        : value;
-  }
-  if (!source.includes('#{')) return source;
-
-  const pieces = [];
-  let hasNull = false;
-  let index = 0;
-  while (index < source.length) {
-    let marker = index;
-    while (source[marker] === '\\') marker++;
-    const variable = attributeVariableAt(source, marker);
-
-    if (variable) {
-      const backslashes = marker - index;
-      pieces.push('\\'.repeat(Math.floor(backslashes / 2)));
-      if (backslashes % 2 !== 0) {
-        pieces.push(source.slice(marker, variable.end));
-      } else {
-        const variableValue = resolveVariable(variable.name);
-        if (variableValue === null) {
-          hasNull = true;
-        } else {
-          pieces.push(variableValue);
-        }
-      }
-      index = variable.end;
-      continue;
-    }
-
-    if (marker !== index) {
-      pieces.push(source.slice(index, marker));
-      index = marker;
-    } else {
-      let literalEnd = index + 1;
-      while (
-        literalEnd < source.length &&
-        source[literalEnd] !== '\\' &&
-        (source[literalEnd] !== '#' || source[literalEnd + 1] !== '{')
-      ) {
-        literalEnd++;
-      }
-      pieces.push(source.slice(index, literalEnd));
-      index = literalEnd;
-    }
-  }
-
-  return hasNull ? null : pieces.join('');
 }

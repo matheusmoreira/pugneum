@@ -21,7 +21,6 @@ exports[`filters can be used 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "index.test.js"

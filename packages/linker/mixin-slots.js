@@ -220,7 +220,7 @@ function inspectMixinSlots(
       ...content,
       activeSlots: new Set(),
       namedBlockNames: new Set(),
-      usesUnnamedBlock: false,
+      hasUnnamedSlot: false,
       cacheable: true,
     };
   }
@@ -289,7 +289,7 @@ function inspectMixinSlots(
     if (owner !== root) options.charge(node);
     switch (node.type) {
       case 'MixinBlock': {
-        owner.usesUnnamedBlock = true;
+        owner.hasUnnamedSlot = true;
         yieldToCaller(owner.unnamedNodes, owner, context, parent);
         break;
       }
@@ -406,7 +406,7 @@ function inspectMixinSlots(
   return {
     cacheable: root.cacheable,
     namedBlockNames: root.namedBlockNames,
-    usesUnnamedBlock: root.usesUnnamedBlock,
+    hasUnnamedSlot: root.hasUnnamedSlot,
   };
 }
 

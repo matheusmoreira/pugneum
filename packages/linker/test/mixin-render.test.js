@@ -1025,7 +1025,6 @@ describe('named mixin blocks', () => {
           [namedBlock('header', 'replace'), namedBlock('body', 'replace')],
         ),
       ],
-      {usesNamedBlocks: true},
     );
     const call = mixinCall(
       'wrap',
@@ -1046,7 +1045,6 @@ describe('named mixin blocks', () => {
         namedBlock('header', 'replace', [text('Default')]),
         namedBlock('body', 'replace'),
       ],
-      {usesNamedBlocks: true},
     );
     const call = mixinCall(
       'wrap',
@@ -1061,7 +1059,6 @@ describe('named mixin blocks', () => {
       'wrap',
       [],
       [namedBlock('slot', 'replace', [text('fallback')])],
-      {usesNamedBlocks: true},
     );
     const call = mixinCall('wrap', []);
     assert.strictEqual(render(block([decl, call])), 'fallback');
@@ -1072,7 +1069,6 @@ describe('named mixin blocks', () => {
       'nav',
       [],
       [namedBlock('links', 'replace', [text('A')])],
-      {usesNamedBlocks: true},
     );
     const call = mixinCall(
       'nav',
@@ -1087,7 +1083,6 @@ describe('named mixin blocks', () => {
       'nav',
       [],
       [namedBlock('links', 'replace', [text('A')])],
-      {usesNamedBlocks: true},
     );
     const call = mixinCall(
       'nav',
@@ -1103,7 +1098,6 @@ describe('named mixin blocks', () => {
       'nav',
       [],
       [namedBlock('links', 'replace', [text('base')])],
-      {usesNamedBlocks: true},
     );
     const contributions = Array.from({length: count}, (_, index) =>
       namedBlock('links', 'prepend', [text(index + ',')]),
@@ -1132,7 +1126,7 @@ describe('named mixin blocks', () => {
         },
       );
       const optional = given('optional', optionalNodes);
-      const decl = mixinDef('card', [], [optional], {usesNamedBlocks: true});
+      const decl = mixinDef('card', [], [optional]);
       const calls = Array.from({length: callCount}, () =>
         mixinCall('card', []),
       );
@@ -1167,7 +1161,6 @@ describe('named mixin blocks', () => {
         'wrap',
         [{name: 'label'}],
         [namedBlock('slot', 'replace', [text('default:'), variable('label')])],
-        {usesNamedBlocks: true},
       );
       const call = mixinCall(
         'wrap',
@@ -1188,7 +1181,6 @@ describe('named mixin blocks', () => {
       'inner',
       [{name: 'label'}],
       [namedBlock('slot', 'replace', [variable('label')])],
-      {usesNamedBlocks: true},
     );
     const outer = mixinDef(
       'outer',
@@ -1209,7 +1201,7 @@ describe('named mixin blocks', () => {
     );
   });
 
-  test('final declaration shape overrides stale slot capability flags', () => {
+  test('mixed slots are resolved from the declaration body', () => {
     const decl = mixinDef(
       'layout',
       [],
@@ -1217,7 +1209,6 @@ describe('named mixin blocks', () => {
         tag('header', [], [namedBlock('title', 'replace', [text('default')])]),
         tag('main', [], [mixinBlock()]),
       ],
-      {usesNamedBlocks: false, usesUnnamedBlock: false},
     );
     const call = mixinCall(
       'layout',
@@ -1231,11 +1222,8 @@ describe('named mixin blocks', () => {
     );
   });
 
-  test('removed slots are not retained by stale capability flags', () => {
-    const decl = mixinDef('fixed', [], [text('fixed')], {
-      usesNamedBlocks: true,
-      usesUnnamedBlock: true,
-    });
+  test('a mixin with a fixed body rejects named contributions', () => {
+    const decl = mixinDef('fixed', [], [text('fixed')]);
     const call = mixinCall(
       'fixed',
       [],
@@ -1248,14 +1236,11 @@ describe('named mixin blocks', () => {
   });
 
   test('multi-hop nested calls forward an enclosing unnamed slot', () => {
-    const leaf = mixinDef('leaf', [], [mixinBlock()], {
-      usesUnnamedBlock: true,
-    });
+    const leaf = mixinDef('leaf', [], [mixinBlock()]);
     const relay = mixinDef(
       'relay',
       [],
       [mixinCall('leaf', [], [mixinBlock()])],
-      {usesUnnamedBlock: false},
     );
     const page = mixinDef(
       'page',
@@ -1264,7 +1249,6 @@ describe('named mixin blocks', () => {
         namedBlock('title', 'replace', [text('default')]),
         mixinCall('relay', [], [mixinBlock()]),
       ],
-      {usesNamedBlocks: true, usesUnnamedBlock: false},
     );
     const call = mixinCall(
       'page',
@@ -1301,7 +1285,6 @@ describe('named mixin blocks', () => {
           ],
         ),
       ],
-      {usesNamedBlocks: true},
     );
     const call = mixinCall(
       'card',
@@ -1319,7 +1302,6 @@ describe('named mixin blocks', () => {
       'wrap',
       [],
       [namedBlock('slot', 'replace', [text('default')])],
-      {usesNamedBlocks: true},
     );
     const call = mixinCall('wrap', [], [namedBlock('slot', 'replace')]);
     assert.strictEqual(render(block([decl, call])), '');
@@ -1333,7 +1315,6 @@ describe('named mixin blocks', () => {
         tag('header', [], [namedBlock('slot', 'replace', [text('h')])]),
         tag('footer', [], [namedBlock('slot', 'replace', [text('f')])]),
       ],
-      {usesNamedBlocks: true},
     );
     const call = mixinCall(
       'multi',
@@ -1349,9 +1330,7 @@ describe('named mixin blocks', () => {
 
 describe('named mixin block errors', () => {
   test('caller names non-existent block throws UNEXPECTED_NAMED_BLOCK', () => {
-    const decl = mixinDef('wrap', [], [namedBlock('header', 'replace')], {
-      usesNamedBlocks: true,
-    });
+    const decl = mixinDef('wrap', [], [namedBlock('header', 'replace')]);
     const call = mixinCall(
       'wrap',
       [],
@@ -1364,9 +1343,7 @@ describe('named mixin block errors', () => {
   });
 
   test('caller naming a block from nested mixin call throws UNEXPECTED_NAMED_BLOCK', () => {
-    const inner = mixinDef('inner', [], [namedBlock('slot', 'replace')], {
-      usesNamedBlocks: true,
-    });
+    const inner = mixinDef('inner', [], [namedBlock('slot', 'replace')]);
     const outer = mixinDef(
       'outer',
       [],
@@ -1378,7 +1355,6 @@ describe('named mixin block errors', () => {
           [namedBlock('slot', 'replace', [text('inner default')])],
         ),
       ],
-      {usesNamedBlocks: true},
     );
     const call = mixinCall(
       'outer',
@@ -1395,10 +1371,7 @@ describe('named mixin block errors', () => {
   });
 
   test('loose content in named block call throws UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL', () => {
-    const decl = mixinDef('wrap', [], [namedBlock('slot', 'replace')], {
-      usesNamedBlocks: true,
-      usesUnnamedBlock: false,
-    });
+    const decl = mixinDef('wrap', [], [namedBlock('slot', 'replace')]);
     const call = mixinCall('wrap', [], [text('loose content')]);
     assert.throws(
       () => render(block([decl, call])),
@@ -1407,9 +1380,7 @@ describe('named mixin block errors', () => {
   });
 
   test('duplicate replace blocks use last one', () => {
-    const decl = mixinDef('wrap', [], [namedBlock('slot', 'replace')], {
-      usesNamedBlocks: true,
-    });
+    const decl = mixinDef('wrap', [], [namedBlock('slot', 'replace')]);
     const call = mixinCall(
       'wrap',
       [],
@@ -1426,7 +1397,6 @@ describe('named mixin block errors', () => {
       'wrap',
       [],
       [tag('div', [], [namedBlock('slot', 'replace', [text('default')])])],
-      {usesNamedBlocks: true},
     );
     const call = mixinCall(
       'wrap',
@@ -1444,7 +1414,6 @@ describe('named mixin block errors', () => {
       'wrap',
       [],
       [tag('div', [], [namedBlock('slot', 'replace', [text('default')])])],
-      {usesNamedBlocks: true},
     );
     const call = mixinCall(
       'wrap',
@@ -1465,7 +1434,6 @@ describe('named mixin block errors', () => {
       'card',
       [],
       [tag('div', [], [namedBlock('header', 'replace', [text('default')])])],
-      {usesNamedBlocks: true},
     );
     const call = mixinCall(
       'card',
@@ -1486,7 +1454,6 @@ describe('mixed named + unnamed blocks', () => {
       'card',
       [],
       [namedBlock('header', 'replace'), tag('div', [], [mixinBlock()])],
-      {usesNamedBlocks: true, usesUnnamedBlock: true},
     );
     const call = mixinCall(
       'card',
@@ -1507,7 +1474,6 @@ describe('mixed named + unnamed blocks', () => {
         namedBlock('header', 'replace', [text('Default Header')]),
         tag('div', [], [mixinBlock()]),
       ],
-      {usesNamedBlocks: true, usesUnnamedBlock: true},
     );
     const call = mixinCall('card', [], [text('Body only')]);
     assert.strictEqual(
@@ -1524,7 +1490,6 @@ describe('mixed named + unnamed blocks', () => {
         namedBlock('header', 'replace', [text('Default')]),
         tag('div', [], [mixinBlock()]),
       ],
-      {usesNamedBlocks: true, usesUnnamedBlock: true},
     );
     const call = mixinCall(
       'card',
@@ -1539,7 +1504,6 @@ describe('mixed named + unnamed blocks', () => {
       'page',
       [],
       [namedBlock('nav', 'replace'), tag('main', [], [mixinBlock()])],
-      {usesNamedBlocks: true, usesUnnamedBlock: true},
     );
     const call = mixinCall(
       'page',
@@ -1564,17 +1528,13 @@ describe('mixed named + unnamed blocks', () => {
         namedBlock('header', 'replace', [text('H')]),
         tag('div', [], [mixinBlock()]),
       ],
-      {usesNamedBlocks: true, usesUnnamedBlock: true},
     );
     const call = mixinCall('card', []);
     assert.strictEqual(render(block([decl, call])), 'H<div></div>');
   });
 
   test('unnamed content at call site for named-only mixin still errors', () => {
-    const decl = mixinDef('wrap', [], [namedBlock('slot', 'replace')], {
-      usesNamedBlocks: true,
-      usesUnnamedBlock: false,
-    });
+    const decl = mixinDef('wrap', [], [namedBlock('slot', 'replace')]);
     const call = mixinCall('wrap', [], [text('loose content')]);
     assert.throws(
       () => render(block([decl, call])),
@@ -1590,7 +1550,6 @@ describe('mixed named + unnamed blocks', () => {
         namedBlock('footer', 'replace', [text('default footer')]),
         tag('div', [], [mixinBlock()]),
       ],
-      {usesNamedBlocks: true, usesUnnamedBlock: true},
     );
     const call = mixinCall(
       'card',
@@ -1613,7 +1572,6 @@ describe('given keyword', () => {
         mixinBlock(),
         given('footer', [tag('footer', [], [namedBlock('footer', 'replace')])]),
       ],
-      {usesNamedBlocks: true, usesUnnamedBlock: true},
     );
     const call = mixinCall(
       'card',
@@ -1634,7 +1592,6 @@ describe('given keyword', () => {
         mixinBlock(),
         given('footer', [tag('footer', [], [namedBlock('footer', 'replace')])]),
       ],
-      {usesNamedBlocks: true, usesUnnamedBlock: true},
     );
     const call = mixinCall('card', [], [text('Body only')]);
     assert.strictEqual(render(block([decl, call])), 'Body only');
@@ -1651,7 +1608,6 @@ describe('given keyword', () => {
         mixinBlock(),
         given('footer', [tag('footer', [], [namedBlock('footer', 'replace')])]),
       ],
-      {usesNamedBlocks: true, usesUnnamedBlock: true},
     );
     const call = mixinCall(
       'card',
@@ -1673,7 +1629,6 @@ describe('given keyword', () => {
           tag('aside', [], [namedBlock('sidebar', 'replace')]),
         ]),
       ],
-      {usesNamedBlocks: true, usesUnnamedBlock: false},
     );
     const call = mixinCall(
       'wrap',
@@ -1696,7 +1651,6 @@ describe('given keyword', () => {
           tag('aside', [], [namedBlock('sidebar', 'replace')]),
         ]),
       ],
-      {usesNamedBlocks: true, usesUnnamedBlock: false},
     );
     const call = mixinCall(
       'wrap',
@@ -1715,7 +1669,6 @@ describe('given keyword', () => {
         given('nav', [tag('nav', [], [namedBlock('nav', 'replace')])]),
         given('footer', [tag('footer', [], [namedBlock('footer', 'replace')])]),
       ],
-      {usesNamedBlocks: true, usesUnnamedBlock: true},
     );
     const call = mixinCall(
       'page',

@@ -1,4 +1,4 @@
-const AST_SCHEMA_VERSION = 1;
+const AST_SCHEMA_VERSION = 2;
 const activeParentSeeds = new WeakMap();
 const collectValidatedObjects = Symbol('collectValidatedObjects');
 const validateDependencyASTs = Symbol('validateDependencyASTs');
@@ -926,8 +926,6 @@ function validateNodeShape(node, type, path, state) {
       }
       validateOptionalAttributes(node, 'attrs', path, state);
       expectOptionalArray(node, 'attributeBlocks', path, state);
-      expectOptionalBoolean(node, 'usesNamedBlocks', path, state);
-      expectOptionalBoolean(node, 'usesUnnamedBlock', path, state);
       break;
     }
     case 'Tag':
@@ -935,7 +933,6 @@ function validateNodeShape(node, type, path, state) {
       expectTagName(node, type === 'Tag' ? 'name' : 'expr', path, state);
       validateAttributes(node, 'attrs', path, state);
       expectOptionalArray(node, 'attributeBlocks', path, state);
-      expectOptionalBoolean(node, 'isInline', path, state);
       expectOptionalBoolean(node, 'selfClosing', path, state);
       addNode(node, 'block', path, children, state);
       break;

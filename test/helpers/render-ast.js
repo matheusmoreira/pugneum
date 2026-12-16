@@ -14,7 +14,6 @@ function tag(name, attrs, children, opts) {
       attrs: attrs || [],
       attributeBlocks: [],
       block: block(children || []),
-      isInline: false,
       line: 1,
       column: 1,
       filename: 'test',
@@ -77,22 +76,17 @@ function mixinBlock() {
 }
 
 // Helper: Mixin definition node
-function mixinDef(name, args, body, opts) {
-  return Object.assign(
-    {
-      type: 'Mixin',
-      name: name,
-      args: args || [],
-      block: block(body || []),
-      call: false,
-      usesNamedBlocks: false,
-      usesUnnamedBlock: false,
-      line: 1,
-      column: 1,
-      filename: 'test',
-    },
-    opts,
-  );
+function mixinDef(name, args, body) {
+  return {
+    type: 'Mixin',
+    name,
+    args: args || [],
+    block: block(body || []),
+    call: false,
+    line: 1,
+    column: 1,
+    filename: 'test',
+  };
 }
 
 // Helper: Mixin call node

@@ -29,13 +29,13 @@ var nodeShapes = {
   Include: ['block,column,file,filename,line,type'],
   IncludeFilter: ['attrs,column,filename,line,name,type'],
   InterpolatedTag: [
-    'attributeBlocks,attrs,block,column,expr,filename,isInline,line,type',
-    'attributeBlocks,attrs,block,column,expr,filename,isInline,line,textOnly,type',
+    'attributeBlocks,attrs,block,column,expr,filename,line,type',
+    'attributeBlocks,attrs,block,column,expr,filename,line,textOnly,type',
   ],
   Mixin: [
     'args,attributeBlocks,attrs,block,call,column,filename,line,name,type',
     'args,attributeBlocks,attrs,block,call,column,filename,line,name,textOnly,type',
-    'args,block,call,column,filename,line,name,type,usesNamedBlocks,usesUnnamedBlock',
+    'args,block,call,column,filename,line,name,type',
   ],
   MixinBlock: ['column,filename,line,type'],
   NamedBlock: ['column,filename,line,mode,name,nodes,type'],
@@ -44,8 +44,8 @@ var nodeShapes = {
   ReferenceLink: ['attrs,block,column,filename,line,name,type'],
   References: ['column,definitions,filename,line,type'],
   Tag: [
-    'attributeBlocks,attrs,block,column,filename,isInline,line,name,type',
-    'attributeBlocks,attrs,block,column,filename,isInline,line,name,textOnly,type',
+    'attributeBlocks,attrs,block,column,filename,line,name,type',
+    'attributeBlocks,attrs,block,column,filename,line,name,textOnly,type',
   ],
   Text: [
     'column,filename,line,type,val',
@@ -717,7 +717,6 @@ test('direct interpolation tokens preserve semantic fields and body variants', (
     const tag = parse(tokens, {filename: 'direct.pg'}).nodes[0];
     assert.strictEqual(tag.type, 'InterpolatedTag');
     assert.strictEqual(tag.expr, 'custom:panel');
-    assert.strictEqual(tag.isInline, false);
     assert.deepStrictEqual(
       {filename: tag.filename, line: tag.line, column: tag.column},
       {filename: 'direct.pg', line: 3, column: 5},
@@ -769,9 +768,6 @@ function inspect(value, filename, seen) {
     }
     if (Object.hasOwn(value, 'textOnly'))
       assert.strictEqual(value.textOnly, true);
-    if (Object.hasOwn(value, 'isInline')) {
-      assert.strictEqual(typeof value.isInline, 'boolean');
-    }
     if (Object.hasOwn(value, 'buffer')) {
       assert.strictEqual(typeof value.buffer, 'boolean');
     }
@@ -797,10 +793,6 @@ function inspect(value, filename, seen) {
     if (value.type === 'Mixin') {
       assert.strictEqual(typeof value.call, 'boolean');
       assertMixinArguments(value);
-      if (!value.call) {
-        assert.strictEqual(typeof value.usesNamedBlocks, 'boolean');
-        assert.strictEqual(typeof value.usesUnnamedBlock, 'boolean');
-      }
     }
     if (value.type === 'RawInclude') {
       assert.ok(Array.isArray(value.filters));

@@ -811,7 +811,6 @@ test('parents array is cleaned up when before hook throws', (t) => {
         name: 'div',
         attrs: [],
         attributeBlocks: [],
-        isInline: false,
         block: {type: 'Block', nodes: [], line: 1, column: 1, filename: 'test'},
         line: 1,
         column: 1,
@@ -1314,7 +1313,7 @@ describe('replacement validation', function () {
 describe('validate()', function () {
   test('publishes a versioned schema and validates parser output', function () {
     var ast = parse(lex('p valid'));
-    assert.strictEqual(walk.AST_SCHEMA_VERSION, 1);
+    assert.strictEqual(walk.AST_SCHEMA_VERSION, 2);
     assert.strictEqual(walk.MAX_AST_DEPTH, 512);
     assert.strictEqual(walk.validate(ast), ast);
   });

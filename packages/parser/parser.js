@@ -36,104 +36,6 @@ function copyAttributeInterpolationSource(source, target) {
   return target;
 }
 
-// Preserve the legacy parser flags in one bounded traversal. The stop at a
-// nested Mixin is load-bearing: each declaration owns its own slot protocol,
-// so nested definitions and calls cannot contribute to the enclosing flags.
-function mixinSlotFlags(block) {
-  const flags = {usesNamedBlocks: false, usesUnnamedBlock: false};
-  const pending = [block];
-
-  while (pending.length > 0) {
-    const node = pending.pop();
-    if (!node) continue;
-    if (node.type === 'Mixin') continue;
-
-    if (node.type === 'MixinBlock') flags.usesUnnamedBlock = true;
-    if (node.type === 'NamedBlock' || node.type === 'Given') {
-      flags.usesNamedBlocks = true;
-    }
-    if (flags.usesNamedBlocks && flags.usesUnnamedBlock) return flags;
-
-    if (node.nodes) {
-      for (let i = node.nodes.length - 1; i >= 0; i--) {
-        pending.push(node.nodes[i]);
-      }
-    }
-    if (node.block) pending.push(node.block);
-  }
-
-  return flags;
-}
-
-// A context-free tag-name classification for the public Tag.isInline field.
-// These are the built-in HTML phrasing-content names, plus the MathML and SVG
-// roots admitted as phrasing content. Conditional content-model requirements
-// still belong to an HTML validator; this table deliberately answers by name.
-// https://html.spec.whatwg.org/multipage/dom.html#phrasing-content-2
-const htmlTagMetadata = Object.freeze({
-  a: true,
-  abbr: true,
-  area: true,
-  audio: true,
-  b: true,
-  bdi: true,
-  bdo: true,
-  br: true,
-  button: true,
-  canvas: true,
-  cite: true,
-  code: true,
-  data: true,
-  datalist: true,
-  del: true,
-  dfn: true,
-  em: true,
-  embed: true,
-  i: true,
-  iframe: true,
-  img: true,
-  input: true,
-  ins: true,
-  kbd: true,
-  label: true,
-  link: true,
-  map: true,
-  mark: true,
-  math: true,
-  meta: true,
-  meter: true,
-  noscript: true,
-  object: true,
-  output: true,
-  picture: true,
-  progress: true,
-  q: true,
-  ruby: true,
-  s: true,
-  samp: true,
-  script: true,
-  select: true,
-  selectedcontent: true,
-  slot: true,
-  small: true,
-  span: true,
-  strong: true,
-  sub: true,
-  sup: true,
-  svg: true,
-  template: true,
-  textarea: true,
-  time: true,
-  u: true,
-  var: true,
-  video: true,
-  wbr: true,
-});
-
-function isInlineHtmlTag(name) {
-  return htmlTagMetadata[asciiLowerCase(name)] === true;
-}
-
 // One inline grammar descriptor drives expression/tag admission, pipeless and
 // ordinary text collection, and the narrower reference-label/footnote-body
 // subsets. Handler-specific construction remains in Parser methods.
@@ -804,33 +706,26 @@ class Parser {
       parameterNames.add(parameter.name);
     }
 
-    if ('indent' === this.peek().type) {
-      this.inMixin++;
-      this.mixinCtx.push('def');
-      let block;
-      try {
-        block = this.block();
-      } finally {
-        this.mixinCtx.pop();
-        this.inMixin--;
-      }
-
-      const slotFlags = mixinSlotFlags(block);
-
-      return this.node('Mixin', tok, {
-        name: name,
-        args: args,
-        block: block,
-        call: false,
-        usesNamedBlocks: slotFlags.usesNamedBlocks,
-        usesUnnamedBlock: slotFlags.usesUnnamedBlock,
-      });
-    } else {
+    if (this.peek().type !== 'indent') {
       this.error(
         'MIXIN_WITHOUT_BODY',
         'Mixin ' + name + ' declared without body',
         tok,
       );
+    }
+
+    this.inMixin++;
+    this.mixinCtx.push('def');
+    try {
+      return this.node('Mixin', tok, {
+        name,
+        args,
+        block: this.block(),
+        call: false,
+      });
+    } finally {
+      this.mixinCtx.pop();
+      this.inMixin--;
     }
   }
 
@@ -883,7 +778,6 @@ class Parser {
       block: this.emptyBlock(head.loc.start.line),
       attrs: [],
       attributeBlocks: [],
-      isInline: !interpolated && isInlineHtmlTag(name),
     });
 
     let seenAttrs = false;

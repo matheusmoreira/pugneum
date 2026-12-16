@@ -14,7 +14,6 @@ test('generated-node builders own the canonical parser-compatible shape', () => 
   const tag = nodes.tag(origin, {
     name: 'span',
     attrs: [attr],
-    isInline: true,
     nodes: [child],
   });
 
@@ -46,7 +45,6 @@ test('generated-node builders own the canonical parser-compatible shape', () => 
       },
     ],
     attributeBlocks: [],
-    isInline: true,
     line: 7,
     column: 11,
     filename: 'generated.pg',

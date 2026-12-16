@@ -42,7 +42,6 @@ exports[`abbr-shorthand.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 9,
             "filename": "abbr-shorthand.pg"
@@ -81,7 +80,6 @@ exports[`abbr-shorthand.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 60,
             "filename": "abbr-shorthand.pg"
@@ -99,7 +97,6 @@ exports[`abbr-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "abbr-shorthand.pg"
@@ -133,7 +130,6 @@ exports[`attrs-escape.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "attrs-escape.pg"
@@ -157,7 +153,6 @@ exports[`attrs-escape.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "attrs-escape.pg"
@@ -181,7 +176,6 @@ exports[`attrs-escape.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "attrs-escape.pg"
@@ -205,7 +199,6 @@ exports[`attrs-escape.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 1,
       "filename": "attrs-escape.pg"
@@ -229,7 +222,6 @@ exports[`attrs-escape.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "attrs-escape.pg"
@@ -253,7 +245,6 @@ exports[`attrs-escape.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "attrs-escape.pg"
@@ -287,7 +278,6 @@ exports[`attrs-unquoted-escape.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "attrs-unquoted-escape.pg"
@@ -311,7 +301,6 @@ exports[`attrs-unquoted-escape.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 2,
       "column": 1,
       "filename": "attrs-unquoted-escape.pg"
@@ -342,7 +331,6 @@ exports[`attrs-unquoted-escape.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 3,
       "column": 1,
       "filename": "attrs-unquoted-escape.pg"
@@ -384,7 +372,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "attrs.pg"
@@ -423,7 +410,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 2,
       "column": 1,
       "filename": "attrs.pg"
@@ -461,7 +447,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 3,
       "column": 1,
       "filename": "attrs.pg"
@@ -499,7 +484,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 4,
       "column": 1,
       "filename": "attrs.pg"
@@ -530,7 +514,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 5,
       "column": 1,
       "filename": "attrs.pg"
@@ -561,7 +544,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 6,
       "column": 1,
       "filename": "attrs.pg"
@@ -606,7 +588,6 @@ exports[`attrs.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 8,
             "column": 3,
             "filename": "attrs.pg"
@@ -645,7 +626,6 @@ exports[`attrs.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 9,
             "column": 3,
             "filename": "attrs.pg"
@@ -656,7 +636,6 @@ exports[`attrs.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 7,
       "column": 1,
       "filename": "attrs.pg"
@@ -680,7 +659,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 10,
       "column": 1,
       "filename": "attrs.pg"
@@ -704,7 +682,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 11,
       "column": 1,
       "filename": "attrs.pg"
@@ -728,7 +705,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 13,
       "column": 1,
       "filename": "attrs.pg"
@@ -752,7 +728,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 14,
       "column": 1,
       "filename": "attrs.pg"
@@ -783,7 +758,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 16,
       "column": 1,
       "filename": "attrs.pg"
@@ -814,7 +788,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 18,
       "column": 1,
       "filename": "attrs.pg"
@@ -845,7 +818,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 20,
       "column": 1,
       "filename": "attrs.pg"
@@ -876,7 +848,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 22,
       "column": 1,
       "filename": "attrs.pg"
@@ -907,7 +878,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 24,
       "column": 1,
       "filename": "attrs.pg"
@@ -938,7 +908,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 26,
       "column": 1,
       "filename": "attrs.pg"
@@ -969,7 +938,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 28,
       "column": 1,
       "filename": "attrs.pg"
@@ -1000,7 +968,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 31,
       "column": 1,
       "filename": "attrs.pg"
@@ -1031,7 +998,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 33,
       "column": 1,
       "filename": "attrs.pg"
@@ -1062,7 +1028,6 @@ exports[`attrs.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 34,
       "column": 1,
       "filename": "attrs.pg"
@@ -1108,7 +1073,6 @@ exports[`attrs.unescaped.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "attrs.unescaped.pg"
@@ -1127,7 +1091,6 @@ exports[`attrs.unescaped.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "attrs.unescaped.pg"
@@ -1146,7 +1109,6 @@ exports[`attrs.unescaped.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "attrs.unescaped.pg"
@@ -1199,7 +1161,6 @@ exports[`auxiliary/blocks-in-blocks-layout.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 4,
                   "column": 5,
                   "filename": "auxiliary/blocks-in-blocks-layout.pg"
@@ -1210,7 +1171,6 @@ exports[`auxiliary/blocks-in-blocks-layout.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 3,
             "column": 3,
             "filename": "auxiliary/blocks-in-blocks-layout.pg"
@@ -1253,7 +1213,6 @@ exports[`auxiliary/blocks-in-blocks-layout.pg 1`] = `
                         }
                       ],
                       "attributeBlocks": [],
-                      "isInline": false,
                       "line": 7,
                       "column": 7,
                       "filename": "auxiliary/blocks-in-blocks-layout.pg"
@@ -1271,7 +1230,6 @@ exports[`auxiliary/blocks-in-blocks-layout.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 5,
             "column": 3,
             "filename": "auxiliary/blocks-in-blocks-layout.pg"
@@ -1282,7 +1240,6 @@ exports[`auxiliary/blocks-in-blocks-layout.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "auxiliary/blocks-in-blocks-layout.pg"
@@ -1342,7 +1299,6 @@ exports[`auxiliary/dialog.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 5,
           "column": 3,
           "filename": "auxiliary/dialog.pg"
@@ -1418,7 +1374,6 @@ exports[`auxiliary/extends-empty-block-1.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 4,
           "column": 5,
           "filename": "auxiliary/extends-empty-block-1.pg"
@@ -1475,7 +1430,6 @@ exports[`auxiliary/extends-empty-block-2.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 4,
           "column": 5,
           "filename": "auxiliary/extends-empty-block-2.pg"
@@ -1568,7 +1522,6 @@ exports[`auxiliary/include-from-root.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "auxiliary/include-from-root.pg"
@@ -1608,7 +1561,6 @@ exports[`auxiliary/inheritance.extend.mixin.block.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "auxiliary/inheritance.extend.mixin.block.pg"
@@ -1618,8 +1570,6 @@ exports[`auxiliary/inheritance.extend.mixin.block.pg 1`] = `
         "filename": "auxiliary/inheritance.extend.mixin.block.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": true,
       "line": 1,
       "column": 1,
       "filename": "auxiliary/inheritance.extend.mixin.block.pg"
@@ -1655,7 +1605,6 @@ exports[`auxiliary/inheritance.extend.mixin.block.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 7,
                   "column": 5,
                   "filename": "auxiliary/inheritance.extend.mixin.block.pg"
@@ -1675,7 +1624,6 @@ exports[`auxiliary/inheritance.extend.mixin.block.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 6,
             "column": 3,
             "filename": "auxiliary/inheritance.extend.mixin.block.pg"
@@ -1701,7 +1649,6 @@ exports[`auxiliary/inheritance.extend.mixin.block.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 9,
             "column": 3,
             "filename": "auxiliary/inheritance.extend.mixin.block.pg"
@@ -1712,7 +1659,6 @@ exports[`auxiliary/inheritance.extend.mixin.block.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "auxiliary/inheritance.extend.mixin.block.pg"
@@ -1746,7 +1692,6 @@ exports[`auxiliary/inheritance.extend.recursive-grand-grandparent.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "auxiliary/inheritance.extend.recursive-grand-grandparent.pg"
@@ -1805,7 +1750,6 @@ exports[`auxiliary/inheritance.extend.recursive-grandparent.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 4,
           "column": 5,
           "filename": "auxiliary/inheritance.extend.recursive-grandparent.pg"
@@ -1871,7 +1815,6 @@ exports[`auxiliary/inheritance.extend.recursive-parent.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 4,
           "column": 5,
           "filename": "auxiliary/inheritance.extend.recursive-parent.pg"
@@ -1933,7 +1876,6 @@ exports[`auxiliary/layout.include.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "auxiliary/layout.include.pg"
@@ -1953,7 +1895,6 @@ exports[`auxiliary/layout.include.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "auxiliary/layout.include.pg"
@@ -1998,7 +1939,6 @@ exports[`auxiliary/layout.include.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 5,
             "column": 3,
             "filename": "auxiliary/layout.include.pg"
@@ -2009,7 +1949,6 @@ exports[`auxiliary/layout.include.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "auxiliary/layout.include.pg"
@@ -2055,7 +1994,6 @@ exports[`auxiliary/layout.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "auxiliary/layout.pg"
@@ -2075,7 +2013,6 @@ exports[`auxiliary/layout.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "auxiliary/layout.pg"
@@ -2101,7 +2038,6 @@ exports[`auxiliary/layout.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 5,
             "column": 3,
             "filename": "auxiliary/layout.pg"
@@ -2112,7 +2048,6 @@ exports[`auxiliary/layout.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "auxiliary/layout.pg"
@@ -2160,7 +2095,6 @@ exports[`auxiliary/mixin-at-end-of-file.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "auxiliary/mixin-at-end-of-file.pg"
@@ -2170,8 +2104,6 @@ exports[`auxiliary/mixin-at-end-of-file.pg 1`] = `
         "filename": "auxiliary/mixin-at-end-of-file.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": true,
       "line": 1,
       "column": 1,
       "filename": "auxiliary/mixin-at-end-of-file.pg"
@@ -2212,7 +2144,6 @@ exports[`auxiliary/mixins.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 3,
             "column": 3,
             "filename": "auxiliary/mixins.pg"
@@ -2222,8 +2153,6 @@ exports[`auxiliary/mixins.pg 1`] = `
         "filename": "auxiliary/mixins.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 2,
       "column": 1,
       "filename": "auxiliary/mixins.pg"
@@ -2263,7 +2192,6 @@ exports[`auxiliary/pet.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "auxiliary/pet.pg"
@@ -2287,7 +2215,6 @@ exports[`auxiliary/pet.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 3,
             "column": 3,
             "filename": "auxiliary/pet.pg"
@@ -2306,7 +2233,6 @@ exports[`auxiliary/pet.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "auxiliary/pet.pg"
@@ -2361,7 +2287,6 @@ exports[`auxiliary/window.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 3,
             "column": 3,
             "filename": "auxiliary/window.pg"
@@ -2389,7 +2314,6 @@ exports[`auxiliary/window.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "auxiliary/window.pg"
@@ -2427,7 +2351,6 @@ exports[`auxiliary/yield-nested.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "auxiliary/yield-nested.pg"
@@ -2438,7 +2361,6 @@ exports[`auxiliary/yield-nested.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "auxiliary/yield-nested.pg"
@@ -2468,7 +2390,6 @@ exports[`auxiliary/yield-nested.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 5,
                   "column": 5,
                   "filename": "auxiliary/yield-nested.pg"
@@ -2505,7 +2426,6 @@ exports[`auxiliary/yield-nested.pg 1`] = `
                           }
                         ],
                         "attributeBlocks": [],
-                        "isInline": false,
                         "line": 7,
                         "column": 7,
                         "filename": "auxiliary/yield-nested.pg"
@@ -2524,7 +2444,6 @@ exports[`auxiliary/yield-nested.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 6,
                   "column": 5,
                   "filename": "auxiliary/yield-nested.pg"
@@ -2546,7 +2465,6 @@ exports[`auxiliary/yield-nested.pg 1`] = `
                         },
                         "attrs": [],
                         "attributeBlocks": [],
-                        "isInline": false,
                         "line": 10,
                         "column": 7,
                         "filename": "auxiliary/yield-nested.pg"
@@ -2565,7 +2483,6 @@ exports[`auxiliary/yield-nested.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 9,
                   "column": 5,
                   "filename": "auxiliary/yield-nested.pg"
@@ -2576,7 +2493,6 @@ exports[`auxiliary/yield-nested.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 4,
             "column": 3,
             "filename": "auxiliary/yield-nested.pg"
@@ -2587,7 +2503,6 @@ exports[`auxiliary/yield-nested.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "auxiliary/yield-nested.pg"
@@ -2633,7 +2548,6 @@ exports[`basic.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "basic.pg"
@@ -2644,7 +2558,6 @@ exports[`basic.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "basic.pg"
@@ -2655,7 +2568,6 @@ exports[`basic.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "basic.pg"
@@ -2695,7 +2607,6 @@ exports[`blanks.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 4,
             "column": 3,
             "filename": "blanks.pg"
@@ -2719,7 +2630,6 @@ exports[`blanks.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 6,
             "column": 3,
             "filename": "blanks.pg"
@@ -2743,7 +2653,6 @@ exports[`blanks.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 8,
             "column": 3,
             "filename": "blanks.pg"
@@ -2754,7 +2663,6 @@ exports[`blanks.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "blanks.pg"
@@ -2808,7 +2716,6 @@ exports[`block-expansion.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 2,
                   "column": 7,
                   "filename": "block-expansion.pg"
@@ -2819,7 +2726,6 @@ exports[`block-expansion.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "block-expansion.pg"
@@ -2857,7 +2763,6 @@ exports[`block-expansion.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 3,
                   "column": 7,
                   "filename": "block-expansion.pg"
@@ -2868,7 +2773,6 @@ exports[`block-expansion.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 3,
             "column": 3,
             "filename": "block-expansion.pg"
@@ -2879,7 +2783,6 @@ exports[`block-expansion.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "block-expansion.pg"
@@ -2903,7 +2806,6 @@ exports[`block-expansion.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "block-expansion.pg"
@@ -2963,7 +2865,6 @@ exports[`block-expansion.shorthands.pg 1`] = `
                           }
                         ],
                         "attributeBlocks": [],
-                        "isInline": false,
                         "line": 2,
                         "column": 23,
                         "filename": "block-expansion.shorthands.pg"
@@ -2982,7 +2883,6 @@ exports[`block-expansion.shorthands.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 2,
                   "column": 17,
                   "filename": "block-expansion.shorthands.pg"
@@ -3001,7 +2901,6 @@ exports[`block-expansion.shorthands.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "block-expansion.shorthands.pg"
@@ -3012,7 +2911,6 @@ exports[`block-expansion.shorthands.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "block-expansion.shorthands.pg"
@@ -3052,7 +2950,6 @@ exports[`blockquote.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "blockquote.pg"
@@ -3076,7 +2973,6 @@ exports[`blockquote.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 4,
             "column": 3,
             "filename": "blockquote.pg"
@@ -3087,7 +2983,6 @@ exports[`blockquote.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "blockquote.pg"
@@ -3137,7 +3032,6 @@ exports[`blocks-in-blocks.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 4,
           "column": 3,
           "filename": "blocks-in-blocks.pg"
@@ -3195,7 +3089,6 @@ exports[`classes-empty.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "classes-empty.pg"
@@ -3229,7 +3122,6 @@ exports[`classes.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "classes.pg"
@@ -3267,7 +3159,6 @@ exports[`classes.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 2,
       "column": 1,
       "filename": "classes.pg"
@@ -3291,7 +3182,6 @@ exports[`classes.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 3,
       "column": 1,
       "filename": "classes.pg"
@@ -3315,7 +3205,6 @@ exports[`classes.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 4,
       "column": 1,
       "filename": "classes.pg"
@@ -3339,7 +3228,6 @@ exports[`classes.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 5,
       "column": 1,
       "filename": "classes.pg"
@@ -3386,7 +3274,6 @@ exports[`code-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 9,
             "filename": "code-shorthand.pg"
@@ -3404,7 +3291,6 @@ exports[`code-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "code-shorthand.pg"
@@ -3441,7 +3327,6 @@ exports[`code-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 10,
             "filename": "code-shorthand.pg"
@@ -3459,7 +3344,6 @@ exports[`code-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "code-shorthand.pg"
@@ -3496,7 +3380,6 @@ exports[`code-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 3,
             "column": 15,
             "filename": "code-shorthand.pg"
@@ -3514,7 +3397,6 @@ exports[`code-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "code-shorthand.pg"
@@ -3551,7 +3433,6 @@ exports[`code-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 4,
             "column": 17,
             "filename": "code-shorthand.pg"
@@ -3569,7 +3450,6 @@ exports[`code-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 1,
       "filename": "code-shorthand.pg"
@@ -3606,7 +3486,6 @@ exports[`code-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 17,
             "filename": "code-shorthand.pg"
@@ -3624,7 +3503,6 @@ exports[`code-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "code-shorthand.pg"
@@ -3648,7 +3526,6 @@ exports[`code-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "code-shorthand.pg"
@@ -3704,7 +3581,6 @@ exports[`comments.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 5,
             "column": 3,
             "filename": "comments.pg"
@@ -3736,7 +3612,6 @@ exports[`comments.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 7,
             "column": 3,
             "filename": "comments.pg"
@@ -3747,7 +3622,6 @@ exports[`comments.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "comments.pg"
@@ -3971,7 +3845,6 @@ exports[`comments.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 27,
       "column": 1,
       "filename": "comments.pg"
@@ -4003,7 +3876,6 @@ exports[`comments.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 29,
       "column": 1,
       "filename": "comments.pg"
@@ -4147,7 +4019,6 @@ exports[`del-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 13,
             "filename": "del-shorthand.pg"
@@ -4165,7 +4036,6 @@ exports[`del-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "del-shorthand.pg"
@@ -4212,7 +4082,6 @@ exports[`emphasis-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 13,
             "filename": "emphasis-shorthand.pg"
@@ -4230,7 +4099,6 @@ exports[`emphasis-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "emphasis-shorthand.pg"
@@ -4267,7 +4135,6 @@ exports[`emphasis-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 15,
             "filename": "emphasis-shorthand.pg"
@@ -4298,7 +4165,6 @@ exports[`emphasis-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 26,
             "filename": "emphasis-shorthand.pg"
@@ -4316,7 +4182,6 @@ exports[`emphasis-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "emphasis-shorthand.pg"
@@ -4374,7 +4239,6 @@ exports[`emphasis-shorthand.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 3,
                   "column": 26,
                   "filename": "emphasis-shorthand.pg"
@@ -4392,7 +4256,6 @@ exports[`emphasis-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 3,
             "column": 18,
             "filename": "emphasis-shorthand.pg"
@@ -4403,7 +4266,6 @@ exports[`emphasis-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "emphasis-shorthand.pg"
@@ -4453,7 +4315,6 @@ exports[`emphasis-shorthand.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 4,
                   "column": 29,
                   "filename": "emphasis-shorthand.pg"
@@ -4471,7 +4332,6 @@ exports[`emphasis-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 4,
             "column": 20,
             "filename": "emphasis-shorthand.pg"
@@ -4482,7 +4342,6 @@ exports[`emphasis-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 1,
       "filename": "emphasis-shorthand.pg"
@@ -4519,7 +4378,6 @@ exports[`emphasis-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 22,
             "filename": "emphasis-shorthand.pg"
@@ -4530,7 +4388,6 @@ exports[`emphasis-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "emphasis-shorthand.pg"
@@ -4554,7 +4411,6 @@ exports[`emphasis-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "emphasis-shorthand.pg"
@@ -4588,7 +4444,6 @@ exports[`escape-chars.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "escape-chars.pg",
@@ -4623,7 +4478,6 @@ exports[`escaped-tags.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 2,
       "filename": "escaped-tags.pg"
@@ -4639,7 +4493,6 @@ exports[`escaped-tags.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 2,
       "filename": "escaped-tags.pg"
@@ -4663,7 +4516,6 @@ exports[`escaped-tags.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 2,
       "filename": "escaped-tags.pg"
@@ -4687,7 +4539,6 @@ exports[`escaped-tags.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 2,
       "filename": "escaped-tags.pg"
@@ -4711,7 +4562,6 @@ exports[`escaped-tags.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 2,
       "filename": "escaped-tags.pg"
@@ -4735,7 +4585,6 @@ exports[`escaped-tags.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 2,
       "filename": "escaped-tags.pg"
@@ -4759,7 +4608,6 @@ exports[`escaped-tags.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 7,
       "column": 2,
       "filename": "escaped-tags.pg"
@@ -4783,7 +4631,6 @@ exports[`escaped-tags.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 8,
       "column": 2,
       "filename": "escaped-tags.pg"
@@ -4807,7 +4654,6 @@ exports[`escaped-tags.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 9,
       "column": 2,
       "filename": "escaped-tags.pg"
@@ -4853,7 +4699,6 @@ exports[`escaped-tags.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 10,
       "column": 2,
       "filename": "escaped-tags.pg"
@@ -4877,7 +4722,6 @@ exports[`escaped-tags.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 11,
       "column": 1,
       "filename": "escaped-tags.pg"
@@ -4911,7 +4755,6 @@ exports[`escaping-class-attribute.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "escaping-class-attribute.pg"
@@ -4935,7 +4778,6 @@ exports[`escaping-class-attribute.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "escaping-class-attribute.pg"
@@ -4959,7 +4801,6 @@ exports[`escaping-class-attribute.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "escaping-class-attribute.pg"
@@ -4983,7 +4824,6 @@ exports[`escaping-class-attribute.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 1,
       "filename": "escaping-class-attribute.pg"
@@ -5007,7 +4847,6 @@ exports[`escaping-class-attribute.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "escaping-class-attribute.pg"
@@ -5031,7 +4870,6 @@ exports[`escaping-class-attribute.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "escaping-class-attribute.pg"
@@ -5161,7 +4999,6 @@ exports[`filters.coffeescript.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "filters.coffeescript.pg"
@@ -5266,7 +5103,6 @@ exports[`filters.custom.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "filters.custom.pg"
@@ -5277,7 +5113,6 @@ exports[`filters.custom.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "filters.custom.pg"
@@ -5370,7 +5205,6 @@ exports[`filters.include.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 4,
                   "column": 5,
                   "filename": "filters.include.pg"
@@ -5426,7 +5260,6 @@ exports[`filters.include.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 6,
                   "column": 5,
                   "filename": "filters.include.pg"
@@ -5437,7 +5270,6 @@ exports[`filters.include.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "filters.include.pg"
@@ -5448,7 +5280,6 @@ exports[`filters.include.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "filters.include.pg"
@@ -5511,7 +5342,6 @@ exports[`filters.inline.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "filters.inline.pg"
@@ -5622,7 +5452,6 @@ exports[`filters.less.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "filters.less.pg"
@@ -5633,7 +5462,6 @@ exports[`filters.less.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "filters.less.pg"
@@ -5644,7 +5472,6 @@ exports[`filters.less.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "filters.less.pg"
@@ -5713,7 +5540,6 @@ exports[`filters.markdown.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "filters.markdown.pg"
@@ -5724,7 +5550,6 @@ exports[`filters.markdown.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "filters.markdown.pg"
@@ -5816,7 +5641,6 @@ exports[`filters.nested.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "filters.nested.pg"
@@ -5913,7 +5737,6 @@ exports[`filters.nested.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 6,
       "column": 1,
       "filename": "filters.nested.pg"
@@ -5996,7 +5819,6 @@ exports[`filters.stylus.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "filters.stylus.pg"
@@ -6007,7 +5829,6 @@ exports[`filters.stylus.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "filters.stylus.pg"
@@ -6023,7 +5844,6 @@ exports[`filters.stylus.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 7,
             "column": 3,
             "filename": "filters.stylus.pg"
@@ -6034,7 +5854,6 @@ exports[`filters.stylus.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "filters.stylus.pg"
@@ -6103,7 +5922,6 @@ exports[`filters.verbatim.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 2,
             "filename": "filters.verbatim.pg"
@@ -6114,7 +5932,6 @@ exports[`filters.verbatim.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "filters.verbatim.pg"
@@ -6164,7 +5981,6 @@ exports[`fixtures/append-without-block/app-layout.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 5,
           "column": 3,
           "filename": "fixtures/append-without-block/app-layout.pg"
@@ -6221,7 +6037,6 @@ exports[`fixtures/append/app-layout.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 5,
           "column": 3,
           "filename": "fixtures/append/app-layout.pg"
@@ -6280,7 +6095,6 @@ exports[`fixtures/layout-mutation-base.pg 1`] = `
                   }
                 ],
                 "attributeBlocks": [],
-                "isInline": true,
                 "line": 3,
                 "column": 5,
                 "filename": "fixtures/layout-mutation-base.pg"
@@ -6304,7 +6118,6 @@ exports[`fixtures/layout-mutation-base.pg 1`] = `
                   }
                 ],
                 "attributeBlocks": [],
-                "isInline": true,
                 "line": 4,
                 "column": 5,
                 "filename": "fixtures/layout-mutation-base.pg"
@@ -6337,7 +6150,6 @@ exports[`fixtures/layout-mutation-base.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 5,
             "column": 3,
             "filename": "fixtures/layout-mutation-base.pg"
@@ -6348,7 +6160,6 @@ exports[`fixtures/layout-mutation-base.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "fixtures/layout-mutation-base.pg"
@@ -6406,7 +6217,6 @@ exports[`fixtures/multi-append-prepend-block/redefine.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 4,
           "column": 2,
           "filename": "fixtures/multi-append-prepend-block/redefine.pg"
@@ -6467,7 +6277,6 @@ exports[`fixtures/multi-append-prepend-block/root.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 5,
           "column": 2,
           "filename": "fixtures/multi-append-prepend-block/root.pg"
@@ -6524,7 +6333,6 @@ exports[`fixtures/prepend-without-block/app-layout.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 5,
           "column": 3,
           "filename": "fixtures/prepend-without-block/app-layout.pg"
@@ -6581,7 +6389,6 @@ exports[`fixtures/prepend/app-layout.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 5,
           "column": 3,
           "filename": "fixtures/prepend/app-layout.pg"
@@ -6636,7 +6443,6 @@ exports[`footnotes-basic.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "footnotes-basic.pg"
@@ -6727,7 +6533,6 @@ exports[`footnotes-multiple.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "footnotes-multiple.pg"
@@ -6839,7 +6644,6 @@ exports[`footnotes-repeated.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "footnotes-repeated.pg"
@@ -6916,7 +6720,6 @@ exports[`footnotes.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "footnotes.pg"
@@ -7038,7 +6841,6 @@ exports[`given.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "given.pg"
@@ -7069,7 +6871,6 @@ exports[`given.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 4,
                   "column": 5,
                   "filename": "given.pg"
@@ -7101,7 +6902,6 @@ exports[`given.pg 1`] = `
                         },
                         "attrs": [],
                         "attributeBlocks": [],
-                        "isInline": false,
                         "line": 7,
                         "column": 7,
                         "filename": "given.pg"
@@ -7128,7 +6928,6 @@ exports[`given.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "given.pg"
@@ -7138,8 +6937,6 @@ exports[`given.pg 1`] = `
         "filename": "given.pg"
       },
       "call": false,
-      "usesNamedBlocks": true,
-      "usesUnnamedBlock": true,
       "line": 1,
       "column": 1,
       "filename": "given.pg"
@@ -7172,7 +6969,6 @@ exports[`given.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 11,
             "column": 3,
             "filename": "given.pg"
@@ -7233,7 +7029,6 @@ exports[`given.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 16,
             "column": 3,
             "filename": "given.pg"
@@ -7285,7 +7080,6 @@ exports[`html5.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "html5.pg"
@@ -7339,7 +7133,6 @@ exports[`image-shorthand-multiline.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 16,
             "filename": "image-shorthand-multiline.pg"
@@ -7364,7 +7157,6 @@ exports[`image-shorthand-multiline.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "image-shorthand-multiline.pg",
@@ -7409,7 +7201,6 @@ exports[`image-shorthand-multiline.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 6,
             "column": 12,
             "filename": "image-shorthand-multiline.pg"
@@ -7427,7 +7218,6 @@ exports[`image-shorthand-multiline.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "image-shorthand-multiline.pg",
@@ -7475,7 +7265,6 @@ exports[`image-shorthand-quoted.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 5,
             "filename": "image-shorthand-quoted.pg"
@@ -7486,7 +7275,6 @@ exports[`image-shorthand-quoted.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "image-shorthand-quoted.pg"
@@ -7523,7 +7311,6 @@ exports[`image-shorthand-quoted.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 5,
             "filename": "image-shorthand-quoted.pg"
@@ -7534,7 +7321,6 @@ exports[`image-shorthand-quoted.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "image-shorthand-quoted.pg"
@@ -7571,7 +7357,6 @@ exports[`image-shorthand-quoted.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 3,
             "column": 5,
             "filename": "image-shorthand-quoted.pg"
@@ -7582,7 +7367,6 @@ exports[`image-shorthand-quoted.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "image-shorthand-quoted.pg"
@@ -7619,7 +7403,6 @@ exports[`image-shorthand-quoted.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 4,
             "column": 5,
             "filename": "image-shorthand-quoted.pg"
@@ -7630,7 +7413,6 @@ exports[`image-shorthand-quoted.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 1,
       "filename": "image-shorthand-quoted.pg"
@@ -7667,7 +7449,6 @@ exports[`image-shorthand-quoted.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 5,
             "filename": "image-shorthand-quoted.pg"
@@ -7678,7 +7459,6 @@ exports[`image-shorthand-quoted.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "image-shorthand-quoted.pg"
@@ -7725,7 +7505,6 @@ exports[`image-shorthand.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 5,
             "filename": "image-shorthand.pg"
@@ -7736,7 +7515,6 @@ exports[`image-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "image-shorthand.pg"
@@ -7773,7 +7551,6 @@ exports[`image-shorthand.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 5,
             "filename": "image-shorthand.pg"
@@ -7784,7 +7561,6 @@ exports[`image-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "image-shorthand.pg"
@@ -7828,7 +7604,6 @@ exports[`image-shorthand.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 3,
             "column": 9,
             "filename": "image-shorthand.pg"
@@ -7846,7 +7621,6 @@ exports[`image-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "image-shorthand.pg"
@@ -7870,7 +7644,6 @@ exports[`image-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 1,
       "filename": "image-shorthand.pg"
@@ -7920,7 +7693,6 @@ exports[`image-shorthand.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 5,
                   "column": 16,
                   "filename": "image-shorthand.pg"
@@ -7938,7 +7710,6 @@ exports[`image-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 5,
             "filename": "image-shorthand.pg"
@@ -7949,7 +7720,6 @@ exports[`image-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "image-shorthand.pg"
@@ -7993,7 +7763,6 @@ exports[`image-shorthand.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 7,
             "column": 15,
             "filename": "image-shorthand.pg"
@@ -8011,7 +7780,6 @@ exports[`image-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "image-shorthand.pg",
@@ -8063,7 +7831,6 @@ exports[`image-shorthand.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 8,
             "column": 5,
             "filename": "image-shorthand.pg"
@@ -8074,7 +7841,6 @@ exports[`image-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 8,
       "column": 1,
       "filename": "image-shorthand.pg"
@@ -8248,7 +8014,6 @@ exports[`include-only-text.pg 1`] = `
                               },
                               "attrs": [],
                               "attributeBlocks": [],
-                              "isInline": true,
                               "line": 5,
                               "column": 9,
                               "filename": "include-only-text.pg"
@@ -8264,7 +8029,6 @@ exports[`include-only-text.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "include-only-text.pg"
@@ -8275,7 +8039,6 @@ exports[`include-only-text.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "include-only-text.pg"
@@ -8286,7 +8049,6 @@ exports[`include-only-text.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "include-only-text.pg"
@@ -8334,7 +8096,6 @@ exports[`include-with-text-head.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 3,
             "filename": "include-with-text-head.pg",
@@ -8352,7 +8113,6 @@ exports[`include-with-text-head.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "include-with-text-head.pg"
@@ -8407,7 +8167,6 @@ exports[`include-with-text.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 3,
                   "column": 5,
                   "filename": "include-with-text.pg"
@@ -8431,7 +8190,6 @@ exports[`include-with-text.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 4,
                   "column": 5,
                   "filename": "include-with-text.pg"
@@ -8447,7 +8205,6 @@ exports[`include-with-text.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "include-with-text.pg"
@@ -8508,7 +8265,6 @@ exports[`include.script.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "include.script.pg"
@@ -8557,7 +8313,6 @@ exports[`include.yield.nested.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 3,
             "column": 3,
             "filename": "include.yield.nested.pg"
@@ -8581,7 +8336,6 @@ exports[`include.yield.nested.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 4,
             "column": 3,
             "filename": "include.yield.nested.pg"
@@ -8633,7 +8387,6 @@ exports[`includes-with-ext-js.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 3,
             "filename": "includes-with-ext-js.pg"
@@ -8644,7 +8397,6 @@ exports[`includes-with-ext-js.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "includes-with-ext-js.pg"
@@ -8767,7 +8519,6 @@ exports[`includes.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 9,
             "column": 3,
             "filename": "includes.pg"
@@ -8778,7 +8529,6 @@ exports[`includes.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "includes.pg"
@@ -8828,7 +8578,6 @@ exports[`inheritance.alert-dialog.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 5,
           "column": 3,
           "filename": "inheritance.alert-dialog.pg"
@@ -8852,7 +8601,6 @@ exports[`inheritance.alert-dialog.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 6,
           "column": 3,
           "filename": "inheritance.alert-dialog.pg"
@@ -8908,7 +8656,6 @@ exports[`inheritance.defaults.pg 1`] = `
                         }
                       ],
                       "attributeBlocks": [],
-                      "isInline": true,
                       "line": 4,
                       "column": 7,
                       "filename": "inheritance.defaults.pg"
@@ -8932,7 +8679,6 @@ exports[`inheritance.defaults.pg 1`] = `
                         }
                       ],
                       "attributeBlocks": [],
-                      "isInline": true,
                       "line": 5,
                       "column": 7,
                       "filename": "inheritance.defaults.pg"
@@ -8956,7 +8702,6 @@ exports[`inheritance.defaults.pg 1`] = `
                         }
                       ],
                       "attributeBlocks": [],
-                      "isInline": true,
                       "line": 6,
                       "column": 7,
                       "filename": "inheritance.defaults.pg"
@@ -8974,7 +8719,6 @@ exports[`inheritance.defaults.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "inheritance.defaults.pg"
@@ -8985,7 +8729,6 @@ exports[`inheritance.defaults.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "inheritance.defaults.pg"
@@ -9035,7 +8778,6 @@ exports[`inheritance.extend.include.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 5,
           "column": 3,
           "filename": "inheritance.extend.include.pg"
@@ -9069,7 +8811,6 @@ exports[`inheritance.extend.include.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 8,
           "column": 3,
           "filename": "inheritance.extend.include.pg"
@@ -9093,7 +8834,6 @@ exports[`inheritance.extend.include.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 9,
           "column": 3,
           "filename": "inheritance.extend.include.pg"
@@ -9127,7 +8867,6 @@ exports[`inheritance.extend.include.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 12,
           "column": 3,
           "filename": "inheritance.extend.include.pg"
@@ -9151,7 +8890,6 @@ exports[`inheritance.extend.include.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 13,
           "column": 3,
           "filename": "inheritance.extend.include.pg"
@@ -9215,7 +8953,6 @@ exports[`inheritance.extend.mixins.block.pg 1`] = `
                 },
                 "attrs": [],
                 "attributeBlocks": [],
-                "isInline": false,
                 "line": 5,
                 "column": 5,
                 "filename": "inheritance.extend.mixins.block.pg"
@@ -9283,7 +9020,6 @@ exports[`inheritance.extend.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 5,
           "column": 3,
           "filename": "inheritance.extend.pg"
@@ -9317,7 +9053,6 @@ exports[`inheritance.extend.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 8,
           "column": 3,
           "filename": "inheritance.extend.pg"
@@ -9341,7 +9076,6 @@ exports[`inheritance.extend.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 9,
           "column": 3,
           "filename": "inheritance.extend.pg"
@@ -9398,7 +9132,6 @@ exports[`inheritance.extend.recursive.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 4,
           "column": 5,
           "filename": "inheritance.extend.recursive.pg"
@@ -9455,7 +9188,6 @@ exports[`inheritance.extend.whitespace.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 6,
           "column": 3,
           "filename": "inheritance.extend.whitespace.pg"
@@ -9489,7 +9221,6 @@ exports[`inheritance.extend.whitespace.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 12,
           "column": 3,
           "filename": "inheritance.extend.whitespace.pg"
@@ -9513,7 +9244,6 @@ exports[`inheritance.extend.whitespace.pg 1`] = `
           },
           "attrs": [],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 13,
           "column": 3,
           "filename": "inheritance.extend.whitespace.pg"
@@ -9660,7 +9390,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 21,
             "filename": "inline-shorthands-combined.pg"
@@ -9698,7 +9427,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 35,
             "filename": "inline-shorthands-combined.pg"
@@ -9729,7 +9457,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 53,
             "filename": "inline-shorthands-combined.pg"
@@ -9760,7 +9487,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 62,
             "filename": "inline-shorthands-combined.pg"
@@ -9791,7 +9517,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 73,
             "filename": "inline-shorthands-combined.pg"
@@ -9809,7 +9534,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "inline-shorthands-combined.pg"
@@ -9891,7 +9615,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "inline-shorthands-combined.pg"
@@ -9954,7 +9677,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
                         },
                         "attrs": [],
                         "attributeBlocks": [],
-                        "isInline": true,
                         "line": 7,
                         "column": 38,
                         "filename": "inline-shorthands-combined.pg"
@@ -9965,7 +9687,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 7,
                   "column": 25,
                   "filename": "inline-shorthands-combined.pg"
@@ -9976,7 +9697,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 7,
             "column": 14,
             "filename": "inline-shorthands-combined.pg"
@@ -9994,7 +9714,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 7,
       "column": 1,
       "filename": "inline-shorthands-combined.pg"
@@ -10092,7 +9811,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 8,
       "column": 1,
       "filename": "inline-shorthands-combined.pg"
@@ -10129,7 +9847,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 9,
             "column": 17,
             "filename": "inline-shorthands-combined.pg"
@@ -10147,7 +9864,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 9,
       "column": 1,
       "filename": "inline-shorthands-combined.pg"
@@ -10196,7 +9912,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 11,
             "column": 3,
             "filename": "inline-shorthands-combined.pg"
@@ -10206,8 +9921,6 @@ exports[`inline-shorthands-combined.pg 1`] = `
         "filename": "inline-shorthands-combined.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 10,
       "column": 1,
       "filename": "inline-shorthands-combined.pg"
@@ -10268,7 +9981,6 @@ exports[`inline-tag.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 10,
             "filename": "inline-tag.pg"
@@ -10286,7 +9998,6 @@ exports[`inline-tag.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "inline-tag.pg"
@@ -10330,7 +10041,6 @@ exports[`inline-tag.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 5,
             "filename": "inline-tag.pg"
@@ -10362,7 +10072,6 @@ exports[`inline-tag.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "inline-tag.pg",
@@ -10407,7 +10116,6 @@ exports[`inline-tag.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 10,
             "column": 7,
             "filename": "inline-tag.pg"
@@ -10432,7 +10140,6 @@ exports[`inline-tag.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 8,
       "column": 1,
       "filename": "inline-tag.pg"
@@ -10483,7 +10190,6 @@ exports[`inline-tag.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 15,
             "column": 8,
             "filename": "inline-tag.pg"
@@ -10494,7 +10200,6 @@ exports[`inline-tag.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 13,
       "column": 1,
       "filename": "inline-tag.pg",
@@ -10542,7 +10247,6 @@ exports[`ins-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 21,
             "filename": "ins-shorthand.pg"
@@ -10573,7 +10277,6 @@ exports[`ins-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 29,
             "filename": "ins-shorthand.pg"
@@ -10591,7 +10294,6 @@ exports[`ins-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "ins-shorthand.pg"
@@ -10653,7 +10355,6 @@ exports[`interpolated-elements.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 5,
             "filename": "interpolated-elements.pg"
@@ -10664,7 +10365,6 @@ exports[`interpolated-elements.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "interpolated-elements.pg"
@@ -10715,7 +10415,6 @@ exports[`interpolated-elements.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 15,
             "filename": "interpolated-elements.pg"
@@ -10726,7 +10425,6 @@ exports[`interpolated-elements.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "interpolated-elements.pg"
@@ -10785,7 +10483,6 @@ exports[`interpolated-elements.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 3,
             "column": 15,
             "filename": "interpolated-elements.pg"
@@ -10796,7 +10493,6 @@ exports[`interpolated-elements.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "interpolated-elements.pg"
@@ -10858,7 +10554,6 @@ exports[`interpolation.escape.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "interpolation.escape.pg"
@@ -10905,7 +10600,6 @@ exports[`kbd-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 11,
             "filename": "kbd-shorthand.pg"
@@ -10923,7 +10617,6 @@ exports[`kbd-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "kbd-shorthand.pg"
@@ -10973,7 +10666,6 @@ exports[`layout.append.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 5,
           "column": 3,
           "filename": "layout.append.pg"
@@ -10997,7 +10689,6 @@ exports[`layout.append.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 6,
           "column": 3,
           "filename": "layout.append.pg"
@@ -11054,7 +10745,6 @@ exports[`layout.append.without-block.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 5,
           "column": 3,
           "filename": "layout.append.without-block.pg"
@@ -11078,7 +10768,6 @@ exports[`layout.append.without-block.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 6,
           "column": 3,
           "filename": "layout.append.without-block.pg"
@@ -11150,7 +10839,6 @@ exports[`layout.multi.append.prepend.block.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 4,
           "column": 2,
           "filename": "layout.multi.append.prepend.block.pg"
@@ -11199,7 +10887,6 @@ exports[`layout.multi.append.prepend.block.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 7,
           "column": 2,
           "filename": "layout.multi.append.prepend.block.pg"
@@ -11248,7 +10935,6 @@ exports[`layout.multi.append.prepend.block.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 10,
           "column": 2,
           "filename": "layout.multi.append.prepend.block.pg"
@@ -11297,7 +10983,6 @@ exports[`layout.multi.append.prepend.block.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": false,
           "line": 13,
           "column": 2,
           "filename": "layout.multi.append.prepend.block.pg"
@@ -11331,7 +11016,6 @@ exports[`layout.multi.append.prepend.block.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 16,
           "column": 2,
           "filename": "layout.multi.append.prepend.block.pg"
@@ -11365,7 +11049,6 @@ exports[`layout.multi.append.prepend.block.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 19,
           "column": 2,
           "filename": "layout.multi.append.prepend.block.pg"
@@ -11422,7 +11105,6 @@ exports[`layout.prepend.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 5,
           "column": 3,
           "filename": "layout.prepend.pg"
@@ -11446,7 +11128,6 @@ exports[`layout.prepend.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 6,
           "column": 3,
           "filename": "layout.prepend.pg"
@@ -11503,7 +11184,6 @@ exports[`layout.prepend.without-block.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 5,
           "column": 3,
           "filename": "layout.prepend.without-block.pg"
@@ -11527,7 +11207,6 @@ exports[`layout.prepend.without-block.pg 1`] = `
             }
           ],
           "attributeBlocks": [],
-          "isInline": true,
           "line": 6,
           "column": 3,
           "filename": "layout.prepend.without-block.pg"
@@ -11582,7 +11261,6 @@ exports[`link-shorthand-quoted.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 5,
             "filename": "link-shorthand-quoted.pg"
@@ -11593,7 +11271,6 @@ exports[`link-shorthand-quoted.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "link-shorthand-quoted.pg"
@@ -11631,7 +11308,6 @@ exports[`link-shorthand-quoted.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 5,
             "filename": "link-shorthand-quoted.pg"
@@ -11642,7 +11318,6 @@ exports[`link-shorthand-quoted.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "link-shorthand-quoted.pg"
@@ -11680,7 +11355,6 @@ exports[`link-shorthand-quoted.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 3,
             "column": 5,
             "filename": "link-shorthand-quoted.pg"
@@ -11691,7 +11365,6 @@ exports[`link-shorthand-quoted.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "link-shorthand-quoted.pg"
@@ -11729,7 +11402,6 @@ exports[`link-shorthand-quoted.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 4,
             "column": 5,
             "filename": "link-shorthand-quoted.pg"
@@ -11740,7 +11412,6 @@ exports[`link-shorthand-quoted.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 1,
       "filename": "link-shorthand-quoted.pg"
@@ -11778,7 +11449,6 @@ exports[`link-shorthand-quoted.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 5,
             "filename": "link-shorthand-quoted.pg"
@@ -11789,7 +11459,6 @@ exports[`link-shorthand-quoted.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "link-shorthand-quoted.pg"
@@ -11837,7 +11506,6 @@ exports[`link-shorthand.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 5,
             "filename": "link-shorthand.pg"
@@ -11848,7 +11516,6 @@ exports[`link-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "link-shorthand.pg"
@@ -11886,7 +11553,6 @@ exports[`link-shorthand.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 5,
             "filename": "link-shorthand.pg"
@@ -11897,7 +11563,6 @@ exports[`link-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "link-shorthand.pg"
@@ -11942,7 +11607,6 @@ exports[`link-shorthand.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 3,
             "column": 11,
             "filename": "link-shorthand.pg"
@@ -11960,7 +11624,6 @@ exports[`link-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "link-shorthand.pg"
@@ -11998,7 +11661,6 @@ exports[`link-shorthand.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 4,
             "column": 5,
             "filename": "link-shorthand.pg"
@@ -12009,7 +11671,6 @@ exports[`link-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 1,
       "filename": "link-shorthand.pg"
@@ -12047,7 +11708,6 @@ exports[`link-shorthand.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 5,
             "filename": "link-shorthand.pg"
@@ -12065,7 +11725,6 @@ exports[`link-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "link-shorthand.pg"
@@ -12110,7 +11769,6 @@ exports[`link-shorthand.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 7,
             "column": 15,
             "filename": "link-shorthand.pg"
@@ -12128,7 +11786,6 @@ exports[`link-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "link-shorthand.pg",
@@ -12153,7 +11810,6 @@ exports[`link-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 8,
       "column": 1,
       "filename": "link-shorthand.pg"
@@ -12204,7 +11860,6 @@ exports[`link-shorthand.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 9,
                   "column": 16,
                   "filename": "link-shorthand.pg"
@@ -12222,7 +11877,6 @@ exports[`link-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 9,
             "column": 5,
             "filename": "link-shorthand.pg"
@@ -12233,7 +11887,6 @@ exports[`link-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 9,
       "column": 1,
       "filename": "link-shorthand.pg"
@@ -12293,7 +11946,6 @@ exports[`mixin-at-end-of-file.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 4,
             "column": 3,
             "filename": "mixin-at-end-of-file.pg"
@@ -12348,7 +12000,6 @@ exports[`mixin-block-with-space.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "mixin-block-with-space.pg"
@@ -12358,8 +12009,6 @@ exports[`mixin-block-with-space.pg 1`] = `
         "filename": "mixin-block-with-space.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": true,
       "line": 1,
       "column": 1,
       "filename": "mixin-block-with-space.pg"
@@ -12417,7 +12066,6 @@ exports[`mixin-hoist.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 3,
             "column": 3,
             "filename": "mixin-hoist.pg"
@@ -12427,8 +12075,6 @@ exports[`mixin-hoist.pg 1`] = `
         "filename": "mixin-hoist.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 2,
       "column": 1,
       "filename": "mixin-hoist.pg"
@@ -12463,7 +12109,6 @@ exports[`mixin-hoist.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 6,
             "column": 3,
             "filename": "mixin-hoist.pg"
@@ -12474,7 +12119,6 @@ exports[`mixin-hoist.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "mixin-hoist.pg"
@@ -12531,7 +12175,6 @@ exports[`mixin-inline-optional-args.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 3,
             "filename": "mixin-inline-optional-args.pg"
@@ -12541,8 +12184,6 @@ exports[`mixin-inline-optional-args.pg 1`] = `
         "filename": "mixin-inline-optional-args.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 1,
       "column": 1,
       "filename": "mixin-inline-optional-args.pg"
@@ -12602,7 +12243,6 @@ exports[`mixin-inline-optional-args.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 3,
             "filename": "mixin-inline-optional-args.pg"
@@ -12612,8 +12252,6 @@ exports[`mixin-inline-optional-args.pg 1`] = `
         "filename": "mixin-inline-optional-args.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 4,
       "column": 1,
       "filename": "mixin-inline-optional-args.pg"
@@ -12673,7 +12311,6 @@ exports[`mixin-inline-optional-args.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 7,
       "column": 1,
       "filename": "mixin-inline-optional-args.pg"
@@ -12733,7 +12370,6 @@ exports[`mixin-inline-optional-args.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 9,
       "column": 1,
       "filename": "mixin-inline-optional-args.pg"
@@ -12799,7 +12435,6 @@ exports[`mixin-optional-args.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 3,
             "filename": "mixin-optional-args.pg"
@@ -12809,8 +12444,6 @@ exports[`mixin-optional-args.pg 1`] = `
         "filename": "mixin-optional-args.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 1,
       "column": 1,
       "filename": "mixin-optional-args.pg"
@@ -12892,7 +12525,6 @@ exports[`mixin-optional-args.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 7,
             "column": 3,
             "filename": "mixin-optional-args.pg"
@@ -12902,8 +12534,6 @@ exports[`mixin-optional-args.pg 1`] = `
         "filename": "mixin-optional-args.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 6,
       "column": 1,
       "filename": "mixin-optional-args.pg"
@@ -12988,7 +12618,6 @@ exports[`mixin-optional-args.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 13,
             "column": 3,
             "filename": "mixin-optional-args.pg"
@@ -12998,8 +12627,6 @@ exports[`mixin-optional-args.pg 1`] = `
         "filename": "mixin-optional-args.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 12,
       "column": 1,
       "filename": "mixin-optional-args.pg"
@@ -13096,7 +12723,6 @@ exports[`mixin-optional-attr-omission.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 3,
             "filename": "mixin-optional-attr-omission.pg"
@@ -13106,8 +12732,6 @@ exports[`mixin-optional-attr-omission.pg 1`] = `
         "filename": "mixin-optional-attr-omission.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 1,
       "column": 1,
       "filename": "mixin-optional-attr-omission.pg"
@@ -13197,7 +12821,6 @@ exports[`mixin-optional-attr-omission.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 8,
             "column": 3,
             "filename": "mixin-optional-attr-omission.pg"
@@ -13207,8 +12830,6 @@ exports[`mixin-optional-attr-omission.pg 1`] = `
         "filename": "mixin-optional-attr-omission.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 7,
       "column": 1,
       "filename": "mixin-optional-attr-omission.pg"
@@ -13303,7 +12924,6 @@ exports[`mixin-optional-question-mark.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 3,
             "filename": "mixin-optional-question-mark.pg"
@@ -13313,8 +12933,6 @@ exports[`mixin-optional-question-mark.pg 1`] = `
         "filename": "mixin-optional-question-mark.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 1,
       "column": 1,
       "filename": "mixin-optional-question-mark.pg"
@@ -13411,7 +13029,6 @@ exports[`mixin-optional-question-mark.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 8,
             "column": 3,
             "filename": "mixin-optional-question-mark.pg"
@@ -13421,8 +13038,6 @@ exports[`mixin-optional-question-mark.pg 1`] = `
         "filename": "mixin-optional-question-mark.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 7,
       "column": 1,
       "filename": "mixin-optional-question-mark.pg"
@@ -13507,7 +13122,6 @@ exports[`mixin-optional-question-mark.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 14,
             "column": 3,
             "filename": "mixin-optional-question-mark.pg"
@@ -13517,8 +13131,6 @@ exports[`mixin-optional-question-mark.pg 1`] = `
         "filename": "mixin-optional-question-mark.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 13,
       "column": 1,
       "filename": "mixin-optional-question-mark.pg"
@@ -13594,7 +13206,6 @@ exports[`mixin-variables.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "mixin-variables.pg"
@@ -13604,8 +13215,6 @@ exports[`mixin-variables.pg 1`] = `
         "filename": "mixin-variables.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 1,
       "column": 1,
       "filename": "mixin-variables.pg"
@@ -13665,7 +13274,6 @@ exports[`mixin-variables.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 1,
       "filename": "mixin-variables.pg"
@@ -13735,7 +13343,6 @@ exports[`mixin-variables.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 10,
             "column": 3,
             "filename": "mixin-variables.pg",
@@ -13746,8 +13353,6 @@ exports[`mixin-variables.pg 1`] = `
         "filename": "mixin-variables.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 9,
       "column": 1,
       "filename": "mixin-variables.pg"
@@ -13809,7 +13414,6 @@ exports[`mixin.block-tag-behaviour.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 3,
             "column": 3,
             "filename": "mixin.block-tag-behaviour.pg"
@@ -13819,8 +13423,6 @@ exports[`mixin.block-tag-behaviour.pg 1`] = `
         "filename": "mixin.block-tag-behaviour.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": true,
       "line": 2,
       "column": 1,
       "filename": "mixin.block-tag-behaviour.pg"
@@ -13863,7 +13465,6 @@ exports[`mixin.block-tag-behaviour.pg 1`] = `
                         },
                         "attrs": [],
                         "attributeBlocks": [],
-                        "isInline": false,
                         "line": 8,
                         "column": 15,
                         "filename": "mixin.block-tag-behaviour.pg"
@@ -13885,7 +13486,6 @@ exports[`mixin.block-tag-behaviour.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 7,
             "column": 3,
             "filename": "mixin.block-tag-behaviour.pg"
@@ -13896,7 +13496,6 @@ exports[`mixin.block-tag-behaviour.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "mixin.block-tag-behaviour.pg"
@@ -13932,7 +13531,6 @@ exports[`mixin.block-tag-behaviour.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 12,
                   "column": 5,
                   "filename": "mixin.block-tag-behaviour.pg"
@@ -13951,7 +13549,6 @@ exports[`mixin.block-tag-behaviour.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 11,
             "column": 3,
             "filename": "mixin.block-tag-behaviour.pg"
@@ -13961,8 +13558,6 @@ exports[`mixin.block-tag-behaviour.pg 1`] = `
         "filename": "mixin.block-tag-behaviour.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": true,
       "line": 10,
       "column": 1,
       "filename": "mixin.block-tag-behaviour.pg"
@@ -14067,7 +13662,6 @@ exports[`mixin.block-tag-behaviour.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 16,
             "column": 3,
             "filename": "mixin.block-tag-behaviour.pg"
@@ -14078,7 +13672,6 @@ exports[`mixin.block-tag-behaviour.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 15,
       "column": 1,
       "filename": "mixin.block-tag-behaviour.pg"
@@ -14126,7 +13719,6 @@ exports[`mixin.blocks.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "mixin.blocks.pg"
@@ -14136,8 +13728,6 @@ exports[`mixin.blocks.pg 1`] = `
         "filename": "mixin.blocks.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": true,
       "line": 1,
       "column": 1,
       "filename": "mixin.blocks.pg"
@@ -14193,7 +13783,6 @@ exports[`mixin.blocks.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 6,
             "column": 3,
             "filename": "mixin.blocks.pg"
@@ -14203,8 +13792,6 @@ exports[`mixin.blocks.pg 1`] = `
         "filename": "mixin.blocks.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 5,
       "column": 1,
       "filename": "mixin.blocks.pg"
@@ -14235,7 +13822,6 @@ exports[`mixin.blocks.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 11,
             "column": 3,
             "filename": "mixin.blocks.pg"
@@ -14259,7 +13845,6 @@ exports[`mixin.blocks.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 12,
             "column": 3,
             "filename": "mixin.blocks.pg"
@@ -14283,7 +13868,6 @@ exports[`mixin.blocks.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 13,
             "column": 3,
             "filename": "mixin.blocks.pg"
@@ -14332,7 +13916,6 @@ exports[`mixin.blocks.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 17,
             "column": 5,
             "filename": "mixin.blocks.pg"
@@ -14342,8 +13925,6 @@ exports[`mixin.blocks.pg 1`] = `
         "filename": "mixin.blocks.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": true,
       "line": 16,
       "column": 1,
       "filename": "mixin.blocks.pg"
@@ -14418,7 +13999,6 @@ exports[`mixins-unused.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "mixins-unused.pg"
@@ -14428,8 +14008,6 @@ exports[`mixins-unused.pg 1`] = `
         "filename": "mixins-unused.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 1,
       "column": 1,
       "filename": "mixins-unused.pg"
@@ -14445,7 +14023,6 @@ exports[`mixins-unused.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "mixins-unused.pg"
@@ -14492,7 +14069,6 @@ exports[`mixins.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "mixins.pg"
@@ -14516,7 +14092,6 @@ exports[`mixins.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 4,
                   "column": 5,
                   "filename": "mixins.pg"
@@ -14540,7 +14115,6 @@ exports[`mixins.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 5,
                   "column": 5,
                   "filename": "mixins.pg"
@@ -14551,7 +14125,6 @@ exports[`mixins.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "mixins.pg"
@@ -14561,8 +14134,6 @@ exports[`mixins.pg 1`] = `
         "filename": "mixins.pg"
       },
       "call": false,
-      "usesNamedBlocks": false,
-      "usesUnnamedBlock": false,
       "line": 1,
       "column": 1,
       "filename": "mixins.pg"
@@ -14603,7 +14174,6 @@ exports[`mixins.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 7,
       "column": 1,
       "filename": "mixins.pg"
@@ -14643,7 +14213,6 @@ exports[`multi-line-interpolation.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 7,
             "filename": "multi-line-interpolation.pg"
@@ -14661,7 +14230,6 @@ exports[`multi-line-interpolation.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "multi-line-interpolation.pg",
@@ -14707,7 +14275,6 @@ exports[`multi-line-interpolation.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 7,
             "column": 12,
             "filename": "multi-line-interpolation.pg"
@@ -14732,7 +14299,6 @@ exports[`multi-line-interpolation.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "multi-line-interpolation.pg",
@@ -14778,7 +14344,6 @@ exports[`multi-line-interpolation.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 11,
             "column": 16,
             "filename": "multi-line-interpolation.pg"
@@ -14803,7 +14368,6 @@ exports[`multi-line-interpolation.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 10,
       "column": 1,
       "filename": "multi-line-interpolation.pg",
@@ -14834,7 +14398,6 @@ exports[`multi-line-interpolation.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 15,
             "column": 5,
             "filename": "multi-line-interpolation.pg"
@@ -14852,7 +14415,6 @@ exports[`multi-line-interpolation.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 14,
       "column": 1,
       "filename": "multi-line-interpolation.pg",
@@ -14911,7 +14473,6 @@ exports[`named-mixin-blocks-append.pg 1`] = `
                         }
                       ],
                       "attributeBlocks": [],
-                      "isInline": true,
                       "line": 4,
                       "column": 7,
                       "filename": "named-mixin-blocks-append.pg"
@@ -14929,7 +14490,6 @@ exports[`named-mixin-blocks-append.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "named-mixin-blocks-append.pg"
@@ -14939,8 +14499,6 @@ exports[`named-mixin-blocks-append.pg 1`] = `
         "filename": "named-mixin-blocks-append.pg"
       },
       "call": false,
-      "usesNamedBlocks": true,
-      "usesUnnamedBlock": false,
       "line": 1,
       "column": 1,
       "filename": "named-mixin-blocks-append.pg"
@@ -14982,7 +14540,6 @@ exports[`named-mixin-blocks-append.pg 1`] = `
                   }
                 ],
                 "attributeBlocks": [],
-                "isInline": true,
                 "line": 8,
                 "column": 5,
                 "filename": "named-mixin-blocks-append.pg"
@@ -15014,7 +14571,6 @@ exports[`named-mixin-blocks-append.pg 1`] = `
                   }
                 ],
                 "attributeBlocks": [],
-                "isInline": true,
                 "line": 9,
                 "column": 5,
                 "filename": "named-mixin-blocks-append.pg"
@@ -15074,7 +14630,6 @@ exports[`named-mixin-blocks-append.pg 1`] = `
                   }
                 ],
                 "attributeBlocks": [],
-                "isInline": true,
                 "line": 13,
                 "column": 5,
                 "filename": "named-mixin-blocks-append.pg"
@@ -15134,7 +14689,6 @@ exports[`named-mixin-blocks-append.pg 1`] = `
                   }
                 ],
                 "attributeBlocks": [],
-                "isInline": true,
                 "line": 17,
                 "column": 5,
                 "filename": "named-mixin-blocks-append.pg"
@@ -15217,7 +14771,6 @@ exports[`named-mixin-blocks-defaults.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "named-mixin-blocks-defaults.pg"
@@ -15251,7 +14804,6 @@ exports[`named-mixin-blocks-defaults.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 6,
                   "column": 5,
                   "filename": "named-mixin-blocks-defaults.pg"
@@ -15270,7 +14822,6 @@ exports[`named-mixin-blocks-defaults.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "named-mixin-blocks-defaults.pg"
@@ -15280,8 +14831,6 @@ exports[`named-mixin-blocks-defaults.pg 1`] = `
         "filename": "named-mixin-blocks-defaults.pg"
       },
       "call": false,
-      "usesNamedBlocks": true,
-      "usesUnnamedBlock": false,
       "line": 1,
       "column": 1,
       "filename": "named-mixin-blocks-defaults.pg"
@@ -15315,7 +14864,6 @@ exports[`named-mixin-blocks-defaults.pg 1`] = `
                 },
                 "attrs": [],
                 "attributeBlocks": [],
-                "isInline": false,
                 "line": 11,
                 "column": 5,
                 "filename": "named-mixin-blocks-defaults.pg"
@@ -15393,7 +14941,6 @@ exports[`named-mixin-blocks-nested.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "named-mixin-blocks-nested.pg"
@@ -15403,8 +14950,6 @@ exports[`named-mixin-blocks-nested.pg 1`] = `
         "filename": "named-mixin-blocks-nested.pg"
       },
       "call": false,
-      "usesNamedBlocks": true,
-      "usesUnnamedBlock": false,
       "line": 1,
       "column": 1,
       "filename": "named-mixin-blocks-nested.pg"
@@ -15445,7 +14990,6 @@ exports[`named-mixin-blocks-nested.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 7,
             "column": 3,
             "filename": "named-mixin-blocks-nested.pg"
@@ -15455,8 +14999,6 @@ exports[`named-mixin-blocks-nested.pg 1`] = `
         "filename": "named-mixin-blocks-nested.pg"
       },
       "call": false,
-      "usesNamedBlocks": true,
-      "usesUnnamedBlock": false,
       "line": 6,
       "column": 1,
       "filename": "named-mixin-blocks-nested.pg"
@@ -15490,7 +15032,6 @@ exports[`named-mixin-blocks-nested.pg 1`] = `
                 },
                 "attrs": [],
                 "attributeBlocks": [],
-                "isInline": false,
                 "line": 12,
                 "column": 5,
                 "filename": "named-mixin-blocks-nested.pg"
@@ -15602,7 +15143,6 @@ exports[`named-mixin-blocks.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "named-mixin-blocks.pg"
@@ -15634,7 +15174,6 @@ exports[`named-mixin-blocks.pg 1`] = `
                         },
                         "attrs": [],
                         "attributeBlocks": [],
-                        "isInline": true,
                         "line": 6,
                         "column": 7,
                         "filename": "named-mixin-blocks.pg"
@@ -15645,7 +15184,6 @@ exports[`named-mixin-blocks.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 5,
                   "column": 5,
                   "filename": "named-mixin-blocks.pg"
@@ -15656,7 +15194,6 @@ exports[`named-mixin-blocks.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "named-mixin-blocks.pg"
@@ -15666,8 +15203,6 @@ exports[`named-mixin-blocks.pg 1`] = `
         "filename": "named-mixin-blocks.pg"
       },
       "call": false,
-      "usesNamedBlocks": true,
-      "usesUnnamedBlock": false,
       "line": 1,
       "column": 1,
       "filename": "named-mixin-blocks.pg"
@@ -15701,7 +15236,6 @@ exports[`named-mixin-blocks.pg 1`] = `
                 },
                 "attrs": [],
                 "attributeBlocks": [],
-                "isInline": false,
                 "line": 11,
                 "column": 5,
                 "filename": "named-mixin-blocks.pg"
@@ -15770,7 +15304,6 @@ exports[`namespaces.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "namespaces.pg"
@@ -15794,7 +15327,6 @@ exports[`namespaces.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "namespaces.pg"
@@ -15834,7 +15366,6 @@ exports[`nesting.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "nesting.pg"
@@ -15858,7 +15389,6 @@ exports[`nesting.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 3,
             "column": 3,
             "filename": "nesting.pg"
@@ -15894,7 +15424,6 @@ exports[`nesting.pg 1`] = `
                         },
                         "attrs": [],
                         "attributeBlocks": [],
-                        "isInline": false,
                         "line": 6,
                         "column": 9,
                         "filename": "nesting.pg"
@@ -15918,7 +15447,6 @@ exports[`nesting.pg 1`] = `
                         },
                         "attrs": [],
                         "attributeBlocks": [],
-                        "isInline": false,
                         "line": 7,
                         "column": 9,
                         "filename": "nesting.pg"
@@ -15929,7 +15457,6 @@ exports[`nesting.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 5,
                   "column": 5,
                   "filename": "nesting.pg"
@@ -15940,7 +15467,6 @@ exports[`nesting.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 4,
             "column": 3,
             "filename": "nesting.pg"
@@ -15964,7 +15490,6 @@ exports[`nesting.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 8,
             "column": 3,
             "filename": "nesting.pg"
@@ -15975,7 +15500,6 @@ exports[`nesting.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "nesting.pg"
@@ -16143,7 +15667,6 @@ exports[`pipeless-tag.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "pipeless-tag.pg",
@@ -16213,7 +15736,6 @@ exports[`pre.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "pre.pg",
@@ -16272,7 +15794,6 @@ exports[`pre.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 7,
             "column": 3,
             "filename": "pre.pg",
@@ -16284,7 +15805,6 @@ exports[`pre.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "pre.pg"
@@ -16383,7 +15903,6 @@ exports[`quoted-filters.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "quoted-filters.pg"
@@ -16394,7 +15913,6 @@ exports[`quoted-filters.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "quoted-filters.pg"
@@ -16428,7 +15946,6 @@ exports[`quotes.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "quotes.pg"
@@ -16452,7 +15969,6 @@ exports[`quotes.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "quotes.pg"
@@ -16532,7 +16048,6 @@ exports[`reference-images.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "reference-images.pg"
@@ -16570,7 +16085,6 @@ exports[`reference-images.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "reference-images.pg"
@@ -16631,7 +16145,6 @@ exports[`reference-images.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 7,
       "column": 1,
       "filename": "reference-images.pg"
@@ -16706,7 +16219,6 @@ exports[`reference-images.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 8,
       "column": 1,
       "filename": "reference-images.pg"
@@ -16730,7 +16242,6 @@ exports[`reference-images.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 9,
       "column": 1,
       "filename": "reference-images.pg"
@@ -16792,7 +16303,6 @@ exports[`reference-link-shorthands.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 4,
                   "column": 12,
                   "filename": "reference-link-shorthands.pg"
@@ -16812,7 +16322,6 @@ exports[`reference-link-shorthands.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 1,
       "filename": "reference-link-shorthands.pg"
@@ -16848,7 +16357,6 @@ exports[`reference-link-shorthands.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 5,
                   "column": 12,
                   "filename": "reference-link-shorthands.pg"
@@ -16875,7 +16383,6 @@ exports[`reference-link-shorthands.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "reference-link-shorthands.pg"
@@ -16911,7 +16418,6 @@ exports[`reference-link-shorthands.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 6,
                   "column": 12,
                   "filename": "reference-link-shorthands.pg"
@@ -16931,7 +16437,6 @@ exports[`reference-link-shorthands.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "reference-link-shorthands.pg"
@@ -16974,7 +16479,6 @@ exports[`reference-link-shorthands.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 7,
                   "column": 17,
                   "filename": "reference-link-shorthands.pg"
@@ -17005,7 +16509,6 @@ exports[`reference-link-shorthands.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 7,
                   "column": 29,
                   "filename": "reference-link-shorthands.pg"
@@ -17025,7 +16528,6 @@ exports[`reference-link-shorthands.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 7,
       "column": 1,
       "filename": "reference-link-shorthands.pg"
@@ -17074,7 +16576,6 @@ exports[`reference-link-shorthands.pg 1`] = `
                         },
                         "attrs": [],
                         "attributeBlocks": [],
-                        "isInline": true,
                         "line": 8,
                         "column": 19,
                         "filename": "reference-link-shorthands.pg"
@@ -17085,7 +16586,6 @@ exports[`reference-link-shorthands.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 8,
                   "column": 12,
                   "filename": "reference-link-shorthands.pg"
@@ -17105,7 +16605,6 @@ exports[`reference-link-shorthands.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 8,
       "column": 1,
       "filename": "reference-link-shorthands.pg"
@@ -17144,7 +16643,6 @@ exports[`reference-link-shorthands.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 9,
       "column": 1,
       "filename": "reference-link-shorthands.pg"
@@ -17183,7 +16681,6 @@ exports[`reference-link-shorthands.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 10,
       "column": 1,
       "filename": "reference-link-shorthands.pg"
@@ -17217,7 +16714,6 @@ exports[`reference-links-escape.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "reference-links-escape.pg"
@@ -17241,7 +16737,6 @@ exports[`reference-links-escape.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "reference-links-escape.pg"
@@ -17290,7 +16785,6 @@ exports[`reference-links-forward.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "reference-links-forward.pg"
@@ -17407,7 +16901,6 @@ exports[`reference-links-text-block.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "reference-links-text-block.pg",
@@ -17461,7 +16954,6 @@ exports[`reference-links-text-block.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 9,
       "column": 1,
       "filename": "reference-links-text-block.pg",
@@ -17527,7 +17019,6 @@ exports[`reference-links.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "reference-links.pg"
@@ -17566,7 +17057,6 @@ exports[`reference-links.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "reference-links.pg"
@@ -17619,7 +17109,6 @@ exports[`reference-links.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 7,
       "column": 1,
       "filename": "reference-links.pg"
@@ -17685,7 +17174,6 @@ exports[`reference-links.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 8,
       "column": 1,
       "filename": "reference-links.pg"
@@ -17768,7 +17256,6 @@ exports[`script.whitespace.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "script.whitespace.pg",
@@ -17815,7 +17302,6 @@ exports[`scripts.non-js.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "scripts.non-js.pg"
@@ -17839,7 +17325,6 @@ exports[`scripts.non-js.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 4,
                   "column": 5,
                   "filename": "scripts.non-js.pg"
@@ -17858,7 +17343,6 @@ exports[`scripts.non-js.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "scripts.non-js.pg"
@@ -17884,7 +17368,6 @@ exports[`scripts.non-js.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "scripts.non-js.pg"
@@ -17951,7 +17434,6 @@ exports[`scripts.non-js.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 6,
       "column": 1,
       "filename": "scripts.non-js.pg",
@@ -18014,7 +17496,6 @@ exports[`scripts.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "scripts.pg",
@@ -18039,7 +17520,6 @@ exports[`scripts.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 5,
       "column": 1,
       "filename": "scripts.pg"
@@ -18055,7 +17535,6 @@ exports[`scripts.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 6,
       "column": 1,
       "filename": "scripts.pg"
@@ -18071,7 +17550,6 @@ exports[`scripts.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 7,
       "column": 1,
       "filename": "scripts.pg"
@@ -18109,7 +17587,6 @@ exports[`self-closing-html.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 3,
                   "column": 5,
                   "filename": "self-closing-html.pg"
@@ -18120,7 +17597,6 @@ exports[`self-closing-html.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "self-closing-html.pg"
@@ -18131,7 +17607,6 @@ exports[`self-closing-html.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "self-closing-html.pg"
@@ -18171,7 +17646,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 5,
             "filename": "shorthand-escaped-backslash.pg"
@@ -18182,7 +17656,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "shorthand-escaped-backslash.pg"
@@ -18212,7 +17685,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 5,
             "filename": "shorthand-escaped-backslash.pg"
@@ -18223,7 +17695,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "shorthand-escaped-backslash.pg"
@@ -18260,7 +17731,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 3,
             "column": 10,
             "filename": "shorthand-escaped-backslash.pg"
@@ -18271,7 +17741,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "shorthand-escaped-backslash.pg"
@@ -18301,7 +17770,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 4,
             "column": 5,
             "filename": "shorthand-escaped-backslash.pg"
@@ -18312,7 +17780,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 1,
       "filename": "shorthand-escaped-backslash.pg"
@@ -18350,7 +17817,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 5,
             "filename": "shorthand-escaped-backslash.pg"
@@ -18361,7 +17827,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "shorthand-escaped-backslash.pg"
@@ -18391,7 +17856,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 6,
             "column": 5,
             "filename": "shorthand-escaped-backslash.pg"
@@ -18402,7 +17866,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "shorthand-escaped-backslash.pg"
@@ -18438,7 +17901,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 7,
                   "column": 7,
                   "filename": "shorthand-escaped-backslash.pg"
@@ -18449,7 +17911,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 7,
             "column": 5,
             "filename": "shorthand-escaped-backslash.pg"
@@ -18460,7 +17921,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 7,
       "column": 1,
       "filename": "shorthand-escaped-backslash.pg"
@@ -18496,7 +17956,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 8,
                   "column": 7,
                   "filename": "shorthand-escaped-backslash.pg"
@@ -18507,7 +17966,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 8,
             "column": 5,
             "filename": "shorthand-escaped-backslash.pg"
@@ -18518,7 +17976,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 8,
       "column": 1,
       "filename": "shorthand-escaped-backslash.pg"
@@ -18561,7 +18018,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 9,
                   "column": 14,
                   "filename": "shorthand-escaped-backslash.pg"
@@ -18572,7 +18028,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 9,
             "column": 5,
             "filename": "shorthand-escaped-backslash.pg"
@@ -18583,7 +18038,6 @@ exports[`shorthand-escaped-backslash.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 9,
       "column": 1,
       "filename": "shorthand-escaped-backslash.pg"
@@ -18623,7 +18077,6 @@ exports[`shorthand-escaped-parens.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 5,
             "filename": "shorthand-escaped-parens.pg"
@@ -18634,7 +18087,6 @@ exports[`shorthand-escaped-parens.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "shorthand-escaped-parens.pg"
@@ -18664,7 +18116,6 @@ exports[`shorthand-escaped-parens.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 5,
             "filename": "shorthand-escaped-parens.pg"
@@ -18675,7 +18126,6 @@ exports[`shorthand-escaped-parens.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "shorthand-escaped-parens.pg"
@@ -18705,7 +18155,6 @@ exports[`shorthand-escaped-parens.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 3,
             "column": 5,
             "filename": "shorthand-escaped-parens.pg"
@@ -18716,7 +18165,6 @@ exports[`shorthand-escaped-parens.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "shorthand-escaped-parens.pg"
@@ -18763,7 +18211,6 @@ exports[`shorthand-multiline-quotes.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 18,
             "filename": "shorthand-multiline-quotes.pg"
@@ -18788,7 +18235,6 @@ exports[`shorthand-multiline-quotes.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "shorthand-multiline-quotes.pg",
@@ -18826,7 +18272,6 @@ exports[`shorthand-multiline-quotes.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 6,
             "column": 27,
             "filename": "shorthand-multiline-quotes.pg"
@@ -18851,7 +18296,6 @@ exports[`shorthand-multiline-quotes.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "shorthand-multiline-quotes.pg",
@@ -18889,7 +18333,6 @@ exports[`shorthand-multiline-quotes.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 10,
             "column": 7,
             "filename": "shorthand-multiline-quotes.pg"
@@ -18921,7 +18364,6 @@ exports[`shorthand-multiline-quotes.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 9,
       "column": 1,
       "filename": "shorthand-multiline-quotes.pg",
@@ -18969,7 +18411,6 @@ exports[`shorthand-quotes.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 10,
             "filename": "shorthand-quotes.pg"
@@ -18987,7 +18428,6 @@ exports[`shorthand-quotes.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "shorthand-quotes.pg"
@@ -19017,7 +18457,6 @@ exports[`shorthand-quotes.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 5,
             "filename": "shorthand-quotes.pg"
@@ -19035,7 +18474,6 @@ exports[`shorthand-quotes.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "shorthand-quotes.pg"
@@ -19065,7 +18503,6 @@ exports[`shorthand-quotes.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 3,
             "column": 5,
             "filename": "shorthand-quotes.pg"
@@ -19076,7 +18513,6 @@ exports[`shorthand-quotes.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "shorthand-quotes.pg"
@@ -19114,7 +18550,6 @@ exports[`shorthand-quotes.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 4,
             "column": 5,
             "filename": "shorthand-quotes.pg"
@@ -19125,7 +18560,6 @@ exports[`shorthand-quotes.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 1,
       "filename": "shorthand-quotes.pg"
@@ -19175,7 +18609,6 @@ exports[`shorthand-quotes.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 5,
                   "column": 35,
                   "filename": "shorthand-quotes.pg"
@@ -19186,7 +18619,6 @@ exports[`shorthand-quotes.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 26,
             "filename": "shorthand-quotes.pg"
@@ -19197,7 +18629,6 @@ exports[`shorthand-quotes.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "shorthand-quotes.pg"
@@ -19231,7 +18662,6 @@ exports[`single-period.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "single-period.pg"
@@ -19277,7 +18707,6 @@ exports[`source.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "source.pg"
@@ -19301,7 +18730,6 @@ exports[`source.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 4,
                   "column": 5,
                   "filename": "source.pg"
@@ -19334,7 +18762,6 @@ exports[`source.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 3,
             "filename": "source.pg"
@@ -19345,7 +18772,6 @@ exports[`source.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "source.pg"
@@ -19392,7 +18818,6 @@ exports[`strong-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 13,
             "filename": "strong-shorthand.pg"
@@ -19410,7 +18835,6 @@ exports[`strong-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "strong-shorthand.pg"
@@ -19447,7 +18871,6 @@ exports[`strong-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 15,
             "filename": "strong-shorthand.pg"
@@ -19478,7 +18901,6 @@ exports[`strong-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 26,
             "filename": "strong-shorthand.pg"
@@ -19496,7 +18918,6 @@ exports[`strong-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "strong-shorthand.pg"
@@ -19554,7 +18975,6 @@ exports[`strong-shorthand.pg 1`] = `
                     }
                   ],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 3,
                   "column": 26,
                   "filename": "strong-shorthand.pg"
@@ -19572,7 +18992,6 @@ exports[`strong-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 3,
             "column": 18,
             "filename": "strong-shorthand.pg"
@@ -19583,7 +19002,6 @@ exports[`strong-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "strong-shorthand.pg"
@@ -19633,7 +19051,6 @@ exports[`strong-shorthand.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": true,
                   "line": 4,
                   "column": 31,
                   "filename": "strong-shorthand.pg"
@@ -19651,7 +19068,6 @@ exports[`strong-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 4,
             "column": 22,
             "filename": "strong-shorthand.pg"
@@ -19662,7 +19078,6 @@ exports[`strong-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 4,
       "column": 1,
       "filename": "strong-shorthand.pg"
@@ -19699,7 +19114,6 @@ exports[`strong-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 22,
             "filename": "strong-shorthand.pg"
@@ -19710,7 +19124,6 @@ exports[`strong-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "strong-shorthand.pg"
@@ -19734,7 +19147,6 @@ exports[`strong-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "strong-shorthand.pg"
@@ -19781,7 +19193,6 @@ exports[`sub-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 6,
             "filename": "sub-shorthand.pg"
@@ -19799,7 +19210,6 @@ exports[`sub-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "sub-shorthand.pg"
@@ -19846,7 +19256,6 @@ exports[`sup-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 13,
             "filename": "sup-shorthand.pg"
@@ -19877,7 +19286,6 @@ exports[`sup-shorthand.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 1,
             "column": 32,
             "filename": "sup-shorthand.pg"
@@ -19895,7 +19303,6 @@ exports[`sup-shorthand.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "sup-shorthand.pg"
@@ -19970,7 +19377,6 @@ exports[`svg-basic.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "svg-basic.pg"
@@ -20016,7 +19422,6 @@ exports[`svg-basic.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 3,
             "column": 3,
             "filename": "svg-basic.pg"
@@ -20061,7 +19466,6 @@ exports[`svg-basic.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 4,
             "column": 3,
             "filename": "svg-basic.pg"
@@ -20113,7 +19517,6 @@ exports[`svg-basic.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 5,
             "column": 3,
             "filename": "svg-basic.pg"
@@ -20137,7 +19540,6 @@ exports[`svg-basic.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 6,
             "column": 3,
             "filename": "svg-basic.pg"
@@ -20163,7 +19565,6 @@ exports[`svg-basic.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "svg-basic.pg"
@@ -20367,7 +19768,6 @@ exports[`table-basic.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "table-basic.pg"
@@ -20455,7 +19855,6 @@ exports[`table-basic.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 7,
       "column": 1,
       "filename": "table-basic.pg"
@@ -20691,7 +20090,6 @@ exports[`tags.self-closing.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 3,
             "column": 3,
             "filename": "tags.self-closing.pg"
@@ -20715,7 +20113,6 @@ exports[`tags.self-closing.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 4,
             "column": 3,
             "filename": "tags.self-closing.pg"
@@ -20755,7 +20152,6 @@ exports[`tags.self-closing.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 6,
             "column": 3,
             "filename": "tags.self-closing.pg"
@@ -20795,7 +20191,6 @@ exports[`tags.self-closing.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 8,
             "column": 3,
             "filename": "tags.self-closing.pg"
@@ -20806,7 +20201,6 @@ exports[`tags.self-closing.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "tags.self-closing.pg"
@@ -20852,7 +20246,6 @@ exports[`template.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 3,
                   "column": 5,
                   "filename": "template.pg"
@@ -20876,7 +20269,6 @@ exports[`template.pg 1`] = `
                   },
                   "attrs": [],
                   "attributeBlocks": [],
-                  "isInline": false,
                   "line": 4,
                   "column": 5,
                   "filename": "template.pg"
@@ -20887,7 +20279,6 @@ exports[`template.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "template.pg"
@@ -20906,7 +20297,6 @@ exports[`template.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 1,
       "column": 1,
       "filename": "template.pg"
@@ -20966,7 +20356,6 @@ exports[`template.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 6,
       "column": 1,
       "filename": "template.pg",
@@ -21021,7 +20410,6 @@ exports[`text-block.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 3,
             "column": 3,
             "filename": "text-block.pg"
@@ -21032,7 +20420,6 @@ exports[`text-block.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 2,
       "column": 1,
       "filename": "text-block.pg"
@@ -21076,7 +20463,6 @@ exports[`text-block.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 6,
             "column": 3,
             "filename": "text-block.pg"
@@ -21087,7 +20473,6 @@ exports[`text-block.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": true,
       "line": 5,
       "column": 1,
       "filename": "text-block.pg"
@@ -21129,7 +20514,6 @@ exports[`text.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "text.pg"
@@ -21145,7 +20529,6 @@ exports[`text.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 3,
       "column": 1,
       "filename": "text.pg"
@@ -21161,7 +20544,6 @@ exports[`text.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "text.pg",
@@ -21235,7 +20617,6 @@ exports[`text.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 7,
       "column": 1,
       "filename": "text.pg"
@@ -21308,7 +20689,6 @@ exports[`text.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 14,
       "column": 1,
       "filename": "text.pg",
@@ -21431,7 +20811,6 @@ exports[`text.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 30,
       "column": 1,
       "filename": "text.pg"
@@ -21504,7 +20883,6 @@ exports[`text.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 36,
       "column": 1,
       "filename": "text.pg",
@@ -21588,7 +20966,6 @@ exports[`toc.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "toc.pg"
@@ -21626,7 +21003,6 @@ exports[`toc.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 5,
       "column": 1,
       "filename": "toc.pg"
@@ -21650,7 +21026,6 @@ exports[`toc.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 6,
       "column": 1,
       "filename": "toc.pg"
@@ -21682,7 +21057,6 @@ exports[`toc.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 7,
       "column": 1,
       "filename": "toc.pg"
@@ -21706,7 +21080,6 @@ exports[`toc.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 8,
       "column": 1,
       "filename": "toc.pg"
@@ -21738,7 +21111,6 @@ exports[`toc.pg 1`] = `
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 9,
       "column": 1,
       "filename": "toc.pg"
@@ -21762,7 +21134,6 @@ exports[`toc.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 10,
       "column": 1,
       "filename": "toc.pg"
@@ -21796,7 +21167,6 @@ exports[`utf8bom.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 2,
       "filename": "utf8bom.pg"
@@ -21836,7 +21206,6 @@ exports[`yield-head.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 2,
             "column": 3,
             "filename": "yield-head.pg"
@@ -21866,7 +21235,6 @@ exports[`yield-head.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 4,
             "column": 3,
             "filename": "yield-head.pg"
@@ -21877,7 +21245,6 @@ exports[`yield-head.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "yield-head.pg"
@@ -21916,7 +21283,6 @@ exports[`yield-title-head.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "yield-title-head.pg"
@@ -21940,7 +21306,6 @@ exports[`yield-title-head.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 4,
             "column": 3,
             "filename": "yield-title-head.pg"
@@ -21964,7 +21329,6 @@ exports[`yield-title-head.pg 1`] = `
               }
             ],
             "attributeBlocks": [],
-            "isInline": true,
             "line": 5,
             "column": 3,
             "filename": "yield-title-head.pg"
@@ -21975,7 +21339,6 @@ exports[`yield-title-head.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "yield-title-head.pg"
@@ -22035,7 +21398,6 @@ exports[`yield-title.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "yield-title.pg"
@@ -22046,7 +21408,6 @@ exports[`yield-title.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "yield-title.pg"
@@ -22107,7 +21468,6 @@ exports[`yield.pg 1`] = `
                           }
                         ],
                         "attributeBlocks": [],
-                        "isInline": true,
                         "line": 4,
                         "column": 7,
                         "filename": "yield.pg"
@@ -22131,7 +21491,6 @@ exports[`yield.pg 1`] = `
                           }
                         ],
                         "attributeBlocks": [],
-                        "isInline": true,
                         "line": 5,
                         "column": 7,
                         "filename": "yield.pg"
@@ -22147,7 +21506,6 @@ exports[`yield.pg 1`] = `
             },
             "attrs": [],
             "attributeBlocks": [],
-            "isInline": false,
             "line": 2,
             "column": 3,
             "filename": "yield.pg"
@@ -22158,7 +21516,6 @@ exports[`yield.pg 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "yield.pg"

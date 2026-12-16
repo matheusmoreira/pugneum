@@ -459,7 +459,6 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
           name: 'a',
           attrs,
           block,
-          isInline: true,
         }),
       );
     }
@@ -495,7 +494,6 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
         nodes.tag(node, {
           name: 'img',
           attrs,
-          isInline: true,
           selfClosing: true,
         }),
       );
@@ -674,14 +672,12 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
         nodes.attribute(node, 'id', refId),
         nodes.attribute(node, 'role', 'doc-noteref'),
       ],
-      isInline: true,
       nodes: [nodes.text(node, '[' + num + ']')],
     });
 
     replace.final(
       nodes.tag(node, {
         name: 'sup',
-        isInline: true,
         nodes: [anchorNode],
       }),
     );
@@ -753,7 +749,6 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
                 nodes.attribute(def, 'href', '#' + backId),
                 nodes.attribute(def, 'role', 'doc-backlink'),
               ],
-              isInline: true,
               nodes: [nodes.text(def, label)],
             }),
           );
@@ -1148,7 +1143,6 @@ function buildTocItems(headings, start, end, tocNode) {
     const link = nodes.tag(tocNode, {
       name: 'a',
       attrs: [nodes.attribute(tocNode, 'href', '#' + heading.id)],
-      isInline: true,
       nodes: [nodes.text(tocNode, heading.text)],
     });
 

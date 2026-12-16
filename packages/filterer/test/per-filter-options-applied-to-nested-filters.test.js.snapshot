@@ -28,7 +28,6 @@ exports[`per filter options are applied, even to nested filters 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1,
       "filename": "per-filter-options-applied-to-nested-filters.test.js"

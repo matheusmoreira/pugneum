@@ -553,11 +553,7 @@ class MixinExpander {
       if (slots.cacheable) binding.slots.set(slotKey, slots);
     }
     const {name: mixinName} = binding.declaration;
-    if (
-      content.loose &&
-      slots.namedBlockNames.size &&
-      !slots.usesUnnamedBlock
-    ) {
+    if (content.loose && slots.namedBlockNames.size && !slots.hasUnnamedSlot) {
       this.error(
         'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
         `Content outside named blocks in call to mixin '${mixinName}' which uses named blocks`,

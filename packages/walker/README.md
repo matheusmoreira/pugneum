@@ -179,7 +179,7 @@ failure it throws an `ASTValidationError` with `code === 'INVALID_AST'` plus
 `kind` and `path` fields identifying the violated contract.
 
 The validator recognizes schema version `walk.AST_SCHEMA_VERSION` (currently
-`1`). `walk.MAX_AST_DEPTH` is `512`, the maximum structural depth reachable
+`2`). `walk.MAX_AST_DEPTH` is `512`, the maximum structural depth reachable
 from the parser's 256-expression limit; callers decide whether to apply it.
 Validator options are:
 

@@ -68,7 +68,6 @@ console.log(JSON.stringify(ast, null, '  '))
         }
       ],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 1,
       "column": 1,
       "filename": "my-file.pg"
@@ -153,10 +152,15 @@ The title after the term remains data.
   those cases. This helper locates a span. Full parsing still checks the
   enclosing syntax.
 
-### AST contract (v1)
+### AST contract (v2)
 
-The parser returns a `Block` root. The tables below describe fields emitted by
-the parser itself; later pipeline stages may deliberately extend these nodes.
+The parser returns a `Block` root. These tables describe parser output.
+Later stages may extend the nodes.
+
+Version 2 removes `isInline` from tags and `usesNamedBlocks` and
+`usesUnnamedBlock` from mixin definitions. Tag names keep their authored
+spelling. The linker determines which slots a mixin accepts at each call.
+
 Except for `Block`, every node has these location fields:
 
 | Field | Type | Meaning |
@@ -180,8 +184,8 @@ row says otherwise. A field is always present unless marked optional.
 | --- | --- |
 | `Block` | `nodes: Node[]`, `line: number`, `filename: string \| undefined`; no `column`; optional `isFootnoteBody: true` |
 | `Text` | `val: string`; optional `isFootnoteSeparator: true` |
-| `Tag` | `name: string`, `block: Block`, `attrs: Attribute[]`, `attributeBlocks: []`, `isInline: boolean`, optional `textOnly: true` |
-| `InterpolatedTag` | `expr: string`, `block: Block`, `attrs: Attribute[]`, `attributeBlocks: []`, `isInline: false`, optional `textOnly: true` |
+| `Tag` | `name: string`, `block: Block`, `attrs: Attribute[]`, `attributeBlocks: []`, optional `textOnly: true` |
+| `InterpolatedTag` | `expr: string`, `block: Block`, `attrs: Attribute[]`, `attributeBlocks: []`, optional `textOnly: true` |
 | `Comment` | `val: string`, `buffer: boolean` |
 | `BlockComment` | `val: string`, `buffer: boolean`, `block: Block` |
 | `Filter` | `name: string`, `attrs: Attribute[]`, `block: Block` |
@@ -237,30 +241,16 @@ a separate, case-sensitive namespace.
 #### Mixin and control fields
 
 A `Mixin` definition has `name: string`, `args: MixinParameter[]`,
-`block: Block`, `call: false`, `usesNamedBlocks: boolean`, and
-`usesUnnamedBlock: boolean`. A `Mixin` call has `name: string`,
+`block: Block` and `call: false`. A `Mixin` call has `name: string`,
 `args: string[]`, `block: Block | null`, `call: true`, `attrs: []`,
 `attributeBlocks: []`, and optional `textOnly: true`. The call's `block` is
 `null` when it has no body or inline content. Calls accept arguments and a
 body. Only an element can receive HTML attributes.
 
 `attributeBlocks` is a reserved downstream compatibility slot and is always an
-empty array at the parser boundary. `isInline` is the parser's context-free,
-name-only HTML phrasing-content classification. It uses ASCII-case-insensitive
-identity while `name` retains its authored spelling; it does not validate the
-attribute or ancestry conditions that apply to some HTML content categories.
-The complete built-in table is: `a`, `abbr`, `area`, `audio`, `b`, `bdi`,
-`bdo`, `br`, `button`, `canvas`, `cite`, `code`, `data`, `datalist`, `del`,
-`dfn`, `em`, `embed`, `i`, `iframe`, `img`, `input`, `ins`, `kbd`, `label`,
-`link`, `map`, `mark`, `math`, `meta`, `meter`, `noscript`, `object`, `output`,
-`picture`, `progress`, `q`, `ruby`, `s`, `samp`, `script`, `select`,
-`selectedcontent`, `slot`, `small`, `span`, `strong`, `sub`, `sup`, `svg`,
-`template`, `textarea`, `time`, `u`, `var`, `video`, and `wbr`. Other names,
-including custom and direct interpolated tags, receive `false` because the
-parser cannot infer their content model from a built-in name table.
+empty array at the parser boundary.
 `textOnly` is absent unless immediate dot/pipeless syntax sets it to `true`.
-The two `uses*Block` flags inspect a mixin definition's own body and stop at
-nested mixins. The parser does not emit downstream fields such as `selfClosing`
+The parser does not emit downstream fields such as `selfClosing`
 or a loaded `FileReference.ast`.
 
 The only parser-emitted `null` values are an empty mixin call's `block` and a

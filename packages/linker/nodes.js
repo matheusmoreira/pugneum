@@ -150,7 +150,6 @@ function tag(origin, properties) {
         : properties.block,
     attrs: properties.attrs || [],
     attributeBlocks: [],
-    isInline: properties.isInline === true,
   };
   if (properties.selfClosing !== undefined) {
     result.selfClosing = properties.selfClosing;
@@ -176,12 +175,9 @@ const syntaxFields = new Set([
   'default',
   'call',
   'buffer',
-  'isInline',
   'selfClosing',
   'isFootnoteBody',
   'isFootnoteSeparator',
-  'usesNamedBlocks',
-  'usesUnnamedBlock',
   'mustEscape',
 ]);
 const childFields = new Set([

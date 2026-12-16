@@ -31,7 +31,6 @@ exports[`no unnecessary blocks should be added 1`] = `
       },
       "attrs": [],
       "attributeBlocks": [],
-      "isInline": false,
       "line": 2,
       "column": 1
     }

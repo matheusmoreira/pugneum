@@ -538,37 +538,17 @@ describe('error paths', () => {
     );
   });
 
-  test('mixin with both unnamed and named blocks sets both flags', (t) => {
-    const source = 'mixin both\n  block name\n  block';
-    const ast = parseSource(source, 'test');
-    const mixin = ast.nodes[0];
-    assert.strictEqual(mixin.usesNamedBlocks, true);
-    assert.strictEqual(mixin.usesUnnamedBlock, true);
-  });
-
-  test('mixin with only unnamed block sets usesUnnamedBlock only', (t) => {
-    const source = 'mixin simple\n  div\n    block';
-    const ast = parseSource(source, 'test');
-    const mixin = ast.nodes[0];
-    assert.strictEqual(mixin.usesNamedBlocks, false);
-    assert.strictEqual(mixin.usesUnnamedBlock, true);
-  });
-
-  test('mixin with only named blocks sets usesNamedBlocks only', (t) => {
-    const source = 'mixin named\n  block header\n  block body';
-    const ast = parseSource(source, 'test');
-    const mixin = ast.nodes[0];
-    assert.strictEqual(mixin.usesNamedBlocks, true);
-    assert.strictEqual(mixin.usesUnnamedBlock, false);
-  });
-
-  test('unnamed block mixin with nested named-block call does not set usesNamedBlocks', (t) => {
-    const source =
-      'mixin outer\n  block\n  +inner\n    block slot\n      | content';
-    const ast = parseSource(source, 'test');
-    const mixin = ast.nodes[0];
-    assert.strictEqual(mixin.usesNamedBlocks, false);
-    assert.strictEqual(mixin.usesUnnamedBlock, true);
+  test('named and unnamed blocks retain their positions across nested calls', () => {
+    const ast = parseSource(
+      'mixin outer\n  block\n  +inner\n    block slot\n      | content\n  block footer',
+    );
+    const [body, call, footer] = ast.nodes[0].block.nodes;
+    assert.equal(body.type, 'MixinBlock');
+    assert.equal(call.type, 'Mixin');
+    assert.equal(call.call, true);
+    assert.equal(call.block.nodes[0].name, 'slot');
+    assert.equal(footer.type, 'NamedBlock');
+    assert.equal(footer.name, 'footer');
   });
 });
 
@@ -713,14 +693,6 @@ describe('given keyword', () => {
     );
   });
 
-  test('given sets usesNamedBlocks on containing mixin', (t) => {
-    const source = 'mixin card\n  block\n  given footer\n    p foot';
-    const ast = parseSource(source, 'test');
-    const mixin = ast.nodes[0];
-    assert.strictEqual(mixin.usesNamedBlocks, true);
-    assert.strictEqual(mixin.usesUnnamedBlock, true);
-  });
-
   test('given inside mixin call block throws GIVEN_OUTSIDE_MIXIN', (t) => {
     const source = 'mixin outer\n  +inner\n    given slot\n      p hi';
     assert.throws(
@@ -837,79 +809,12 @@ describe('parser structure and boundary regressions', () => {
     );
   });
 
-  test('HTML inline classification follows the complete documented metadata table', () => {
-    const inlineNames = [
-      'a',
-      'abbr',
-      'area',
-      'audio',
-      'b',
-      'bdi',
-      'bdo',
-      'br',
-      'button',
-      'canvas',
-      'cite',
-      'code',
-      'data',
-      'datalist',
-      'del',
-      'dfn',
-      'em',
-      'embed',
-      'i',
-      'iframe',
-      'img',
-      'input',
-      'ins',
-      'kbd',
-      'label',
-      'link',
-      'map',
-      'mark',
-      'math',
-      'meta',
-      'meter',
-      'noscript',
-      'object',
-      'output',
-      'picture',
-      'progress',
-      'q',
-      'ruby',
-      's',
-      'samp',
-      'script',
-      'select',
-      'selectedcontent',
-      'slot',
-      'small',
-      'span',
-      'strong',
-      'sub',
-      'sup',
-      'svg',
-      'template',
-      'textarea',
-      'time',
-      'u',
-      'var',
-      'video',
-      'wbr',
-    ];
-    const nonInlineNames = ['address', 'article', 'div', 'p', 'unknown'];
-    const authoredNames = inlineNames
-      .map((name, index) => (index % 2 === 0 ? name : name.toUpperCase()))
-      .concat(nonInlineNames.map((name) => name.toUpperCase()));
-    const source = authoredNames.join('\n');
-    const ast = parseSource(source, 'case.pg');
-
-    assert.deepStrictEqual(
-      ast.nodes.map((node) => ({name: node.name, isInline: node.isInline})),
-      authoredNames.map((name, index) => ({
-        name,
-        isInline: index < inlineNames.length,
-      })),
+  test('tag names retain their authored case', () => {
+    const names = ['SpAn', 'ARTICLE', 'custom-Panel'];
+    const ast = parseSource(names.join('\n'));
+    assert.deepEqual(
+      ast.nodes.map((node) => node.name),
+      names,
     );
   });
 

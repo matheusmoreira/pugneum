@@ -96,7 +96,6 @@ function tag(name, children, filename) {
     attrs: [],
     attributeBlocks: [],
     block: block(children || [], filename),
-    isInline: false,
     line: 1,
     column: 1,
     filename: filename || 'smoke.pg',

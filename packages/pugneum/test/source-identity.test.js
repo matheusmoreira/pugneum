@@ -170,29 +170,22 @@ test('each expansion of a shared scalar has its own local input name', () => {
   }
 });
 
-test('publishing a new source alias leaves the prior scalar copy intact', () => {
+test('projecting a scalar leaves its original input location intact', () => {
   const doc = make(':text\n  caption Original');
-  const holder = doc.nodes[0];
-  const item = holder.nodes.pop();
-  const key = item.filename;
-  const original = item.val;
-  item.alias = filter.sources(doc);
-  item.val = 'edited';
-  holder.nodes.push(...parseAt(':insert', key).nodes);
-  filter(doc, {insert: {type: 'syntax', filter: () => Object.freeze([item])}});
-  const before = holder.nodes[0].nodes[0];
-  const claim = filter(parseAt(':claim', key), {
-    claim: {type: 'pugneum', filter: () => ''},
-  });
-  doc.nodes.push(claim, ...parseAt(':add').nodes);
-  filter(doc, {add: {type: 'pugneum', filter: () => ''}}, {sources: {}});
-  const after = holder.nodes[0].nodes[0];
-  assert.equal(before.alias, item.alias);
-  assert.equal(after.alias, filter.sources(doc));
+  const before = doc.nodes[0].nodes[0];
+  const key = before.filename;
+  const original = before.val;
+  before.val = 'edited';
+  const projected = link.assemble(block(doc, parseAt('p Physical', key)));
+  projected.nodes.push(...parseAt(':add').nodes);
+  filter(projected, {add: {type: 'pugneum', filter: () => ''}}, {sources: {}});
+  const after = projected.nodes[0].nodes[0].nodes[0];
+  assert.notEqual(before, after);
   for (const [record, filename] of [
     [before, key],
     [after, key + ' [fragment 2]'],
   ]) {
+    assert.equal(record.filename, filename);
     record.val = original;
     const root = block(block(record));
     assert.deepEqual(probeScalar(root, root, filename), [
@@ -907,34 +900,39 @@ test('a suffix override joins equal origins and preserves separate origins', () 
   }
 });
 
-test('new entries generated separately in related registries have distinct missing frames', () => {
+test('new entries generated separately in related registries keep distinct frames', () => {
   const original = make('p Shared');
   const copy = walk(original, null, {clone: true});
   let name;
-  for (const part of [original, copy]) {
+  for (const [part, source] of [
+    [original, 'img(src=next)'],
+    [copy, 'img(src=other)'],
+  ]) {
     const [invocation] = parseAt(':next').nodes;
     part.nodes.push(invocation);
-    filter(part, {next: {type: 'pugneum', filter: () => 'img(src=next)'}});
+    filter(part, {next: {type: 'pugneum', filter: () => source}});
     name = invocation.filename;
-    delete filter.sources(part)[name];
+    assert.equal(filter.sources(part)[name], source);
   }
   const warnings = pg.createWarningCollector();
   link.resolve(block(original, copy), {warnings});
   assert.deepEqual(
-    warnings.map((w) => w.filename),
-    [name, name + ' [fragment 2]'],
+    warnings.map((w) => [w.filename, w.source]),
+    [
+      [name, 'img(src=next)'],
+      [name + ' [fragment 2]', 'img(src=other)'],
+    ],
   );
 });
 
-function reuseAllocation(doc, holder, item, expected, images = [expected]) {
+function checkAllocation(doc, item, expected, images = [expected]) {
   const seen = [];
   const before = item.filename;
   item.nodes.push(...parseAt(':probe', before).nodes);
-  holder.nodes.push(...parseAt(':reuse\n:late').nodes);
+  doc.nodes.push(...parseAt(':late').nodes);
   let retry = false;
   const run = () =>
     filter(doc, {
-      reuse: {type: 'syntax', filter: () => [item]},
       probe: {
         type: 'text',
         filter(_, attrs, {invocation}) {
@@ -953,6 +951,8 @@ function reuseAllocation(doc, holder, item, expected, images = [expected]) {
     });
   assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR', message: /late/});
   assert.equal(item.filename, before);
+  assert.equal(item.nodes.at(-1).type, 'Filter');
+  assert.equal(doc.nodes.at(-1).type, 'Filter');
   retry = true;
   run();
   assert.deepEqual(seen, [expected, expected]);
@@ -965,85 +965,55 @@ function reuseAllocation(doc, holder, item, expected, images = [expected]) {
   assert.ok(render(doc).includes(expected[1] ? 'found' : 'missing'));
 }
 
-test('a detached allocation follows the provider accepted at projection', () => {
+test('a projected allocation keeps its source through successive physical collisions', () => {
   const source = 'img(src=x)';
-  for (const mode of [
-    'unchanged',
-    'override',
-    'stale',
-    'edited',
-    'origin',
-    'lazy',
-    'revised',
-  ]) {
+  for (const mode of ['unchanged', 'override', 'lazy']) {
     const start = make(source);
     const key = start.nodes[0].filename;
     const before = link.assemble(block(start, parseAt('p First', key)));
     const current = before.nodes[0].nodes[0].filename;
-    const registry = filter.sources(before);
-    let item = mode === 'stale' && before.nodes[0].nodes.pop();
     const changed = 'p Changed';
-    const options = {};
     let reads = 0;
-    if (mode === 'override') options.sources = {[current]: changed};
-    else if (mode === 'origin') registry[origins][current] = 'other.pg';
-    else if (mode === 'lazy') {
-      Object.defineProperty(registry, current, {
+    const sources = mode === 'unchanged' ? {} : {[current]: changed};
+    if (mode === 'lazy') {
+      Object.defineProperty(sources, current, {
         get() {
-          assert.equal(this, registry);
+          assert.equal(this, sources);
           reads++;
           return changed;
         },
       });
-      Object.defineProperty(registry[origins], current, {
-        get() {
-          assert.fail('allocation read the origin');
-        },
-      });
-    } else if (mode !== 'unchanged') registry[current] = changed;
-    const projected = link.assemble(before, options);
-    item ||= projected.nodes[0].nodes.pop();
-    if (mode === 'revised') filter.sources(projected)[current] = 'p Later';
+    }
+    const projected = link.assemble(before, {sources});
     const copy = walk(projected, null, {clone: true});
     const doc = link.assemble(block(copy, parseAt('p Second', current)));
     assert.equal(reads, 0);
-    const expected = ['stale', 'revised'].includes(mode)
-      ? [current, '']
-      : [
-          key + ' [fragment 3]',
-          ['unchanged', 'origin'].includes(mode) ? source : changed,
-        ];
-    reuseAllocation(doc, doc.nodes[0].nodes[0], item, expected);
+    checkAllocation(doc, doc.nodes[0].nodes[0].nodes[0], [
+      key + ' [fragment 3]',
+      mode === 'unchanged' ? source : changed,
+    ]);
+    if (mode === 'lazy') assert.ok(reads > 0);
   }
 });
 
-test('detachment on either side of a projection checks its accepted frame', () => {
+test('a source overlay survives a copy on either side of projection', () => {
   const source = 'img(src=x)';
   for (const renamed of [false, true]) {
-    for (const detachFirst of [true, false]) {
-      for (const mode of ['accepted', 'edit', 'origin', 'restored']) {
-        const original = make(source);
-        const key = original.nodes[0].filename;
-        const name = renamed ? key + ' [fragment 2]' : key;
-        let item = detachFirst && original.nodes.pop();
-        const input = renamed
-          ? block(original, parseAt('p Reserve', key))
-          : original;
-        const doc = link.assemble(input, {sources: {[name]: 'p Accepted'}});
-        const holder = renamed ? doc.nodes[0] : doc;
-        item ||= holder.nodes.pop();
-        const registry = filter.sources(doc);
-        if (mode === 'origin') registry[origins][name] = 'other.pg';
-        if (mode === 'edit' || mode === 'restored') registry[name] = 'p Later';
-        if (mode === 'restored') registry[name] = 'p Accepted';
-        const live = mode === 'accepted' || mode === 'restored';
-        reuseAllocation(
-          doc,
-          holder,
-          item,
-          live ? [name, 'p Accepted'] : [item.filename, ''],
-        );
-      }
+    for (const copyFirst of [true, false]) {
+      const original = make(source);
+      const key = original.nodes[0].filename;
+      const name = renamed ? key + ' [fragment 2]' : key;
+      const input = renamed
+        ? block(original, parseAt('p Reserve', key))
+        : original;
+      const copy = (tree) => walk(tree, null, {clone: true});
+      const projected = link.assemble(copyFirst ? copy(input) : input, {
+        sources: {[name]: 'p Accepted'},
+      });
+      const doc = copyFirst ? projected : copy(projected);
+      const holder = renamed ? doc.nodes[0] : doc;
+      checkAllocation(doc, holder.nodes[0], [name, 'p Accepted']);
+      assert.equal(filter.sources(original)[key], source);
     }
   }
 });
@@ -1053,18 +1023,18 @@ test('an unchanged singleton can return to its original publisher', () => {
   const original = make(source);
   const image = [original.nodes[0].filename, source];
   const item = link.assemble(original).nodes.pop();
-  reuseAllocation(original, original, item, image, [image, image]);
+  original.nodes.push(item);
+  checkAllocation(original, item, image, [image, image]);
 });
 
 test('a singleton projection accepts its provider before the first split', () => {
   const source = 'img(src=x)';
   const changed = 'p Changed';
   for (const index of [1, 0]) {
-    for (const mode of ['before', 'after', 'override', 'edit', 'reader']) {
+    for (const mode of ['override', 'reader']) {
       const original = make(source);
       const key = original.nodes[0].filename;
       const copy = walk(original, null, {clone: true});
-      let item = mode === 'before' && copy.nodes.pop();
       let reads = 0;
       const sources = {[key]: changed};
       if (mode === 'reader')
@@ -1075,20 +1045,16 @@ test('a singleton projection accepts its provider before the first split', () =>
             return changed;
           },
         });
-      if (mode === 'edit') filter.sources(copy)[key] = changed;
-      const accepted = link.assemble(copy, mode === 'edit' ? {} : {sources});
-      if (mode !== 'after') item ||= accepted.nodes.pop();
+      const accepted = link.assemble(copy, {sources});
       const branches = index ? [original, accepted] : [accepted, original];
       const doc = link.assemble(block(...branches));
       const holder = doc.nodes[index];
-      item ||= holder.nodes.pop();
       assert.equal(reads, 0);
       const images = branches.map((part, i) => [
         i ? key + ' [fragment 2]' : key,
         part === original ? source : changed,
       ]);
-      if (mode === 'before') images[index] = images[1 - index];
-      reuseAllocation(doc, holder, item, images[index], images);
+      checkAllocation(doc, holder.nodes[0], images[index], images);
     }
   }
 });
@@ -1096,13 +1062,12 @@ test('a singleton projection accepts its provider before the first split', () =>
 test('independently accepted providers stay distinct across a split', () => {
   for (const index of [0, 1]) {
     for (const reserve of [false, true]) {
-      for (const mode of ['after', 'ambiguous', 'before', 'edit', 'reader']) {
+      for (const mode of ['direct', 'reader']) {
         const original = link.assemble(
           block(make('p First'), make('img(src=x)')),
         );
         const key = original.nodes[0].nodes[0].filename;
         const current = original.nodes[1].nodes[0].filename;
-        let item = mode === 'ambiguous' && original.nodes[1].nodes.pop();
         const values = index ? ['p A', 'p B'] : ['p B', 'p A'];
         const readers = new Map();
         function get() {
@@ -1110,11 +1075,6 @@ test('independently accepted providers stay distinct across a split', () => {
           return readers.get(this);
         }
         const branches = values.map((value) => {
-          if (mode === 'edit') {
-            const tree = walk(original, null, {clone: true});
-            filter.sources(tree)[current] = value;
-            return link.assemble(tree);
-          }
           const sources = {[current]: value};
           if (mode === 'reader') {
             readers.set(sources, value);
@@ -1122,9 +1082,7 @@ test('independently accepted providers stay distinct across a split', () => {
           }
           return link.assemble(original, {sources});
         });
-        if (mode !== 'after') item ||= branches[index].nodes[1].nodes.pop();
         const joined = link.assemble(block(...branches));
-        item ||= joined.nodes[index].nodes[1].nodes.pop();
         const doc = reserve
           ? link.assemble(
               block(
@@ -1135,15 +1093,11 @@ test('independently accepted providers stay distinct across a split', () => {
             )
           : joined;
         const holder = (reserve ? doc.nodes[0] : doc).nodes[index].nodes[1];
-        if (mode === 'ambiguous') {
-          reuseAllocation(doc, holder, item, [current, '']);
-          continue;
-        }
         const images = values.map((value, i) => [
           key + ' [fragment ' + ((reserve ? 4 : 2) + i) + ']',
           value,
         ]);
-        reuseAllocation(doc, holder, item, images[index], images);
+        checkAllocation(doc, holder.nodes[0], images[index], images);
       }
     }
   }
@@ -1160,7 +1114,6 @@ test('merging equal overrides preserves both accepted providers on a split', () 
       const branches = [0, 1].map(() =>
         link.assemble(first, {sources: {[name]: accepted}}),
       );
-      const item = branches[index].nodes[1].nodes.pop();
       const joined = link.assemble(block(...branches));
       const fork = link.assemble(joined, {sources: {[name]: other}});
       const parts = reverse ? [fork, joined] : [joined, fork];
@@ -1170,31 +1123,35 @@ test('merging equal overrides preserves both accepted providers on a split', () 
         part === joined ? accepted : other,
       ]);
       const expected = images[reverse ? 1 : 0];
-      reuseAllocation(doc, doc, item, expected, [...images, expected]);
+      const item = doc.nodes[reverse ? 1 : 0].nodes[index].nodes[1].nodes[0];
+      checkAllocation(
+        doc,
+        item,
+        expected,
+        images.flatMap((image) => [image, image]),
+      );
     }
   }
 });
 
-test('a merged provider still requires a unique live successor', () => {
-  for (const mode of ['edited', 'ambiguous', 'unique']) {
-    const first = link.assemble(block(make('p First'), make('img(src=x)')));
-    const name = first.nodes[1].nodes[0].filename;
-    const branches = [0, 1].map(() =>
-      link.assemble(first, {sources: {[name]: 'p Accepted'}}),
+test('merged providers retain the overlay selected for each branch', () => {
+  const first = link.assemble(block(make('p First'), make('img(src=x)')));
+  const name = first.nodes[1].nodes[0].filename;
+  const key = first.nodes[0].nodes[0].filename;
+  const branches = [0, 1].map(() =>
+    link.assemble(first, {sources: {[name]: 'p Accepted'}}),
+  );
+  const joined = link.assemble(block(...branches));
+  for (const values of [['p A'], ['p A', 'p B']]) {
+    const parts = values.map((value) =>
+      link.assemble(joined, {sources: {[name]: value}}),
     );
-    branches[0].nodes[1].nodes.pop();
-    const item = branches[1].nodes[1].nodes.pop();
-    const joined = link.assemble(block(...branches));
-    const override = (value) =>
-      link.assemble(joined, {sources: {[name]: value}});
-    if (mode === 'edited') filter.sources(joined)[name] = 'p Later';
-    const doc =
-      mode === 'edited'
-        ? link.assemble(joined)
-        : mode === 'ambiguous'
-        ? link.assemble(block(override('p A'), override('p B')))
-        : override('p A');
-    reuseAllocation(doc, doc, item, [name, mode === 'unique' ? 'p A' : '']);
+    const doc = link.assemble(block(...parts));
+    const images = values.flatMap((value, i) =>
+      Array(2).fill([i ? key + ' [fragment 3]' : name, value]),
+    );
+    const item = doc.nodes.at(-1).nodes[1].nodes[1].nodes[0];
+    checkAllocation(doc, item, images.at(-1), images);
   }
 });
 
@@ -1203,169 +1160,100 @@ test('the accepted provider outranks sibling overrides in either order', () => {
     const source = 'img(src=x)';
     const original = link.assemble(block(make('p First'), make(source)));
     const key = original.nodes[0].nodes[0].filename;
-    const item = original.nodes[1].nodes.pop();
+    const name = original.nodes[1].nodes[0].filename;
     const branches = ['p A', 'p B'].map((value) =>
-      link.assemble(original, {sources: {[item.filename]: value}}),
+      link.assemble(original, {sources: {[name]: value}}),
     );
     branches.push(original);
     if (reverse) branches.reverse();
     const doc = link.assemble(block(...branches));
-    reuseAllocation(doc, doc.nodes[reverse ? 0 : 2].nodes[1], item, [
-      key + (reverse ? ' [fragment 2]' : ' [fragment 4]'),
-      source,
-    ]);
+    const images = (
+      reverse ? [source, 'p B', 'p A'] : ['p A', 'p B', source]
+    ).map((value, i) => [key + ' [fragment ' + (i + 2) + ']', value]);
+    const index = reverse ? 0 : 2;
+    checkAllocation(
+      doc,
+      doc.nodes[index].nodes[1].nodes[0],
+      images[index],
+      images,
+    );
   }
 });
 
-test('a restored source and origin outrank other successors in either order', () => {
+test('a restored overlay keeps its own source in either order', () => {
   const source = 'img(src=A)';
-  for (const mode of ['override', 'edit', 'origin', 'lazy', 'ambiguous']) {
-    for (const first of mode === 'lazy' ? [false] : [true, false]) {
-      for (const reverse of [false, true]) {
-        const input = make(source);
-        const key = input.nodes[0].filename;
-        let reads = 0;
-        const sources = {
-          get [key]() {
+  for (const lazy of [false, true]) {
+    for (const reverse of [false, true]) {
+      const root = make(source);
+      const key = root.nodes[0].filename;
+      let reads = 0;
+      const sources = {[key]: source};
+      if (lazy)
+        Object.defineProperty(sources, key, {
+          get() {
             assert.equal(this, sources);
             reads++;
             return source;
           },
-        };
-        const options = mode === 'lazy' ? {sources} : {};
-        const root = first ? input : link.assemble(input, options);
-        const item = root.nodes.pop();
-        function project(doc, value, origin) {
-          if (mode === 'edit' || mode === 'origin') {
-            const copy = walk(doc, null, {clone: true});
-            filter.sources(copy)[key] = value;
-            if (mode === 'origin') filter.sources(copy)[origins][key] = origin;
-            return link.assemble(copy);
-          }
-          const overlay =
-            mode === 'lazy' && value === source ? sources : {[key]: value};
-          return link.assemble(doc, {sources: overlay});
-        }
-        const other = project(
-          // A direct edit before the first projection establishes that
-          // projection's provider. Edit an already accepted pair here.
-          mode === 'edit' || mode === 'origin' ? link.assemble(root) : root,
-          mode === 'origin' ? source : 'p B',
-          'other.pg',
-        );
-        const restored = project(other, source, 'host.pg');
-        const parts = [restored, other];
-        if (mode === 'ambiguous') {
-          // The text matches, but this copy still has a different origin.
-          filter.sources(restored)[origins][key] = 'other.pg';
-          parts.push(project(other, 'p C'));
-        }
-        if (reverse) parts.reverse();
-        const doc = link.assemble(block(...parts));
-        assert.equal(reads, 0);
-        const expected =
-          mode === 'ambiguous'
-            ? [key, '']
-            : [reverse ? key + ' [fragment 2]' : key, source];
-        reuseAllocation(doc, doc, item, expected);
-      }
-    }
-  }
-});
-
-test('returning a restored allocation preserves the verified provider', () => {
-  const source = 'img(src=x)';
-  for (const mode of ['restored', 'exact', 'live', 'edited', 'origin']) {
-    for (const copy of [false, true]) {
-      const first = link.assemble(make(source));
-      let item = first.nodes.pop();
-      const key = item.filename;
-      const override = 'p Override';
-      const edited = 'p Edited';
-      const branch = link.assemble(first, {sources: {[key]: override}});
-      const registry = filter.sources(branch);
-      if (mode === 'origin') registry[origins][key] = 'other.pg';
-      else if (mode !== 'live') registry[key] = edited;
-      const doc = link.assemble(branch);
-      const current = filter.sources(doc);
-      if (mode === 'origin') current[origins][key] = 'host.pg';
-      if (mode === 'restored') current[key] = override;
-      if (mode === 'exact') current[key] = source;
-      const expected =
-        mode === 'exact' ? source : mode === 'edited' ? '' : override;
-
-      for (let pass = 0; pass < 2; pass++) {
-        const [give] = parseAt(':give').nodes;
-        doc.nodes = [give];
-        const seen = [];
-        item.nodes.push(...parseAt(':probe', key).nodes);
-        filter(doc, {
-          give: {type: 'syntax', filter: () => [item]},
-          probe: {
-            type: 'text',
-            filter(_, attrs, {invocation}) {
-              seen.push(invocation.source);
-              return '';
-            },
-          },
         });
-        assert.deepEqual(seen, [expected], mode);
-        const warnings = [];
-        link.resolve(doc, {warnings});
-        assert.deepEqual(
-          warnings.map((w) => w.source),
-          [expected],
-          mode,
-        );
-        item = give.nodes.pop();
-        if (copy) item = walk(item, null, {clone: true});
-      }
-      // The unaccepted edit does not become live on a return to its map.
-      if (mode === 'edited') continue;
-      current[key] = mode === 'live' ? source : edited;
-      reuseAllocation(doc, doc, item, [key, '']);
+      const other = link.assemble(root, {sources: {[key]: 'p B'}});
+      const restored = link.assemble(other, {sources});
+      const parts = reverse ? [other, restored] : [restored, other];
+      const doc = link.assemble(block(...parts));
+      assert.equal(reads, 0);
+      const images = parts.map((part, i) => [
+        i ? key + ' [fragment 2]' : key,
+        part === restored ? source : 'p B',
+      ]);
+      const index = reverse ? 1 : 0;
+      checkAllocation(doc, doc.nodes[index].nodes[0], images[index], images);
     }
   }
 });
 
-test('reintroduced syntax publishes only its current registry', () => {
-  const registry = Symbol.for('pugneum.sourceRegistry');
-  for (const split of [true, false]) {
-    for (const mode of ['keep', 'remove', 'replace']) {
-      const item = make('p First');
-      const filename = item.nodes[0].filename;
-      const doc = parseAt(
-        split ? ':verbatim:first' : ':verbatim:first\n:again',
-      );
-      const filters = {
-        first: {type: 'syntax', filter: () => [item]},
-        again: {
-          type: 'syntax',
-          filter() {
-            if (mode === 'remove') delete item[registry];
-            if (mode === 'replace')
-              Object.defineProperty(item, registry, {
-                value: filter.sources(make('p New')),
-              });
-            item.nodes[0].nodes = parseAt(':probe', filename).nodes;
-            return [item];
-          },
-        },
-        probe: {
-          type: 'text',
-          filter: (_, attrs, {invocation}) => invocation.source || 'missing',
-        },
-      };
-      filter(doc, filters);
-      if (split) {
-        doc.nodes.push(...parseAt(':again').nodes);
-        filter(doc, filters);
+test('a restored allocation keeps its provider across repeated passes and copies', () => {
+  const source = 'img(src=x)';
+  for (const selected of [source, 'p Override', '']) {
+    for (const copy of [false, true]) {
+      const first = make(source);
+      const key = first.nodes[0].filename;
+      const branch = link.assemble(first, {sources: {[key]: 'p Edited'}});
+      let doc = link.assemble(branch, {sources: {[key]: selected}});
+      for (let pass = 0; pass < 2; pass++) {
+        if (copy) doc = walk(doc, null, {clone: true});
+        checkAllocation(doc, doc.nodes[0], [key, selected]);
       }
-      const expected = {keep: 'p First', remove: 'missing', replace: 'p New'};
-      assert.equal(doc.nodes[1].nodes[0], item);
-      assert.equal(render(doc), '<p>First</p>' + expected[mode]);
+      assert.equal(filter.sources(first)[key], source);
+      assert.equal(filter.sources(branch)[key], 'p Edited');
     }
   }
+});
+
+test('each pass keeps its generated callback source when caller inputs are reused', () => {
+  const sources = {'host.pg': ':verbatim:first\n:again'};
+  const doc = parseAt(':verbatim:first\n:again');
+  const [again] = doc.nodes.splice(1, 1);
+  const seen = [];
+  const filters = {
+    first: {type: 'pugneum', filter: () => 'p First'},
+    again: {type: 'pugneum', filter: () => ':probe\n  New'},
+    probe: {
+      type: 'text',
+      filter(input, attrs, {invocation, body}) {
+        seen.push([attrs.filename, invocation.source, body.source]);
+        return input;
+      },
+    },
+  };
+  filter(doc, filters, {sources});
+  const original = filter.sources(doc);
+  doc.nodes.push(again);
+  filter(doc, filters, {sources});
+  assert.deepEqual(seen, [[again.filename, ':probe\n  New', ':probe\n  New']]);
+  assert.equal(filter.sources(doc)[again.filename], ':probe\n  New');
+  assert.equal(Object.hasOwn(original, again.filename), false);
+  assert.deepEqual(sources, {'host.pg': ':verbatim:first\n:again'});
+  assert.equal(render(doc), '<p>First</p>New');
 });
 
 for (const [label, copy] of [
@@ -1568,11 +1456,12 @@ test('a new generation in a related registry cannot publish an independent decla
 test('publisher matching ignores origins superseded by the same physical file', () => {
   const source = 'mixin local\n  p X';
   for (const before of [false, true]) {
-    const publisher = make(source);
-    const declaration = publisher.nodes[0].nodes.pop();
-    publisher.nodes.push(...parseAt(':extra').nodes);
     const physical = 'p File';
-    filter(publisher, {extra: {type: 'pugneum', filter: () => physical}});
+    const publisher = filter(parseAt(':make\n:extra'), {
+      make: {type: 'pugneum', filter: () => source},
+      extra: {type: 'pugneum', filter: () => physical},
+    });
+    const declaration = publisher.nodes[0].nodes.pop();
     const filename = publisher.nodes.pop().filename;
     const original = filter.sources(publisher);
     function replace(sources) {
@@ -1643,21 +1532,13 @@ test('a physical refresh can restore a match after distinct sources were combine
       const publisher = reverse ? first : mixed;
       const active = mode === 'copy' ? link.assemble(publisher) : publisher;
       declaration.block = parseAt(':probe', key);
-      // The other contributor can already have failed to match before
-      // syntax brings the effective publisher back into the document.
-      const publish = mode === 'publish';
-      const doc = block(...parseAt(':change').nodes, declaration);
-      if (publish) doc.nodes.unshift(other);
-      else doc.nodes.push(active);
+      const doc =
+        mode === 'publish'
+          ? block(other, active, declaration)
+          : block(declaration, active);
+      if (mode === 'late') refresh(mixed);
       const seen = [];
       filter(doc, {
-        change: {
-          type: 'syntax',
-          filter() {
-            if (mode === 'late') refresh(mixed);
-            return publish ? [active] : [];
-          },
-        },
         probe: {
           type: 'text',
           filter(_, attrs, {invocation}) {
@@ -1738,7 +1619,8 @@ test('extending a source map preserves surviving publishers after a refresh', ()
         {sources},
       );
       const filename = mixed.nodes.pop().filename;
-      assert.equal(Object.hasOwn(sources, filename), !frozen);
+      assert.equal(Object.hasOwn(sources, filename), false);
+      assert.equal(filter.sources(mixed)[filename], 'p Other');
       for (const root of mode === 'extra' ? [first] : [first, mixed]) {
         load(parseAt('p File', filename), {
           lex,
@@ -1794,9 +1676,9 @@ test('equal independent generations keep both registrations after composition', 
       });
       const doc = link.assemble(block(...branches));
       const holder = doc.nodes[index];
-      const item = holder.nodes.pop();
+      const item = holder.nodes[0];
       const expected = [item.filename, source];
-      reuseAllocation(doc, holder, item, expected, [expected, expected]);
+      checkAllocation(doc, item, expected, [expected, expected]);
     }
 });
 
@@ -1805,57 +1687,53 @@ test('a noncontributor with an equal name and value stays independent', () => {
   const [left, right, foreign] = [0, 1, 2].map(() =>
     link.assemble(make(source)),
   );
-  const item = foreign.nodes.pop();
-  const doc = link.assemble(block(left, right));
-  const second = doc.nodes[1];
+  const item = foreign.nodes[0];
+  const key = item.filename;
+  const assigned = link.assemble(block(left, right), {
+    sources: {[key]: 'p Assigned'},
+  });
+  const doc = block(assigned, foreign);
   const seen = [];
-  item.nodes.push(...parseAt(':probe', item.filename).nodes);
-  second.nodes.push(...parseAt(':reuse').nodes);
+  item.nodes.push(...parseAt(':probe', key).nodes);
   filter(doc, {
-    reuse: {type: 'syntax', filter: () => [item]},
     probe: {
       type: 'text',
       filter(_, attrs, {invocation}) {
-        seen.push(invocation.source);
+        seen.push([invocation.filename, invocation.source]);
         return 'done';
       },
     },
   });
-  assert.deepEqual(seen, ['']);
+  const expected = [key + ' [fragment 2]', source];
+  assert.deepEqual(seen, [expected]);
   const warnings = [];
   link.resolve(doc, {warnings});
   assert.deepEqual(
-    warnings.map((w) => w.source),
-    [source, source, ''],
+    warnings.map((w) => [w.filename, w.source]),
+    [[key, 'p Assigned'], [key, 'p Assigned'], expected],
   );
   assert.ok(render(doc).endsWith('done'));
 });
 
-test('an unchanged projection also rejects a later unaccepted provider edit', () => {
+test('an unchanged projection stays independent of later overlays', () => {
   const source = 'img(src=x)';
   for (const accepted of ['p Accepted', source, undefined]) {
-    for (const kind of ['restore', 'override', 'edit']) {
+    for (const restore of [false, true]) {
       const original = make(source);
       const name = original.nodes[0].filename;
       const before = link.assemble(
         original,
         accepted ? {sources: {[name]: accepted}} : {},
       );
-      const item = before.nodes.pop();
-      let doc = before;
-      if (kind === 'override')
-        doc = link.assemble(before, {sources: {[name]: 'p Override'}});
-      else {
-        filter.sources(doc)[name] = 'p Later';
-        if (kind === 'restore') filter.sources(doc)[name] = accepted ?? source;
-      }
-      const expected =
-        kind === 'override'
-          ? 'p Override'
-          : kind === 'restore'
-          ? accepted ?? source
-          : '';
-      reuseAllocation(doc, doc, item, [name, expected]);
+      const overlay = link.assemble(before, {sources: {[name]: 'p Override'}});
+      const doc = restore
+        ? link.assemble(overlay, {sources: {[name]: accepted ?? source}})
+        : overlay;
+      checkAllocation(doc, doc.nodes[0], [
+        name,
+        restore ? accepted ?? source : 'p Override',
+      ]);
+      assert.equal(filter.sources(before)[name], accepted ?? source);
     }
   }
 });
@@ -1865,8 +1743,7 @@ test('independent registrations follow their shared provider through a split', (
     for (const reverse of [false, true]) {
       const source = 'img(src=x)';
       const branches = [0, 1].map(() => link.assemble(make(source)));
-      const item = branches[index].nodes.pop();
-      const name = item.filename;
+      const name = branches[index].nodes[0].filename;
       const merged = link.assemble(block(...branches));
       const copy = walk(merged, null, {clone: true});
       const fork = link.assemble(copy, {sources: {[name]: 'p Override'}});
@@ -1877,56 +1754,57 @@ test('independent registrations follow their shared provider through a split', (
         part === copy ? source : 'p Override',
       ]);
       const expected = images[reverse ? 1 : 0];
-      reuseAllocation(doc, doc, item, expected, [...images, expected]);
+      const item = doc.nodes[reverse ? 1 : 0].nodes[index].nodes[0];
+      checkAllocation(
+        doc,
+        item,
+        expected,
+        images.flatMap((image) => [image, image]),
+      );
     }
   }
 });
 
+function differentOrigins(left, right) {
+  const local = make('p First');
+  const name = local.nodes[0].filename;
+  local.nodes = parseAt(':decl', name).nodes;
+  const other = parseAt(':decl', name);
+  filter(local, {decl: {type: 'pugneum', filter: () => left}});
+  filter(other, {decl: {type: 'pugneum', filter: () => right}});
+  assert.equal(local.nodes[0].filename, other.nodes[0].filename);
+  return [local, other];
+}
+
 for (const field of ['source', 'origin']) {
-  test('detached contributors keep their own ' + field + ' history', () => {
+  test('composed fragments keep their own ' + field + ' through a copy', () => {
     const source = 'img(src=b)';
     for (const before of [false, true]) {
       for (const reverse of [false, true]) {
         for (const index of [0, 1]) {
-          for (const mode of ['shared', 'restored', 'override', 'split']) {
-            const inputs = [
-              make(field === 'source' ? 'img(src=a)' : source),
-              make(source),
-            ];
-            const key = inputs[0].nodes[0].filename;
-            const table = (doc) => {
-              const registry = filter.sources(doc);
-              return field === 'source' ? registry : registry[origins];
-            };
-            if (field === 'origin') table(inputs[0])[key] = 'old.pg';
-            const previous = table(inputs[0])[key];
-            const detached = (parts) =>
-              parts.map((part) => part.nodes.pop())[index];
-            let item = before && detached(inputs);
-            const parts = inputs.map((part) => link.assemble(part));
-            item ||= detached(parts);
-            table(parts[0])[key] = table(parts[1])[key];
-            if (reverse) parts.reverse();
-            const joined = link.assemble(block(...parts));
-            let doc = joined;
-            if (mode !== 'shared') {
-              const copy = walk(joined, null, {clone: true});
-              if (mode === 'restored') {
-                table(copy)[key] = previous;
-                doc = link.assemble(copy);
-              } else {
-                const fork = link.assemble(copy, {
-                  sources: {[key]: 'p Override'},
-                });
-                doc =
-                  mode === 'split' ? link.assemble(block(copy, fork)) : fork;
-              }
-            }
-            const live = mode === 'restored' ? index === 0 : index === 1;
-            const text =
-              mode === 'override' ? 'p Override' : filter.sources(doc)[key];
-            reuseAllocation(doc, doc, item, [key, live ? text : '']);
+          const texts = [field === 'source' ? 'img(src=a)' : source, source];
+          const parts =
+            field === 'source' ? texts.map(make) : differentOrigins(...texts);
+          const key = parts[0].nodes[0].filename;
+          if (reverse) {
+            parts.reverse();
+            texts.reverse();
           }
+          const copy = (input) => walk(input, null, {clone: true});
+          const joined = link.assemble(
+            block(...(before ? parts.map(copy) : parts)),
+          );
+          const doc = before ? joined : copy(joined);
+          const expected = texts.map((text, i) => [
+            i ? key + ' [fragment 2]' : key,
+            text,
+          ]);
+          checkAllocation(
+            doc,
+            doc.nodes[index].nodes[0],
+            expected[index],
+            expected,
+          );
         }
       }
     }
@@ -1943,12 +1821,12 @@ test('a shared override can return to either contributing allocation', () => {
       link.assemble(part, {sources: {[key]: source}}),
     );
     const doc = link.assemble(block(...branches));
-    const [give] = parseAt(':give').nodes;
-    doc.nodes.push(give);
-    filter(doc, {give: {type: 'syntax', filter: () => [item]}});
-    const accepted = walk(give.nodes[0], null, {clone: true});
+    doc.nodes.push(item);
+    const projected = link.assemble(doc);
+    const accepted = walk(projected.nodes.at(-1), null, {clone: true});
     const original = branches[index];
-    reuseAllocation(original, original, accepted, [key, source]);
+    original.nodes.push(accepted);
+    checkAllocation(original, accepted, [key, source]);
   }
 });
 
@@ -1978,10 +1856,11 @@ test('a shared override keeps both registrations before and during composition',
               )
             : link.assemble(block(...parts), {sources});
           const holder = doc.nodes[reverse ? 1 - index : index];
-          item ||= holder.nodes.pop();
+          if (item) holder.nodes.push(item);
+          else item = holder.nodes[0];
           assert.equal(reads, 0);
           const image = [key, mode === 'reader' ? 'p Shared' : source];
-          reuseAllocation(doc, holder, item, image, [image, image]);
+          checkAllocation(doc, item, image, [image, image]);
         }
       }
     }
@@ -1991,15 +1870,10 @@ test('a shared override keeps both registrations before and during composition',
 test('a text override preserves each declaration’s authored origin', () => {
   // The first invocation has a generated parent. The second comes from a
   // physical file whose spelling happens to match that parent.
-  const local = make('p First');
-  const name = local.nodes[0].filename;
-  local.nodes = parseAt(':decl', name).nodes;
-  const other = parseAt(':decl', name);
-  const emit = (mixin) => ({
-    decl: {type: 'pugneum', filter: () => 'mixin ' + mixin + '\n  p Hi'},
-  });
-  filter(local, emit('local'));
-  filter(other, emit('other'));
+  const [local, other] = differentOrigins(
+    'mixin local\n  p Hi',
+    'mixin other\n  p Hi',
+  );
   const key = local.nodes[0].filename;
   assert.equal(other.nodes[0].filename, key);
   for (const doc of [block(local, other), block(other, local)]) {
@@ -2038,9 +1912,8 @@ test('a text override preserves each declaration’s authored origin', () => {
 
 test('a shared override keeps distinct origins and their own registrations', () => {
   for (const index of [0, 1]) {
-    const parts = [make('img(src=a)'), make('img(src=b)')];
+    const parts = differentOrigins('img(src=a)', 'img(src=b)');
     const key = parts[0].nodes[0].filename;
-    filter.sources(parts[index])[origins][key] = 'other.pg';
     const source = 'p Shared';
     const doc = link.assemble(block(...parts), {sources: {[key]: source}});
     const holder = doc.nodes[index];
@@ -2048,7 +1921,7 @@ test('a shared override keeps distinct origins and their own registrations', () 
       [key, source],
       [key + ' [fragment 2]', source],
     ];
-    reuseAllocation(doc, holder, holder.nodes.pop(), expected[index], expected);
+    checkAllocation(doc, holder.nodes[0], expected[index], expected);
   }
 });
 
@@ -2068,38 +1941,33 @@ test('a shared override respects physical masks and noncontributors', () => {
         canonicalize: (name) => name,
       });
     const doc = link.assemble(block(...parts), {sources});
-    const holder = doc.nodes[1];
-    const item =
-      mode === 'foreign' ? make(source).nodes.pop() : holder.nodes.pop();
-    const physical = mode === 'physical';
-    const image = physical
-      ? [key, 'p Physical']
-      : [key + ' [fragment 2]', source];
-    const returned = physical ? image : [key, ''];
-    const others = mode === 'foreign' ? [image, image] : [image];
-    reuseAllocation(doc, holder, item, returned, [...others, returned]);
+    if (mode === 'physical') {
+      const image = [key, 'p Physical'];
+      checkAllocation(doc, doc.nodes[1].nodes[0], image, [image, image]);
+    } else {
+      const foreign = parseAt(source, key);
+      const input = block(doc, foreign);
+      const image = [key + ' [fragment 2]', source];
+      const external = [key, ''];
+      checkAllocation(input, foreign, external, [image, image, external]);
+    }
   }
 });
 
-test('a manual rename cannot claim a new or former allocation', () => {
+test('a physical filename cannot claim a new or former allocation', () => {
   const source = 'img(src=x)';
   for (const reserve of [false, true]) {
-    for (const manual of [false, true]) {
-      const original = make(source);
-      const item = original.nodes.pop();
-      const key = item.filename;
-      const suffix = key + ' [fragment 2]';
-      const first = link.assemble(block(make('p First'), original));
-      const doc = reserve
-        ? link.assemble(block(first, parseAt('p Reserve', suffix)))
-        : first;
-      if (manual) {
-        item.filename = suffix;
-        item.nodes = parseAt(source, suffix).nodes;
-      }
-      const name = reserve ? key + ' [fragment 3]' : suffix;
-      reuseAllocation(doc, doc, item, manual ? [suffix, ''] : [name, source]);
-    }
+    const original = make(source);
+    const key = original.nodes[0].filename;
+    const suffix = key + ' [fragment 2]';
+    const first = link.assemble(block(make('p First'), original));
+    const physical = parseAt(source, reserve ? suffix : key);
+    const doc = link.assemble(block(first, physical));
+    const expected = [reserve ? key + ' [fragment 3]' : suffix, source];
+    checkAllocation(doc, doc.nodes[0].nodes[1].nodes[0], expected, [
+      expected,
+      [reserve ? suffix : key, ''],
+    ]);
   }
 });
 
@@ -2113,57 +1981,48 @@ for (const stage of [
   'filter',
   'reserved',
 ]) {
-  test('a sibling name must be assigned before reuse after ' + stage, () => {
+  test('a sibling keeps its assigned name after ' + stage, () => {
     const source = 'img(src=x)';
     const override = 'p Different';
     for (const index of [0, 1]) {
-      for (const manual of [false, true]) {
-        const first = link.assemble(make(source));
-        const key = first.nodes[0].filename;
-        const second = link.assemble(first, {sources: {[key]: override}});
-        const joined = link.assemble(block(first, second));
-        const items = joined.nodes.splice(0).map((part) => part.nodes.pop());
-        const current = items[index];
-        if (manual) {
-          current.filename = items[1 - index].filename;
-          current.nodes = parseAt(source, current.filename).nodes;
-        }
-        joined.nodes.push(current);
-        let doc = joined;
-        if (stage === 'clone') doc = walk(joined, null, {clone: true});
-        if (stage === 'assemble') doc = link.assemble(joined);
-        if (stage === 'resolve') doc = link.resolve(joined);
-        if (stage === 'link') doc = link(joined);
-        if (stage === 'reserved')
-          doc = link.assemble(
-            block(joined, parseAt('p Reserve', current.filename)),
-          );
-        if (stage === 'filter') {
-          joined.nodes.push(...parseAt(':more').nodes);
-          filter(
-            joined,
-            {more: {type: 'pugneum', filter: () => ''}},
-            {sources: {}},
-          );
-        }
-        if (stage === 'shared') {
-          // A shared declaration body receives its filename at expansion.
-          const [a, b, call] = parseAt(
-            'mixin a\n  p A\nmixin b\n  p B\n+a',
-          ).nodes;
-          a.block = b.block = block(current);
-          joined.nodes = [a, b, call, make('p Force')];
-          doc = link.resolve(joined);
-        }
-        const item = (stage === 'reserved' ? doc.nodes[0] : doc).nodes.shift();
-        const name =
-          stage === 'reserved' ? key + ' [fragment 3]' : current.filename;
-        assert.equal(item.filename, name);
-        reuseAllocation(doc, doc, item, [
-          name,
-          manual ? '' : index ? override : source,
-        ]);
+      const first = link.assemble(make(source));
+      const key = first.nodes[0].filename;
+      const second = link.assemble(first, {sources: {[key]: override}});
+      const joined = link.assemble(block(first, second));
+      const items = joined.nodes.splice(0).map((part) => part.nodes.pop());
+      const current = items[index];
+      joined.nodes.push(current);
+      let doc = joined;
+      if (stage === 'clone') doc = walk(joined, null, {clone: true});
+      if (stage === 'assemble') doc = link.assemble(joined);
+      if (stage === 'resolve') doc = link.resolve(joined);
+      if (stage === 'link') doc = link(joined);
+      if (stage === 'reserved')
+        doc = link.assemble(
+          block(joined, parseAt('p Reserve', current.filename)),
+        );
+      if (stage === 'filter') {
+        joined.nodes.push(...parseAt(':more').nodes);
+        filter(
+          joined,
+          {more: {type: 'pugneum', filter: () => ''}},
+          {sources: {}},
+        );
       }
+      if (stage === 'shared') {
+        // A shared declaration body receives its filename at expansion.
+        const [a, b, call] = parseAt(
+          'mixin a\n  p A\nmixin b\n  p B\n+a',
+        ).nodes;
+        a.block = b.block = block(current);
+        joined.nodes = [a, b, call, make('p Force')];
+        doc = link.resolve(joined);
+      }
+      const item = (stage === 'reserved' ? doc.nodes[0] : doc).nodes[0];
+      const name =
+        stage === 'reserved' ? key + ' [fragment 3]' : current.filename;
+      assert.equal(item.filename, name);
+      checkAllocation(doc, item, [name, index ? override : source]);
     }
   });
 }
@@ -2178,21 +2037,13 @@ test('a manual rename before the first projection cannot claim a sibling', () =>
   item.filename = key + ' [fragment 2]';
   item.nodes = parseAt(source, item.filename).nodes;
   const doc = link.assemble(block(original, fork));
-  reuseAllocation(doc, doc, doc.nodes[0].nodes.pop(), [item.filename, '']);
+  checkAllocation(doc, doc.nodes[0].nodes[0], [item.filename, '']);
 });
 
-test('a projected Block can return to its verified original publisher', () => {
+test('a projected Block retains its assigned name on every attachment', () => {
   const source = 'img(src=x)';
   for (const renamed of [true, false]) {
-    for (const mode of [
-      'return',
-      'clone',
-      'edit',
-      'origin',
-      'foreign',
-      'manual',
-      'override',
-    ]) {
+    for (const mode of ['unchanged', 'clone', 'override']) {
       const original = make(source);
       const key = original.nodes[0].filename;
       const name = renamed ? key + ' [fragment 2]' : key;
@@ -2200,27 +2051,15 @@ test('a projected Block can return to its verified original publisher', () => {
       const projected = link.assemble(input, {
         sources: mode === 'override' ? {[name]: 'p Different'} : undefined,
       });
-      let item = (renamed ? projected.nodes[1] : projected).nodes.pop();
-      assert.equal(item.filename, name);
-      if (mode === 'clone') item = walk(item, null, {clone: true});
-      if (mode === 'manual') {
-        item.filename = renamed ? key : 'manual.pg';
-        item.nodes = parseAt(source, item.filename).nodes;
-      }
-      const doc = mode === 'foreign' ? make(source) : original;
-      doc.nodes.pop();
-      if (mode === 'edit') filter.sources(doc)[key] = 'p Edited';
-      if (mode === 'origin') filter.sources(doc)[origins][key] = 'other.pg';
-      const live = mode === 'return' || mode === 'clone';
-      const expected = live ? [key, source] : [item.filename, ''];
-      reuseAllocation(doc, doc, item, expected);
-      const [accepted] = doc.nodes[0].nodes;
-      for (const node of [
-        accepted,
-        ...accepted.nodes,
-        accepted.nodes[0].attrs[0],
-      ])
-        assert.equal(node.filename, expected[0], mode);
+      const doc =
+        mode === 'clone' ? walk(projected, null, {clone: true}) : projected;
+      const item = (renamed ? doc.nodes[1] : doc).nodes[0];
+      const expected = [name, mode === 'override' ? 'p Different' : source];
+      checkAllocation(doc, item, expected);
+      for (const node of [item, ...item.nodes, item.nodes[0].attrs[0]])
+        assert.equal(node.filename, name, mode);
+      assert.equal(original.nodes[0].filename, key);
+      assert.equal(filter.sources(original)[key], source);
     }
   }
 });

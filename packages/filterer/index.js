@@ -1496,26 +1496,23 @@ function restoreBinaryInputs(buffers) {
 
 function registerGeneratedSource(result, name, invocation, options, state) {
   const locations = options[filterLocations];
-  let sources = options.sources;
+  let current = options.sources;
   if (
-    sources == null ||
-    (typeof sources !== 'object' && typeof sources !== 'function')
+    current == null ||
+    (typeof current !== 'object' && typeof current !== 'function')
   ) {
-    sources = Object.create(null);
-    options.sources = sources;
-  } else if (!Object.isExtensible(sources)) {
-    sources = locations.copySources(sources);
-    options.sources = sources;
+    current = Object.create(null);
+    options.sources = current;
   }
 
-  const accepted = locations.readOrigins(sources);
+  const accepted = locations.readOrigins(current);
   const carrier = locations.owners.get(invocation);
   const input = locations.input(invocation);
   const inputFilename = input.filename;
   const retained = locations.sources(inputFilename, carrier).sources;
   const retainedOrigins = locations.readOrigins(retained);
   const inputOrigins = retainedOrigins || accepted || Object.create(null);
-  const inputRegistry = retainedOrigins ? retained : sources;
+  const inputRegistry = retainedOrigins ? retained : current;
   const filename = nodeLocation(invocation, options).filename;
   let authoredOrigin = filename || inputFilename;
   const seen = new Set();
@@ -1534,9 +1531,13 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     authoredOrigin = next;
   }
 
-  // Resolve the input first. Even the last origin entry can change which
-  // table remains attached to the registry for this registration.
-  const {descriptor, table} = locations.originDestination(sources);
+  // Input lookup can change the writable destination for either map.
+  const {
+    registry: sources,
+    descriptor,
+    table,
+  } = locations.registrationDestination(current);
+  options.sources = sources;
   let origins = table;
   if (!descriptor || origins == null || !Object.isExtensible(origins)) {
     const previous = origins;

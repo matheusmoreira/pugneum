@@ -122,21 +122,6 @@ function copyWarning(warning) {
   );
 }
 
-function captureWarnings(warnings, emitted) {
-  const push = (...items) => {
-    emitted.push(...items.map(copyWarning));
-    return Reflect.apply(warnings.push, warnings, items);
-  };
-  // getOptions has already supplied a context-bound forwarding array whose
-  // push is configurable. Preserve its contents, return values and accounting
-  // while observing emissions before the caller's deduplication policy.
-  return new Proxy(warnings, {
-    get(target, key, receiver) {
-      return key === 'push' ? push : Reflect.get(target, key, receiver);
-    },
-  });
-}
-
 const dependencyAttachments = new Set(['ast', 'raw', 'str', 'fullPath']);
 
 function createASTCopier(
@@ -479,7 +464,10 @@ function loadAST(ast, options, depth, filename = options.filename) {
           } else {
             const emitted = [];
             if (cache && Array.isArray(options.warnings))
-              opts.warnings = captureWarnings(options.warnings, emitted);
+              opts.warnings = options.compilationContext.captureWarnings(
+                options.warnings,
+                (items) => emitted.push(...items.map(copyWarning)),
+              );
             try {
               const tokens = options.lex(str, opts);
               fileAst = options.parse(tokens, opts);

@@ -99,7 +99,6 @@ function createCompilationContext(overrides) {
   var limits = normalizeCompilationLimits(overrides);
   var used = Object.create(null);
   var warningWrappers = new WeakMap();
-  var warningDeliveries = new WeakMap();
   for (var name of Object.keys(limits)) used[name] = 0;
 
   function assertResource(resource) {
@@ -177,7 +176,7 @@ function createCompilationContext(overrides) {
     var existingContext =
       existingContextDescriptor && existingContextDescriptor.value;
     if (existingContext !== undefined) {
-      if (existingContext !== context) {
+      if (existingContext.context !== context) {
         throw new TypeError(
           'warnings are already bound to another compilation context',
         );
@@ -186,7 +185,14 @@ function createCompilationContext(overrides) {
     }
     var existing = warningWrappers.get(warnings);
     if (existing) return existing;
+    var wrapper = warningView(warnings, function (items) {
+      return Reflect.apply(warnings.push, warnings, items);
+    });
+    warningWrappers.set(warnings, wrapper);
+    return wrapper;
+  }
 
+  function warningView(warnings, append) {
     // Use a forwarding Array instead of proxying the caller's collector.
     // Hardened collectors may deliberately expose a non-configurable `push`;
     // a Proxy is forbidden from returning a different function for such a
@@ -213,15 +219,16 @@ function createCompilationContext(overrides) {
       }
     }
     synchronizeLength();
-    Object.defineProperty(wrapper, warningContextBrand, {
-      value: context,
-    });
     function deliver(items) {
-      var result = Reflect.apply(warnings.push, warnings, items);
+      var result = append(items);
       synchronizeLength();
       return result;
     }
-    warningDeliveries.set(wrapper, deliver);
+    // Context and delivery always travel together, including through
+    // another stage's view of an already charged warning.
+    Object.defineProperty(wrapper, warningContextBrand, {
+      value: Object.freeze({context, deliver}),
+    });
     Object.defineProperty(wrapper, 'push', {
       configurable: true,
       value: function () {
@@ -235,15 +242,22 @@ function createCompilationContext(overrides) {
         return deliver(items);
       },
     });
-    warningWrappers.set(warnings, wrapper);
     return wrapper;
+  }
+
+  function captureWarnings(warnings, capture) {
+    var view = wrapWarnings(warnings);
+    return warningView(view, function (items) {
+      capture(items);
+      return view[warningContextBrand].deliver(items);
+    });
   }
 
   // A generated filename can change until its producing pass closes.
   // Charge each diagnostic at the call site, but let the collector see
   // only its final identity. Each batch belongs to one pass.
   function deferWarnings(warnings) {
-    var deliver = warningDeliveries.get(wrapWarnings(warnings));
+    var deliver = wrapWarnings(warnings)[warningContextBrand].deliver;
     var pending = [];
     return {
       collect: function (identify) {
@@ -288,6 +302,7 @@ function createCompilationContext(overrides) {
     },
     remaining,
     snapshot,
+    captureWarnings,
     deferWarnings,
     wrapWarnings,
     [compilationContextBrand]: true,

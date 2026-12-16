@@ -76,10 +76,16 @@ function wrapLoadFailure(failure, options, node) {
     typeof failureCode === 'string' && failureCode.startsWith('PUGNEUM:')
       ? failureCode.slice('PUGNEUM:'.length)
       : 'LOAD_ERROR';
-  return attachCause(
-    makeError(code, thrownDetail(failure), locationFor(options, node)),
-    failure,
+  const diagnostic = makeError(
+    code,
+    thrownDetail(failure),
+    locationFor(options, node),
   );
+  if (code === 'COMPILATION_LIMIT_EXCEEDED') {
+    for (const field of ['resource', 'attempted', 'limit'])
+      diagnostic[field] = thrownProperty(failure, field);
+  }
+  return attachCause(diagnostic, failure);
 }
 
 function writeOwn(record, key, value) {

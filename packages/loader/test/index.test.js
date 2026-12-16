@@ -1796,6 +1796,37 @@ describe('custom resolve and read', () => {
     );
   });
 
+  test('locating a reader limit error preserves its budget details and cause', () => {
+    const filename = path.join(__dirname, 'hook-limit.pg');
+    const source = 'p Start\ninclude child.pg';
+    const options = {
+      lex,
+      parse,
+      filename,
+      source,
+      compilationLimits: {sourceBytes: 3},
+      read(file, {compilationContext}) {
+        compilationContext.assertWithin('sourceBytes', 4);
+      },
+    };
+    assert.throws(
+      () => load(parseSource(source, filename), options),
+      (err) => {
+        assert.equal(err.code, 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED');
+        assert.equal(err.filename, filename);
+        assert.equal(err.line, 2);
+        assert.equal(err.resource, 'sourceBytes');
+        assert.deepEqual(err.toJSON().details, {
+          resource: 'sourceBytes',
+          attempted: 4,
+          limit: 3,
+        });
+        assert.deepEqual(err.toJSON().details, err.cause.toJSON().details);
+        return true;
+      },
+    );
+  });
+
   test('rejects invalid resolver and reader results at the hook boundary', () => {
     const filename = path.join(__dirname, 'hook-result.pg');
     const source = 'include child.pg';

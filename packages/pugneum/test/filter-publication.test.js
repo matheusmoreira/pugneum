@@ -1353,3 +1353,124 @@ test('a failed first publication undoes earlier aliases and source registrations
   assert.deepEqual(Object.getOwnPropertyDescriptors(a), before);
   assert.equal(b.type, 'Filter');
 });
+
+test('copied syntax retains the first output map across later registrations', () => {
+  const source = 'mixin pic\n  img(src=x)';
+  for (const replace of [false, true])
+    for (const copied of [true, false]) {
+      const doc = parseAt(':verbatim:make\n:reuse\n:more\n+pic');
+      const inner = doc.nodes[0].block.nodes[0];
+      const reuse = doc.nodes[1];
+      const sibling = {type: 'Text', val: ' '};
+      if (copied) Object.freeze(sibling);
+      filter(
+        doc,
+        {
+          make: {type: 'pugneum', filter: () => source},
+          reuse: {type: 'syntax', filter: () => [inner, sibling]},
+          more: {
+            type: 'pugneum',
+            filter() {
+              if (replace)
+                Object.preventExtensions(filter.sources(inner.nodes[0]));
+              return 'p Extra';
+            },
+          },
+        },
+        {filename: 'host.pg', warnings: []},
+      );
+      const declaration = reuse.nodes[0].nodes.shift();
+      doc.nodes.splice(1, 0, declaration);
+      const warnings = [];
+      assert.equal(
+        render(link.resolve(doc, {filename: 'host.pg', warnings})),
+        ' <p>Extra</p><img src="x">',
+      );
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.source]),
+        [['PUGNEUM:IMG_WITHOUT_ALT', source]],
+      );
+      assert.equal(filter.sources(declaration), filter.sources(doc));
+    }
+});
+
+test('syntax metadata shares the output destination before and after its first write', () => {
+  for (const before of [true, false])
+    for (const replace of [false, true]) {
+      const doc = parseAt(before ? ':bring\n:a\n:b' : ':a\n:bring\n:b');
+      const [bring, a, b] = before
+        ? doc.nodes
+        : [doc.nodes[1], doc.nodes[0], doc.nodes[2]];
+      const sources = {};
+      const table = {};
+      Object.defineProperty(sources, origins, {
+        value: table,
+        configurable: true,
+      });
+      const data = Object.freeze({sources, table, other: {}});
+      const text = Object.freeze({type: 'Text', val: 'B', data});
+      let accepted;
+      filter(
+        doc,
+        {
+          bring: {type: 'syntax', filter: () => [text]},
+          a: more,
+          b: {
+            type: 'pugneum',
+            filter() {
+              accepted = bring.nodes[0].data;
+              if (replace) Object.preventExtensions(sources);
+              return 'p C';
+            },
+          },
+        },
+        {sources},
+      );
+      assert.notEqual(accepted, data);
+      assert.equal(accepted.sources, sources);
+      assert.equal(accepted.table, table);
+      const stored = bring.nodes[0].data;
+      assert.equal(stored.sources, filter.sources(doc));
+      assert.equal(stored.sources[a.filename], 'p More');
+      assert.equal(stored.sources[b.filename], 'p C');
+      assert.equal(stored.table, stored.sources[origins]);
+      assert.equal(stored.table[b.filename], 'host.pg');
+      assert.equal(data.sources, sources);
+      assert.equal(data.table, table);
+      assert.notEqual(stored.other, data.other);
+    }
+});
+
+test('a registry copied on the first write redirects root and invocation aliases', () => {
+  for (const timing of ['entry', 'callback', 'unchanged']) {
+    const root = parseAt(':a');
+    const [a] = root.nodes;
+    const sources = {},
+      table = {};
+    Object.defineProperty(sources, origins, {value: table, configurable: true});
+    root.alias = a.alias = sources;
+    root.table = a.table = table;
+    if (timing === 'entry') Object.freeze(sources);
+    filter(
+      root,
+      {
+        a: {
+          type: 'pugneum',
+          filter() {
+            if (timing === 'callback') Object.preventExtensions(sources);
+            return 'p A';
+          },
+        },
+      },
+      {sources},
+    );
+    const current = filter.sources(root);
+    assert.equal(current === sources, timing === 'unchanged');
+    for (const receiver of [root, a]) {
+      assert.equal(receiver.alias, current);
+      assert.equal(receiver.table, current[origins]);
+      assert.equal(receiver.alias[a.filename], 'p A');
+      assert.equal(receiver.table[a.filename], 'host.pg');
+    }
+  }
+});

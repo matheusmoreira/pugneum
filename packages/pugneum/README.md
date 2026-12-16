@@ -1352,11 +1352,14 @@ and `diagnostics`; successful results also contain the canonical
 `siteUrl` contains the normalized public
 root when configured, and `extensionless` exposes the boolean lookup setting.
 Diagnostics use the versioned JSON records
-described below. Expected configuration, compilation, and publication failures
-are returned in this result; an invalid build options argument throws `TypeError`.
+described below. The result includes configuration, compilation, and publication
+failures. When supplied, options must be a non-null, non-array object and
+`check` must be a boolean. Violating either rule throws `TypeError`.
 
 Build options also accept `check: true` and `warningsAsErrors` with the same
-meaning as the CLI flags. Results expose sorted `dependencies` and
+meaning as the CLI flags. An invalid `warningsAsErrors` policy produces a
+configuration diagnostic whether supplied in the configuration or in the
+options. Results expose sorted `dependencies` and
 `watchDirectories` for build integrations, including observed dependencies on
 failed builds. Successful check results have `ok: true` and `published: false`.
 

@@ -491,7 +491,7 @@ test('inline colon expansions retain child expression boundaries', () => {
 
 test('inline mixin calls retain allowed head whitespace and quoted arguments', () => {
   const definition = 'mixin show(x)\n  span #{x}\n';
-  for (const head of ['+show', '+ show', '+show ', '+\tshow\t'])
+  for (const head of ['+show', '+ show', '+show ', '+  show  '])
     for (const value of ['a)b', 'a(b', '(both)', "don't ("]) {
       const call = `${head}("${value}")`;
       const inline = `#(${call}) tail`;
@@ -519,7 +519,7 @@ test('quoted boolean attribute names compose with following attributes', () => {
       column: 17,
     });
   for (const quote of ['"', "'"])
-    for (const separator of [' ', '\t', '\n'])
+    for (const separator of [' ', '  ', '\n'])
       for (const tail of ['id=x', 'checked']) {
         const quoted = `input(${quote}disabled${quote}${separator}${tail})`;
         const plain = `input(disabled${separator}${tail})`;
@@ -539,7 +539,7 @@ test('quoted boolean attribute names compose with following attributes', () => {
 });
 
 test('horizontal separators agree across expansion, doctype and text boundaries', () => {
-  for (const separator of ['\t', ' \t', '\t ', '  ']) {
+  for (const separator of [' ', '  ']) {
     for (const [source, expected] of [
       ['doctype' + separator + 'html', '<!DOCTYPE html>'],
       ['span:' + separator + 'b test', '<span><b>test</b></span>'],
@@ -559,10 +559,8 @@ test('horizontal separators agree across expansion, doctype and text boundaries'
       assert.equal(pg.render(source), expected, JSON.stringify(source));
   }
   for (const [source, expected] of [
-    ['p\tHello', '<p>Hello</p>'],
     ['p \tHello', '<p>\tHello</p>'],
-    ['p\t Hello', '<p> Hello</p>'],
-    ['|\tHello', 'Hello'],
+    ['|\tHello', '\tHello'],
   ]) {
     // One separator is structural; additional whitespace remains text data.
     assert.equal(pg.render(source), expected);
@@ -638,7 +636,7 @@ test('a quoted mixin argument requires a separator at its physical boundary', ()
       });
     }
   }
-  for (const sep of [' ', '\t', '\n  ']) {
+  for (const sep of [' ', '  ', '\n  ']) {
     const source = '+pair("🌿\u00a0word"' + sep + "'two words')";
     assert.deepEqual(lex(source)[0].args, ['🌿\u00a0word', 'two words']);
   }
@@ -678,8 +676,12 @@ test('directive operands reject invisible padding before file or slot lookup', (
     'block prepend',
     'given',
   ]) {
-    for (const operand of ['\u00a0title.pg', 'title.pg\u200b']) {
-      const source = prefix + '\t  ' + operand + '  ';
+    for (const operand of [
+      '\u00a0title.pg',
+      'title.pg\u200b',
+      'my\u00a0page.pg',
+    ]) {
+      const source = prefix + '   ' + operand + '  ';
       assert.throws(() => lex(source), {
         code: 'PUGNEUM:NON_ASCII_WHITESPACE',
         line: 1,
@@ -689,43 +691,88 @@ test('directive operands reject invisible padding before file or slot lookup', (
   }
   const filename = '/virtual/entry.pg';
   const read = (name) => {
-    assert.equal(name, '/virtual/my\u00a0page.pg');
+    assert.equal(name, '/virtual/my page.pg');
     return 'p Included';
   };
   assert.equal(
-    pg.render('include  my\u00a0page.pg  ', {filename, read}),
+    pg.render('include  my page.pg  ', {filename, read}),
     '<p>Included</p>',
   );
 });
 
-test('horizontal tabs separate directive keywords from their operands', () => {
-  for (const source of [
-    'include child.pg',
-    'extends base.pg',
-    'block slot',
-    'append slot',
-    'prepend slot',
-    'block append slot',
-    'block prepend slot',
-  ]) {
-    const tabbed = source.replaceAll(' ', '\t');
-    assert.deepEqual(lex(tabbed), lex(source));
+test('only ordinary spaces separate syntax, including inside inline groups', () => {
+  for (const space of ['\t', '\u00a0', '\u200b', '\u2060', '\u3000']) {
+    for (const pattern of [
+      '~p Text',
+      'div\n  ~p Text',
+      'p Text\n~',
+      'div\n~\np',
+      'p~Text',
+      'div:~p Text',
+      'doctype ~html',
+      'doctype html ~',
+      'toc ~',
+      'references~',
+      ':verbatim~',
+      'p(x=ok~y=b)',
+      'input(a=one~two)',
+      'input(title="x"~disabled)',
+      'include~child.pg',
+      'extends~base.pg',
+      'block~slot',
+      'block append~slot',
+      'given~slot',
+      'block s~lot',
+      'mixin~show',
+      'mixin  ~show',
+      'mixin show~(x)',
+      'mixin show(x~y)',
+      'mixin show(x=a~b)',
+      '+show(a~b)',
+      '+weird~mixin~name',
+      'p 🪴 #(+show(one~two))',
+      'references\n  key~/file',
+      'references\n  key /my~path',
+      'footnotes\n  k~Text',
+      'p @[key~label]',
+      'p ![key~label]',
+      'p @(/a~b label)',
+      'p !("/a"~label)',
+    ]) {
+      const source = pattern.replaceAll('~', space);
+      const lines = source.split('\n');
+      assert.throws(
+        () => expandedTokens(source),
+        {
+          code:
+            space === '\t'
+              ? 'PUGNEUM:INVALID_TAB'
+              : 'PUGNEUM:NON_ASCII_WHITESPACE',
+          line: lines.findIndex((line) => line.includes(space)) + 1,
+          column: lines.find((line) => line.includes(space)).indexOf(space) + 1,
+        },
+        JSON.stringify(source),
+      );
+    }
   }
-  const source = 'mixin card\n  given title\n    p Hit\n+card\n  block title';
-  assert.equal(
-    pg.render(
-      source
-        .replace('given title', 'given\ttitle')
-        .replace('block title', 'block\ttitle'),
-    ),
-    '<p>Hit</p>',
-  );
-  const options = {
-    filename: '/virtual/entry.pg',
-    resolve: (name) => '/virtual/' + name,
-    read: () => Buffer.from('p Included'),
-  };
-  assert.equal(pg.render('include\tchild.pg', options), '<p>Included</p>');
+  assert.throws(() => lex('block two words'), {
+    code: 'PUGNEUM:INVALID_BLOCK_NAME',
+    column: 10,
+  });
+});
+
+test('authored text and quoted values keep tabs and Unicode unchanged', () => {
+  const text = '\t👩‍💻e\u0301 中文\u00a0\u200b\u2060\u2028\u2029\t';
+  for (const [source, html] of [
+    ['p ' + text, '<p>' + text + '</p>'],
+    ['|' + text, text],
+    ['pre.\n  ' + text, '<pre>' + text + '</pre>'],
+    [':verbatim\n  ' + text, text],
+    ['p(title="' + text + '")', '<p title="' + text + '"></p>'],
+    ['mixin show(x)\n  p #{x}\n+show("' + text + '")', '<p>' + text + '</p>'],
+    ['mixin show(x="' + text + '")\n  p #{x}\n+show()', '<p>' + text + '</p>'],
+  ])
+    assert.equal(pg.render(source), html, JSON.stringify(source));
 });
 
 test('escaped attribute newlines advance subsequent physical locations', () => {
@@ -796,30 +843,7 @@ test('quoted attribute names reject non-ASCII structural whitespace', () => {
   }
 });
 
-test('mixin definition signatures accept horizontal tab separators', () => {
-  for (const params of [
-    'first last',
-    'first=Hello last=World',
-    'first="Hello there" last=World',
-    'first=Hello last="wide world"',
-  ]) {
-    const spaced = `mixin greeting(${params})\n  p #{first} #{last}\n+greeting(Hi There)`;
-    const tabbed = spaced
-      .replace('mixin ', 'mixin\t')
-      .replace('greeting(', 'greeting\t(\t')
-      .replace(/ last/g, '\tlast')
-      .replace(')\n', '\t)\t\n');
-    assert.deepStrictEqual(
-      lex(tabbed).find((token) => token.type === 'mixin').args,
-      lex(spaced).find((token) => token.type === 'mixin').args,
-    );
-    assert.strictEqual(pg.render(tabbed), '<p>Hi There</p>');
-    if (params.includes('='))
-      assert.strictEqual(
-        pg.render(tabbed.replace('+greeting(Hi There)', '+greeting()')),
-        pg.render(spaced.replace('+greeting(Hi There)', '+greeting()')),
-      );
-  }
+test('mixin definition signatures cannot cross physical lines', () => {
   assert.throws(() => lex('mixin greeting(first\nlast)'), {
     code: 'PUGNEUM:NO_END_BRACKET',
   });
@@ -886,12 +910,10 @@ test('reference separators consume all padding and preserve label text and posit
     for (const [payload, label] of [
       ['', 'Default'],
       [' ', 'Default'],
-      ['\t', 'Default'],
       ['      ', 'Default'],
-      [' \t\t ', 'Default'],
       [' label', 'label'],
-      ['\tlabel', 'label'],
-      ['  \t alt    text  ', 'alt    text  '],
+      [' \tlabel', '\tlabel'],
+      ['    alt    text  ', 'alt    text  '],
       [' \u00a0', '\u00a0'],
     ]) {
       const source = `p ${sigil}[r${payload}](title=“value”) tail`;
@@ -934,7 +956,7 @@ test('reference separators consume all padding and preserve label text and posit
           ? `<p><a href="/target">${label}</a> tail</p>`
           : `<p><img src="/target" alt="${label}"> tail</p>`;
       assert.strictEqual(render(' '), expected);
-      assert.strictEqual(render('\t'), expected);
+      assert.strictEqual(render('  '), expected);
     }
 });
 
@@ -954,7 +976,7 @@ test('directive padding advances physical EOF without widening meaningful tokens
     [':verbatim', 'filter'],
     ['doctype html', 'text'],
   ])
-    for (const padding of [' ', '   ', '\t', ' \t']) {
+    for (const padding of [' ', '   ']) {
       const source = directive + padding;
       const tokens = lex(source);
       assert.deepStrictEqual(
@@ -989,7 +1011,7 @@ test('a blank first line leaves extends first and preserves physical locations',
 });
 
 test('a whitespace-only final line never opens a block', () => {
-  for (const ending of ['\n ', '\n  ', '\r\n\t ', '\n \t\n']) {
+  for (const ending of ['\n ', '\n  ', '\r\n  ', '\n  \n']) {
     const source = 'include page.txt' + ending;
     assert.deepEqual(lex(source).at(-1).loc.end, eof(source));
     assert.equal(
@@ -1006,8 +1028,8 @@ test('a whitespace-only final line never opens a block', () => {
   }
 });
 
-test('footnote continuations count all stripped spaces and tabs in source columns', () => {
-  const tokens = lex('p ^[a]\nfootnotes\n\ta\n\t\t  *(note)');
+test('footnote continuations count all stripped spaces in source columns', () => {
+  const tokens = lex('p ^[a]\nfootnotes\n a\n    *(note)');
   const body = tokens.find((token) => token.val === '*(note)');
   assert.deepEqual(body.loc.start, {line: 4, column: 5});
   assert.deepEqual(body.loc.end, {line: 4, column: 12});
@@ -1020,11 +1042,11 @@ test('footnote continuations count all stripped spaces and tabs in source column
 
 test('definition block EOF follows raw padding while reference tokens use actual indentation', () => {
   for (const newline of ['\n', '\r\n'])
-    for (const indent of ['  ', '\t']) {
+    for (const indent of ['  ', ' ']) {
       const source = [
         'references',
         indent + 'first /first',
-        indent + indent + 'second "/second path" Label  \t',
+        indent + indent + 'second "/second path" Label   ',
       ].join(newline);
       const tokens = lex(source);
       const second = tokens.find(
@@ -1053,10 +1075,10 @@ test('definition block EOF follows raw padding while reference tokens use actual
     }
   for (const source of [
     'references\n  ref /target  ',
-    'references\n  ref /target\n  \t',
-    'footnotes\n  note Content\n  \t',
-    'references\n  \t',
-    'footnotes\n  \t',
+    'references\n  ref /target\n   ',
+    'footnotes\n  note Content\n   ',
+    'references\n   ',
+    'footnotes\n   ',
   ])
     assert.deepStrictEqual(
       lex(source).at(-1).loc.end,

@@ -26,7 +26,6 @@ function endsHead(str, i) {
   return (
     i >= str.length ||
     str[i] === ' ' ||
-    str[i] === '\t' ||
     str[i] === '|' ||
     str[i] === ')' ||
     (str[i] === '#' && str[i + 1] === '{')

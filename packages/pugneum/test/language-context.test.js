@@ -112,7 +112,7 @@ test('mixin padding locates Unicode separators before quoted arguments', () => {
   for (const padding of ['\u00a0', '\u202f', '\u200b']) {
     for (const source of [
       '+show(' + padding + '"two words")',
-      '\ufeff+show(one \t' + padding + '"two words")',
+      '\ufeff+show(one  ' + padding + '"two words")',
       'p 🪴 #(+show(one ' + padding + '"caption ( two"))',
       '\ufeffp.\r\n  #(+show(one\r\n    ' + padding + '"caption ) two"))',
     ]) {
@@ -129,7 +129,7 @@ test('mixin padding locates Unicode separators before quoted arguments', () => {
       'two' + padding + 'words',
     ]);
   }
-  assert.deepEqual(lex('+show(one \t"two words")')[0].args, [
+  assert.deepEqual(lex('+show(one  "two words")')[0].args, [
     'one',
     'two words',
   ]);

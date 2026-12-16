@@ -274,7 +274,7 @@ test('a complete group reports its malformed child at the authored position', ()
 });
 
 test('a missing argument quote consumes the remaining source with any allowed padding', () => {
-  for (const gap of ['', ' ', '\t ']) {
+  for (const gap of ['', ' ', '  ']) {
     for (const args of ['"unclosed', '"ok"y "unclosed']) {
       const group = '*(#(+call' + gap + '(' + args + ')))';
       assert.equal(parse.scanInlineGroup(group, 0), -1, group);
@@ -1876,7 +1876,7 @@ test('a closing bracket in an invalid attribute cannot reopen the preceding link
 test('head and attribute trials see the same folding as the committed group', () => {
   const key = '@[café]';
   for (const newline of ['\r\n', '\n', '\r'])
-    for (const indent of ['', '  ', '\t'])
+    for (const indent of ['', '  ', ' '])
       for (const tag of [true, false]) {
         const next = newline + '  ' + indent;
         const fields = '(a=x\\' + next + 'A=x title="]")';

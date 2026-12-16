@@ -288,7 +288,6 @@ test('definitions, links and images share one reference name grammar', () => {
     'a~b',
     'a🚲',
     '\u0301a',
-    'a\u00a0b',
     'doc\\]x',
     'doc\\\\part',
   ]) {
@@ -306,6 +305,26 @@ test('definitions, links and images share one reference name grammar', () => {
           source,
         });
     }
+  }
+});
+
+test('invisible spaces in reference names fail at their first reader', () => {
+  const source = 'references\n  a\u00a0b /docs';
+  assert.throws(() => lex(source), {
+    code: 'PUGNEUM:NON_ASCII_WHITESPACE',
+    line: 2,
+    column: 4,
+    source,
+  });
+  for (const source of ['p @[a\u00a0b]', 'p ![a\u00a0b alt]']) {
+    const tokens = lex(source);
+    for (const stage of [parse, parse.expandInline])
+      assert.throws(() => stage(tokens, {source}), {
+        code: 'PUGNEUM:NON_ASCII_WHITESPACE',
+        line: 1,
+        column: 6,
+        source,
+      });
   }
 });
 

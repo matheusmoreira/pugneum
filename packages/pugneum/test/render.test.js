@@ -574,14 +574,12 @@ describe('documented escaping', () => {
 });
 
 describe('doctype end-of-line padding', () => {
-  it('does not render spaces or tabs accepted before newline or EOF', () => {
+  it('does not render spaces before newline or EOF', () => {
     const cases = [
       ['doctype html', '<!DOCTYPE html>'],
       ['doctype html   ', '<!DOCTYPE html>'],
-      ['doctype html\t ', '<!DOCTYPE html>'],
       ['doctype html\np x', '<!DOCTYPE html><p>x</p>'],
       ['doctype html   \np x', '<!DOCTYPE html><p>x</p>'],
-      ['doctype html\t \np x', '<!DOCTYPE html><p>x</p>'],
     ];
 
     cases.forEach(([source, expected]) => {

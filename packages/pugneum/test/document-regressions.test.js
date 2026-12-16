@@ -78,7 +78,7 @@ test('invariant annotation child namespaces do not resolve unused encoding', () 
 
 test('resource padding alone does not become an explicit link label', () => {
   for (const resource of ['/report', '"/report"', "'/report'"]) {
-    for (const padding of ['', ' ', '  ', '\t', '\t\t', ' \t ']) {
+    for (const padding of ['', ' ', '  ', '   ']) {
       const result = compile('p @(' + resource + padding + ')');
       const anchor = tags(result.document, 'a')[0];
       assert.equal(anchor.attribs.href, '/report');

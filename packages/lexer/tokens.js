@@ -52,19 +52,18 @@ function invalidAttributeNameCharacters(name) {
   return String(name).replaceAll(attributeName, '');
 }
 
-const whitespaceRe = /[ \t\r\n]/;
-const horizontalWhitespaceRe = /[ \t]/;
+const whitespaceRe = /[ \r\n]/;
 
 // Curly "smart" quotes that editors and AI tools auto-substitute for straight
 // quotes. They are not attribute delimiters; left here they end up inside the
 // value and silently produce broken output (e.g. href="‘/x’").
 const typographicQuoteRe = /[‘’“”]/;
 
-// Non-ASCII / invisible whitespace (NBSP, narrow NBSP, ideographic space,
-// zero-width space, etc.) that editors and copy-paste introduce. Structural
-// whitespace must be plain spaces or tabs, so these are never valid here.
-const nonAsciiWhitespaceRe =
-  /[\u0085\u00A0\u1680\u2000-\u200B\u2028\u2029\u202F\u205F\u3000\uFEFF]/;
+// Only spaces and physical line breaks separate syntax. Text and quoted
+// values are read in their own modes and keep the original characters.
+const invalidSpaceRe = /(?![ \r\n])[\p{White_Space}\u200B\u2060\uFEFF]/u;
+const linePaddingRe =
+  /^(?:(?!\n)[\p{White_Space}\u200B\u2060\uFEFF])*(?=\n|$)/u;
 const footnoteIdentifierRe = /^[A-Za-z0-9_-]+$/;
 
 const bracketPairs = {'(': ')', '{': '}', '[': ']'};
@@ -251,10 +250,9 @@ function scanMixinArguments(str, start, frame, args) {
     // Treat illegal padding as a boundary during lookahead so a following
     // quoted argument still protects its delimiters. Direct lexing diagnoses
     // the first bad boundary in the original mapped source.
-    const unicodePadding =
-      (frame.atStart || frame.afterQuote) && nonAsciiWhitespaceRe.test(ch);
-    if (unicodePadding) frame.invalidBoundary ??= i;
-    if (closesList || whitespaceRe.test(ch) || unicodePadding) {
+    const invalidSpace = invalidSpaceRe.test(ch);
+    if (invalidSpace) frame.invalidBoundary ??= i;
+    if (closesList || whitespaceRe.test(ch) || invalidSpace) {
       if (!frame.atStart) {
         const index = args.length;
         args.push(argument);
@@ -326,12 +324,12 @@ function findClosingQuote(str, quote, start) {
   return -1;
 }
 
-function trimAsciiWhitespace(str) {
-  return str.replace(/^[ \t]+|[ \t]+$/g, '');
+function trimSpaces(str) {
+  return str.replace(/^ +| +$/g, '');
 }
 
-function trimAsciiWhitespaceStart(str) {
-  return str.replace(/^[ \t]+/, '');
+function trimLeadingSpaces(str) {
+  return str.replace(/^ +/, '');
 }
 
 // Read one leading resource-like field with the same quote, escape, and ASCII
@@ -352,7 +350,7 @@ function readLeadingField(str) {
     };
   }
 
-  const separator = str.search(/[ \t]/);
+  const separator = str.indexOf(' ');
   const end = separator === -1 ? str.length : separator;
   return {
     quoted: false,
@@ -475,7 +473,6 @@ class Lexer {
     this.lineno = 1;
     this.colno = 1;
     this.indentStack = [0];
-    this.indentRe = null;
     // If #{} or inline shorthand syntax is allowed when adding text
     this.interpolationAllowed =
       childContext.interpolationAllowed === undefined
@@ -527,15 +524,20 @@ class Lexer {
     );
   }
 
-  rejectNonAsciiStructuralWhitespace(char, columnOffset = 0) {
-    if (!char || !nonAsciiWhitespaceRe.test(char)) return;
-    this.incrementColumn(columnOffset);
+  rejectInvalidWhitespace(value, columnOffset = 0) {
+    const index = value ? value.search(invalidSpaceRe) : -1;
+    if (index === -1) return;
+    this.incrementColumn(columnOffset + index);
+    if (value[index] === '\t')
+      this.error(
+        'INVALID_TAB',
+        'Use spaces instead of tabs in Pugneum syntax.',
+      );
     this.error(
       'NON_ASCII_WHITESPACE',
       'Unexpected non-ASCII whitespace ' +
-        formatCodepoint(char) +
-        '. Structural whitespace must use regular spaces, tabs, or line ' +
-        'breaks; Unicode whitespace is preserved only in text and quoted values.',
+        formatCodepoint(value[index]) +
+        '. Use ordinary spaces or line breaks in Pugneum syntax.',
     );
   }
 
@@ -654,7 +656,7 @@ class Lexer {
   lineToken(spelling, type = spelling) {
     if (!this.input.startsWith(spelling)) return;
     const rest = this.input.slice(spelling.length);
-    if (rest[0] !== ':' && !/^[ \t]*(\n|$)/.test(rest)) return;
+    if (rest[0] !== ':' && !linePaddingRe.test(rest)) return;
     this.input = rest;
     this.emitToken(type, spelling.length);
     this.consumeEndOfLinePadding();
@@ -662,20 +664,16 @@ class Lexer {
   }
 
   consumeEndOfLinePadding() {
-    const padding = /^[ \t]+(?=\n|$)/.exec(this.input);
-    if (!padding) return;
+    const padding = linePaddingRe.exec(this.input);
+    if (!padding?.[0]) return;
+    this.rejectInvalidWhitespace(padding[0]);
 
     this.consume(padding[0].length);
     this.incrementColumn(padding[0].length);
   }
 
   scanIndentation() {
-    if (this.indentRe) return this.indentRe.exec(this.input);
-    if (this.input[0] !== '\n') return null;
-    const pattern = this.input[1] === '\t' ? /^\n(\t*) */ : /^\n( *)/;
-    const match = pattern.exec(this.input);
-    if (match[1]) this.indentRe = pattern;
-    return match;
+    return /^\n( *)/.exec(this.input);
   }
 
   collectIndentedBlockLines(minIndent) {
@@ -688,9 +686,8 @@ class Lexer {
       if (end === -1) end = this.input.length;
 
       const raw = this.input.slice(start, end);
-      const captures = this.indentRe.exec('\n' + raw);
-      const indent = captures ? captures[1].length : 0;
-      const blank = /^[ \t]*$/.test(raw);
+      const indent = raw.length - trimLeadingSpaces(raw).length;
+      const blank = indent === raw.length;
       if (!blank && indent < minIndent) break;
       lines.push({raw, indent, blank});
       consumed = end;
@@ -725,7 +722,7 @@ class Lexer {
   blank() {
     // A lone final newline still terminates the preceding statement.
     if (this.input === '\n') return;
-    const match = /^\n[ \t]*(?=\n|$)/.exec(this.input);
+    const match = /^\n *(?=\n|$)/.exec(this.input);
     if (!match) return;
     this.advanceLocation(match[0]);
     this.consume(match[0].length);
@@ -855,9 +852,9 @@ class Lexer {
 
   text() {
     const match =
-      /^(?:\|[ \t]?|[ \t])([^\n]+)/.exec(this.input) ||
-      /^([ \t])/.exec(this.input) ||
-      /^\|([ \t]?)/.exec(this.input);
+      /^(?:\| ?| )([^\n]+)/.exec(this.input) ||
+      /^( )/.exec(this.input) ||
+      /^\|( ?)/.exec(this.input);
     if (!match) return;
     this.consume(match[0].length);
     this.incrementColumn(match[0].length - match[1].length);
@@ -895,25 +892,15 @@ class Lexer {
   }
 
   extends() {
-    if (this.scan(/^extends(?=[ \t]|$|\n)/, 'extends')) {
+    if (this.scan(/^extends(?= |$|\n)/, 'extends')) {
       if (!this.path())
         this.error('NO_EXTENDS_PATH', 'missing path for extends');
       return true;
     }
     if (this.scan(/^extends(?![-:A-Za-z0-9_])/)) {
-      this.rejectNonAsciiStructuralWhitespace(this.input[0]);
+      this.rejectInvalidWhitespace(this.input[0]);
       this.error('MALFORMED_EXTENDS', 'malformed extends');
     }
-  }
-
-  directiveOperand(raw, start) {
-    const value = trimAsciiWhitespace(raw);
-    this.rejectNonAsciiStructuralWhitespace(value[0], start);
-    this.rejectNonAsciiStructuralWhitespace(
-      value.at(-1),
-      start + value.length - 1,
-    );
-    return value;
   }
 
   slotName(raw, start) {
@@ -925,7 +912,14 @@ class Lexer {
         'Put the comment on its own line above the block directive.',
       );
     }
-    return this.directiveOperand(raw, start);
+    const name = trimSpaces(raw);
+    this.rejectInvalidWhitespace(name, start);
+    const space = name.indexOf(' ');
+    if (space !== -1) {
+      this.incrementColumn(start + space);
+      this.error('INVALID_BLOCK_NAME', 'Block names cannot contain spaces.');
+    }
+    return name;
   }
 
   blockDirective(regexp, mode) {
@@ -947,44 +941,39 @@ class Lexer {
   }
 
   prepend() {
-    return this.blockDirective(
-      /^(?:block[ \t]+)?prepend[ \t]+([^\n]+)/,
-      'prepend',
-    );
+    return this.blockDirective(/^(?:block +)?prepend +([^\n]+)/, 'prepend');
   }
 
   append() {
-    return this.blockDirective(
-      /^(?:block[ \t]+)?append[ \t]+([^\n]+)/,
-      'append',
-    );
+    return this.blockDirective(/^(?:block +)?append +([^\n]+)/, 'append');
   }
 
   block() {
-    return this.blockDirective(/^block[ \t]+([^\n]+)/, 'replace');
+    return this.blockDirective(/^block +([^\n]+)/, 'replace');
   }
 
   include() {
-    if (this.scan(/^include(?=:|[ \t]|$|\n)/, 'include')) {
+    if (this.scan(/^include(?=:| |$|\n)/, 'include')) {
       while (this.filter(true));
       if (!this.path()) {
-        if (/^[^ \t\n]+/.test(this.input)) this.fail();
+        if (/^[^ \n]+/.test(this.input)) this.fail();
         this.error('NO_INCLUDE_PATH', 'missing path for include');
       }
       return true;
     }
     if (this.scan(/^include(?![-:A-Za-z0-9_])/)) {
-      this.rejectNonAsciiStructuralWhitespace(this.input[0]);
+      this.rejectInvalidWhitespace(this.input[0]);
       this.error('MALFORMED_INCLUDE', 'malformed include');
     }
   }
 
   path() {
-    const match = /^[ \t]([^\n]+)/.exec(this.input);
+    const match = /^ ([^\n]+)/.exec(this.input);
     if (!match) return;
     const width = match[0].length;
-    const padding = /^[ \t]+/.exec(match[0])[0].length;
-    const path = this.directiveOperand(match[1], padding);
+    const padding = /^ +/.exec(match[0])[0].length;
+    const path = trimSpaces(match[1]);
+    this.rejectInvalidWhitespace(path, padding);
     this.consume(width);
     this.incrementColumn(padding);
     if (!path) return;
@@ -1032,13 +1021,10 @@ class Lexer {
 
   call() {
     let tok, captures, increment;
-    if ((captures = /^\+[ \t]*([a-zA-Z][-\w]*)?/.exec(this.input))) {
+    if ((captures = /^\+ *([a-zA-Z][-\w]*)?/.exec(this.input))) {
       increment = captures[0].length;
       if (!captures[1]) {
-        this.rejectNonAsciiStructuralWhitespace(
-          this.input[increment],
-          increment,
-        );
+        this.rejectInvalidWhitespace(this.input[increment], increment);
         return;
       }
       tok = this.tok('call', captures[1]);
@@ -1047,11 +1033,11 @@ class Lexer {
 
       tok.args = [];
       // Check for args (not attributes)
-      // Arguments are separated by ASCII spaces, tabs, or newlines. Balanced
+      // Arguments are separated by ASCII spaces or newlines. Balanced
       // parentheses remain part of an unquoted argument. A leading quote
       // groups separator whitespace; outer quotes are stripped and a
       // backslash escapes the next quoted character.
-      const argumentList = /^[ \t]*\(/.exec(this.input);
+      const argumentList = /^ *\(/.exec(this.input);
       if (argumentList) {
         const frame = {depth: 1, quote: null, atStart: true};
         const input = this.input;
@@ -1070,7 +1056,7 @@ class Lexer {
         } else this.consume(end + 1);
         if (frame.invalidBoundary !== undefined) {
           this.advanceLocation(input.slice(0, frame.invalidBoundary));
-          this.rejectNonAsciiStructuralWhitespace(input[frame.invalidBoundary]);
+          this.rejectInvalidWhitespace(input[frame.invalidBoundary]);
           this.error(
             'INVALID_MIXIN_ARGUMENT',
             'Expected whitespace after a quoted mixin argument.',
@@ -1095,11 +1081,15 @@ class Lexer {
    */
 
   mixin() {
-    const captures = /^mixin[ \t]+([a-zA-Z][-\w]*)/.exec(this.input);
+    const captures = /^mixin +([a-zA-Z][-\w]*)?/.exec(this.input);
     if (!captures) return;
 
     let end = captures[0].length;
-    while (horizontalWhitespaceRe.test(this.input[end])) end++;
+    if (!captures[1]) {
+      this.rejectInvalidWhitespace(this.input[end], end);
+      return;
+    }
+    while (this.input[end] === ' ') end++;
 
     let params = [];
     if (this.input[end] === '(') {
@@ -1109,7 +1099,7 @@ class Lexer {
       const parsed = this.parseMixinParams(line.slice(end + 1), end + 1);
       params = parsed.params;
       end += parsed.end + 2;
-      while (horizontalWhitespaceRe.test(this.input[end])) end++;
+      while (this.input[end] === ' ') end++;
     }
 
     const tok = this.tok('mixin', captures[1]);
@@ -1140,10 +1130,10 @@ class Lexer {
 
     while (i < str.length) {
       // skip whitespace
-      while (i < str.length && horizontalWhitespaceRe.test(str[i])) i++;
+      while (i < str.length && str[i] === ' ') i++;
       if (str[i] === ')') return {params, end: i};
       if (i >= str.length) break;
-      this.rejectNonAsciiStructuralWhitespace(str[i], paramsStart + i);
+      this.rejectInvalidWhitespace(str[i], paramsStart + i);
 
       // read parameter name: only characters valid for variable interpolation
       let name = '';
@@ -1185,12 +1175,12 @@ class Lexer {
         } else {
           // unquoted default value
           let depth = 0;
-          while (i < str.length && !horizontalWhitespaceRe.test(str[i])) {
+          while (i < str.length && str[i] !== ' ') {
             if (str[i] === ')') {
               if (depth === 0) break;
               depth--;
             } else if (str[i] === '(') depth++;
-            this.rejectNonAsciiStructuralWhitespace(str[i], paramsStart + i);
+            this.rejectInvalidWhitespace(str[i], paramsStart + i);
             dflt += str[i++];
           }
           if (depth > 0 && i < str.length) {
@@ -1224,30 +1214,26 @@ class Lexer {
     const block = this.collectIndentedBlockLines(indents);
     const consumedEnd = this.locationAfter(this.input.slice(0, block.consumed));
     for (const line of block.lines) {
-      const contentStart =
-        line.raw.length - trimAsciiWhitespaceStart(line.raw).length;
-      const content = trimAsciiWhitespace(line.raw.slice(contentStart));
+      const contentStart = line.raw.length - trimLeadingSpaces(line.raw).length;
+      const content = trimSpaces(line.raw.slice(contentStart));
       if (content) {
         this.incrementLine(1);
         this.incrementColumn(contentStart);
 
         // Parse "name url" or "name 'quoted url'" or 'name "quoted url"'
-        const spaceIdx = content.search(/[ \t]/);
+        const spaceIdx = content.indexOf(' ');
+        const name = spaceIdx === -1 ? content : content.slice(0, spaceIdx);
+        this.rejectInvalidWhitespace(name);
         if (spaceIdx === -1) {
           this.error(
             'INVALID_REF_DEF',
             'Reference definition requires both a name and a URL: ' + content,
           );
         }
-        const name = content.substring(0, spaceIdx);
-        const rawRest = content.substring(spaceIdx);
-        const leadingRestWhitespace =
-          rawRest.length - trimAsciiWhitespaceStart(rawRest).length;
-        const restStart = spaceIdx + leadingRestWhitespace;
-        const rest = trimAsciiWhitespace(rawRest);
+        const rest = trimLeadingSpaces(content.slice(spaceIdx));
+        const restStart = content.length - rest.length;
         let url;
         let urlInterpolationSource;
-        let defaultText = null;
         const field = readLeadingField(rest);
 
         // Handle quoted URLs (may be followed by default text)
@@ -1262,21 +1248,14 @@ class Lexer {
           const decodedUrl = decodeResource(field.raw);
           url = decodedUrl.value;
           urlInterpolationSource = decodedUrl.interpolationSource;
-          this.rejectNonAsciiStructuralWhitespace(
+          this.rejectInvalidWhitespace(
             rest[field.afterStart],
             restStart + field.afterStart,
           );
-          const afterUrl = trimAsciiWhitespace(
-            rest.substring(field.afterStart),
-          );
-          if (afterUrl) defaultText = afterUrl;
         } else {
           // Unquoted URL: first word is URL, rest is default text
+          this.rejectInvalidWhitespace(field.raw, restStart);
           url = field.raw;
-          const afterUrl = trimAsciiWhitespace(
-            rest.substring(field.afterStart),
-          );
-          if (afterUrl) defaultText = afterUrl;
           urlInterpolationSource = url;
         }
 
@@ -1290,7 +1269,8 @@ class Lexer {
         const tok = this.tok('ref-def');
         tok.name = name;
         tok.url = url;
-        tok.defaultText = defaultText;
+        tok.defaultText =
+          trimLeadingSpaces(rest.slice(field.afterStart)) || null;
         retainAttributeInterpolationSource(tok, url, urlInterpolationSource);
         this.incrementColumn(content.length);
         this.tokens.push(this.tokEnd(tok));
@@ -1304,8 +1284,13 @@ class Lexer {
   }
 
   doctype() {
-    const match = /^doctype[ \t]+html(?=[ \t]*(?:\n|$))/.exec(this.input);
-    if (!match) return;
+    const match = /^doctype +html/.exec(this.input);
+    if (!match && this.input.startsWith('doctype ')) {
+      const end = /^doctype +/.exec(this.input)[0].length;
+      this.rejectInvalidWhitespace(this.input[end], end);
+    }
+    if (!match || !linePaddingRe.test(this.input.slice(match[0].length)))
+      return;
     this.consume(match[0].length);
     this.emitToken('text', match[0].length, '<!DOCTYPE html>');
     this.consumeEndOfLinePadding();
@@ -1318,7 +1303,7 @@ class Lexer {
 
   given() {
     let captures;
-    if ((captures = /^given[ \t]+([^\n]+)/.exec(this.input))) {
+    if ((captures = /^given +([^\n]+)/.exec(this.input))) {
       const namePos = captures[0].length - captures[1].length;
       const name = this.slotName(captures[1], namePos);
       if (!name) {
@@ -1334,10 +1319,7 @@ class Lexer {
     }
     if (/^given(?![-:A-Za-z0-9_])/.test(this.input)) {
       const keywordEnd = 'given'.length;
-      this.rejectNonAsciiStructuralWhitespace(
-        this.input[keywordEnd],
-        keywordEnd,
-      );
+      this.rejectInvalidWhitespace(this.input[keywordEnd], keywordEnd);
       this.error('MALFORMED_GIVEN', 'given requires a block name');
     }
   }
@@ -1379,10 +1361,11 @@ class Lexer {
         this.incrementLine(1);
 
         const content = line.raw.slice(defIndent);
-        const spaceIdx = content.search(/[ \t]/);
+        const spaceIdx = content.indexOf(' ');
         const name = spaceIdx === -1 ? content : content.slice(0, spaceIdx);
 
         this.incrementColumn(defIndent);
+        this.rejectInvalidWhitespace(name);
         if (!footnoteIdentifierRe.test(name)) {
           this.error(
             'INVALID_FOOTNOTE_NAME',
@@ -1397,7 +1380,7 @@ class Lexer {
         defOpen = true;
 
         if (spaceIdx !== -1) {
-          const bodyStart = content.substring(spaceIdx).search(/[^ \t]/);
+          const bodyStart = content.substring(spaceIdx).search(/[^ ]/);
           if (bodyStart !== -1) {
             this.incrementColumn(bodyStart);
             this.addText(content.substring(spaceIdx + bodyStart));
@@ -1408,7 +1391,7 @@ class Lexer {
       } else {
         // Continuation line of the current definition.
         this.incrementLine(1);
-        const continuation = trimAsciiWhitespaceStart(line.raw);
+        const continuation = trimLeadingSpaces(line.raw);
         this.tokens.push(this.tokEnd(this.tok('newline')));
         this.incrementColumn(line.raw.length - continuation.length);
         this.addText(continuation);
@@ -1444,7 +1427,7 @@ class Lexer {
 
     // consume all whitespace before the key
     i = this.skipWhitespace(str, 0);
-    this.rejectNonAsciiStructuralWhitespace(str[i]);
+    this.rejectInvalidWhitespace(str[i]);
 
     if (i === str.length) {
       return '';
@@ -1463,7 +1446,7 @@ class Lexer {
 
     // start looping through the key
     for (; i < str.length; i++) {
-      this.rejectNonAsciiStructuralWhitespace(str[i]);
+      this.rejectInvalidWhitespace(str[i]);
       if (quote) {
         if (str[i] === quote) {
           this.incrementColumn(1);
@@ -1511,7 +1494,7 @@ class Lexer {
 
       // consume all whitespace after the =
       i = this.skipWhitespace(str, i);
-      this.rejectNonAsciiStructuralWhitespace(str[i]);
+      this.rejectInvalidWhitespace(str[i]);
 
       // quote?
       if (quoteRe.test(str[i])) {
@@ -1583,7 +1566,7 @@ class Lexer {
             continue;
           }
         } else {
-          this.rejectNonAsciiStructuralWhitespace(str[i]);
+          this.rejectInvalidWhitespace(str[i]);
           if (str[i] === '\\' && i + 1 < str.length) {
             const next = str[i + 1];
             if (next === '\\' || whitespaceRe.test(next)) {
@@ -1610,7 +1593,7 @@ class Lexer {
       }
     } else {
       // was a boolean attribute (ex: `input(disabled)`)
-      this.rejectNonAsciiStructuralWhitespace(str[i]);
+      this.rejectInvalidWhitespace(str[i]);
       if (quotedName && i === nameEnd && str[i]) {
         this.error(
           'MALFORMED_ATTRIBUTE',
@@ -1625,7 +1608,7 @@ class Lexer {
 
     this.tokens.push(this.tokEnd(tok));
 
-    this.rejectNonAsciiStructuralWhitespace(str[i]);
+    this.rejectInvalidWhitespace(str[i]);
     if (quote && str[i] && !whitespaceRe.test(str[i])) {
       this.error(
         'MALFORMED_ATTRIBUTE',
@@ -1681,12 +1664,7 @@ class Lexer {
       this.incrementLine(1);
       this.consume(indents + 1);
 
-      if (' ' === this.input[0] || '\t' === this.input[0]) {
-        this.error(
-          'INVALID_INDENTATION',
-          'Invalid indentation, you can use tabs or spaces but not both',
-        );
-      }
+      this.rejectInvalidWhitespace(this.input[0], indents);
 
       // outdent
       if (indents < this.indentStack[0]) {
@@ -1699,7 +1677,7 @@ class Lexer {
                 this.indentStack[1] +
                 ' or ' +
                 this.indentStack[0] +
-                ' spaces/tabs.',
+                ' spaces.',
             );
           }
           outdentCount++;
@@ -1712,13 +1690,13 @@ class Lexer {
         // indent
       } else if (indents && indents !== this.indentStack[0]) {
         tok = this.tok('indent', indents);
-        this.colno = 1 + indents;
+        this.colno = indents + 1;
         this.tokens.push(this.tokEnd(tok));
         this.indentStack.unshift(indents);
         // newline
       } else {
         tok = this.tok('newline');
-        this.colno = 1 + Math.min(this.indentStack[0] || 0, indents);
+        this.colno = 1 + indents;
         this.tokens.push(this.tokEnd(tok));
       }
 
@@ -1768,7 +1746,7 @@ class Lexer {
 
   fail() {
     const first = this.input[0];
-    this.rejectNonAsciiStructuralWhitespace(first);
+    this.rejectInvalidWhitespace(first);
 
     const shorthand = inlineShorthand(this.input, 0);
     if (shorthand) {
@@ -1801,13 +1779,13 @@ class Lexer {
       case '+':
         return this.call() || this.fail();
       case ':':
-        return this.filter() || this.scan(/^:[ \t]+/, ':') || this.fail();
+        this.rejectInvalidWhitespace(this.input[1], 1);
+        return this.filter() || this.scan(/^: +/, ':') || this.fail();
       case '.':
         return this.dot() || this.className() || this.fail();
       case '(':
         return this.attrs() || this.fail();
       case ' ':
-      case '\t':
       case '|':
         return this.text() || this.fail();
       case '/':
@@ -1882,14 +1860,13 @@ module.exports = {
   decodeResource,
   validateWarnings,
   footnoteIdentifierRe,
-  horizontalWhitespaceRe,
   inlineShorthand,
   findAttributeEnd,
   parseVariableAt,
   findClosingQuote,
   readLeadingField,
   retainAttributeInterpolationSource,
-  trimAsciiWhitespaceStart,
+  trimLeadingSpaces,
   validVariableAt,
   whitespaceRe,
 };

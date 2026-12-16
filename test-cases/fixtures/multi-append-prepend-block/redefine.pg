@@ -1,5 +1,5 @@
 extends root.pg
 
 block content
-	.content
-		| Defined content
+ .content
+  | Defined content

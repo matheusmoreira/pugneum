@@ -1,19 +1,19 @@
 extends /fixtures/multi-append-prepend-block/redefine.pg
 
 append content
-	p.first.append Something appended to content
+ p.first.append Something appended to content
 
 prepend content
-	p.first.prepend Something prepended to content
+ p.first.prepend Something prepended to content
 
 append content
-	p.last.append Last append must be most last
+ p.last.append Last append must be most last
 
 prepend content
-	p.last.prepend Last prepend must appear at top
+ p.last.prepend Last prepend must appear at top
 
 append head
-	script(src='jquery.js')
+ script(src='jquery.js')
 
 prepend head
-	script(src='foo.js')
+ script(src='foo.js')

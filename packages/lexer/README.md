@@ -154,10 +154,11 @@ the v1 expanded tokens can call `parse.expandInline(tokens, options)` from
 unclosed references. Pass `options.source` to include the original lines in
 diagnostics.
 
-Structural whitespace is ASCII space, tab, or a physical line break.
-Non-ASCII whitespace at a grammar boundary—including before, between, or
-around attributes—throws `PUGNEUM:NON_ASCII_WHITESPACE`; the same code points
-remain ordinary data inside text and quoted attribute values.
+Use ASCII spaces for indentation and separators. Physical line breaks are
+also allowed between attributes and mixin arguments. A tab in the grammar
+raises `PUGNEUM:INVALID_TAB`. Other invisible spacing raises
+`PUGNEUM:NON_ASCII_WHITESPACE`. Text, quoted values and literal filter
+bodies preserve tabs and Unicode.
 
 Mixin call arguments use the same ASCII separators. After a quoted argument,
 an adjacent argument without a separator raises `PUGNEUM:INVALID_MIXIN_ARGUMENT`

@@ -20,11 +20,11 @@ foo(abc
 foo(abc,
     def)
 foo(abc,
-		def)
+  def)
 foo(abc
-		,def)
+  ,def)
 foo(abc
-		def)
+  def)
 foo(abc
     def)
 

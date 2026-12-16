@@ -117,7 +117,7 @@ literal text.
 Link and image reference names use Unicode letters (including combining
 accents), decimal digits and `-`, `_`, `.`, `/` or `+`. Definitions and uses
 match exactly, including case and Unicode spelling. Names have no escape syntax.
-All spaces and tabs immediately after the name separate it from the label
+All ASCII spaces immediately after the name separate it from the label
 or image alternative. A folded line break counts as a space. Separators
 alone leave the label absent. Spacing after the text starts is preserved.
 

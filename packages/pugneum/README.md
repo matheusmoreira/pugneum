@@ -60,10 +60,14 @@ That code compiles to:
 > filter output. The tags, attributes, escaping, and ordering shown are exact;
 > presentation-only indentation and wrapping are not byte-for-byte.
 
-Structural whitespace—indentation, separators, and spacing within attribute
-lists—uses ASCII spaces, tabs, or physical line breaks. Non-ASCII whitespace is
-preserved in authored text and quoted attribute values, but rejected at a
-structural boundary with `PUGNEUM:NON_ASCII_WHITESPACE`.
+Use ordinary ASCII spaces for indentation and separators. Physical line
+breaks also separate attributes and mixin arguments. A tab in the grammar
+raises `PUGNEUM:INVALID_TAB`. Other invisible spacing, including nonbreaking
+spaces, raises `PUGNEUM:NON_ASCII_WHITESPACE`.
+
+Text, quoted values and literal filter bodies preserve tabs and Unicode.
+In `p Hello` the first space starts the text. A tab in place of that space
+is an error. A tab immediately after it is part of the text.
 
 ## Text
 
@@ -504,7 +508,7 @@ Link and image reference names accept Unicode letters (including combining
 accents), decimal digits and `-`, `_`, `.`, `/` or `+`. Use the same spelling
 and case in the definition and each reference. Names have no escape syntax.
 
-Spaces and tabs after the name separate it from the link label or image
+ASCII spaces after the name separate it from the link label or image
 alternative. `@[guide   ]` uses the same default as `@[guide]`.
 `![logo   Company  name]` produces `alt="Company  name"`. For leading
 spaces in alternative text, use `img(src="/logo.png" alt="   Company")`.
@@ -1095,7 +1099,7 @@ p Click the #(+icon(settings)) button to open preferences.
 p I am #(+b(very)) #(+b(happy)) today.
 ```
 
-Mixin call arguments are separated by ASCII spaces, tabs, or newlines.
+Mixin call arguments are separated by ASCII spaces or newlines.
 Balanced parentheses can be nested inside an unquoted argument that contains
 no separator whitespace, for example `+transform(calc(1+2))`. Quote an
 argument to preserve whitespace; the outer quotes are removed and a backslash
@@ -1170,7 +1174,7 @@ mixin quotation
 </figure>
 ```
 
-Each slot can have default content.
+A slot name is a single word without whitespace. Each slot can have default content.
 Omitted slots use their defaults; the `attribution` and `title` slots above
 default to "Anonymous" and "Untitled".
 

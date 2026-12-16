@@ -21611,7 +21611,7 @@ exports[`includes.pg 1`] = `
 
 exports[`inconsistent-indentation.pg 1`] = `
 {
-  "msg": "Inconsistent indentation. Expecting either 2 or 6 spaces/tabs.",
+  "msg": "Inconsistent indentation. Expecting either 2 or 6 spaces.",
   "code": "PUGNEUM:INCONSISTENT_INDENTATION",
   "line": 4,
   "column": 1

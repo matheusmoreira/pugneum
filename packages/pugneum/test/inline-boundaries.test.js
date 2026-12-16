@@ -1422,8 +1422,8 @@ test('calls retain backslashes before already-literal malformed markers', () => 
 });
 
 test('whitespace-led inline text shares its boundary with pipeless text', () => {
-  for (const space of [' ', '\t']) {
-    const group = '#(' + space + "*(don't))";
+  {
+    const group = "#( *(don't))";
     assert.equal(parse.scanInlineGroup(group + ' tail', 0), group.length);
     assert.equal(pg.render('p ' + group), "<p><strong>don't</strong></p>");
     for (const newline of ['\n', '\r\n'])
@@ -1452,7 +1452,7 @@ test('whitespace-led inline text shares its boundary with pipeless text', () => 
       );
     }
   }
-  for (const space of ['   ', '\t', '\r\n  ']) {
+  for (const space of ['   ', ' ', '\r\n  ']) {
     const group = '#(div:' + space + 'b(title="(") don\'t)';
     assert.equal(parse.scanInlineGroup(group + ' tail', 0), group.length);
     assert.equal(
@@ -2075,8 +2075,8 @@ test('mixin call name padding diagnoses the physical Unicode separator', () => {
   for (const space of ['\u00a0', '\u202f']) {
     for (const source of [
       '+' + space + 'note',
-      '\ufeff+ \t' + space + 'note(x)',
-      'p 🪴 #(+ \t' + space + 'note(x))',
+      '\ufeff+  ' + space + 'note(x)',
+      'p 🪴 #(+  ' + space + 'note(x))',
       '\ufeffp.\r\n  🪴 #(+\r\n    ' + space + 'note(x))',
     ]) {
       const lines = source.split(/\r?\n/);
@@ -2088,7 +2088,7 @@ test('mixin call name padding diagnoses the physical Unicode separator', () => {
       });
     }
   }
-  assert.equal(lex('+ \tnote')[0].val, 'note');
+  assert.equal(lex('+  note')[0].val, 'note');
   assert.throws(() => lex('+!'), {
     code: 'PUGNEUM:UNEXPECTED_TEXT',
     column: 1,

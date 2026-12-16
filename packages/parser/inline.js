@@ -6,12 +6,11 @@ const {
   inlineShorthand,
   decodeResource,
   footnoteIdentifierRe,
-  horizontalWhitespaceRe,
   findAttributeEnd,
   parseVariableAt,
   readLeadingField,
   retainAttributeInterpolationSource,
-  trimAsciiWhitespaceStart,
+  trimLeadingSpaces,
   validVariableAt,
 } = require('pugneum-lexer/tokens');
 const {
@@ -28,7 +27,7 @@ const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
 // Outside groups, physical lines retain their authored indentation. Every
 // continuation inside a group contributes one space and its unindented tail.
 function foldedLine(value, first) {
-  return first ? value : trimAsciiWhitespaceStart(value);
+  return first ? value : trimLeadingSpaces(value);
 }
 
 // Map a folded group's end back to its UTF-16 offset in the authored source.
@@ -406,17 +405,16 @@ class InlineReader extends Lexer {
             afterStart: termEnd + 1,
             raw: content.slice(1, termEnd),
           };
+    if (!field.quoted && value[0] !== '?')
+      this.rejectInvalidWhitespace(field.raw, 2);
     if (field.quoted) {
       const afterUrl = content.substring(field.afterStart);
-      this.rejectNonAsciiStructuralWhitespace(
-        afterUrl[0],
-        2 + field.afterStart,
-      );
-      const trimmed = trimAsciiWhitespaceStart(afterUrl);
+      this.rejectInvalidWhitespace(afterUrl[0], 2 + field.afterStart);
+      const trimmed = trimLeadingSpaces(afterUrl);
       text = trimmed || null;
       textStart = text === null ? null : content.length - trimmed.length;
     } else {
-      if (!trimAsciiWhitespaceStart(content.substring(field.afterStart + 1))) {
+      if (!trimLeadingSpaces(content.substring(field.afterStart + 1))) {
         text = null;
         textStart = null;
       } else {
@@ -556,7 +554,8 @@ class InlineReader extends Lexer {
       );
     }
     const content = inner.slice(0, end);
-    const name = content.split(horizontalWhitespaceRe, 1)[0];
+    const name = content.split(' ', 1)[0];
+    this.rejectInvalidWhitespace(name, 2);
     if (!name) {
       const message = `Reference ${kind} ${sigil}[] requires an identifier.`;
       if (image) this.error('INVALID_REF_IMAGE', message);
@@ -564,7 +563,7 @@ class InlineReader extends Lexer {
     }
 
     this.emitToken('start-ref-' + kind, 2, name);
-    const payload = trimAsciiWhitespaceStart(content.slice(name.length));
+    const payload = trimLeadingSpaces(content.slice(name.length));
     this.incrementColumn(content.length - payload.length);
     if (payload) {
       // Alternative text admits bindings but no formatting shorthands.

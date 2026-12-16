@@ -334,30 +334,22 @@ describe('doctype end-of-line padding', () => {
   }
 
   test('newline padding cannot become document text', () => {
-    [
-      'doctype html\np x',
-      'doctype html \np x',
-      'doctype html   \np x',
-      'doctype html\t \np x',
-    ].forEach((source) => {
-      const tokens = assertCanonicalDoctype(source);
-      const text = tokens.filter((tok) => tok.type === 'text');
+    ['doctype html\np x', 'doctype html \np x', 'doctype html   \np x'].forEach(
+      (source) => {
+        const tokens = assertCanonicalDoctype(source);
+        const text = tokens.filter((tok) => tok.type === 'text');
 
-      assert.deepStrictEqual(
-        text.map((tok) => tok.val),
-        ['<!DOCTYPE html>', 'x'],
-      );
-      assert.deepStrictEqual(text[1].loc.start, {line: 2, column: 3});
-    });
+        assert.deepStrictEqual(
+          text.map((tok) => tok.val),
+          ['<!DOCTYPE html>', 'x'],
+        );
+        assert.deepStrictEqual(text[1].loc.start, {line: 2, column: 3});
+      },
+    );
   });
 
   test('EOF padding advances EOS without widening the doctype token', () => {
-    [
-      'doctype html',
-      'doctype html ',
-      'doctype html   ',
-      'doctype html\t ',
-    ].forEach((source) => {
+    ['doctype html', 'doctype html ', 'doctype html   '].forEach((source) => {
       const tokens = assertCanonicalDoctype(source);
       const eos = tokens.at(-1);
 
@@ -695,10 +687,10 @@ describe('complete diagnostic contract', () => {
     {
       name: 'mixed indentation',
       source: 'ul\n  li one\n \tli two',
-      code: 'INVALID_INDENTATION',
-      msg: 'Invalid indentation, you can use tabs or spaces but not both',
+      code: 'INVALID_TAB',
+      msg: 'Use spaces instead of tabs in Pugneum syntax.',
       line: 3,
-      column: 1,
+      column: 2,
     },
     {
       name: 'text after a quoted attribute value',
@@ -1009,8 +1001,8 @@ describe('mixin call line boundaries', () => {
     }
   });
 
-  test('the call head accepts horizontal whitespace only', () => {
-    const tokens = lex('+\tfoo\t(alpha\tbeta)', {filename: 'call.pg'});
+  test('the call head accepts spaces', () => {
+    const tokens = lex('+ foo (alpha beta)', {filename: 'call.pg'});
     const call = tokens.find((tok) => tok.type === 'call');
 
     assert.ok(call);
@@ -1019,14 +1011,14 @@ describe('mixin call line boundaries', () => {
   });
 
   test('a call head cannot cross a physical line', () => {
-    for (const separator of ['\n', '\r', '\r\n', '\v', '\f']) {
+    for (const separator of ['\n', '\r', '\r\n']) {
       assert.throws(() => lex('+' + separator + 'foo', {filename: 'call.pg'}), {
         code: 'PUGNEUM:UNEXPECTED_TEXT',
         line: 1,
         column: 1,
       });
     }
-    for (const separator of ['\u2028', '\u2029', '\u00a0']) {
+    for (const separator of ['\v', '\f', '\u2028', '\u2029', '\u00a0']) {
       assert.throws(() => lex('+' + separator + 'foo', {filename: 'call.pg'}), {
         code: 'PUGNEUM:NON_ASCII_WHITESPACE',
         line: 1,
@@ -1259,8 +1251,8 @@ describe('filter end-of-line padding', () => {
     assertPhysicalTokenLocations(source, tokens, source);
   });
 
-  test('attributed filters ignore mixed horizontal padding', () => {
-    const source = ':verbatim(option="x")\t \n\tbody';
+  test('attributed filters ignore trailing spaces', () => {
+    const source = ':verbatim(option="x")  \n body';
     const tokens = lex(source, {filename: 'filter-padding.pg'});
 
     assert.deepStrictEqual(
@@ -1282,7 +1274,7 @@ describe('filter end-of-line padding', () => {
   });
 
   test('horizontal padding at EOF does not become filter text', () => {
-    const sources = [':verbatim   ', ':verbatim(option="x")\t '];
+    const sources = [':verbatim   ', ':verbatim(option="x")  '];
 
     sources.forEach((source) => {
       const tokens = lex(source, {filename: 'filter-padding.pg'});
@@ -2240,7 +2232,7 @@ describe('mixin definition parameter boundaries', () => {
     for (const space of ['\u00a0', '\u202f', '\u200b'])
       for (const parameters of [
         space + 'first',
-        ' \t' + space + 'first',
+        '  ' + space + 'first',
         'first' + space + 'second',
         'first="🌿 hi"' + space + 'second',
         'first=plain' + space + 'second',
@@ -3161,7 +3153,7 @@ describe('footnote identifier grammar', () => {
   ['note', 'NOTE_2', '123', 'a-b_c'].forEach((name) => {
     test('accepts ' + name + ' in both uses and definitions', () => {
       const tokens = expandedTokens(
-        'p ^[' + name + ']\n\nfootnotes\n  ' + name + '\tContent',
+        'p ^[' + name + ']\n\nfootnotes\n  ' + name + ' Content',
         {filename: 'footnote-name.pg'},
       );
 

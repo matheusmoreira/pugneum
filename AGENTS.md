@@ -54,9 +54,8 @@ Filter plugins (`packages/filter/`) are dynamically loaded by naming convention 
 - `text` — plain text output, HTML-escaped by the filterer
 - `html` — raw HTML output, passed through as-is (used by prismjs, highlight.js, verbatim)
 - `pugneum` — Pugneum source output, re-lexed/re-parsed into AST nodes (used by table filter; enables inline shorthands in filter output)
-- `syntax` — direct AST node array, inserted into the tree
 
-Filters used with `include:filter` are restricted to `text` and `html` types.
+All callbacks return strings. Filters used with `include:filter` are restricted to `text` and `html` types. Generated source text belongs to the filtered document. Keep caller-provided source maps free of generated writes and use the document’s retained sources for later diagnostics.
 
 ## Testing
 

@@ -218,13 +218,26 @@ describe('README examples', () => {
   });
 
   test('every JavaScript fence parses', () => {
-    assert.strictEqual(javascriptExamples.length, 2);
+    assert.strictEqual(javascriptExamples.length, 3);
     for (const example of javascriptExamples) {
       assert.doesNotThrow(
         () => new vm.Script(example.source),
         `${example.heading} example at README.md:${example.line}`,
       );
     }
+  });
+
+  test('the documented Pugneum filter renders its heading', () => {
+    const example = javascriptExamples.find(
+      ({heading}) => heading === 'Filters',
+    );
+    const output = vm.runInNewContext(example.source, {
+      require(name) {
+        assert.equal(name, 'pugneum');
+        return pg;
+      },
+    });
+    assert.equal(output, '<h2>Notes</h2>');
   });
 
   test('every JSON fence parses', () => {

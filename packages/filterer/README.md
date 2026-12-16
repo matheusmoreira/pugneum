@@ -45,17 +45,19 @@ invocation-node identities. Direct calls require each invocation to support the
 field writes and deletions for its output type. An immutable destination raises
 `INVALID_AST` before that invocation's callback runs. If a descriptor, callback,
 generated parse, or later traversal fails, the filterer rolls back earlier AST
-rewrites and source registrations so the caller can inspect or retry the pass.
+rewrites and discards unpublished generated sources so the caller can retry.
 The filterer removes obsolete inputs as soon as it rewrites a node. Later
 callbacks see ordinary JavaScript property lookup and assignment. On failure,
 rollback restores object identities, values and property descriptors. The
 enumeration order of restored keys can change, including in JSON output.
-Callbacks must leave the compiler's writes reversible, as described below.
+Keep the AST and its source maps unchanged while a pass runs. A callback
+that freezes an invocation after the compiler has rewritten it can prevent
+rollback. A callback's own side effects are outside the transaction.
 
 The filterer processes two kinds of node.
 
-- `Filter` nodes — block filters written as `:name`. All four filter
-  types (`text`, `html`, `pugneum`, `syntax`) are allowed.
+- `Filter` nodes — block filters written as `:name`. These support
+  `text`, `html` and `pugneum`.
 - `RawInclude` nodes carrying filters — include filters written as
   `include:name path`. These are restricted to `text` and `html`
   types. A chain such as `include:a:b path` applies right-to-left:
@@ -87,8 +89,8 @@ has completed is allowed.
 
 `options.mixinContext`, when applying the filterer to an AST fragment rather
 than a complete document, is an outermost-to-innermost array containing `def`
-and `call`. Both `pugneum` source output and direct `syntax` output inherit that
-context plus the filter invocation's AST ancestry. This keeps variables,
+and `call`. Generated `pugneum` inherits that context and the filter
+invocation's AST ancestry. This keeps variables,
 anonymous blocks, and `given` subject to the same lexical rules whether they
 are written inline or generated inside a mixin.
 
@@ -137,7 +139,12 @@ Every filter must declare a `type` property:
 - `text` — plain text output, HTML-escaped by the filterer
 - `html` — raw HTML output, passed through as-is
 - `pugneum` — Pugneum source output, re-lexed/re-parsed into AST nodes
-- `syntax` — direct AST node array, inserted into the tree
+
+All three types require a string. A non-string result raises
+`INVALID_FILTER_OUTPUT`. The former `syntax` type raises `INVALID_FILTER_TYPE`
+before the callback runs. To generate document structure, return Pugneum
+source. If you need to work directly with nodes, transform the AST between
+compiler stages.
 
 Two identity filters are bundled: `:text` declares plain text, and `:verbatim`
 declares HTML. Both work with block and include syntax. Use `:text` to display
@@ -169,47 +176,19 @@ escapeText('<code title="example">&');
 The helper requires a string and escapes `&`, `<`, `>`, and `"`. It deliberately
 does not escape apostrophes, which are ordinary characters in HTML text nodes.
 
-Both structured forms pass through the versioned `pugneum-walker` AST schema
-before insertion. The graph must be a single-owner, acyclic tree, cannot reuse
-a node already owned by the surrounding document, and cannot make the complete
-document deeper than the parser can produce. A generated node cannot introduce
-`include`, `extends`, raw-include, file-reference, include-filter, or `yield`
-work because loading and template assembly have already run. A `NamedBlock`
-remains valid only when it belongs to a generated mixin definition or call.
-Invalid shape is reported as `INVALID_FILTER_OUTPUT`; a construct owned by an
-earlier phase is reported as `UNSUPPORTED_FILTER_CONSTRUCT`. Missing
-node, attribute, mixin parameter, and definition locations in `syntax` output
-inherit the filter invocation's filename, line, and column. Frozen records
-receive this information on an owned copy. Application metadata retains its
-property descriptors and aliases.
+### Generated markup
 
-When a source map or origin table is replaced, direct aliases in own data
-properties and visible native stacks on a retained root or invocation follow
-the replacement. This includes mutable syntax transferred in place. The
-filterer follows nested metadata aliases within its private syntax copies
-and leaves other caller-owned metadata alone.
-
-The filterer updates native stacks without writing to an external prototype.
-For inherited storage it can insert a private prototype in the chain.
-On a non-extensible receiver the update requires evidence that the
-stack belongs to the receiver, such as a capture made during copying or
-verified in a previous pass. If the caller captures a stack after copying
-and immediately prevents extensions, the filterer may be unable to establish
-ownership without formatting an unrelated prototype stack. In that case
-filtering raises `INVALID_AST` and rolls the pass back.
+The parser and the `pugneum-walker` schema validate generated Pugneum before
+insertion. The combined document must fit the AST depth limit. Generated
+named blocks must belong to a mixin definition or call.
 
 ```js
-{
-  custom: {
-    type: 'html',
-    filter: function(text, options) {
-      return '<strong>' + text + '</strong>';
-    }
-  }
-}
+var filters = {
+  heading: {type: 'pugneum', filter: () => 'h2 Notes'},
+};
 ```
 
-### Pipeline phase and nested filters
+### Pipeline phase
 
 The normal facade runs the relevant phases in this order:
 
@@ -217,7 +196,7 @@ The normal facade runs the relevant phases in this order:
 load and assemble -> apply filters -> resolve links/footnotes/TOC -> render
 ```
 
-A top-level `pugneum` or `syntax` result stays structured, so references,
+A top-level `pugneum` result stays structured, so references,
 footnotes, and TOC nodes it emits participate in the later document-wide
 resolution pass. Loading and template assembly have already finished, which is
 why generated include, extends, raw-include, file-reference, include-filter,
@@ -229,20 +208,27 @@ text with its generated line and column, rather than pairing those coordinates
 with an unrelated caller line. The synthetic name retains the caller filename
 and invocation location so the origin remains visible.
 
-The returned AST retains its source registry. `link.resolve` and the renderer
-read it automatically, including when filtering received no `options.sources`
-or a frozen options object or source map. Explicit downstream `options.sources`
-entries override retained entries, including nonenumerable own filename keys
-and explicit empty strings. Registry accessors retain their original receiver
-and are evaluated only when their source is needed. `filter.sources(ast)` returns the retained
-map for other consumers (or `undefined` when no generated sources were added).
-Filters can read and edit generated source entries during the pass. A failed
-pass restores the AST and rolls back the compiler's writes to caller-owned
-registries. For rollback to work, callbacks must leave those writes reversible.
-For example, freezing or sealing a registry after an earlier filter added entries
-makes them permanent. Cleanup still reports the original filter error.
-Passing a registry that is already frozen is supported. The compiler can use
-a copy from the first write.
+### Source text and diagnostics
+
+The filterer reads authored source text from `options.sources`. The map may
+be frozen. Generated text belongs to the document. Two compilations can use
+the same input map without writing generated entries into it or changing
+each other's diagnostics. A later pass on the same AST keeps the earlier
+generated text.
+
+After a successful pass, `applyFilters.sources(ast)` returns the retained map
+or `undefined` if there is none. Treat it as read-only. Read it again after a
+later pass since the compiler can replace it. Application metadata keeps its
+own references. Use the callback's third argument for source locations while
+filtering.
+
+`link.resolve` and the renderer read retained sources automatically. Explicit
+downstream `options.sources` entries override retained entries, including
+nonenumerable own filename keys and explicit empty strings. Registry
+accessors retain their original receiver and run only when needed. The
+loader still records the source text of included files.
+
+### Nested and binary filters
 
 Nested block filters such as `:outer:inner` run from the inside out. A structured
 inner result is serialized to HTML before the outer callback runs, regardless

@@ -654,3 +654,241 @@ test('a later pass moves flattened child coordinates with their generated source
     [['PUGNEUM:IMG_WITHOUT_ALT', image.filename, text]],
   );
 });
+
+test('a later nested render keeps generated children independent of the chosen filter root', () => {
+  const pg = require('../');
+  const text = 'pre\n  | p Item\nimg(src=orig)\nmixin idle\n  p Unused';
+  for (const shape of ['document', 'child', 'tag']) {
+    for (const extra of [false, true]) {
+      const sources = {};
+      const doc = parseAt(shape === 'tag' ? 'main\n  :make' : '');
+      const child =
+        shape === 'tag'
+          ? filter(
+              doc.nodes[0],
+              {make: {type: 'pugneum', filter: () => text}},
+              {sources},
+            )
+          : generate(text, sources);
+      if (shape !== 'tag') doc.nodes.push(child);
+      const [wrapper] = (shape === 'tag' ? child.block : child).nodes;
+      const original = wrapper.filename;
+      Object.assign(wrapper.nodes[0], {type: 'Filter', name: 'piece'});
+      if (extra) wrapper.nodes.push(...parseAt(':more').nodes);
+      filter(
+        shape === 'child' ? child : doc,
+        {
+          piece: {
+            type: 'html',
+            filter(body, {filename}) {
+              return pg.render(body, {filename, sources, warnings: []});
+            },
+          },
+          more,
+        },
+        {sources},
+      );
+      assert.equal(sources[original], 'p Item');
+      for (const stage of [link.resolve, link]) {
+        const warnings = [];
+        const linked = stage(doc, {filename: 'host.pg', sources, warnings});
+        const html =
+          '<p>Item</p><img src="orig">' + (extra ? '<p>More</p>' : '');
+        assert.equal(
+          render(linked),
+          shape === 'tag' ? '<main>' + html + '</main>' : html,
+        );
+        assert.deepEqual(
+          warnings.map((w) => [w.code, w.line, w.source]),
+          [
+            ['PUGNEUM:IMG_WITHOUT_ALT', 3, text],
+            ['PUGNEUM:UNUSED_MIXIN', 4, text],
+          ],
+        );
+        for (const warning of warnings)
+          assert.notEqual(warning.filename, original);
+      }
+    }
+  }
+});
+
+test('shared mixin bodies keep the generated source chosen at each call', () => {
+  for (const shared of [false, true]) {
+    for (const line of ['img(src=initial)', 'br bad']) {
+      const source = 'mixin card\n  ' + line + '\n+card';
+      const doc = generate(source);
+      const [card] = doc.nodes[0].nodes;
+      const [child] = card.block.nodes;
+      card.block = generate('p Body');
+      card.block.nodes.push(child);
+      if (shared) {
+        const [alias] = parseAt('mixin alias\n  p Unused').nodes;
+        alias.block = card.block;
+        doc.nodes.push(alias);
+      }
+      if (line === 'br bad') {
+        for (const tree of [doc, link.resolve(doc)]) {
+          assert.throws(() => render(tree), {
+            code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+            line: 2,
+            column: 3,
+            source,
+          });
+        }
+      } else {
+        const warnings = [];
+        assert.equal(
+          render(link.resolve(doc, {warnings})),
+          '<p>Body</p><img src="initial">',
+        );
+        assert.deepEqual(
+          warnings
+            .filter((w) => w.code === 'PUGNEUM:IMG_WITHOUT_ALT')
+            .map((w) => [w.line, w.column, w.source]),
+          [[2, 3, source]],
+        );
+      }
+    }
+  }
+});
+
+test('a shared body uses its own source for newly generated children', () => {
+  const walk = require('pugneum-walker');
+  for (const shared of [false, true]) {
+    const doc = generate('mixin a\n  p Original\nmixin b\n  p Old\n+a\n+b');
+    const [a, b] = doc.nodes[0].nodes;
+    const source = 'img(src=x)';
+    a.block.nodes = parseAt(':extra').nodes;
+    filter(a.block, {extra: {type: 'pugneum', filter: () => source}});
+    b.block = shared ? a.block : walk(a.block, null, {clone: true});
+    const prior = filter(parseAt(':extra'), {
+      extra: {type: 'pugneum', filter: () => 'p Prior'},
+    });
+    const root = parseAt('');
+    root.nodes.push(prior, doc);
+    const warnings = [];
+    assert.equal(
+      render(link.resolve(root, {warnings})),
+      '<p>Prior</p><img src="x"><img src="x">',
+    );
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.source]),
+      [
+        ['PUGNEUM:IMG_WITHOUT_ALT', source],
+        ['PUGNEUM:IMG_WITHOUT_ALT', source],
+      ],
+    );
+    assert.ok(warnings.every((w) => w.filename !== prior.nodes[0].filename));
+  }
+});
+
+test('validation limits use a generated fragment coordinate before the child scope', () => {
+  for (const stage of [
+    render,
+    link.resolve,
+    link.assemble,
+    (doc, opts) => filter(doc, {}, opts),
+  ]) {
+    const doc = generate('main');
+    const [tag] = doc.nodes[0].nodes;
+    tag.block.nodes.push(...parseAt(':extra').nodes);
+    filter(tag, {extra: more});
+    assert.throws(() => stage(doc, {compilationLimits: {astNodes: 4}}), {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      resource: 'astNodes',
+      filename: tag.filename,
+      line: 1,
+      column: 1,
+      source: 'main',
+    });
+    assert.equal(render(doc), '<main><p>More</p></main>');
+  }
+});
+
+test('rewriting a generated invocation replaces its previous source selection', () => {
+  const pg = require('../');
+  const doc = generate('main\n  pre\n    | p Input');
+  const [main] = doc.nodes[0].nodes;
+  const [pre] = main.block.nodes;
+  main.block.nodes.push(...parseAt(':more').nodes);
+  filter(main, {more});
+  Object.assign(pre, {type: 'Filter', name: 'redo'});
+  const sources = {};
+  const output = ':piece\n  p Inner\np Done';
+  filter(
+    doc,
+    {
+      redo: {type: 'pugneum', filter: () => output},
+      piece: {
+        type: 'html',
+        filter(body, {filename}) {
+          return pg.render(body, {filename, sources, warnings: []});
+        },
+      },
+    },
+    {sources},
+  );
+  assert.equal(pre.type, 'Block');
+  assert.equal(pre.filename, pre.nodes[0].filename);
+  assert.equal(filter.sources(doc)[pre.filename], output);
+  assert.throws(() => render(doc, {compilationLimits: {astNodes: 8}}), {
+    code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+    filename: pre.filename,
+    source: output,
+  });
+  assert.equal(render(doc), '<main><p>Inner</p><p>Done</p><p>More</p></main>');
+});
+
+test('a preloaded physical filename and an explicit text override have distinct meanings', () => {
+  const pg = require('../');
+  const source = 'br invalid';
+  const doc = generate(source);
+  const key = doc.nodes[0].filename;
+  const loaded = {};
+  pg.render('p Authored', {filename: key, sources: loaded, warnings: []});
+  assert.equal(loaded[key], 'p Authored');
+  for (const sources of [loaded, {[key]: 'manual'}, {[key]: ''}]) {
+    const tree = link.assemble(doc, {sources});
+    const filename = tree.nodes[0].filename;
+    assert.equal(filename === key, sources !== loaded);
+    const text = sources === loaded ? source : sources[key];
+    assert.equal(filter.sources(tree)[filename], text);
+    if (sources === loaded)
+      assert.equal(filter.sources(tree)[key], 'p Authored');
+    assert.throws(() => render(tree), {
+      code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+      filename,
+      source: text,
+    });
+  }
+});
+
+test('reference image lowering preserves its source across later fragment filtering', () => {
+  const walk = require('pugneum-walker');
+  for (const reference of [false, true]) {
+    const image = reference
+      ? '| ![r #{label}]'
+      : 'img(src=/logo alt="#{label}")';
+    const text =
+      'mixin logo(label)\n  main\n    ' +
+      image +
+      '\n+logo' +
+      (reference ? '\nreferences\n  r /logo' : '');
+    const doc = link.resolve(generate(text), {warnings: []});
+    let main;
+    walk(doc, (node) => {
+      if (node.type === 'Tag' && node.name === 'main') main = node;
+    });
+    main.block.nodes.push(...parseAt(':more').nodes);
+    filter(main, {more});
+    const warnings = [];
+    assert.equal(
+      render(link.resolve(doc, {warnings})),
+      '<main><img src="/logo"><p>More</p></main>',
+    );
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.line, w.source]),
+      [['PUGNEUM:IMG_WITHOUT_ALT', 3, text]],
+    );
+  }
+});

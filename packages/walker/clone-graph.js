@@ -290,7 +290,7 @@ module.exports = function cloneGraph(root, options = {}) {
       );
     if (stack) {
       if (kind !== 'error') {
-        nativeErrorStack.capture(copy, value);
+        Error.captureStackTrace(copy);
         if (!stackDescriptor) delete copy.stack;
       }
       const frames = layer ? layer.value : stack.get.call(value);
@@ -496,8 +496,6 @@ function visibleStack(
   );
 }
 module.exports.visibleStack = visibleStack;
-module.exports.stackReferences = nativeErrorStack.references;
-module.exports.publishStacks = nativeErrorStack.publish;
 
 function* objectReferences(value, inherited, materialize, select, visitStack) {
   const own = selectedProperties(value, materialize?.(value), select);

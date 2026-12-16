@@ -1213,10 +1213,9 @@ function assertField(node, field, ok, expected) {
 }
 
 // Validate a complete AST graph without recursively consuming the JavaScript
-// call stack. This is shared by replacement validation and by generated-AST
-// boundaries such as syntax filters. Structural aliases are accepted by
-// default, but cycles never are; callers that require single-owner tree data
-// can set allowAliases to false.
+// call stack. Replacements and generated Pugneum use the same validator.
+// Structural aliases are accepted by default. Cycles are always invalid.
+// Callers that require single-owner tree data can set allowAliases to false.
 function validateAST(ast, options) {
   options = options || {};
   const allowRootArray = options.allowRootArray === true;

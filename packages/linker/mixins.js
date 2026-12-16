@@ -2,7 +2,6 @@
 
 const makeError = require('pugneum-error');
 const {
-  acceptGeneratedAllocation,
   declarationUse,
   sourceOrigin,
   remapScalarBody,
@@ -144,14 +143,6 @@ class MixinExpander {
     const location = this.at(node, site);
     if (location !== node) node.filename = location.filename;
     if (!this.ownership.sharedFilenames?.has(node)) return;
-    if (role === 'Block')
-      acceptGeneratedAllocation(
-        node,
-        this.ownership.sources,
-        node.filename,
-        undefined,
-        this.ownership.sharedFilenames.get(node),
-      );
     if (role === 'Text' && site) remapScalarBody(node, this.names(site));
   }
 

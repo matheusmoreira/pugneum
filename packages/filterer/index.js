@@ -483,15 +483,6 @@ function rootSourceProjection(state) {
           const remember = (location) => rememberNode(location, context);
           if (sourceRegistries.isGeneratedBinding(node, retained))
             sourceRegistries.bindGeneratedSource(node, view.sources, remember);
-          sourceRegistries.acceptGeneratedAllocation(
-            node,
-            view.sources,
-            filename ?? coordinates?.filename,
-            remember,
-            coordinates?.filename,
-            undefined,
-            locations.readOrigins,
-          );
         }
         if (type === 'Text' && names)
           sourceRegistries.remapScalarBody(node, names, (location) =>
@@ -805,7 +796,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     Object.hasOwn(origins, authoredOrigin)
   )
     sourceRegistries.rememberTerminal(origins, identity, authoredOrigin);
-  const token = locations.registerGenerated(identity, authoredOrigin, result);
+  const token = locations.registerGenerated(identity, authoredOrigin);
   return {filename: identity, inputFilename, authoredOrigin, token};
 }
 

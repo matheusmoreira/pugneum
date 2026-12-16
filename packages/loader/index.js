@@ -163,18 +163,6 @@ function loadDependencies(ast, options, depth) {
         return;
       }
       const file = node.file;
-      if (
-        file == null ||
-        typeof file !== 'object' ||
-        Array.isArray(file) ||
-        file.type !== 'FileReference'
-      ) {
-        throw makeError(
-          'INVALID_AST',
-          'Expected file.type to be "FileReference"',
-          locationFor(options, node),
-        );
-      }
       const structured = node.type === 'Extends' || node.type === 'Include';
       const maxDepth = options.maxLoadDepth;
       if (structured && depth >= maxDepth) {

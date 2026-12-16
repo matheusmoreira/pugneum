@@ -455,11 +455,24 @@ function rootSourceProjection(state) {
       for (const entry of occurrences) {
         if (entry.role === 'MixinParameter') continue;
         const {node, coordinates, type, parent} = entry;
+        // A standalone mixin may reference the same map as its body.
+        // Only the selected subtree participates in its publication.
+        if (root && node !== root && !parent?.inRoot) continue;
+        entry.inRoot = true;
         const own = locations.rootFor(node, type);
         // A foreign scope stops inherited renaming. A new output owns
         // its registration regardless of which scope contains it.
         entry.local = parent?.local;
-        let incoming = node === root ? retained : parent?.incoming;
+        let incoming = parent?.incoming;
+        if (node === root)
+          incoming = hasGeneratedSource(
+            node,
+            options.sources,
+            coordinates?.filename,
+            locations.readOrigins,
+          )
+            ? options.sources
+            : retained;
         if (node !== root && own) {
           if (
             ((own === state.retained && !entry.local) ||
@@ -1674,8 +1687,14 @@ function applyFilters(ast, filters, options, context) {
     // can publish the output of a standalone pass without changing that
     // reference. Keep the generated Blocks as owners for a locked body.
     if (rootType === 'Mixin') {
-      const body = inputs.view(ast).block;
-      if (body && inputs.view(body).type === 'Block' && canCarrySources(body)) {
+      let body = inputs.view(ast).block;
+      while (body && inputs.view(body).type === 'Mixin')
+        body = inputs.view(body).block;
+      if (
+        body &&
+        sourceRegistries.hasSourceBinding(inputs.view(body).type) &&
+        canCarrySources(body)
+      ) {
         sourceState.root = body;
         sourceState.retained = locations.roots.get(body);
         if (sourceState.retained) options.sources = sourceRegistries.merge();

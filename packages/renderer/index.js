@@ -10,21 +10,6 @@ const {
 } = require('./markup');
 const makeError = require('pugneum-error');
 const walk = require('pugneum-walker');
-const {
-  MAX_MIXIN_DEPTH,
-  validateMixinCall,
-  bindMixinParameters,
-  resolveRetainedInterpolation,
-  inspectMixinSlots,
-  createMixinScope,
-  resolveMixinBinding,
-  callerBlockOccurrences,
-  appendCallerContent,
-  selectedParts,
-} = require('pugneum-walker/mixin-slots');
-const attributeInterpolationResolved = Symbol.for(
-  'pugneum.attributeInterpolationResolved',
-);
 const tagNamePattern = /^[A-Za-z](?:[-:A-Za-z0-9_]*[A-Za-z0-9_])?$/;
 
 const upstreamNodeStages = Object.freeze(
@@ -34,6 +19,10 @@ const upstreamNodeStages = Object.freeze(
     FileReference: 'load -> link.assemble',
     Filter: 'filter',
     IncludeFilter: 'filter',
+    Mixin: 'link.resolve',
+    MixinBlock: 'link.resolve',
+    Given: 'link.resolve',
+    Variable: 'link.resolve',
     References: 'link.resolve',
     ReferenceLink: 'link.resolve',
     ReferenceImage: 'link.resolve',
@@ -59,26 +48,9 @@ function compileToHTML(ast, options) {
 class Compiler {
   constructor(node, options) {
     this.options = options = options || {};
-    this.entryFilename = options.filename ?? node?.filename;
-    if (
-      options.warnings !== undefined &&
-      (!Array.isArray(options.warnings) ||
-        !Object.isExtensible(options.warnings) ||
-        !Object.getOwnPropertyDescriptor(options.warnings, 'length').writable)
-    ) {
-      throw new TypeError('Expected "options.warnings" to be a mutable array');
-    }
     this.node = node;
     this.compilation = makeError.getCompilationContext(options);
     this.namespace = 'html';
-    this.mixinDeclarations = new Set();
-    this.usedMixinDeclarations = new Set();
-    this.rootMixinScope = createMixinScope(null);
-    this.mixinScope = this.rootMixinScope;
-    this.warnings = this.compilation.wrapWarnings(
-      options.warnings === undefined ? [] : options.warnings,
-    );
-    this.callStack = [];
     try {
       walk.validate(node, {
         compilationContext: this.compilation,
@@ -118,10 +90,6 @@ class Compiler {
     throw makeError(code, message, this.locate(site));
   }
 
-  warn(code, message, site) {
-    this.warnings.push(makeError.warning(code, message, this.locate(site)));
-  }
-
   compile() {
     this.output = [];
     this.buf = this.output;
@@ -129,22 +97,7 @@ class Compiler {
     this.visit(this.node);
     if (this.pendingSurrogateLocation)
       this.chargeOutput(3, this.pendingSurrogateLocation);
-    this.warnUnusedMixins();
     return this.buf.join('');
-  }
-
-  // Only flag mixins defined in the entry file: mixins from included files are
-  // typically reusable library definitions that a given page may not call.
-  warnUnusedMixins() {
-    for (const mixin of this.mixinDeclarations) {
-      if (this.usedMixinDeclarations.has(mixin)) continue;
-      if (mixin.filename !== this.entryFilename) continue;
-      this.warn(
-        'UNUSED_MIXIN',
-        "Mixin '" + mixin.name + "' is defined but never called",
-        mixin,
-      );
-    }
   }
 
   chargeOutput(bytes, location) {
@@ -204,23 +157,7 @@ class Compiler {
     }
   }
 
-  withCallerScope(callback) {
-    const current = this.callStack.pop();
-    const activeScope = this.mixinScope;
-    this.mixinScope = current.callerScope;
-    try {
-      return callback(current);
-    } finally {
-      this.mixinScope = activeScope;
-      this.callStack.push(current);
-    }
-  }
-
-  visit(node, parent, finishLine) {
-    if (finishLine && isFootnoteSeparator(node, node.type)) {
-      finishLine();
-      return;
-    }
+  visit(node, parent) {
     this.compilation.charge(
       'astNodes',
       1,
@@ -279,7 +216,7 @@ class Compiler {
     const previousNode = this.currentNode;
     this.currentNode = node;
     try {
-      return visitor.call(this, node, finishLine);
+      return visitor.call(this, node);
     } finally {
       this.currentNode = previousNode;
     }
@@ -289,37 +226,17 @@ class Compiler {
     return this.renderTag(interp, interp.expr);
   }
 
-  visitNamedBlock(namedBlock, finishLine) {
-    const frame = this.callStack.at(-1);
-    const name = namedBlock.name;
-    const parts = frame?.namedBlocks?.[name];
-    if (!parts)
-      return this.visitBlock(namedBlock, frame ? finishLine : undefined);
-    delete frame.namedBlocks[name];
-    try {
-      for (const part of selectedParts(namedBlock, parts)) {
-        const render = () => this.renderChildren(part, finishLine);
-        if (part === namedBlock) render();
-        else this.withCallerScope(render);
-      }
-    } finally {
-      frame.namedBlocks[name] = parts;
-    }
+  visitNamedBlock(node) {
+    this.renderChildren(node);
   }
 
-  visitBlock(block, finishLine) {
-    if (block.type === 'Block' && block.isFootnoteBody)
-      return this.renderFootnoteBody(block);
-    this.renderChildren(block, finishLine);
+  visitBlock(block) {
+    if (block.isFootnoteBody) return this.renderFootnoteBody(block);
+    this.renderChildren(block);
   }
 
-  renderChildren(parent, finishLine) {
-    for (const child of parent.nodes)
-      this.visit(
-        child,
-        parent,
-        child.type === 'Block' ? undefined : finishLine,
-      );
+  renderChildren(parent) {
+    for (const child of parent.nodes) this.visit(child, parent);
   }
 
   renderFootnoteBody(block) {
@@ -332,13 +249,14 @@ class Compiler {
         const rendered = line.join('');
         line.length = 0;
         if (!hasFootnoteContent(rendered)) return;
-        // Publish one completed line at its owning Block, even if a mixin
-        // supplied the boundary. Charge only the bytes that actually survive.
         if (wroteContent) this.buffer(' ', output, site);
         this.buffer(rendered, output, site);
         wroteContent = true;
       };
-      this.renderChildren(block, finishLine);
+      for (const child of block.nodes) {
+        if (isFootnoteSeparator(child, child.type)) finishLine();
+        else this.visit(child, block);
+      }
       finishLine();
     });
   }
@@ -410,19 +328,13 @@ class Compiler {
     this.namespace = namespace;
     let htmlEncoding = false;
     if (namespace === 'math' && normalizedName === 'annotation-xml') {
-      const length = attrs.length;
-      for (let index = 0; index < length; index++) {
-        const attr = attrs[index];
-        if (asciiLowerCase(attr.name) !== 'encoding') continue;
-        if (attr.val === true) break;
-        const value = this.resolveAttrValue(attr, index);
-        htmlEncoding =
-          value !== null &&
-          ['text/html', 'application/xhtml+xml'].includes(
-            asciiLowerCase(value),
-          );
-        break;
-      }
+      const encoding = attrs.find(
+        (attr) => asciiLowerCase(attr.name) === 'encoding',
+      );
+      if (typeof encoding?.val === 'string')
+        htmlEncoding = ['text/html', 'application/xhtml+xml'].includes(
+          asciiLowerCase(encoding.val),
+        );
     }
     this.parentTag = {name: normalizedName, htmlEncoding};
     try {
@@ -473,199 +385,6 @@ class Compiler {
   }
 
   visitAttributes(attrs) {
-    emitAttributes(
-      attrs,
-      (attr, index) => this.resolveAttrValue(attr, index),
-      (chunk) => this.buffer(chunk),
-    );
-  }
-
-  resolveVariable(name, site) {
-    if (this.callStack.length === 0) {
-      this.error(
-        'VARIABLE_OUTSIDE_MIXIN',
-        `Variable '${name}' used outside mixin`,
-        site,
-      );
-    }
-    const frame = this.callStack.at(-1);
-    if (!Object.prototype.hasOwnProperty.call(frame.environment, name)) {
-      this.error('UNDEFINED_VARIABLE', `Variable '${name}' is undefined`, site);
-    }
-    return frame.environment[name];
-  }
-
-  resolveAttrValue(attr) {
-    if (attr[attributeInterpolationResolved]) return String(attr.val);
-    return resolveRetainedInterpolation(String(attr.val), attr, (name) =>
-      this.resolveVariable(name, attr),
-    );
-  }
-
-  visitMixin(mixin, finishLine) {
-    const name = mixin.name;
-    if (mixin.call) {
-      const binding = resolveMixinBinding(this.mixinScope, name);
-      if (!binding) {
-        this.error('UNDEFINED_MIXIN', `Undefined mixin '${name}'`);
-      }
-      const declared = binding.declaration;
-      this.usedMixinDeclarations.add(declared);
-      const block = mixin.block;
-      let slots = binding.slots;
-      if (!slots) {
-        slots = inspectMixinSlots(
-          binding,
-          mixin,
-          'document',
-          undefined,
-          undefined,
-          {
-            maxDepth: MAX_MIXIN_DEPTH,
-            scope: this.mixinScope,
-            callStack: this.callStack,
-            charge: (site) =>
-              this.compilation.charge(
-                'astNodes',
-                1,
-                this.locate(site),
-                'inspecting forwarded mixin slots',
-              ),
-          },
-        );
-        if (slots.cacheable)
-          binding.slots = {
-            usesNamedBlocks: slots.usesNamedBlocks,
-            usesUnnamedBlock: slots.usesUnnamedBlock,
-            namedBlockNames: slots.namedBlockNames,
-          };
-      }
-
-      validateMixinCall(mixin, binding, this.callStack, (code, message) =>
-        this.error(code, message, mixin),
-      );
-      this.compilation.charge(
-        'mixinInvocations',
-        1,
-        this.locate(),
-        "rendering mixin '" + name + "'",
-      );
-
-      const environment = bindMixinParameters(
-        declared,
-        mixin.args,
-        this.callStack.length
-          ? (name) => this.resolveVariable(name, mixin)
-          : null,
-      );
-
-      let namedBlocks = null;
-      let unnamedBlock = null;
-      if (slots.usesNamedBlocks) {
-        namedBlocks = Object.create(null);
-        const unnamedNodes = [];
-        if (block) {
-          for (const part of callerBlockOccurrences(block)) {
-            const {node} = part;
-            const type = node.type;
-            if ((type === 'Comment' || type === 'BlockComment') && !node.buffer)
-              continue;
-            if (type === 'NamedBlock') {
-              (namedBlocks[node.name] ??= []).push(node);
-            } else if (slots.usesUnnamedBlock) {
-              appendCallerContent(unnamedNodes, part);
-            } else if (
-              !(part.group?.lines && isFootnoteSeparator(node, type))
-            ) {
-              this.error(
-                'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
-                `Content outside named blocks in call to mixin '${name}' which uses named blocks`,
-                node,
-              );
-            }
-          }
-        }
-        if (unnamedNodes.length > 0) {
-          unnamedBlock = {
-            type: 'Block',
-            nodes: unnamedNodes,
-          };
-        }
-        this.validateNamedBlocks(name, namedBlocks, slots.namedBlockNames);
-      }
-
-      const callerScope = this.mixinScope;
-      const calleeScope = createMixinScope(binding.scope);
-      this.callStack.push({
-        name,
-        declarationIdentity: binding.identity,
-        environment,
-        block,
-        namedBlocks,
-        suppliedBlockNames: new Set(Object.keys(namedBlocks || {})),
-        unnamedBlock,
-        callerScope,
-        calleeScope,
-      });
-      this.mixinScope = calleeScope;
-      try {
-        const body = declared.block;
-        this.visit(body, declared, finishLine);
-      } finally {
-        this.mixinScope = callerScope;
-        this.callStack.pop();
-      }
-    } else {
-      this.mixinDeclarations.add(mixin);
-      this.mixinScope.bindings[name] = {
-        declaration: mixin,
-        identity: mixin,
-        scope: this.mixinScope,
-        slots: null,
-      };
-    }
-  }
-
-  visitVariable(variable) {
-    const value = this.resolveVariable(variable.name);
-    if (value === null) return;
-    this.buffer(value);
-  }
-
-  visitMixinBlock(node, finishLine) {
-    if (this.callStack.length === 0) {
-      this.error('CALL_STACK_UNDERFLOW', 'MixinBlock used outside mixin call');
-    }
-    // Pop so the caller's yielded content renders in the caller's scope (one
-    // frame up), restored in finally. namedBlocks !== null means this mixin
-    // mixes named blocks with an unnamed slot, so MixinBlock yields only the
-    // unnamed remainder; otherwise it yields the whole caller block.
-    this.withCallerScope((current) => {
-      const target =
-        current.namedBlocks !== null ? current.unnamedBlock : current.block;
-      if (target) this.visit(target, undefined, finishLine);
-    });
-  }
-
-  visitGiven(given, finishLine) {
-    if (this.callStack.length === 0) {
-      this.error('GIVEN_OUTSIDE_CALL', 'Given used outside mixin call');
-    }
-    const frame = this.callStack.at(-1);
-    if (frame.suppliedBlockNames.has(given.name)) {
-      this.visit(given.block, undefined, finishLine);
-    }
-  }
-
-  validateNamedBlocks(mixinName, callerBlocks, declaredNames) {
-    for (const name of Object.keys(callerBlocks)) {
-      if (!declaredNames.has(name)) {
-        this.error(
-          'UNEXPECTED_NAMED_BLOCK',
-          `Mixin '${mixinName}' does not define named block '${name}'`,
-          callerBlocks[name][0],
-        );
-      }
-    }
+    emitAttributes(attrs, (chunk) => this.buffer(chunk));
   }
 }

@@ -69,17 +69,3 @@ test('tag defaults are independent and optional fields remain explicit', () => {
   assert.strictEqual(first.selfClosing, true);
   assert.strictEqual('selfClosing' in second, false);
 });
-
-test('resolved attributes retain non-enumerable interpolation provenance', () => {
-  const marker = Symbol.for('pugneum.attributeInterpolationResolved');
-  const attr = nodes.resolvedAttribute(origin, 'href', '/docs');
-
-  assert.strictEqual(attr[marker], true);
-  assert.deepStrictEqual(Object.keys(attr), [
-    'name',
-    'val',
-    'line',
-    'column',
-    'filename',
-  ]);
-});

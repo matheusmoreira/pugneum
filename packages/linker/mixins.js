@@ -17,7 +17,7 @@ const {
   createMixinScope,
   resolveMixinBinding,
   selectedParts,
-} = require('pugneum-walker/mixin-slots');
+} = require('./mixin-slots');
 const {
   appendItems,
   block,
@@ -35,9 +35,6 @@ const attributeInterpolationValue = Symbol.for(
   'pugneum.attributeInterpolationValue',
 );
 const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
-const attributeInterpolationResolved = Symbol.for(
-  'pugneum.attributeInterpolationResolved',
-);
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const discardedImageLabelTypes = new Set([
   'Comment',
@@ -287,13 +284,12 @@ class MixinExpander {
     const resolved = [];
     for (const attr of attrs) {
       if (selected && asciiLowerCase(attr.name) !== selected) continue;
-      if (attr.val !== true && !attr[attributeInterpolationResolved]) {
+      if (attr.val !== true) {
         const value = this.resolveInterpolatedValue(String(attr.val), attr);
         Reflect.deleteProperty(attr, attributeInterpolationSource);
         Reflect.deleteProperty(attr, attributeInterpolationValue);
         if (value === null) continue;
         attr.val = value;
-        setHidden(attr, attributeInterpolationResolved, true);
       }
       resolved.push(attr);
       if (selected) break;
@@ -409,7 +405,6 @@ class MixinExpander {
         this.imageElement || htmlContext,
         environment,
         {
-          document: true,
           scope: this.mixinScope,
           callStack: this.callStack,
           html: htmlContext,
@@ -664,9 +659,7 @@ function projectedEncoding(attrs, resolve) {
   for (const attr of attrs) {
     if (asciiLowerCase(attr.name) !== 'encoding') continue;
     const val =
-      typeof attr.val === 'string' && !attr[attributeInterpolationResolved]
-        ? resolve(attr.val, attr)
-        : attr.val;
+      typeof attr.val === 'string' ? resolve(attr.val, attr) : attr.val;
     if (val !== null) return [{name: attr.name, val}];
   }
   return [];

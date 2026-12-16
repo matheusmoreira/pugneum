@@ -9,8 +9,7 @@
     "walk"
   ],
   "files": [
-    "index.js",
-    "mixin-slots.js"
+    "index.js"
   ],
   "devDependencies": {
     "pugneum-lexer": "^2.0.0",

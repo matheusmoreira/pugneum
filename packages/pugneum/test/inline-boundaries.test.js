@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const parse = require('pugneum-parser');
-const render = require('pugneum-renderer');
 const pg = require('../');
 
 function expandedTokens(source, options) {
@@ -35,7 +34,6 @@ test('unquoted mixin defaults keep literal apostrophes independently of later pa
     const source =
       "mixin book(name=O'Reilly" + suffix + ')\n  b #{name}\n+book';
     assert.equal(pg.render(source), "<b>O'Reilly</b>");
-    assert.equal(render(parse(lex(source))), "<b>O'Reilly</b>");
   }
 });
 
@@ -54,7 +52,6 @@ test('quoted decoding cannot turn authored literal text into a nested argument b
       assert.deepEqual(lex(call)[0].args, ['#{x} #{x}']);
       const source = definition + '  ' + call + '\n+outer(VALUE)';
       assert.equal(pg.render(source), '<span>#{x} VALUE</span>');
-      assert.equal(render(parse(lex(source))), '<span>#{x} VALUE</span>');
     }
     for (let count = 0; count <= 8; count++) {
       const value = '\\'.repeat(count) + String.raw`#{\x}`;
@@ -63,7 +60,6 @@ test('quoted decoding cannot turn authored literal text into a nested argument b
         '<span>' + '\\'.repeat(Math.floor(count / 2)) + '#{x}</span>';
       const source = definition + '  ' + call + '\n+outer(VALUE)';
       assert.equal(pg.render(source), expected);
-      assert.equal(render(parse(lex(source))), expected);
     }
   }
 });
@@ -1661,12 +1657,10 @@ test('direct variables keep their inline boundary when escaped', () => {
   ]) {
     assert.equal(parse.scanInlineGroup(group + ' #(b Next)', 0), group.length);
     const source = 'mixin demo(x)\n  p ' + group + ' #(b Next)\n+demo(Bound)';
-    for (const compile of [pg.render, (s) => render(parse(lex(s)))]) {
-      assert.equal(
-        compile(source),
-        '<p>' + markup.replaceAll('VALUE', 'Bound') + ' <b>Next</b></p>',
-      );
-    }
+    assert.equal(
+      pg.render(source),
+      '<p>' + markup.replaceAll('VALUE', 'Bound') + ' <b>Next</b></p>',
+    );
     const create = parse.escapeInlineInterpolations(group);
     assert.equal(parse.escapeInlineInterpolations(create), create);
   }
@@ -1689,16 +1683,14 @@ test('hand-authored unquoted calls keep their top-level and nested binding rules
     const value = '\\'.repeat(count) + '#{x}';
     const call = '+show(' + value + ')';
     assert.deepEqual(lex(call)[0].args, [value]);
-    for (const compile of [pg.render, (s) => render(parse(lex(s)))]) {
-      assert.equal(compile(definition + call), '<b>' + value + '</b>');
-      assert.equal(
-        compile(definition + 'mixin outer(x)\n  ' + call + '\n+outer(Value)'),
-        '<b>' +
-          '\\'.repeat(Math.floor(count / 2)) +
-          (count % 2 ? '#{x}' : 'Value') +
-          '</b>',
-      );
-    }
+    assert.equal(pg.render(definition + call), '<b>' + value + '</b>');
+    assert.equal(
+      pg.render(definition + 'mixin outer(x)\n  ' + call + '\n+outer(Value)'),
+      '<b>' +
+        '\\'.repeat(Math.floor(count / 2)) +
+        (count % 2 ? '#{x}' : 'Value') +
+        '</b>',
+    );
   }
 });
 

@@ -2,9 +2,6 @@ const {
   asciiLowerCase,
   svgHtmlIntegrationPoint,
 } = require('pugneum-renderer/markup');
-const attributeInterpolationResolved = Symbol.for(
-  'pugneum.attributeInterpolationResolved',
-);
 
 function staticElementName(node) {
   const name =
@@ -119,16 +116,6 @@ function attribute(origin, name, value) {
   });
 }
 
-function resolvedAttribute(origin, name, value) {
-  const result = attribute(origin, name, value);
-  Object.defineProperty(result, attributeInterpolationResolved, {
-    configurable: true,
-    value: true,
-    writable: true,
-  });
-  return result;
-}
-
 // Their own marker/image is visible, but their children never emit separate
 // document nodes. The reference-image resolver consumes its label as alt text.
 function documentLeaf(node) {
@@ -210,7 +197,6 @@ const annotations = [
   'pugneum.literalText',
   'pugneum.attributeInterpolationSource',
   'pugneum.attributeInterpolationValue',
-  'pugneum.attributeInterpolationResolved',
   'pugneum.mixinArgumentInterpolation',
 ].map(Symbol.for);
 
@@ -273,7 +259,6 @@ module.exports = {
   attribute,
   block,
   documentLeaf,
-  resolvedAttribute,
   tag,
   text,
 };

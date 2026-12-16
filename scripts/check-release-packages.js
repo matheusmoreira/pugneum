@@ -47,6 +47,7 @@ const packages = Object.freeze([
     'assembly.js',
     'diagnostics.js',
     'index.js',
+    'mixin-slots.js',
     'mixins.js',
     'nodes.js',
     'package.json',
@@ -69,7 +70,6 @@ const packages = Object.freeze([
     'LICENSE.MIT',
     'README.md',
     'index.js',
-    'mixin-slots.js',
     'package.json',
   ]),
   packagePolicy('packages/filesystem', 'pugneum-filesystem', '2.0.0', [

@@ -82,7 +82,7 @@ Pugneum's inline shorthands use three delimiter types, each signaling when conte
 
 - `()` — self-contained / immediate, expanded by the parser
 - `[]` — reference / deferred: content is a name resolved by the linker against a `references` block
-- `{}` — substitution / binding: variable name resolved from mixin scope during rendering
+- `{}` — substitution / binding: variable name resolved from mixin scope in link.resolve
 
 Self-contained shorthands (`sigil(content)`):
 - `@(url text)` — inline link → `<a href="url">text</a>`

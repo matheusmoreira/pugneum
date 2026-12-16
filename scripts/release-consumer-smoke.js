@@ -534,14 +534,10 @@ function smokeRenderer() {
     column: 1,
     filename: 'entry.pg',
   };
-  const warnings = [];
-  const html = render(block([declaration, tag('p', [text('visible')])]), {
-    filename: 'entry.pg',
-    warnings,
+  assert.throws(() => render(block([declaration])), {
+    code: 'PUGNEUM:UNRESOLVED_AST_NODE',
+    msg: /link\.resolve/,
   });
-  assert.strictEqual(html, '<p>visible</p>');
-  assert.strictEqual(warnings.length, 1);
-  assert.strictEqual(warnings[0].code, 'PUGNEUM:UNUSED_MIXIN');
 }
 
 function smokeFilterer() {

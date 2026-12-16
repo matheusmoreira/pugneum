@@ -71,6 +71,7 @@ const expectedReleaseManifests = Object.freeze({
       'assembly.js',
       'diagnostics.js',
       'index.js',
+      'mixin-slots.js',
       'mixins.js',
       'nodes.js',
     ],
@@ -115,7 +116,7 @@ const expectedReleaseManifests = Object.freeze({
   'packages/walker': {
     name: 'pugneum-walker',
     version: '3.0.0',
-    files: ['index.js', 'mixin-slots.js'],
+    files: ['index.js'],
     devDependencies: {
       'pugneum-lexer': '^2.0.0',
       'pugneum-parser': '^2.0.0',

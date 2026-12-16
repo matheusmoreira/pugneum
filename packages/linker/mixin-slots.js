@@ -398,11 +398,7 @@ function inspectMixinSlots(
           )
             break;
           route.push(callee.declaration);
-          const args = options.bind?.(
-            callee.declaration,
-            node.args,
-            owner.args,
-          );
+          const args = options.bind(callee.declaration, node.args, owner.args);
           run(
             callee,
             slotFrame(
@@ -419,7 +415,7 @@ function inspectMixinSlots(
           break;
         }
         case 'Footnotes':
-          if (options.document && context === 'document')
+          if (context === 'document')
             for (const definition of node.definitions) {
               // A deferred note sees the same captured scopes as its helpers
               // and caller yields. Isolate declarations in each scope it writes.
@@ -441,13 +437,12 @@ function inspectMixinSlots(
             visitBody(node, owner, 'comment', options.html);
           break;
         case 'ReferenceImage':
-          if (options.document)
-            visitBody(
-              node,
-              owner,
-              context === 'comment' ? 'comment' : 'image',
-              context === 'image' ? parent : options.html,
-            );
+          visitBody(
+            node,
+            owner,
+            context === 'comment' ? 'comment' : 'image',
+            context === 'image' ? parent : options.html,
+          );
           break;
         case 'Tag':
         case 'InterpolatedTag':
@@ -460,8 +455,7 @@ function inspectMixinSlots(
         case 'Filter':
         case 'ReferenceLink':
         case 'Include':
-          if (options.document && node.block)
-            visitBody(node, owner, context, parent);
+          if (node.block) visitBody(node, owner, context, parent);
           break;
       }
     }

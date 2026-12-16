@@ -14,7 +14,7 @@ const assemble = require('./assembly');
 const diagnostics = require('./diagnostics');
 const expandMixinInstances = require('./mixins');
 const nodes = require('./nodes');
-const {resolveRetainedInterpolation} = require('pugneum-walker/mixin-slots');
+const {resolveRetainedInterpolation} = require('./mixin-slots');
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
 const literalText = Symbol.for('pugneum.literalText');
@@ -466,7 +466,7 @@ function resolveReferences(
 
       const attrs = [];
       if (url !== null) {
-        attrs.push(nodes.resolvedAttribute(node, 'href', url));
+        attrs.push(nodes.attribute(node, 'href', url));
       }
       appendReferenceAttributes(
         attrs,
@@ -500,10 +500,10 @@ function resolveReferences(
 
       const attrs = [];
       if (url !== null) {
-        attrs.push(nodes.resolvedAttribute(node, 'src', url));
+        attrs.push(nodes.attribute(node, 'src', url));
       }
       if (!node[referenceImageAltOmitted]) {
-        attrs.push(nodes.resolvedAttribute(node, 'alt', altText));
+        attrs.push(nodes.attribute(node, 'alt', altText));
       }
       appendReferenceAttributes(
         attrs,
@@ -1103,7 +1103,7 @@ function headingMarkup(body, inheritedContext, hasFootnotes) {
       const context = elementContext(node, parent);
       const spelling = node.type === 'Tag' ? node.name : node.expr;
       write('<' + spelling);
-      emitAttributes(node.attrs || [], (attr) => String(attr.val), write);
+      emitAttributes(node.attrs || [], write);
       if (context.namespace === 'html' && htmlVoid[name]) {
         write('>');
         continue;
@@ -1171,7 +1171,7 @@ function buildTocItems(headings, start, end, tocNode) {
     // Build the <a> link
     const link = nodes.tag(tocNode, {
       name: 'a',
-      attrs: [nodes.resolvedAttribute(tocNode, 'href', '#' + heading.id)],
+      attrs: [nodes.attribute(tocNode, 'href', '#' + heading.id)],
       isInline: true,
       nodes: [nodes.text(tocNode, heading.text)],
     });

@@ -231,7 +231,7 @@ are discarded, while explicit structural separators such as preserved text
 block newlines remain ordinary `Text` nodes. A footnote definition's `Block`
 has `isFootnoteBody: true`; its physical line joins are `Text(" ")` nodes with
 `isFootnoteSeparator: true`. Those joins remain semantic boundaries until the
-renderer resolves nullable mixin variables, so they never become leading or
+linker resolves nullable mixin variables, so they never become leading or
 terminal output.
 
 The parser retains `InterpolatedTag` support for compatible token producers

@@ -32,9 +32,8 @@ test('each call owns the given body retained by a comment after filtering', () =
           : '';
         const expected = (comment + '<p>Hello</p>').repeat(calls);
         walk.validate(doc, {allowAliases: false});
-        assert.equal(render(doc), expected);
         for (const stage of [link, link.resolve]) {
-          const result = stage(doc);
+          const result = stage(structuredClone(doc));
           walk.validate(result, {allowAliases: false});
           assert.equal(render(result), expected);
           if (buffer) continue;
@@ -87,7 +86,11 @@ test('mixin parameter coordinates are optional diagnostic hints, not validated m
         'foreign.pg': 'Parameter source',
         'main.pg': 'Declaration source',
       };
-      consume(declaration, {sources});
+      if (consume === render)
+        assert.throws(() => render(declaration, {sources}), {
+          code: 'PUGNEUM:UNRESOLVED_AST_NODE',
+        });
+      else consume(declaration, {sources});
       assert.equal(metadataReads, 0);
       parameter.name = 42;
       const ownLocation = mode === 'data' || mode === 'getter';

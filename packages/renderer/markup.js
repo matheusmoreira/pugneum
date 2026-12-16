@@ -78,50 +78,28 @@ function hasFootnoteContent(value) {
   return /[^ \t\r\n\f]/.test(value);
 }
 
-function emitAttributes(attrs, resolve, write) {
+function emitAttributes(attrs, write) {
   const classes = [];
-  const others = [];
-  const length = attrs.length;
-  for (let index = 0; index < length; index++) {
-    const attr = attrs[index];
-    if (asciiLowerCase(attr.name) === 'class') {
-      classes.push(index);
-    } else {
-      others.push(index);
-    }
+  let valuelessClass = false;
+  for (const attr of attrs) {
+    if (asciiLowerCase(attr.name) !== 'class') continue;
+    if (attr.val === true) valuelessClass = true;
+    else classes.push(attr.val);
   }
-  if (classes.length > 0) {
-    const resolved = [];
-    let hasValuelessClass = false;
-    for (const index of classes) {
-      const attr = attrs[index];
-      if (attr.val === true) {
-        hasValuelessClass = true;
-        continue;
-      }
-      const val = resolve(attr, index);
-      if (val !== null) resolved.push(val);
-    }
-    if (resolved.length > 0) {
-      write(' class="');
-      write(escapeAttrValue(resolved.join(' ')));
-      write('"');
-    } else if (hasValuelessClass) {
-      write(' class');
-    }
+  if (classes.length) {
+    write(' class="');
+    write(escapeAttrValue(classes.join(' ')));
+    write('"');
+  } else if (valuelessClass) {
+    write(' class');
   }
-  for (const index of others) {
-    const attr = attrs[index];
-    if (attr.val === true) {
-      write(' ');
-      write(attr.name);
-    } else {
-      const val = resolve(attr, index);
-      if (val === null) continue;
-      write(' ');
-      write(attr.name);
+  for (const attr of attrs) {
+    if (asciiLowerCase(attr.name) === 'class') continue;
+    write(' ');
+    write(attr.name);
+    if (attr.val !== true) {
       write('="');
-      write(escapeAttrValue(val));
+      write(escapeAttrValue(attr.val));
       write('"');
     }
   }

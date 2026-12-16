@@ -15,10 +15,11 @@ function resolveAndRender(ast) {
   return render(link.resolve(ast, options), options);
 }
 
-function assertBoth(source, expected) {
-  const options = {filename: 'slots.pg', source, warnings: []};
-  assert.equal(render(parse(lex(source, options), options), options), expected);
-  assert.equal(pg.render(source, {...options, warnings: []}), expected);
+function assertHtml(source, expected) {
+  assert.equal(
+    pg.render(source, {filename: 'slots.pg', warnings: []}),
+    expected,
+  );
 }
 
 test('scalar node bodies retain their content through resolution and rendering', () => {
@@ -62,29 +63,18 @@ test('scalar node bodies retain their content through resolution and rendering',
     ],
   ];
   for (const [nodes, expected] of cases) {
-    assert.equal(
-      render({type: 'Block', nodes: structuredClone(nodes)}, {warnings: []}),
-      expected,
-    );
-    assert.equal(
-      resolveAndRender({type: 'Block', nodes: structuredClone(nodes)}),
-      expected,
-    );
+    assert.equal(resolveAndRender({type: 'Block', nodes}), expected);
   }
 });
 
-test('scalar bodies obey void, SVG and named-slot rules in both public pipelines', () => {
+test('scalar bodies obey void, SVG and named-slot rules', () => {
   const text = (val) => ({type: 'Text', val});
   const block = (...nodes) => ({type: 'Block', nodes});
   const tag = (name, body) => ({type: 'Tag', name, attrs: [], block: body});
   function check(nodes, expected) {
-    for (const run of [
-      () => render(block(...structuredClone(nodes)), {warnings: []}),
-      () => resolveAndRender(block(...structuredClone(nodes))),
-    ]) {
-      if (typeof expected === 'string') assert.equal(run(), expected);
-      else assert.throws(run, expected);
-    }
+    const run = () => resolveAndRender(block(...nodes));
+    if (typeof expected === 'string') assert.equal(run(), expected);
+    else assert.throws(run, expected);
   }
   check([tag('br', text(' \t'))], '<br>');
   for (const body of [text('data'), tag('span', text('data'))])
@@ -257,13 +247,9 @@ test('discarded comment slots cannot consume unnamed caller content', () => {
     ast.nodes[0].block.nodes.push(
       wrapper ? {type: 'Block', nodes: [comment]} : comment,
     );
-    for (const run of [
-      () => resolveAndRender(ast),
-      () => render(ast, {warnings: []}),
-    ])
-      assert.throws(run, {
-        code: 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
-      });
+    assert.throws(() => resolveAndRender(ast), {
+      code: 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+    });
   }
 });
 
@@ -368,15 +354,15 @@ test('deferred footnotes snapshot effective slots while retaining supplied names
 });
 
 test('body selection preserves nested-call scope and same-slot recursion guards', () => {
-  assertBoth(
+  assertHtml(
     'mixin child\n  given slot\n    block slot\nmixin parent\n  given omitted\n    p Hidden\n  +child\n    block slot\n      p Visible\n+parent',
     '<p>Visible</p>',
   );
-  assertBoth(
+  assertHtml(
     'mixin card\n  block slot\n    block slot\n      p Default\n+card\n  append slot\n    p Added',
     '<p>Default</p><p>Added</p>',
   );
-  assertBoth(
+  assertHtml(
     'mixin card\n  given omitted\n    mixin unused\n      p Hidden\n  p Visible\n+card',
     '<p>Visible</p>',
   );
@@ -499,21 +485,15 @@ test('named slots forward through caller-owned nested contributions', () => {
       lines.push('+layer-' + names[depth]);
       if (unrelated) lines.push('  block introduction', '    p Intro');
       lines.push('  block slot-' + names[depth], '    | Forwarded');
-      assertBoth(
+      assertHtml(
         lines.join('\n'),
         (unrelated ? '<p>Intro</p>' : '') + '<section>Forwarded</section>',
       );
       // The inner helper's contribution label never becomes an outer slot.
       lines.push('  block slot-zero', '    | Invalid');
-      for (const run of [
-        () => render(parse(lex(lines.join('\n'))), {warnings: []}),
-        () => pg.render(lines.join('\n'), {warnings: []}),
-      ]) {
-        assert.throws(
-          run,
-          (err) => err.code === 'PUGNEUM:UNEXPECTED_NAMED_BLOCK',
-        );
-      }
+      assert.throws(() => pg.render(lines.join('\n'), {warnings: []}), {
+        code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK',
+      });
     }
   }
 });
@@ -524,12 +504,12 @@ test('an unnamed helper yields a directly forwarded named slot to its caller', (
       'mixin relay\n  block\nmixin outer\n' +
       extra +
       '  +relay\n    block inside\n      | Default\n';
-    assertBoth(declaration + '+outer', 'Default');
-    assertBoth(
+    assertHtml(declaration + '+outer', 'Default');
+    assertHtml(
       declaration + '+outer\n  block inside\n    | Supplied',
       'Supplied',
     );
-    assertBoth(
+    assertHtml(
       declaration + '+outer\n  append inside\n    | After',
       'DefaultAfter',
     );
@@ -544,7 +524,7 @@ test('the shipped figure forwards a wrapper caption in its caller scope', () => 
   const source =
     figure +
     '\nmixin picture(src)\n  +figure\n    img(src="#{src}" alt=Photo)\n    block caption\n      block caption\n+picture(photo.jpg)\n  block caption\n    | A photo';
-  assertBoth(
+  assertHtml(
     source,
     '<figure><img src="photo.jpg" alt="Photo"><figcaption>A photo</figcaption></figure>',
   );
@@ -566,7 +546,7 @@ test('included Blocks preserve named caller contributions', () => {
         .split('\n')
         .map((line) => '  ' + line)
         .join('\n');
-    assertBoth(inline, expected);
+    assertHtml(inline, expected);
     const ast = parse(lex(inline));
     ast.nodes[1].block.nodes = [
       {
@@ -574,7 +554,6 @@ test('included Blocks preserve named caller contributions', () => {
         nodes: [{type: 'Block', nodes: ast.nodes[1].block.nodes}],
       },
     ];
-    assert.equal(render(ast, {warnings: []}), expected);
     assert.equal(render(link.resolve(ast, {warnings: []})), expected);
 
     for (const nested of [false, true]) {
@@ -603,7 +582,7 @@ test('included Blocks preserve named caller contributions', () => {
 test('caller classification stops at tags and nested mixin calls', () => {
   const source =
     'mixin helper\n  block title\nmixin card\n  block title\n    | D\n  block\n+card\n  section\n    block title\n      | Tagged\n  +helper\n    block title\n      | Nested';
-  assertBoth(source, 'D<section>Tagged</section>Nested');
+  assertHtml(source, 'D<section>Tagged</section>Nested');
 });
 
 test('the shipped figure accepts an included caption contribution', () => {
@@ -630,7 +609,7 @@ test('source-only comments do not count as unnamed mixin content', () => {
   ]) {
     const source =
       declaration + '+card\n' + annotation + '  block title\n    p Title';
-    assertBoth(source, '<p>Title</p>');
+    assertHtml(source, '<p>Title</p>');
   }
   const options = {filename: 'opaque.pg', warnings: []};
   const ast = parse(
@@ -644,14 +623,13 @@ test('source-only comments do not count as unnamed mixin content', () => {
   ast.nodes[1].block.nodes[0].block.nodes = [
     {type: 'Variable', name: 'outside', line: 4, filename: 'opaque.pg'},
   ];
-  assert.equal(render(ast, options), '<p>Title</p>');
   assert.equal(render(link.resolve(ast, options), options), '<p>Title</p>');
 
   const library = fs.readFileSync(
     path.join(__dirname, '../../mixins/quote.pg'),
     'utf8',
   );
-  assertBoth(
+  assertHtml(
     library +
       '\n+linked-citation(/book)\n  //- editorial note\n  block title\n    | Book',
     '<cite><a href="/book">Book</a></cite>',
@@ -659,14 +637,10 @@ test('source-only comments do not count as unnamed mixin content', () => {
 
   const source =
     declaration + '+card\n  // visible\n  block title\n    p Title';
-  for (const run of [
-    () => render(parse(lex(source)), {warnings: []}),
+  assert.throws(
     () => pg.render(source, {warnings: []}),
-  ])
-    assert.throws(
-      run,
-      (err) => err.code === 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
-    );
+    (err) => err.code === 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+  );
 });
 
 test('given retains caller presence throughout named-slot composition', () => {
@@ -706,7 +680,7 @@ test('given retains caller presence throughout named-slot composition', () => {
           : mode === 'prepend'
           ? caller + defaultBody
           : defaultBody;
-      assertBoth(
+      assertHtml(
         source.join('\n'),
         mode === 'omitted'
           ? body
@@ -733,8 +707,8 @@ test('a declaration in selected caller content is visible to a helper that captu
     '        | Default',
     '+outer',
   ].join('\n');
-  assertBoth(source, 'Default');
-  assertBoth(source + '\n  block inside\n    | Supplied', 'Supplied');
+  assertHtml(source, 'Default');
+  assertHtml(source + '\n  block inside\n    | Supplied', 'Supplied');
 });
 
 test('caller-supplied helpers can yield before their first named site', () => {
@@ -750,7 +724,7 @@ test('caller-supplied helpers can yield before their first named site', () => {
     '      block kept',
     '        | Kept',
   ].join('\n');
-  assertBoth(source, 'Kept');
+  assertHtml(source, 'Kept');
 });
 
 test('discovery isolates deferred declarations across callee and caller scopes', () => {
@@ -833,7 +807,7 @@ test('repeated caller-block occurrences keep their own slot decisions on replay'
     '  block option',
     '    | X',
   ].join('\n');
-  assertBoth(source, 'DXI');
+  assertHtml(source, 'DXI');
 
   for (const svgFirst of [true, false]) {
     const contexts = svgFirst
@@ -899,7 +873,6 @@ test('named contributions keep distinct discovery decisions', () => {
     const parts = ast.nodes[1].block.nodes.at(-1).block.nodes;
     for (const part of parts) part.mode = mode;
     assert.equal(require('pugneum-walker').validate(ast), ast);
-    assert.equal(render(ast, {warnings: []}), 'DXI');
     assert.equal(
       render(link.resolve(ast, {warnings: []}), {warnings: []}),
       'DXI',
@@ -907,12 +880,12 @@ test('named contributions keep distinct discovery decisions', () => {
   }
 });
 
-test('direct rendering classifies mixin slots inside transparent blocks', () => {
+test('link.resolve classifies mixin slots inside transparent blocks', () => {
   const source =
     'mixin card\n  block title\n    | Default\n+card\n  block title\n    | Supplied';
   const ast = parse(lex(source));
   const call = ast.nodes[1];
   const group = {type: 'Block', nodes: call.block.nodes};
   call.block.nodes = [group];
-  assert.equal(render(ast, {warnings: []}), 'Supplied');
+  assert.equal(resolveAndRender(ast), 'Supplied');
 });

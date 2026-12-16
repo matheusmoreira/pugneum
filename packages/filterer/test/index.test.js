@@ -8,7 +8,7 @@ var link = require('pugneum-linker');
 var render = require('pugneum-renderer');
 var filter = require('../');
 var walk = require('pugneum-walker');
-var {inlineTagNode, parseSource} = require('./helpers');
+var {parseSource} = require('./helpers');
 
 var filename = path.basename(__filename);
 
@@ -670,29 +670,6 @@ p
   assert.strictEqual(block.nodes[0].name, 'strong');
 });
 
-test('syntax type filter inserts AST nodes directly', () => {
-  const syntaxFilter = {
-    type: 'syntax',
-    filter: function (str) {
-      return [inlineTagNode('em', 'direct')];
-    },
-  };
-
-  const source = `
-p
-  :syntaxFilter
-    ignored
-`;
-
-  const ast = parseSource(source, {filename});
-  const output = filter(ast, {syntaxFilter});
-
-  const block = output.nodes[0].block.nodes[0];
-  assert.strictEqual(block.type, 'Block');
-  assert.strictEqual(block.nodes[0].type, 'Tag');
-  assert.strictEqual(block.nodes[0].name, 'em');
-});
-
 test('pugneum output inherits its surrounding mixin definition context', () => {
   const cases = [
     ['Variable', 'p #{name}'],
@@ -707,7 +684,13 @@ test('pugneum output inherits its surrounding mixin definition context', () => {
     const emit = {type: 'pugneum', filter: () => generatedSource};
 
     assert.doesNotThrow(() => filter(ast, {emit}, options), type);
-    assert.strictEqual(ast.nodes[0].block.nodes[0].type, 'Block', type);
+    const result = ast.nodes[0].block.nodes[0];
+    assert.strictEqual(result.type, 'Block', type);
+    const child = result.nodes[0];
+    assert.strictEqual(
+      (type === 'Variable' ? child.block.nodes[0] : child).type,
+      type,
+    );
   }
 });
 
@@ -735,31 +718,6 @@ test('generated parsing retains nearest mixin kind and any enclosing definition'
   }
 });
 
-test('syntax output inherits its surrounding mixin definition context', () => {
-  const cases = [
-    ['Variable', () => ({type: 'Variable', name: 'name'})],
-    ['MixinBlock', () => ({type: 'MixinBlock'})],
-    [
-      'Given',
-      () => ({
-        type: 'Given',
-        name: 'header',
-        block: {type: 'Block', nodes: []},
-      }),
-    ],
-  ];
-
-  for (const [type, makeNode] of cases) {
-    const source = 'mixin wrapper(name)\n  :emit\n    ignored';
-    const options = {filename, source, warnings: []};
-    const ast = parseSource(source, options);
-    const emit = {type: 'syntax', filter: () => [makeNode()]};
-
-    filter(ast, {emit}, options);
-    assert.strictEqual(ast.nodes[0].block.nodes[0].nodes[0].type, type);
-  }
-});
-
 test('generated mixin-only constructs remain invalid without a definition', () => {
   for (const source of [
     ':emit\n  ignored',
@@ -767,11 +725,16 @@ test('generated mixin-only constructs remain invalid without a definition', () =
   ]) {
     const options = {filename, source, warnings: []};
     const ast = parseSource(source, options);
-    const emit = {type: 'syntax', filter: () => [{type: 'MixinBlock'}]};
+    const emit = {type: 'pugneum', filter: () => 'block'};
 
     assert.throws(
       () => filter(ast, {emit}, options),
-      (err) => err.code === 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT',
+      {
+        code: 'PUGNEUM:BLOCK_OUTSIDE_MIXIN',
+        source: 'block',
+        line: 1,
+        column: 1,
+      },
       source,
     );
   }
@@ -787,27 +750,22 @@ test('rejects malformed inherited mixin contexts before filtering', () => {
   }
 });
 
-test('rendering derives mixin slots after syntax filters rewrite the body', () => {
-  const generatedSource = [
+test('rendering derives mixin slots after filters rewrite the body', () => {
+  const source = [
     'mixin layout',
-    '  header',
-    '    block title',
-    '  main',
-    '    block',
+    '  :slots',
     '+layout',
     '  block title',
     '    h1 Title',
     '  p Body',
   ].join('\n');
-  const generated = parseSource(generatedSource, {
-    filename: 'generated.pg',
-  });
-  generated.nodes[0].usesNamedBlocks = false;
-  generated.nodes[0].usesUnnamedBlock = false;
-  const slots = {type: 'syntax', filter: () => generated.nodes};
+  const slots = {
+    type: 'pugneum',
+    filter: () => 'header\n  block title\nmain\n  block',
+  };
 
   assert.strictEqual(
-    renderPipeline(':slots\n  ignored', {slots}),
+    renderPipeline(source, {slots}),
     '<header><h1>Title</h1></header><main><p>Body</p></main>',
   );
 });
@@ -857,29 +815,6 @@ p
   );
 });
 
-test('INVALID_FILTER_OUTPUT when syntax filter returns non-array', () => {
-  const badSyntax = {
-    type: 'syntax',
-    filter: function (str) {
-      return 'not an array';
-    },
-  };
-
-  const source = `
-p
-  :badSyntax
-    test
-`;
-
-  const ast = parseSource(source, {filename});
-  assert.throws(
-    () => filter(ast, {badSyntax}),
-    (err) =>
-      err.code === 'PUGNEUM:INVALID_FILTER_OUTPUT' &&
-      /must return an array/.test(err.message),
-  );
-});
-
 test('INVALID_FILTER_OUTPUT when pugneum filter returns non-string', () => {
   const badPugneum = {
     type: 'pugneum',
@@ -917,7 +852,7 @@ test('text and html filters reject non-string output with exact context', () => 
   }
 });
 
-test('syntax output rejects malformed graphs before mutating the invocation', () => {
+test('filter preflight rejects malformed graphs before mutating the invocation', () => {
   const cases = [
     ['null member', () => [null]],
     [
@@ -990,72 +925,59 @@ test('syntax output rejects malformed graphs before mutating the invocation', ()
   ];
 
   for (const [label, makeResult] of cases) {
-    const fixture = singleFilterAst('invalidSyntax');
-    const invalidSyntax = {type: 'syntax', filter: makeResult};
+    const fixture = singleFilterAst('early');
+    fixture.ast.nodes.push(...makeResult());
+    let calls = 0;
+    const early = {
+      type: 'html',
+      filter() {
+        calls++;
+        return 'unreachable';
+      },
+    };
     assert.throws(
-      () => filter(fixture.ast, {invalidSyntax}, fixture.options),
-      (err) =>
-        err.code === 'PUGNEUM:INVALID_FILTER_OUTPUT' &&
-        /invalid AST/i.test(err.message),
+      () => filter(fixture.ast, {early}, fixture.options),
+      {code: 'INVALID_AST', message: /invalid AST/i},
       label,
     );
+    assert.strictEqual(calls, 0, label);
     assert.strictEqual(fixture.invocation.type, 'Filter', label);
-    assert.strictEqual(fixture.invocation.name, 'invalidSyntax', label);
+    assert.strictEqual(fixture.invocation.name, 'early', label);
   }
 });
 
-test('syntax output rejects every construct that requires an earlier pipeline phase', () => {
-  const emptyBlock = () => ({type: 'Block', nodes: []});
-  const file = () => ({type: 'FileReference', path: 'late.pg'});
-  const cases = [
-    ['Include', () => ({type: 'Include', block: emptyBlock(), file: file()})],
-    ['Extends', () => ({type: 'Extends', file: file()})],
-    ['RawInclude', () => ({type: 'RawInclude', filters: [], file: file()})],
-    ['FileReference', file],
-    ['IncludeFilter', () => ({type: 'IncludeFilter', name: 'x', attrs: []})],
-    ['YieldBlock', () => ({type: 'YieldBlock'})],
-    [
-      'NamedBlock',
-      () => ({
-        type: 'NamedBlock',
-        name: 'content',
-        mode: 'replace',
-        nodes: [],
-      }),
-    ],
-  ];
-
-  for (const [type, makeNode] of cases) {
-    const fixture = singleFilterAst('lateSyntax');
-    const lateSyntax = {type: 'syntax', filter: () => [makeNode()]};
+test('generated output rejects constructs that require an earlier pipeline phase', () => {
+  for (const [type, source] of [
+    ['Include', 'include late.pg'],
+    ['Extends', 'extends late.pg'],
+    ['RawInclude', 'include late.txt'],
+    ['RawInclude', 'include:text late.txt'],
+    ['YieldBlock', 'yield'],
+    ['NamedBlock', 'block content'],
+  ]) {
+    const fixture = singleFilterAst('late');
+    const late = {type: 'pugneum', filter: () => source};
     assert.throws(
-      () => filter(fixture.ast, {lateSyntax}, fixture.options),
+      () => filter(fixture.ast, {late}, fixture.options),
       (err) =>
         err.code === 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT' &&
         err.message.includes(type),
       type,
     );
     assert.strictEqual(fixture.invocation.type, 'Filter', type);
+    assert.strictEqual(filter.sources(fixture.ast), undefined);
   }
 });
 
 test('generated-node validation reports the first unsupported construct', () => {
-  const fixture = singleFilterAst('lateSyntax');
-  const file = (path) => ({type: 'FileReference', path});
-  const lateSyntax = {
-    type: 'syntax',
-    filter: () => [
-      {
-        type: 'Include',
-        block: {type: 'Block', nodes: []},
-        file: file('first.pg'),
-      },
-      {type: 'Extends', file: file('second.pg')},
-    ],
+  const fixture = singleFilterAst('late');
+  const late = {
+    type: 'pugneum',
+    filter: () => 'include first.pg\nextends second.pg',
   };
 
   assert.throws(
-    () => filter(fixture.ast, {lateSyntax}, fixture.options),
+    () => filter(fixture.ast, {late}, fixture.options),
     (err) =>
       err.code === 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT' &&
       err.message.includes('Include') &&
@@ -1063,21 +985,13 @@ test('generated-node validation reports the first unsupported construct', () => 
   );
 });
 
-test('syntax output depth is bounded from the document root', () => {
-  function nestedBlocks(count) {
-    var generated = {type: 'Text', val: 'end'};
-    for (var i = 0; i < count; i++) {
-      generated = {type: 'Block', nodes: [generated]};
-    }
-    return generated;
-  }
-
+test('generated output depth is bounded from the document root', () => {
   const atLimit = singleFilterAst('atLimit');
   const accepted = {
-    type: 'syntax',
-    // Root Block (depth 0), invocation Block (depth 1), then 510 generated
-    // Blocks and the Text leaf put the deepest node at exactly depth 512.
-    filter: () => [nestedBlocks(510)],
+    type: 'pugneum',
+    // Root Block at 0, invocation Block at 1, 255 Tag/Block pairs,
+    // and a Text leaf at exactly 512.
+    filter: () => 'p: '.repeat(254) + 'p end',
   };
   assert.strictEqual(
     filter(atLimit.ast, {atLimit: accepted}, atLimit.options),
@@ -1086,8 +1000,8 @@ test('syntax output depth is bounded from the document root', () => {
 
   const overLimit = singleFilterAst('overLimit');
   const rejected = {
-    type: 'syntax',
-    filter: () => [nestedBlocks(511)],
+    type: 'pugneum',
+    filter: () => 'p: '.repeat(255) + 'p',
   };
   assert.throws(
     () => filter(overLimit.ast, {overLimit: rejected}, overLimit.options),
@@ -1099,49 +1013,34 @@ test('syntax output depth is bounded from the document root', () => {
   assert.strictEqual(overLimit.invocation.type, 'Filter');
 });
 
-test('syntax output cannot reuse a node already inserted by another invocation', () => {
+test('repeated Pugneum results produce independent nodes at each invocation', () => {
   const source = ':shared\n  first\n:shared\n  second\n';
   const options = {filename, source, warnings: []};
   const ast = parseSource(source, options);
-  const before = structuredClone(ast);
-  const firstInvocation = ast.nodes[0];
-  const secondInvocation = ast.nodes[1];
-  const shared = {type: 'Text', val: 'shared'};
-  const filters = {shared: {type: 'syntax', filter: () => [shared]}};
-
-  assert.throws(
-    () => filter(ast, filters, options),
-    (err) =>
-      err.code === 'PUGNEUM:INVALID_FILTER_OUTPUT' &&
-      /owned|shared|alias/i.test(err.message),
-  );
-  assert.deepStrictEqual(ast, before);
-  assert.strictEqual(ast.nodes[0], firstInvocation);
-  assert.strictEqual(ast.nodes[1], secondInvocation);
+  const [first, second] = ast.nodes;
+  const filters = {shared: {type: 'pugneum', filter: () => '| shared'}};
+  filter(ast, filters, options);
+  assert.strictEqual(ast.nodes[0], first);
+  assert.strictEqual(ast.nodes[1], second);
+  assert.notStrictEqual(first.nodes[0], second.nodes[0]);
+  assert.notStrictEqual(first.filename, second.filename);
+  first.nodes[0].val = 'changed';
+  assert.strictEqual(render(ast), 'changedshared');
 });
 
-test('syntax output receives invocation provenance before later stages', () => {
-  const fixture = singleFilterAst('locatedSyntax');
-  const location = {
-    filename: fixture.invocation.filename,
-    line: fixture.invocation.line,
-    column: fixture.invocation.column,
-  };
-  const locatedSyntax = {
-    type: 'syntax',
-    filter: () => [{type: 'Text', val: 'generated'}],
-  };
-
-  filter(fixture.ast, {locatedSyntax}, fixture.options);
-  const generated = fixture.invocation.nodes[0];
-  assert.deepStrictEqual(
-    {
-      filename: generated.filename,
-      line: generated.line,
-      column: generated.column,
-    },
-    location,
+test('generated nodes receive source coordinates before later stages', () => {
+  const fixture = singleFilterAst('located');
+  const source = 'p first\n| generated';
+  const located = {type: 'pugneum', filter: () => source};
+  filter(fixture.ast, {located}, fixture.options);
+  const generated = fixture.invocation.nodes[1];
+  assert.strictEqual(
+    generated.filename,
+    '<filter located output #1 from index.test.js:1:1>',
   );
+  assert.strictEqual(filter.sources(fixture.ast)[generated.filename], source);
+  assert.strictEqual(generated.line, 2);
+  assert.strictEqual(generated.column, 3);
 });
 
 test('generated mixin slots remain legal because they have renderer ownership', () => {
@@ -1229,7 +1128,7 @@ test('warnings from pugneum-type filter output reach the shared collector', () =
 });
 
 // --- Nested filters: outer filter must consume inner structured output ---
-// Previously a pugneum/syntax inner filter was rewritten into a Block node
+// Previously a pugneum inner filter was rewritten into a Block node
 // (no .val) and getBodyAsText (n.val || '') silently dropped it, so a
 // string-consuming outer filter received ''. The inner output is now rendered
 // to HTML and handed to the outer filter.
@@ -1253,17 +1152,14 @@ p
   assert.strictEqual(textNode.val, '[OUTER:<strong>hi</strong>]');
 });
 
-test('html outer filter consumes a nested syntax inner filter (was silently dropped)', () => {
+test('html outer filter consumes generated inline emphasis', () => {
   const filters = {
     outer: {type: 'html', filter: (str) => '[OUTER:' + str + ']'},
-    innersyn: {
-      type: 'syntax',
-      filter: () => [inlineTagNode('em', 'syn', filename)],
-    },
+    emphasis: {type: 'pugneum', filter: () => '| _(syn)'},
   };
   const source = `
 p
-  :outer:innersyn
+  :outer:emphasis
     ignored
 `;
   const ast = parseSource(source, {filename});
@@ -1293,17 +1189,14 @@ p
   assert.strictEqual(textNode.val, '&lt;strong&gt;hi&lt;/strong&gt;');
 });
 
-test('text outer filter escapes the HTML of a nested syntax inner filter', () => {
+test('text outer filter escapes generated inline emphasis', () => {
   const filters = {
     txt: {type: 'text', filter: (str) => str},
-    innersyn: {
-      type: 'syntax',
-      filter: () => [inlineTagNode('em', 'x', filename)],
-    },
+    emphasis: {type: 'pugneum', filter: () => '| _(x)'},
   };
   const source = `
 p
-  :txt:innersyn
+  :txt:emphasis
     ignored
 `;
   const ast = parseSource(source, {filename});
@@ -1416,48 +1309,37 @@ test('nested structured output rejects constructs that need document resolution'
     {source: 'toc', type: 'Toc'},
   ];
 
-  for (const innerType of ['pugneum', 'syntax']) {
-    for (const outerType of ['text', 'html', 'pugneum', 'syntax']) {
-      for (const construct of constructs) {
-        let outerCalls = 0;
-        const filters = {
-          inner: {
-            type: innerType,
-            filter() {
-              return innerType === 'pugneum'
-                ? construct.source
-                : parseSource(construct.source, {
-                    filename: 'nested-syntax-output.pg',
-                  }).nodes;
-            },
+  for (const outerType of ['text', 'html', 'pugneum']) {
+    for (const construct of constructs) {
+      let outerCalls = 0;
+      const filters = {
+        inner: {type: 'pugneum', filter: () => construct.source},
+        outer: {
+          type: outerType,
+          filter() {
+            outerCalls++;
+            return '';
           },
-          outer: {
-            type: outerType,
-            filter() {
-              outerCalls++;
-              return outerType === 'syntax' ? [] : '';
-            },
-          },
-        };
-        const source = ':outer:inner\n  ignored';
-        const options = {filename, source, warnings: []};
-        const ast = parseSource(source, options);
+        },
+      };
+      const source = ':outer:inner\n  ignored';
+      const options = {filename, source, warnings: []};
+      const ast = parseSource(source, options);
 
-        assert.throws(
-          () => filter(ast, filters, options),
-          (err) =>
-            err.code === 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT' &&
-            err.message.includes("Filter 'outer'") &&
-            err.message.includes(construct.type) &&
-            err.message.includes('document resolution') &&
-            typeof err.filename === 'string' &&
-            Number.isSafeInteger(err.line) &&
-            Number.isSafeInteger(err.column),
-          `${innerType} -> ${outerType} with ${construct.type}`,
-        );
-        assert.strictEqual(outerCalls, 0);
-        assert.strictEqual(ast.nodes[0].type, 'Filter');
-      }
+      assert.throws(
+        () => filter(ast, filters, options),
+        (err) =>
+          err.code === 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT' &&
+          err.message.includes("Filter 'outer'") &&
+          err.message.includes(construct.type) &&
+          err.message.includes('document resolution') &&
+          typeof err.filename === 'string' &&
+          Number.isSafeInteger(err.line) &&
+          Number.isSafeInteger(err.column),
+        `pugneum -> ${outerType} with ${construct.type}`,
+      );
+      assert.strictEqual(outerCalls, 0);
+      assert.strictEqual(ast.nodes[0].type, 'Filter');
     }
   }
 });
@@ -1606,14 +1488,14 @@ p
   assert.strictEqual(textNode.name, undefined);
 });
 
-test('syntax filter emitting a blockless Filter runs its empty inner body', () => {
+test('pugneum filter emitting a blockless Filter runs its empty inner body', () => {
   const calls = {outer: [], inner: []};
   const filters = {
     outer: {
-      type: 'syntax',
+      type: 'pugneum',
       filter: (text) => {
         calls.outer.push(text);
-        return [{type: 'Filter', name: 'inner', attrs: []}];
+        return ':inner';
       },
     },
     inner: {
@@ -1636,26 +1518,27 @@ p
   assert.strictEqual(output.type, 'Block');
   assert.strictEqual(output.nodes[0].type, 'Tag');
   assert.strictEqual(output.nodes[0].name, 'p');
+  const generated = '<filter outer output #1 from index.test.js:3:3>';
   assert.deepStrictEqual(output.nodes[0].block.nodes, [
     {
       type: 'Block',
-      line: 3,
-      column: 3,
-      filename,
+      line: 1,
+      column: 1,
+      filename: generated,
       nodes: [
         {
           type: 'Text',
           val: 'Z',
-          line: 3,
-          column: 3,
-          filename,
+          line: 1,
+          column: 1,
+          filename: generated,
         },
       ],
     },
   ]);
 });
 
-test('syntax filter emitting an unknown blockless filter fails exactly', () => {
+test('pugneum filter emitting an unknown blockless filter fails exactly', () => {
   const source = `
 p
   :outer
@@ -1664,8 +1547,8 @@ p
   const ast = parseSource(source, {filename});
   const filters = {
     outer: {
-      type: 'syntax',
-      filter: () => [{type: 'Filter', name: 'missing', attrs: []}],
+      type: 'pugneum',
+      filter: () => ':missing',
     },
   };
 
@@ -1674,25 +1557,29 @@ p
     (err) => {
       assert.strictEqual(err.code, 'PUGNEUM:UNKNOWN_FILTER');
       assert.strictEqual(err.msg, "Unknown filter 'missing'");
+      assert.strictEqual(
+        err.filename,
+        '<filter outer output #1 from index.test.js:3:3>',
+      );
+      assert.strictEqual(err.source, ':missing');
       return true;
     },
   );
 });
 
 test('generated filters detect self and mutual expansion cycles', () => {
-  const invocation = (name) => [{type: 'Filter', name, attrs: []}];
   const cases = [
     {
       filters: {
-        loop: {type: 'syntax', filter: () => invocation('loop')},
+        loop: {type: 'pugneum', filter: () => ':loop'},
       },
       source: ':loop\n  input',
       chain: 'loop -> loop',
     },
     {
       filters: {
-        alpha: {type: 'syntax', filter: () => invocation('beta')},
-        beta: {type: 'syntax', filter: () => invocation('alpha')},
+        alpha: {type: 'pugneum', filter: () => ':beta'},
+        beta: {type: 'pugneum', filter: () => ':alpha'},
       },
       source: ':alpha\n  input',
       chain: 'alpha -> beta -> alpha',
@@ -1733,12 +1620,11 @@ test('completed uses of the same filter are not mistaken for a cycle', () => {
 });
 
 test('generated filter depth has a deterministic located failure', () => {
-  const invocation = (name) => [{type: 'Filter', name, attrs: []}];
   const source = ':alpha\n  input';
   const ast = parseSource(source, {filename});
   const filters = {
-    alpha: {type: 'syntax', filter: () => invocation('beta')},
-    beta: {type: 'syntax', filter: () => invocation('gamma')},
+    alpha: {type: 'pugneum', filter: () => ':beta'},
+    beta: {type: 'pugneum', filter: () => ':gamma'},
     gamma: {type: 'html', filter: () => 'done'},
   };
 
@@ -1748,7 +1634,13 @@ test('generated filter depth has a deterministic located failure', () => {
       assert.strictEqual(failure.code, 'PUGNEUM:FILTER_DEPTH_EXCEEDED');
       assert.match(failure.msg, /maximum of 2/);
       assert.match(failure.msg, /alpha -> beta -> gamma/);
-      assert.strictEqual(failure.filename, filename);
+      assert.strictEqual(
+        failure.filename,
+        '<filter beta output #2 from <filter alpha output #1 from index.test.js:1:1>:1:1>',
+      );
+      assert.strictEqual(failure.source, ':gamma');
+      assert.strictEqual(failure.line, 1);
+      assert.strictEqual(failure.column, 1);
       return true;
     },
   );
@@ -2238,57 +2130,40 @@ test('filter() leaves the Toc node unresolved; link.resolve resolves it', () => 
   assert.ok(types.includes('Tag'), 'resolved nav/ol/li/a Tag nodes present');
 });
 
-test('source cleanup keeps the original filter failure after a callback locks a registry', () => {
-  const origins = Symbol.for('pugneum.generatedSourceOrigins');
-  for (const direct of [false, true])
-    for (const lock of [Object.preventExtensions, Object.seal, Object.freeze]) {
-      const root = filter(parseSource(':first', {filename}), {
-        first: {type: 'pugneum', filter: () => 'p Old'},
-      });
-      const registry = filter.sources(root);
-      const table = registry[origins];
-      const originalKeys = Reflect.ownKeys(registry);
-      const calls = parseSource(':new\n:next\n:fail', {filename}).nodes;
-      root.nodes.push(...calls);
-      const failure = new Error('failed after both registrations');
-      const filters = {
-        new: {
-          type: 'pugneum',
-          filter() {
-            Object.freeze(table);
-            return 'p New';
-          },
+test('later callback failures preserve earlier sources and original invocations', () => {
+  for (const lock of [Object.preventExtensions, Object.seal, Object.freeze]) {
+    const root = filter(parseSource(':first', {filename}), {
+      first: {type: 'pugneum', filter: () => 'p Old'},
+    });
+    const registry = filter.sources(root);
+    const before = Object.getOwnPropertyDescriptors(registry);
+    const sources = lock({[filename]: ':new\n:next\n:fail'});
+    const calls = parseSource(sources[filename], {filename}).nodes;
+    root.nodes.push(...calls);
+    const failure = new Error('failed after both registrations');
+    const filters = {
+      new: {type: 'pugneum', filter: () => 'p New'},
+      next: {type: 'pugneum', filter: () => 'p Next'},
+      fail: {
+        type: 'text',
+        filter() {
+          throw failure;
         },
-        next: {
-          type: 'pugneum',
-          filter() {
-            lock(registry);
-            return 'p Next';
-          },
-        },
-        fail: {
-          type: 'text',
-          filter() {
-            throw failure;
-          },
-        },
-      };
-      assert.throws(
-        () => filter(root, filters, direct ? {sources: registry} : {}),
-        (err) => {
-          assert.equal(err.code, 'PUGNEUM:FILTER_ERROR', lock.name);
-          assert.equal(err.cause, failure);
-          return true;
-        },
-      );
-      assert.equal(filter.sources(root), registry);
-      for (const [i, call] of calls.entries()) {
-        assert.equal(root.nodes[i + 1], call);
-        assert.equal(call.type, 'Filter');
-      }
-      if (lock === Object.preventExtensions) {
-        assert.deepEqual(Reflect.ownKeys(registry), originalKeys);
-        assert.equal(registry[origins], table);
-      }
+      },
+    };
+    assert.throws(() => filter(root, filters, {sources}), {
+      code: 'PUGNEUM:FILTER_ERROR',
+      cause: failure,
+    });
+    assert.equal(filter.sources(root), registry);
+    assert.deepEqual(Object.getOwnPropertyDescriptors(registry), before);
+    for (const [i, call] of calls.entries()) {
+      assert.equal(root.nodes[i + 1], call);
+      assert.equal(call.type, 'Filter');
     }
+    filters.fail.filter = () => 'ok';
+    filter(root, filters, {sources});
+    assert.equal(render(root), '<p>Old</p><p>New</p><p>Next</p>ok');
+    assert.deepEqual(Reflect.ownKeys(sources), [filename]);
+  }
 });

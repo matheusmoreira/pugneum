@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const applyFilters = require('../');
 const walk = require('pugneum-walker');
+const {createCompilationContext} = require('pugneum-error');
 
 test('generated and serialized filter context work stays linear with depth', () => {
   const {parseSource} = require('./helpers');
@@ -11,42 +12,37 @@ test('generated and serialized filter context work stays linear with depth', () 
   for (const source of [':generated', ':outer:generated']) {
     const measurements = [];
     for (const depth of [4, 16, 64]) {
-      let typeReads = 0;
+      const compilationContext = createCompilationContext();
+      const branch = 'div: '.repeat(depth - 1) + 'div';
+      const generated = Array(256 / depth)
+        .fill(branch)
+        .join('\n');
       let shiftedSlots = 0;
-      const owned = new WeakSet();
-      const branches = [];
-      for (let count = 0; count < 256 / depth; count++) {
-        let nodes = [];
-        for (let level = 0; level < depth; level++) {
-          const block = {
-            nodes,
-            get type() {
-              typeReads++;
-              return 'Block';
-            },
-          };
-          owned.add(block);
-          nodes = [block];
-        }
-        branches.push(...nodes);
-      }
       const unshift = Array.prototype.unshift;
       Array.prototype.unshift = function (...values) {
-        if (owned.has(values[0])) shiftedSlots += this.length;
+        if (values[0]?.filename?.startsWith('<filter generated output'))
+          shiftedSlots += this.length;
         return Reflect.apply(unshift, this, values);
       };
       let output;
       try {
-        output = applyFilters(parseSource(source), {
-          generated: {type: 'syntax', filter: () => branches},
-          outer: {type: 'html', filter: (input) => input},
-        });
+        output = applyFilters(
+          parseSource(source),
+          {
+            generated: {type: 'pugneum', filter: () => generated},
+            outer: {type: 'html', filter: (input) => input},
+          },
+          {compilationContext},
+        );
       } finally {
         Array.prototype.unshift = unshift;
       }
-      measurements.push(typeReads);
+      const {astNodes} = compilationContext.snapshot().used;
+      assert.ok(astNodes >= 512);
+      measurements.push(astNodes);
       assert.equal(shiftedSlots, 0);
-      assert.equal(render(output), '');
+      const html = '<div>'.repeat(depth) + '</div>'.repeat(depth);
+      assert.equal(render(output), html.repeat(256 / depth));
     }
     assert.ok(
       Math.max(...measurements) <= Math.min(...measurements) * 1.1,
@@ -110,22 +106,12 @@ test('sibling generated filters use the active mixin context without copying its
       const count = type === 'html' ? 256 : 48;
       let calls = 0;
       let copied = 0;
-      let nodes = Array.from({length: count}, () => ({
-        type: 'Filter',
-        name: 'plain',
-        attrs: [],
-      }));
-      for (let i = 0; i < depth; i++) {
-        nodes = [
-          {
-            type: 'Mixin',
-            call: false,
-            name: 'layer' + i,
-            args: [],
-            block: {type: 'Block', nodes},
-          },
-        ];
-      }
+      const layers = Array.from(
+        {length: depth},
+        (_, i) => ' '.repeat(i) + 'mixin layer' + i,
+      );
+      const siblings = Array(count).fill(' '.repeat(depth) + ':plain');
+      const generated = [...layers, ...siblings].join('\n');
       const slice = Array.prototype.slice;
       Array.prototype.slice = function (...args) {
         if (this.length === depth && this.every((kind) => kind === 'def'))
@@ -134,7 +120,7 @@ test('sibling generated filters use the active mixin context without copying its
       };
       try {
         applyFilters(parseSource(':generate'), {
-          generate: {type: 'syntax', filter: () => nodes},
+          generate: {type: 'pugneum', filter: () => generated},
           plain: {
             type,
             filter: () => {
@@ -154,8 +140,7 @@ test('sibling generated filters use the active mixin context without copying its
 
 test('plain filter input has one preflight and one postflight validation', () => {
   const root = {type: 'Block', nodes: [{type: 'Text', val: 'kept'}]};
-  const compilationContext =
-    require('pugneum-error').createCompilationContext();
+  const compilationContext = createCompilationContext();
   const validate = walk.validate;
   let calls = 0;
   walk.validate = function (ast, options) {

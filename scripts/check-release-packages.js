@@ -18,7 +18,6 @@ const packages = Object.freeze([
     'README.md',
     'index.js',
     'package.json',
-    'source-registry.js',
   ]),
   packagePolicy('packages/lexer', 'pugneum-lexer', '2.0.0', [
     'LICENSE.MIT',
@@ -69,11 +68,8 @@ const packages = Object.freeze([
   packagePolicy('packages/walker', 'pugneum-walker', '3.0.0', [
     'LICENSE.MIT',
     'README.md',
-    'clone-graph.js',
-    'filter-fields.js',
     'index.js',
     'mixin-slots.js',
-    'native-error-stack.js',
     'package.json',
   ]),
   packagePolicy('packages/filesystem', 'pugneum-filesystem', '2.0.0', [
@@ -129,11 +125,7 @@ const packages = Object.freeze([
     'LICENSE.MIT',
     'README.md',
     'index.js',
-    'lib/generate.js',
-    'lib/normalize.js',
     'lib/parse.js',
-    'lib/row-context.js',
-    'lib/tagged-cell.js',
     'package.json',
   ]),
   packagePolicy('packages/feed', 'pugneum-feed', '2.0.0', [
@@ -342,7 +334,6 @@ function allCohortDependencies(tarballs) {
 
 function cohortResolutions() {
   return [
-    localResolution('pugneum-walker', 'pugneum-error'),
     localResolution('pugneum-lexer', 'pugneum-error'),
     localResolution('pugneum-parser', 'pugneum-error'),
     localResolution('pugneum-parser', 'pugneum-lexer'),
@@ -408,7 +399,7 @@ function scenarios(tarballs) {
         'pugneum-filesystem',
         'pugneum-walker',
       ]),
-      resolutions: [localResolution('pugneum-walker', 'pugneum-error')],
+      resolutions: [],
     },
     {
       name: 'lexer-minimum',

@@ -84,129 +84,112 @@ test('direct ancestor detachment and attachment fail before replacement callback
 });
 
 test('revisit checks ancestor edits made after the request before invoking new hooks', () => {
-  for (const aliasMode of ['reject', 'per-edge']) {
-    for (const phase of ['before', 'after']) {
-      for (const field of [
-        'list',
-        'member',
-        'definition list',
-        'definition block',
-      ]) {
-        const old = text('old');
-        const fresh = text('fresh');
-        const definition = {name: 'n', block: block(old)};
-        const ast = block({type: 'Footnotes', definitions: [definition]});
-        let visited = false;
-        const hook = (node, replace) => {
-          if (node === fresh) visited = true;
-          if (node !== old) return;
-          replace.revisit(fresh);
-          if (field === 'list') ast.nodes = ast.nodes.slice();
-          else if (field === 'member') ast.nodes[0] = block();
-          else if (field === 'definition list')
-            ast.nodes[0].definitions[0] = {...definition};
-          else definition.block = block();
-        };
-        assert.throws(
-          () =>
-            walk(
-              ast,
-              phase === 'before' ? hook : null,
-              phase === 'after' ? hook : null,
-              {aliasMode},
-            ),
-          structuralError,
-        );
-        assert.equal(visited, false, phase + ' ' + field + ' ' + aliasMode);
-      }
+  for (const phase of ['before', 'after']) {
+    for (const field of [
+      'list',
+      'member',
+      'definition list',
+      'definition block',
+    ]) {
+      const old = text('old');
+      const fresh = text('fresh');
+      const definition = {name: 'n', block: block(old)};
+      const ast = block({type: 'Footnotes', definitions: [definition]});
+      let visited = false;
+      const hook = (node, replace) => {
+        if (node === fresh) visited = true;
+        if (node !== old) return;
+        replace.revisit(fresh);
+        if (field === 'list') ast.nodes = ast.nodes.slice();
+        else if (field === 'member') ast.nodes[0] = block();
+        else if (field === 'definition list')
+          ast.nodes[0].definitions[0] = {...definition};
+        else definition.block = block();
+      };
+      assert.throws(
+        () =>
+          walk(
+            ast,
+            phase === 'before' ? hook : null,
+            phase === 'after' ? hook : null,
+          ),
+        structuralError,
+      );
+      assert.equal(visited, false, phase + ' ' + field);
     }
   }
 });
 
 test('an earlier swap of future siblings fails before a replacement hook can run', () => {
-  for (const aliasMode of ['reject', 'per-edge']) {
-    for (const phase of ['before', 'after']) {
-      for (const field of ['nodes', 'filters', 'definitions', 'splice']) {
-        const names = ['a', 'b', 'c'];
-        let ast, siblings;
-        if (field === 'definitions') {
-          siblings = names.map((name) => ({name, block: block(text(name))}));
-          ast = {type: 'Footnotes', definitions: siblings};
-        } else if (field === 'filters') {
-          siblings = names.map((name) => ({
-            type: 'IncludeFilter',
-            name,
-            attrs: [],
-          }));
-          ast = {
-            type: 'RawInclude',
-            filters: siblings,
-            file: {type: 'FileReference', path: 'input'},
-          };
-        } else {
-          siblings = names.map(text);
-          ast =
-            field === 'splice'
-              ? block(text('splice'))
-              : {type: 'Block', nodes: siblings};
-        }
-        let visitedReplacement = false;
-        const hook = (node, replace) => {
-          const name = node.val || node.name;
-          if (name === 'splice') replace.revisit(siblings);
-          if (name === 'a')
-            [siblings[1], siblings[2]] = [siblings[2], siblings[1]];
-          if (name === 'c')
-            replace.revisit(
-              node.type === 'IncludeFilter'
-                ? {...node, name: 'new'}
-                : text('new'),
-            );
-          if (name === 'new') visitedReplacement = true;
+  for (const phase of ['before', 'after']) {
+    for (const field of ['nodes', 'filters', 'definitions', 'splice']) {
+      const names = ['a', 'b', 'c'];
+      let ast, siblings;
+      if (field === 'definitions') {
+        siblings = names.map((name) => ({name, block: block(text(name))}));
+        ast = {type: 'Footnotes', definitions: siblings};
+      } else if (field === 'filters') {
+        siblings = names.map((name) => ({
+          type: 'IncludeFilter',
+          name,
+          attrs: [],
+        }));
+        ast = {
+          type: 'RawInclude',
+          filters: siblings,
+          file: {type: 'FileReference', path: 'input'},
         };
-        assert.throws(
-          () =>
-            walk(
-              ast,
-              phase === 'before' ? hook : null,
-              phase === 'after' ? hook : null,
-              {aliasMode},
-            ),
-          structuralError,
-        );
-        assert.equal(
-          visitedReplacement,
-          false,
-          [aliasMode, phase, field].join(' '),
-        );
+      } else {
+        siblings = names.map(text);
+        ast =
+          field === 'splice'
+            ? block(text('splice'))
+            : {type: 'Block', nodes: siblings};
       }
+      let visitedReplacement = false;
+      const hook = (node, replace) => {
+        const name = node.val || node.name;
+        if (name === 'splice') replace.revisit(siblings);
+        if (name === 'a')
+          [siblings[1], siblings[2]] = [siblings[2], siblings[1]];
+        if (name === 'c')
+          replace.revisit(
+            node.type === 'IncludeFilter'
+              ? {...node, name: 'new'}
+              : text('new'),
+          );
+        if (name === 'new') visitedReplacement = true;
+      };
+      assert.throws(
+        () =>
+          walk(
+            ast,
+            phase === 'before' ? hook : null,
+            phase === 'after' ? hook : null,
+          ),
+        structuralError,
+      );
+      assert.equal(visitedReplacement, false, [phase, field].join(' '));
     }
   }
 });
 
 test('a revisited splice checks previously visited positions on completion and stop', () => {
-  for (const aliasMode of ['reject', 'per-edge']) {
-    for (const stop of [false, true]) {
-      for (const after of [false, true]) {
-        const inserted = ['a', 'b', 'c', 'd'].map(text);
-        const hook = (node, replace, control) => {
-          if (node.val === 'splice') replace.revisit(inserted);
-          if (node.val === 'c') {
-            [inserted[0], inserted[1]] = [inserted[1], inserted[0]];
-            if (stop) control.stop();
-          }
-        };
-        assert.throws(
-          () =>
-            walk(
-              block(text('splice')),
-              after ? null : hook,
-              after ? hook : null,
-              {aliasMode},
-            ),
-          structuralError,
-        );
-      }
+  for (const stop of [false, true]) {
+    for (const after of [false, true]) {
+      const inserted = ['a', 'b', 'c', 'd'].map(text);
+      const hook = (node, replace, control) => {
+        if (node.val === 'splice') replace.revisit(inserted);
+        if (node.val === 'c') {
+          [inserted[0], inserted[1]] = [inserted[1], inserted[0]];
+          if (stop) control.stop();
+        }
+      };
+      assert.throws(
+        () =>
+          walk(block(text('splice')), after ? null : hook, after ? hook : null),
+        structuralError,
+      );
     }
   }
 });
@@ -243,82 +226,23 @@ test('a controller can reorder and retain children from the outgoing subtree', (
   assert.deepEqual(ast.nodes, [a, b, c]);
 });
 
-for (const aliasMode of ['reject', 'per-edge'])
-  test(`removed subtrees may be edited before a later controller reinserts them (${aliasMode})`, () => {
-    const removed = block(text('old'));
-    const ast = block(removed, text('trigger'));
-    let removedOnce = false;
-    const result = walk(
-      ast,
-      (node, replace) => {
-        if (node === removed && !removedOnce) {
-          removedOnce = true;
-          replace.final([]);
-        } else if (node.val === 'trigger') {
-          removed.nodes = [text('new')];
-          replace.revisit(removed);
-        }
-      },
-      {aliasMode},
-    );
-    assert.equal(result, ast);
-    assert.equal(result.nodes.length, 1);
-    assert.equal(result.nodes[0], removed);
-    assert.equal(removed.nodes[0].val, 'new');
-  });
-
-test('per-edge replacements cannot adopt directly edited live structure', () => {
-  for (const mode of ['final', 'revisit']) {
-    for (const external of [false, true]) {
-      const retained = block(text('old'));
-      const trigger = text('trigger');
-      const ast = external ? block(trigger, retained) : block(retained);
-      assert.throws(
-        () =>
-          walk(
-            ast,
-            (node, replace) => {
-              if (node !== (external ? trigger : ast)) return;
-              retained.nodes.push(text('undetected'));
-              replace[mode](block(retained));
-            },
-            {aliasMode: 'per-edge'},
-          ),
-        structuralError,
-      );
+test(`removed subtrees may be edited before a later controller reinserts them`, () => {
+  const removed = block(text('old'));
+  const ast = block(removed, text('trigger'));
+  let removedOnce = false;
+  const result = walk(ast, (node, replace) => {
+    if (node === removed && !removedOnce) {
+      removedOnce = true;
+      replace.final([]);
+    } else if (node.val === 'trigger') {
+      removed.nodes = [text('new')];
+      replace.revisit(removed);
     }
-  }
-});
-
-test('removing one alias keeps the remaining role and descendants guarded', () => {
-  for (const dualRole of [false, true]) {
-    const shared = tag();
-    shared.name = 'note';
-    const ast = block(
-      shared,
-      text('trigger'),
-      dualRole ? {type: 'Footnotes', definitions: [shared]} : shared,
-    );
-    let removed = false;
-    assert.throws(
-      () =>
-        walk(
-          ast,
-          (node, replace) => {
-            if (node === shared && !removed) {
-              removed = true;
-              replace.final([]);
-            }
-            if (node.val === 'trigger') {
-              shared.block.nodes = [text('illegal')];
-              replace.final(shared);
-            }
-          },
-          {aliasMode: 'per-edge'},
-        ),
-      structuralError,
-    );
-  }
+  });
+  assert.equal(result, ast);
+  assert.equal(result.nodes.length, 1);
+  assert.equal(result.nodes[0], removed);
+  assert.equal(removed.nodes[0].val, 'new');
 });
 
 test('replacement requests transfer structure before the callback returns', () => {
@@ -365,36 +289,6 @@ test('value and metadata edits preserve node and collection identities', () => {
   assert.equal(attr.val, 'changed');
 });
 
-test('per-edge graphs retain guards for shared node and definition roles', () => {
-  for (const clone of [false, true]) {
-    const shared = {
-      ...text('shared'),
-      name: 'note',
-      block: block(text('body')),
-    };
-    const ast = block(shared, text('trigger'), {
-      type: 'Footnotes',
-      definitions: [shared],
-    });
-    let visitedShared;
-    const result = walk(
-      ast,
-      (node, replace) => {
-        if (node.val === 'shared') visitedShared = node;
-        if (node.val === 'trigger') replace.final(visitedShared);
-        if (node.type === 'Block' && node.nodes[0]?.val === 'body')
-          replace.final(block(text('rewritten')));
-      },
-      {aliasMode: 'per-edge', clone},
-    );
-    assert.equal(result.nodes[0], result.nodes[1]);
-    assert.equal(result.nodes[0], result.nodes[2].definitions[0]);
-    assert.equal(result.nodes[0].block.nodes[0].val, 'rewritten');
-    if (clone) assert.equal(shared.block.nodes[0].val, 'body');
-    else assert.equal(result.nodes[0], shared);
-  }
-});
-
 test('structural checks cover branches skipped by pruning or stopping', () => {
   for (const action of ['prune', 'stop']) {
     const skipped = tag();
@@ -428,23 +322,6 @@ test('only traversed dependency attachments belong to the walk', () => {
       assert.equal(ast.ast.nodes[0].val, 'loaded');
     }
   }
-});
-
-test('clone mode diagnoses structural edits without changing input objects', () => {
-  const ast = tag();
-  const original = structuredClone(ast);
-  assert.throws(
-    () =>
-      walk(
-        ast,
-        (node) => {
-          if (node.type === 'Tag') node.block = block();
-        },
-        {clone: true},
-      ),
-    structuralError,
-  );
-  assert.deepEqual(ast, original);
 });
 
 test('replacement-heavy walks do not repeatedly scan the surrounding sibling list', () => {

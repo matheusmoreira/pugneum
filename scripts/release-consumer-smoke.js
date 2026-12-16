@@ -848,16 +848,18 @@ function smokeFacade(feedPresent) {
     'div',
     '  :fragment',
     '    ignored',
+    '  p @[site linked]',
     'references',
     '  site https://example.test/',
   ].join('\n');
   const html = pg.render(source, {
     filename: 'fragment.pg',
     filters: {
-      fragment: {type: 'pugneum', filter: () => 'p @[site linked]'},
+      fragment: {type: 'html', filter: () => '<i>@[site literal]</i>'},
     },
     warnings: [],
   });
+  assert.ok(html.includes('<i>@[site literal]</i>'));
   assert.match(html, /<a href="https:\/\/example\.test\/">linked<\/a>/);
 
   for (const enabled of feedPresent ? [true] : [false, true]) {

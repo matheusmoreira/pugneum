@@ -9,15 +9,9 @@
     "walk"
   ],
   "files": [
-    "clone-graph.js",
-    "filter-fields.js",
     "index.js",
-    "mixin-slots.js",
-    "native-error-stack.js"
+    "mixin-slots.js"
   ],
-  "dependencies": {
-    "pugneum-error": "^3.0.0"
-  },
   "devDependencies": {
     "pugneum-lexer": "^2.0.0",
     "pugneum-parser": "^2.0.0"

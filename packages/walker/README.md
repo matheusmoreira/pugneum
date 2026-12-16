@@ -24,12 +24,8 @@ const walk = require('pugneum-walker');
 Traverse and optionally transform an abstract syntax tree
 returned by the pugneum parser.
 
-By default, descendant changes are made directly on the provided `ast`. Always
-use the return value (`ast = walk(ast, ...)`), however: replacing the root
-changes the returned root reference and cannot update the caller's original
-variable in place. Without a root replacement, the return value is the original
-`ast` object. Set `options.clone` to `true` for a clone-before-walk transaction;
-the returned tree then owns all changes and the input graph stays untouched.
+Walk a fresh mutable tree with one node per position. Edits happen in place.
+Use the return value because a replacement can change the root.
 
 The supported call forms are:
 
@@ -160,32 +156,6 @@ not schema preflight.
 
 `options` can contain the following properties:
 
-- `aliasMode` (`'reject'` or `'per-edge'`): reject shared node/record objects
-  before mutation by default. Use `'per-edge'` only when the caller deliberately
-  owns graph semantics and wants a shared object visited once for every incoming
-  structural edge; a non-idempotent hook will then affect that object repeatedly.
-- `clone` (boolean): clone the complete reachable AST value graph before hooks
-  run and return the transformed clone; default `false`. Prototypes, property
-  descriptors, symbol fields, aliases, and `Buffer` bytes are preserved.
-  Native metadata supports dates, regular expressions, maps, sets, boxed
-  primitives, errors, fixed-size array buffers (including shared buffers),
-  typed arrays and data views. Cloned views share a cloned backing store when
-  the original views share one; bytes remain independent of the input.
-  Native errors and records initialized with `Error.captureStackTrace()` retain
-  captured and assigned stack values across Node.js VM realms. An object-valued
-  stack is cloned with its other references. To clone structured stack traces,
-  have `Error.prepareStackTrace` return plain frame records or strings.
-  Inherited and accessor-backed syntax attachments and list entries are
-  materialized from schema preflight so their contents belong to the clone.
-  A retained source registry and its generated origin table are copied with
-  their aliases. Their filename getters stay lazy and run on the registry
-  that supplied them.
-  Application accessors are copied without invocation. Functions and accessor code retain
-  their identities. Opaque native values such as weak collections, promises,
-  URLs, weak references, V8 CallSite frames, and resizable/growable buffers
-  are unsupported and throw `UNSUPPORTED_CLONE_VALUE` before hooks run.
-  Custom record prototypes are preserved; copying cannot recreate a custom
-  class's private fields.
 - `includeDependencies` (boolean): walk the syntax trees of dependencies (includes and extends); default `false`
 - `locate` (function): supply a diagnostic location for validation resource charges before and after traversal, as in `walk.validate` below.
 - `maxDepth` (integer): maximum total structural edge depth across syntax and
@@ -206,9 +176,8 @@ not schema preflight.
   at the file boundary.
 
 When supplied, `options` must be a non-null, non-array object.
-`aliasMode` must be `'reject'`, `'per-edge'`, or `undefined`; `clone` and
-`includeDependencies` must be booleans or `undefined`; and `parents` must be an
-array or `undefined`. `maxDepth` must be an integer from `0` through `512`.
+When provided, `includeDependencies` must be a boolean and `parents` must be
+an array. `maxDepth` must be an integer from `0` through `512`.
 `compilationContext`, when supplied, must provide the shared
 `charge(resource, amount)` interface from `pugneum-error`; both schema
 preflights then charge `astNodes`, including collection fan-out, so rejecting a
@@ -266,10 +235,7 @@ reachable AST graph before the first hook runs:
 - Under `includeDependencies`, the dependency graph must be
   acyclic. The loader enforces this in the pipeline, and walker preflight
   rejects a direct cycle before hooks run with `kind === 'cycle'`.
-- Mutating walks require a single-owner input tree by default. A shared-node or
-  shared-record diamond fails preflight with `kind === 'alias'`, before any hook
-  can apply a non-idempotent transform twice. `aliasMode: 'per-edge'` is the
-  explicit graph-walking opt-in.
+- A shared node or record fails preflight before any hook runs.
 
 Unknown node types and known nodes whose fields or collection members have the
 wrong shape throw an `ASTValidationError` before hooks can prune or mutate the
@@ -279,19 +245,8 @@ available from that node or its containing record. Its message includes both
 the source location and structural path. A rejected input leaves the AST and
 options untouched.
 
-The walker can preflight package-detectable input and replacement failures, but
-it cannot predict an arbitrary exception thrown by user hook code. Because the
-default contract preserves in-place identity, treat an input AST as
-**discard-only** after such a failure: earlier hook mutations may already be
-visible. Use `clone: true` when the caller needs transactional publication. If
-the walk throws, the original AST graph then remains unchanged; publish only a
-successfully returned clone. This isolation covers the AST value graph, not
-unrelated external state that a hook mutates through its own closure.
-Clone-mode replacement values must not contain objects captured from the
-original input graph, including through metadata, native containers or backing
-stores. Such ingress fails with `INVALID_AST` / `kind: 'ownership'` before
-replacement hooks run. Use objects from the cloned callback tree or fresh
-replacement objects; fresh replacements retain their identity on transfer.
+If a hook fails, earlier changes may already be visible. Discard the tree
+and parse the source again before another walk.
 
 In particular, `Tag.name` and `InterpolatedTag.expr` must begin with an ASCII
 letter. Internal characters may be ASCII letters, digits, underscores, hyphens,

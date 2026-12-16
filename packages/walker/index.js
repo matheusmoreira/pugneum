@@ -1,19 +1,12 @@
-const cloneGraph = require('./clone-graph');
 const AST_SCHEMA_VERSION = 1;
 const activeParentSeeds = new WeakMap();
-const collectValidatedObjects = Symbol.for('pugneum.collectValidatedObjects');
+const collectValidatedObjects = Symbol('collectValidatedObjects');
 const observeStructure = Symbol('observeStructure');
 const validateDependencyASTs = Symbol('validateDependencyASTs');
 const locatedDependency = Symbol('located dependency root');
-const collectValidatedTypes = Symbol.for('pugneum.collectValidatedTypes');
-const collectValidatedFields = Symbol.for('pugneum.collectValidatedFields');
-const collectCloneFields = Symbol.for('pugneum.collectCloneFields');
-const collectSourceRegistries = Symbol.for('pugneum.collectSourceRegistries');
-const retainedSources = Symbol.for('pugneum.sourceRegistry');
-const generatedOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 // The parser permits 256 nested expressions. Each nested element contributes
 // a semantic node plus its Block container, so its deepest valid tree has 512
-// structural edges. Generated-source boundaries use the same ceiling.
+// structural edges.
 const MAX_AST_DEPTH = 512;
 const tagNamePattern = /^[A-Za-z](?:[-:A-Za-z0-9_]*[A-Za-z0-9_])?$/;
 
@@ -53,7 +46,7 @@ walkAST.MAX_AST_DEPTH = MAX_AST_DEPTH;
  * Depth-first traversal of a pugneum AST with before/after hooks.
  *
  * Used internally by the loader, linker, and filterer, and published as a
- * reusable utility. The AST is mutated in place unless `options.clone` is true.
+ * reusable utility. The AST is mutated in place.
  *
  * Arguments
  *   walkAST(ast, before, after, options)
@@ -98,10 +91,8 @@ function walkAST(ast, before, after, options) {
   }
   assertHook('before', before);
   assertHook('after', after);
-  const rootFields = new WeakMap();
-  assertRootNode(ast, rootFields);
+  assertRootNode(ast);
   options = normalizeOptions(options);
-  const cloneFields = options.clone ? rootFields : undefined;
   const context = createWalkContext(options);
   context.ancestors = new Map();
   for (const parent of context.parentSeed || context.parents) {
@@ -109,54 +100,18 @@ function walkAST(ast, before, after, options) {
   }
   context.stopped = false;
   context.control = createTraversalControl(context);
-  context.ownedObjects =
-    context.aliasMode === 'reject' ? new WeakSet() : undefined;
+  context.ownedObjects = new WeakSet();
   context.structures = {nodes: new WeakMap(), definitions: new WeakMap()};
-  const sourceRegistries = context.clone ? new WeakSet() : undefined;
   const locate = options.locate;
-  const observer = options[collectValidatedObjects];
-  const owned = context.clone ? undefined : context.ownedObjects;
   validateAST(ast, {
-    [collectCloneFields]: cloneFields,
-    [collectSourceRegistries]: sourceRegistries,
-    allowAliases: context.aliasMode === 'per-edge',
-    [collectValidatedObjects]:
-      observer && owned
-        ? {
-            add(record, role, parent) {
-              owned.add(record);
-              observer.add(record, role, parent);
-            },
-          }
-        : observer || owned,
+    allowAliases: false,
+    [collectValidatedObjects]: context.ownedObjects,
     compilationContext: context.compilationContext,
     locate,
     maxDepth: context.maxDepth,
     [validateDependencyASTs]: context.includeDependencies,
-    [observeStructure]: context.clone
-      ? undefined
-      : structuralObserver(context, context.structures),
+    [observeStructure]: structuralObserver(context, context.structures),
   });
-  if (context.clone) {
-    context.sourceCopies = new Map();
-    ast = cloneGraph(ast, {
-      copies: context.sourceCopies,
-      sourceRegistries,
-      materialize: (record) =>
-        cloneGraph.materializedFields(record, cloneFields),
-    });
-    validateAST(ast, {
-      allowAliases: context.aliasMode === 'per-edge',
-      compilationContext: context.compilationContext,
-      locate,
-      maxDepth: context.maxDepth,
-      [collectValidatedObjects]: context.ownedObjects,
-      [validateDependencyASTs]: context.includeDependencies,
-      [observeStructure]: structuralObserver(context, context.structures),
-    });
-  }
-  if (context.aliasMode === 'per-edge')
-    context.liveStructures = createLiveStructures(context, ast);
 
   let result;
   if (!context.callerParents) {
@@ -191,7 +146,7 @@ function walkAST(ast, before, after, options) {
   // Check pruned/stopped branches too. Direct value edits are allowed, but
   // owned attachments must still match the last controller-managed structure.
   validateAST(result, {
-    allowAliases: context.aliasMode === 'per-edge',
+    allowAliases: false,
     allowRootArray: Array.isArray(result),
     compilationContext: context.compilationContext,
     locate,
@@ -427,8 +382,6 @@ function invokeHook(
     } else if (context.structures.nodes.has(context.currentAncestor)) {
       assertStructure(context, context.currentAncestor, false);
     }
-    if (context.sourceCopies)
-      assertIsolatedReplacement(replacement, context.sourceCopies);
     if (isSelfReplacement(ast, replacement, attachment.arrayAllowed)) {
       request = {kind: 'self', value: ast};
       return;
@@ -468,40 +421,6 @@ function invokeHook(
   }
 }
 
-function assertIsolatedReplacement(replacement, sourceCopies, schemaFields) {
-  const pending = [replacement];
-  const seen = new WeakSet();
-  const checkedPrototypes = new WeakSet();
-  const inheritedData = new WeakMap();
-  while (pending.length) {
-    const value = pending.pop();
-    if (value === null || typeof value !== 'object' || seen.has(value))
-      continue;
-    for (
-      let receiver = value;
-      receiver !== null && !checkedPrototypes.has(receiver);
-      receiver = Object.getPrototypeOf(receiver)
-    ) {
-      if (sourceCopies.has(receiver))
-        throw invalidAST(
-          'ownership',
-          '$',
-          'clone-mode replacements cannot contain objects from the original input graph',
-          receiver,
-        );
-      checkedPrototypes.add(receiver);
-    }
-    seen.add(value);
-    // Validation follows effective syntax edges, including inherited fields and
-    // accessor-backed list entries. Those edges own objects just as data
-    // descriptors do; unrelated application accessors remain lazy.
-    const fields = schemaFields?.get(value);
-    if (fields) for (const item of fields.values()) pending.push(item);
-    for (const child of cloneGraph.objectReferences(value, inheritedData))
-      pending.push(child);
-  }
-}
-
 function applyReplacementRequest(
   request,
   ast,
@@ -510,22 +429,6 @@ function applyReplacementRequest(
   context,
   attachment,
 ) {
-  if (request && context.sourceCopies) {
-    // A getter (including one newly installed by the hook) can now expose a
-    // different subtree. Read the current effective graph before transfer.
-    const state = {fields: new WeakMap(), sourceRegistries: new WeakSet()};
-    const roots = [];
-    if (Array.isArray(request.value)) {
-      for (let index = 0; index < request.value.length; index++)
-        roots.push(readEdge(request.value, String(index), state));
-    } else roots.push(request.value);
-    collectEffectiveCloneFields(roots, state);
-    assertIsolatedReplacement(
-      request.value,
-      context.sourceCopies,
-      state.fields,
-    );
-  }
   if (!request || request.kind === 'self') {
     return {applied: false};
   }
@@ -577,38 +480,26 @@ function validateReplacement(
     );
   }
   const outgoing = collectASTObjects(ast, context, currentDepth);
-  let incoming;
+  const incoming = new Set();
   const structures = {nodes: new Map(), definitions: new Map()};
-  const schemaFields = context.sourceCopies ? new WeakMap() : undefined;
-  let forbiddenNodes = forbiddenReplacementNodes;
-  if (context.ownedObjects) incoming = createObjectCollection();
-  if (context.ownedObjects || context.sourceCopies) {
-    forbiddenNodes = {
-      has(value) {
-        return (
-          forbiddenReplacementNodes.has(value) ||
-          context.sourceCopies?.has(value) ||
-          (context.ownedObjects?.has(value) && !outgoing.has(value))
-        );
-      },
-    };
-  }
+  const forbiddenNodes = {
+    has(value) {
+      return (
+        forbiddenReplacementNodes.has(value) ||
+        (context.ownedObjects.has(value) && !outgoing.has(value))
+      );
+    },
+  };
   validateAST(replacement, {
-    allowAliases: context.aliasMode === 'per-edge',
+    allowAliases: false,
     allowRootArray: isArray,
     forbiddenNodes,
     maxDepth: context.maxDepth - currentDepth,
     [collectValidatedObjects]: incoming,
-    [collectCloneFields]: schemaFields,
-    [collectSourceRegistries]: schemaFields ? new WeakSet() : undefined,
     [validateDependencyASTs]: context.includeDependencies,
     [observeStructure]: structuralObserver(context, structures),
   });
-  if (context.sourceCopies)
-    assertIsolatedReplacement(replacement, context.sourceCopies, schemaFields);
   const ownership = {
-    original: ast,
-    replacement,
     incoming,
     outgoing,
     structures,
@@ -631,9 +522,9 @@ function validateReplacement(
 }
 
 function collectASTObjects(ast, context, currentDepth) {
-  const objects = createObjectCollection();
+  const objects = new Set();
   validateAST(ast, {
-    allowAliases: context.aliasMode === 'per-edge',
+    allowAliases: false,
     maxDepth: context.maxDepth - currentDepth,
     [collectValidatedObjects]: objects,
     [validateDependencyASTs]: context.includeDependencies,
@@ -642,90 +533,17 @@ function collectASTObjects(ast, context, currentDepth) {
   return objects;
 }
 
-function createObjectCollection() {
-  const seen = new WeakSet();
-  const values = [];
-  return {
-    add(value) {
-      if (seen.has(value)) return;
-      seen.add(value);
-      values.push(value);
-    },
-    has(value) {
-      return seen.has(value);
-    },
-    values,
-  };
-}
-
 function updateOwnership(context, ownership) {
-  if (context.liveStructures) context.liveStructures.remove(ownership.original);
-  if (context.ownedObjects) {
-    for (const value of ownership.outgoing.values) {
-      context.ownedObjects.delete(value);
-      context.structures.nodes.delete(value);
-      context.structures.definitions.delete(value);
-    }
-    for (const value of ownership.incoming.values) {
-      context.ownedObjects.add(value);
-    }
+  for (const value of ownership.outgoing) {
+    context.ownedObjects.delete(value);
+    context.structures.nodes.delete(value);
+    context.structures.definitions.delete(value);
   }
+  for (const value of ownership.incoming) context.ownedObjects.add(value);
   for (const kind of ['nodes', 'definitions']) {
     for (const [value, snapshot] of ownership.structures[kind])
       context.structures[kind].set(value, snapshot);
   }
-  if (context.liveStructures) {
-    for (const node of ownership.roots || [ownership.replacement])
-      context.liveStructures.add(node);
-  }
-}
-
-// Alias mode tracks live incoming edges independently from the single-owner
-// policy. Count node and definition roles separately: each active role owns
-// its outgoing edges once, however many paths reach that role.
-function createLiveStructures(context, root) {
-  const counts = {nodes: new WeakMap(), definitions: new WeakMap()};
-  function edges(snapshot, callback, onlyField, replacement) {
-    for (const entry of snapshot?.fields || []) {
-      if (onlyField !== undefined && entry.field !== onlyField) continue;
-      let kind;
-      if (entry.field === 'definitions' && snapshot.type === 'Footnotes')
-        kind = 'definitions';
-      else if (
-        ['nodes', 'filters', 'block', 'file', 'ast'].includes(entry.field)
-      )
-        kind = 'nodes';
-      else continue;
-      const value = onlyField === undefined ? entry.value : replacement;
-      for (const child of Array.isArray(value) ? value : [value])
-        if (child != null) callback(child, kind);
-    }
-  }
-  function add(node, kind = 'nodes') {
-    const count = counts[kind].get(node) || 0;
-    counts[kind].set(node, count + 1);
-    if (!count) edges(context.structures[kind].get(node), add);
-  }
-  function remove(node, kind = 'nodes') {
-    const count = counts[kind].get(node);
-    if (count > 1) counts[kind].set(node, count - 1);
-    else {
-      counts[kind].delete(node);
-      const snapshot = context.structures[kind].get(node);
-      context.structures[kind].delete(node);
-      edges(snapshot, remove);
-    }
-  }
-  add(root);
-  return {
-    add,
-    remove,
-    has: (node, kind) => counts[kind].has(node),
-    edit(snapshot, field, oldValue, newValue) {
-      edges(snapshot, remove, field, oldValue);
-      edges(snapshot, add, field, newValue);
-    },
-  };
 }
 
 function isSelfReplacement(ast, replacement, arrayAllowed) {
@@ -865,12 +683,9 @@ function walkRequiredChild(
 function commitAttachment(parent, field, value, context, definition = false) {
   assertStructure(context, parent, true, definition);
   if (parent[field] === value) return;
-  const snapshots = Object.entries(context.structures)
-    .map(([kind, structures]) => [kind, structures.get(parent)])
-    .filter(([, snapshot]) =>
-      snapshot?.fields?.some((entry) => entry.field === field),
-    );
-  for (const [, snapshot] of snapshots) assertSnapshot(parent, snapshot);
+  const snapshot = (
+    definition ? context.structures.definitions : context.structures.nodes
+  ).get(parent);
   if (!Reflect.set(parent, field, value) || parent[field] !== value) {
     throw invalidAST(
       'attachment',
@@ -879,17 +694,9 @@ function commitAttachment(parent, field, value, context, definition = false) {
       parent,
     );
   }
-  for (const [kind, snapshot] of snapshots) {
-    const entry = snapshot.fields.find((entry) => entry.field === field);
-    if (
-      context.liveStructures &&
-      kind !== (definition ? 'definitions' : 'nodes') &&
-      context.liveStructures.has(parent, kind)
-    )
-      context.liveStructures.edit(snapshot, field, entry.value, value);
-    entry.value = value;
-    entry.items = Array.isArray(value) ? value.slice() : null;
-  }
+  const entry = snapshot.fields.find((entry) => entry.field === field);
+  entry.value = value;
+  entry.items = Array.isArray(value) ? value.slice() : null;
 }
 
 // Only schema-owned edges are guarded. Scalar values, arbitrary metadata, and
@@ -930,12 +737,7 @@ function structuralFields(node, includeDependencies) {
 function structuralObserver(context, snapshots) {
   function observe(node, path, fields, kind) {
     const current = context.structures[kind].get(node);
-    if (
-      current &&
-      (context.ownedObjects?.has(node) ||
-        context.liveStructures?.has(node, kind))
-    )
-      assertSnapshot(node, current);
+    if (current) assertSnapshot(node, current);
     let snapshot = snapshots[kind].get(node);
     if (!snapshot) {
       snapshot = {path, type: undefined, fields: null};
@@ -1075,18 +877,10 @@ function normalizeOptions(options) {
       'options.includeDependencies must be a boolean or undefined',
     );
   }
-  if (
-    options.aliasMode !== undefined &&
-    options.aliasMode !== 'reject' &&
-    options.aliasMode !== 'per-edge'
-  ) {
+  if (options.aliasMode !== undefined || options.clone !== undefined)
     throw new TypeError(
-      'options.aliasMode must be "reject", "per-edge", or undefined',
+      'Walk a fresh tree with one node per position. clone and aliasMode are no longer supported.',
     );
-  }
-  if (options.clone !== undefined && typeof options.clone !== 'boolean') {
-    throw new TypeError('options.clone must be a boolean or undefined');
-  }
   if (options.parents !== undefined && !Array.isArray(options.parents)) {
     throw new TypeError('options.parents must be an array or undefined');
   }
@@ -1113,8 +907,6 @@ function normalizeOptions(options) {
 }
 
 function createWalkContext(options) {
-  const aliasMode = options.aliasMode || 'reject';
-  const clone = options.clone === true;
   const compilationContext = options.compilationContext;
   const includeDependencies = options.includeDependencies === true;
   const maxDepth =
@@ -1122,8 +914,6 @@ function createWalkContext(options) {
   const callerParents = options.parents;
   if (callerParents === undefined) {
     return {
-      aliasMode,
-      clone,
       compilationContext,
       includeDependencies,
       maxDepth,
@@ -1138,8 +928,6 @@ function createWalkContext(options) {
   // nearest-first ancestry; reentry suspends the outer frames in walkAST.
   if (!Object.isExtensible(callerParents)) {
     return {
-      aliasMode,
-      clone,
       compilationContext,
       includeDependencies,
       maxDepth,
@@ -1151,9 +939,7 @@ function createWalkContext(options) {
   const activeSeed = activeParentSeeds.get(callerParents);
   if (activeSeed) {
     return {
-      aliasMode,
       callerParents,
-      clone,
       compilationContext,
       includeDependencies,
       maxDepth,
@@ -1164,9 +950,7 @@ function createWalkContext(options) {
     };
   }
   return {
-    aliasMode,
     callerParents,
-    clone,
     compilationContext,
     includeDependencies,
     maxDepth,
@@ -1192,11 +976,8 @@ function rootAttachment(ast, context) {
   return {arrayAllowed: false, expectedType: null};
 }
 
-function assertRootNode(ast, fields) {
-  if (
-    !isNode(ast) ||
-    typeof cloneGraph.readField(ast, 'type', fields) !== 'string'
-  ) {
+function assertRootNode(ast) {
+  if (!isNode(ast) || typeof ast.type !== 'string') {
     throw new TypeError('ast must be a single node object with a string type');
   }
 }
@@ -1213,7 +994,7 @@ function assertField(node, field, ok, expected) {
 }
 
 // Validate a complete AST graph without recursively consuming the JavaScript
-// call stack. Replacements and generated Pugneum use the same validator.
+// call stack. Replacements use the same validator.
 // Structural aliases are accepted by default. Cycles are always invalid.
 // Callers that require single-owner tree data can set allowAliases to false.
 function validateAST(ast, options) {
@@ -1223,7 +1004,6 @@ function validateAST(ast, options) {
   const allowedTypes = options.allowedTypes;
   const compilationContext = options.compilationContext;
   const locate = options.locate;
-  const typeCollector = options[collectValidatedTypes];
   const objectCollector = options[collectValidatedObjects];
   const structureObserver = options[observeStructure];
   const forbiddenNodes = options.forbiddenNodes;
@@ -1253,11 +1033,6 @@ function validateAST(ast, options) {
   ) {
     throw new TypeError('validateAST forbiddenNodes must provide has(node)');
   }
-  if (typeCollector !== undefined && typeof typeCollector.set !== 'function') {
-    throw new TypeError(
-      'validateAST type collector must provide set(node, type)',
-    );
-  }
   if (
     compilationContext !== undefined &&
     (!compilationContext || typeof compilationContext.charge !== 'function')
@@ -1280,18 +1055,10 @@ function validateAST(ast, options) {
   const active = new WeakSet();
   const completed = new WeakMap();
   const recordObjects = new WeakSet();
-  const cloneFields = options[collectCloneFields];
   const validationState = {
     active,
     allowAliases,
     objectCollector,
-    // Cache values read by validation independently of the extra fields a
-    // graph copy needs, such as the opaque members of an optional list.
-    fields: cloneFields || options[collectValidatedFields],
-    cloneFields,
-    sourceRegistries: options[collectSourceRegistries],
-    deferredRoots:
-      cloneFields && options[validateDependencyASTs] === false ? [] : undefined,
     completed,
     forbiddenNodes,
     validateDependencyASTs: options[validateDependencyASTs] !== false,
@@ -1299,14 +1066,10 @@ function validateAST(ast, options) {
     structureObserver,
   };
   const stack = [];
-  for (
-    let index = readEdge(roots, 'length', validationState) - 1;
-    index >= 0;
-    index--
-  ) {
+  for (let index = roots.length - 1; index >= 0; index--) {
     stack.push({
       depth: 0,
-      node: readEdge(roots, String(index), validationState),
+      node: roots[index],
       path: Array.isArray(ast) ? '$[' + index + ']' : '$',
     });
   }
@@ -1336,10 +1099,9 @@ function validateAST(ast, options) {
       }
       let location;
       if (compilationContext) {
-        const coordinates =
-          validationState.fields || !locate
-            ? validationLocation(node, validationState)
-            : node;
+        const coordinates = !locate
+          ? validationLocation(node, validationState)
+          : node;
         location = locate
           ? locate(node, coordinates, entry.parent?.node)
           : coordinates;
@@ -1397,7 +1159,7 @@ function validateAST(ast, options) {
           );
         }
       }
-      const type = entry.type ?? readEdge(node, 'type', validationState);
+      const type = entry.type ?? node.type;
       if (typeof type !== 'string' || !knownNodeTypes.has(type)) {
         throw validationError(
           validationState,
@@ -1420,7 +1182,6 @@ function validateAST(ast, options) {
       }
 
       entry.type = type;
-      objectCollector?.occurrence?.(entry, type);
 
       // Reuse a completed subtree only for the same accepted schema and an
       // already-checked depth. A typed alias may require a different schema.
@@ -1450,7 +1211,6 @@ function validateAST(ast, options) {
       }
 
       if (structureObserver) structureObserver.node(node, entry.path);
-      if (typeCollector) typeCollector.set(node, type);
       if (objectCollector) objectCollector.add(node, type, entry.parent?.node);
       active.add(node);
       const children = validateNodeShape(
@@ -1485,11 +1245,7 @@ function validateAST(ast, options) {
           );
         if (frame.dependencyFile) {
           try {
-            const path = readEdge(
-              frame.dependencyFile,
-              'fullPath',
-              validationState,
-            );
+            const path = frame.dependencyFile.fullPath;
             if (typeof path === 'string') filename = path;
           } catch {
             // A location provider cannot supersede the original schema error.
@@ -1507,119 +1263,21 @@ function validateAST(ast, options) {
       }
       for (const location of locations) failure.inheritLocation(location);
     }
-    objectCollector?.invalid?.(failure, entry);
     throw failure;
   }
-  if (validationState.deferredRoots?.length)
-    collectEffectiveCloneFields(validationState.deferredRoots, validationState);
-  if (validationState.cloneFields)
-    cloneGraph.retainObservedData(validationState.cloneFields);
   return ast;
 }
-
-const deferredScalars = {
-  Block: ['isFootnoteBody'],
-  NamedBlock: ['name', 'mode'],
-  Filter: ['name'],
-  Mixin: ['name', 'call', 'usesNamedBlocks', 'usesUnnamedBlock'],
-  Tag: ['name', 'isInline', 'selfClosing'],
-  InterpolatedTag: ['expr', 'isInline', 'selfClosing'],
-  BlockComment: ['val', 'buffer'],
-  Comment: ['val', 'buffer'],
-  IncludeFilter: ['name'],
-  ReferenceLink: ['name'],
-  ReferenceImage: ['name'],
-  FootnoteRef: ['name'],
-  Given: ['name'],
-  Text: ['val', 'isFootnoteSeparator'],
-  Variable: ['name'],
-  FileReference: ['path'],
-  Attribute: ['name', 'val'],
-  MixinParameter: ['name', 'default'],
-  FootnoteDefinition: ['name'],
-  ReferenceDefinition: ['name', 'url', 'defaultText'],
-};
-
-function hasLocationSchema(role) {
-  return role !== 'MixinParameter';
-}
-
-// Unvisited dependency syntax still belongs to the clone. Follow its effective
-// edges without requiring it to pass the selected walk's shape/depth checks.
-function collectEffectiveCloneFields(pending, state) {
-  const seen = new WeakSet();
-  function captureScalars(record, role) {
-    if (hasLocationSchema(role)) {
-      for (const key of ['filename', 'line', 'column'])
-        readEdge(record, key, state);
-    }
-    for (const key of deferredScalars[role] || []) readEdge(record, key, state);
-  }
-  while (pending.length) {
-    const node = pending.pop();
-    if (!isNode(node) || seen.has(node)) continue;
-    seen.add(node);
-    const type = readEdge(node, 'type', state);
-    if (!knownNodeTypes.has(type)) continue;
-    captureSourceRegistry(node, state);
-    captureScalars(node, type);
-    let fields =
-      type === 'FileReference'
-        ? dependencyFields
-        : type === 'Mixin'
-        ? mixinDefinitionFields
-        : nodeStructureFields[type] || typeFields;
-    if (type === 'Tag' || type === 'InterpolatedTag' || type === 'Mixin')
-      fields = [...fields, 'attributeBlocks'];
-    for (const field of fields) {
-      if (field === 'type' || field === 'call') continue;
-      const edge = readEdge(node, field, state);
-      if (Array.isArray(edge)) {
-        for (
-          let index = 0, length = readEdge(edge, 'length', state);
-          index < length;
-          index++
-        ) {
-          const item = readEdge(edge, String(index), state);
-          if (field === 'nodes' || field === 'filters') pending.push(item);
-          else if (isNode(item)) {
-            if (field === 'attrs') captureScalars(item, 'Attribute');
-            if (field === 'args' && !readEdge(node, 'call', state))
-              captureScalars(item, 'MixinParameter');
-            if (field === 'definitions') {
-              if (type === 'Footnotes') {
-                captureScalars(item, 'FootnoteDefinition');
-                pending.push(readEdge(item, 'block', state));
-              } else captureScalars(item, 'ReferenceDefinition');
-            }
-          }
-        }
-      } else if (field === 'ast' || field === 'block' || field === 'file') {
-        pending.push(edge);
-      }
-    }
-  }
-}
-
 function currentOccurrence(node, state) {
   if (state?.record?.node === node) return state?.record;
   if (state?.entry?.node === node) return state?.entry;
 }
 
 function readCoordinate(node, field, state, occurrence) {
-  if (!occurrence) return readEdge(node, field, state);
-  // An accepted object can occur in several schema roles. Diagnostics belong
-  // to the current occurrence even when ownership retains the first value.
+  if (!occurrence) return node[field];
+  // Reuse coordinates when reporting an error on this occurrence.
   const coordinates = (occurrence.coordinates ??= {});
   if (!Object.hasOwn(coordinates, field)) {
-    let fields = state.fields;
-    if (fields) {
-      const owners = (state.coordinateOwners ??= new WeakMap());
-      const first = owners.get(node);
-      if (!first) owners.set(node, occurrence);
-      else if (first !== occurrence) fields = undefined;
-    }
-    coordinates[field] = cloneGraph.readField(node, field, fields);
+    coordinates[field] = node[field];
   }
   return coordinates[field];
 }
@@ -1667,8 +1325,8 @@ function validationArrayWork(node, type, state) {
 
   let work = 0;
   for (const field of fields) {
-    const value = readEdge(node, field, state);
-    if (Array.isArray(value)) work += readEdge(value, 'length', state);
+    const value = node[field];
+    if (Array.isArray(value)) work += value.length;
   }
   return work;
 }
@@ -1676,7 +1334,6 @@ function validationArrayWork(node, type, state) {
 function validateNodeShape(node, type, path, state) {
   state.nodeType = type;
   const children = [];
-  captureSourceRegistry(node, state);
   validateLocation(node, path, state);
   switch (type) {
     case 'Block':
@@ -1685,11 +1342,7 @@ function validateNodeShape(node, type, path, state) {
       break;
     case 'NamedBlock':
       expectString(node, 'name', path, state);
-      if (
-        !['replace', 'append', 'prepend'].includes(
-          readEdge(node, 'mode', state),
-        )
-      ) {
+      if (!['replace', 'append', 'prepend'].includes(node.mode)) {
         throw invalidField(
           state,
           node,
@@ -1703,17 +1356,17 @@ function validateNodeShape(node, type, path, state) {
     case 'Filter':
       expectString(node, 'name', path, state);
       validateAttributes(node, 'attrs', path, state);
-      if (readEdge(node, 'block', state) != null)
+      if (node.block != null)
         addTypedNode(node, 'block', 'Block', path, children, state);
       break;
     case 'Mixin': {
       expectString(node, 'name', path, state);
-      const call = readEdge(node, 'call', state);
+      const call = node.call;
       if (typeof call !== 'boolean') {
         throw invalidField(state, node, 'call', path, 'a boolean');
       }
       validateMixinArguments(node, call, path, state);
-      if (readEdge(node, 'block', state) == null) {
+      if (node.block == null) {
         if (!call) {
           throw invalidField(state, node, 'block', path, 'a node object');
         }
@@ -1795,18 +1448,15 @@ function validateNodeShape(node, type, path, state) {
       break;
     case 'FileReference': {
       expectString(node, 'path', path, state);
-      const dependency = readAttachment(node, 'ast', state);
+      const dependency = node.ast;
       if (dependency != null) {
-        if (
-          !isNode(dependency) ||
-          readEdge(dependency, 'type', state) !== 'Block'
-        ) {
+        if (!isNode(dependency) || dependency.type !== 'Block') {
           const location = isNode(dependency)
             ? errorLocation(dependency, state)
             : {};
           if (!location.filename) {
             try {
-              const target = readEdge(node, 'fullPath', state);
+              const target = node.fullPath;
               if (typeof target === 'string' && target)
                 location.filename = target;
             } catch {
@@ -1835,7 +1485,7 @@ function validateNodeShape(node, type, path, state) {
             path: path + '.ast',
             dependencyFile: node,
           });
-        } else state.deferredRoots?.push(dependency);
+        }
       }
       break;
     }
@@ -1847,40 +1497,11 @@ function validateNodeShape(node, type, path, state) {
   return children;
 }
 
-function captureSourceRegistry(node, state) {
-  if (!state.sourceRegistries) return;
-  // The absence of either edge is also an accepted value. A subsequent
-  // getter can install it before ownership copying begins.
-  const registry = readEdge(node, retainedSources, state);
-  if (!isNode(registry)) return;
-  // This map may already supply another registry's origins. Let the field
-  // cache decide whether its own table has been read.
-  state.sourceRegistries.add(registry);
-  // Only an own table registers origins. An inherited provider is metadata.
-  const origins = readEdge(registry, generatedOrigins, state, {own: true});
-  if (isNode(origins)) state.sourceRegistries.add(origins);
-}
-
-// Preflight records the actual inherited or accessor-backed edges it follows.
-// A transaction can then copy those objects with their metadata aliases while
-// ordinary data descriptors and unrelated application getters stay intact.
-function readEdge(record, key, state, options) {
-  return cloneGraph.readField(record, key, state.fields, options);
-}
-
-// A validated list is an attachment even when it has no members. Expose its
-// incoming field alongside single-child fields to phases projecting aliases.
-function readAttachment(record, field, state) {
-  const value = readEdge(record, field, state);
-  if (value != null) state.objectCollector?.attachment?.(record, field);
-  return value;
-}
-
 function addNode(node, field, path, children, state, expectedType) {
-  const child = readAttachment(node, field, state);
+  const child = node[field];
   if (!isNode(child))
     throw invalidField(state, node, field, path, 'a node object');
-  if (expectedType && readEdge(child, 'type', state) !== expectedType) {
+  if (expectedType && child.type !== expectedType) {
     throw invalidField(state, node, field, path, 'a ' + expectedType + ' node');
   }
   children.push({
@@ -1896,22 +1517,14 @@ function addTypedNode(node, field, type, path, children, state) {
 }
 
 function addOptionalNode(node, field, path, children, state) {
-  if (readEdge(node, field, state) != null)
-    addNode(node, field, path, children, state);
+  if (node[field] != null) addNode(node, field, path, children, state);
 }
 
 function addNodeArray(node, field, path, children, state, expectedType) {
   const values = expectArray(node, field, path, state);
-  for (
-    let index = 0, length = readEdge(values, 'length', state);
-    index < length;
-    index++
-  ) {
-    const child = readEdge(values, String(index), state);
-    if (
-      !isNode(child) ||
-      (expectedType && readEdge(child, 'type', state) !== expectedType)
-    ) {
+  for (let index = 0, length = values.length; index < length; index++) {
+    const child = values[index];
+    if (!isNode(child) || (expectedType && child.type !== expectedType)) {
       throw validationError(
         state,
         'shape',
@@ -1935,12 +1548,8 @@ function addNodeArray(node, field, path, children, state, expectedType) {
 
 function validateAttributes(node, field, path, state) {
   const attrs = expectArray(node, field, path, state);
-  for (
-    let index = 0, length = readEdge(attrs, 'length', state);
-    index < length;
-    index++
-  ) {
-    const attr = readEdge(attrs, String(index), state);
+  for (let index = 0, length = attrs.length; index < length; index++) {
+    const attr = attrs[index];
     const attrPath = path + '.' + field + '[' + index + ']';
     validateRecord(
       attr,
@@ -1953,7 +1562,7 @@ function validateAttributes(node, field, path, state) {
       index,
     );
     validateLocation(attr, attrPath, state);
-    if (typeof readEdge(attr, 'name', state) !== 'string') {
+    if (typeof attr.name !== 'string') {
       throw validationError(
         state,
         'shape',
@@ -1962,7 +1571,7 @@ function validateAttributes(node, field, path, state) {
         attr,
       );
     }
-    const val = readEdge(attr, 'val', state);
+    const val = attr.val;
     if (typeof val !== 'string' && val !== true) {
       throw validationError(
         state,
@@ -1976,18 +1585,13 @@ function validateAttributes(node, field, path, state) {
 }
 
 function validateOptionalAttributes(node, field, path, state) {
-  if (readEdge(node, field, state) !== undefined)
-    validateAttributes(node, field, path, state);
+  if (node[field] !== undefined) validateAttributes(node, field, path, state);
 }
 
 function validateMixinArguments(node, call, path, state) {
   const args = expectArray(node, 'args', path, state);
-  for (
-    let index = 0, length = readEdge(args, 'length', state);
-    index < length;
-    index++
-  ) {
-    const argument = readEdge(args, String(index), state);
+  for (let index = 0, length = args.length; index < length; index++) {
+    const argument = args[index];
     const argumentPath = path + '.args[' + index + ']';
     if (call) {
       if (typeof argument !== 'string') {
@@ -2010,7 +1614,7 @@ function validateMixinArguments(node, call, path, state) {
       node,
       'MixinParameter',
     );
-    if (typeof readEdge(argument, 'name', state) !== 'string') {
+    if (typeof argument.name !== 'string') {
       throw validationError(
         state,
         'shape',
@@ -2019,7 +1623,7 @@ function validateMixinArguments(node, call, path, state) {
         argument,
       );
     }
-    const fallback = readEdge(argument, 'default', state);
+    const fallback = argument.default;
     if (fallback !== undefined && typeof fallback !== 'string') {
       throw validationError(
         state,
@@ -2034,12 +1638,8 @@ function validateMixinArguments(node, call, path, state) {
 
 function validateFootnoteDefinitions(node, path, children, state) {
   const definitions = expectArray(node, 'definitions', path, state);
-  for (
-    let index = 0, length = readEdge(definitions, 'length', state);
-    index < length;
-    index++
-  ) {
-    const definition = readEdge(definitions, String(index), state);
+  for (let index = 0, length = definitions.length; index < length; index++) {
+    const definition = definitions[index];
     const definitionPath = path + '.definitions[' + index + ']';
     validateRecord(
       definition,
@@ -2052,7 +1652,7 @@ function validateFootnoteDefinitions(node, path, children, state) {
     if (state.structureObserver)
       state.structureObserver.definition(definition, definitionPath);
     validateLocation(definition, definitionPath, state);
-    if (typeof readEdge(definition, 'name', state) !== 'string') {
+    if (typeof definition.name !== 'string') {
       throw validationError(
         state,
         'shape',
@@ -2061,8 +1661,8 @@ function validateFootnoteDefinitions(node, path, children, state) {
         definition,
       );
     }
-    const body = readAttachment(definition, 'block', state);
-    if (!isNode(body) || readEdge(body, 'type', state) !== 'Block') {
+    const body = definition.block;
+    if (!isNode(body) || body.type !== 'Block') {
       throw validationError(
         state,
         'shape',
@@ -2084,12 +1684,8 @@ function validateFootnoteDefinitions(node, path, children, state) {
 
 function validateReferenceDefinitions(node, path, state) {
   const definitions = expectArray(node, 'definitions', path, state);
-  for (
-    let index = 0, length = readEdge(definitions, 'length', state);
-    index < length;
-    index++
-  ) {
-    const definition = readEdge(definitions, String(index), state);
+  for (let index = 0, length = definitions.length; index < length; index++) {
+    const definition = definitions[index];
     const definitionPath = path + '.definitions[' + index + ']';
     validateRecord(
       definition,
@@ -2100,7 +1696,7 @@ function validateReferenceDefinitions(node, path, state) {
       'ReferenceDefinition',
     );
     validateLocation(definition, definitionPath, state);
-    if (typeof readEdge(definition, 'name', state) !== 'string') {
+    if (typeof definition.name !== 'string') {
       throw validationError(
         state,
         'shape',
@@ -2109,7 +1705,7 @@ function validateReferenceDefinitions(node, path, state) {
         definition,
       );
     }
-    if (typeof readEdge(definition, 'url', state) !== 'string') {
+    if (typeof definition.url !== 'string') {
       throw validationError(
         state,
         'shape',
@@ -2118,7 +1714,7 @@ function validateReferenceDefinitions(node, path, state) {
         definition,
       );
     }
-    const fallback = readEdge(definition, 'defaultText', state);
+    const fallback = definition.defaultText;
     if (fallback != null && typeof fallback !== 'string') {
       throw validationError(
         state,
@@ -2176,7 +1772,6 @@ function validateRecord(
     );
   }
   if (state.objectCollector) {
-    state.objectCollector.occurrence?.(state.record, role);
     state.objectCollector.add(record, role, locationNode);
   }
   state.recordObjects.add(record);
@@ -2209,7 +1804,7 @@ function validateLocation(record, path, state) {
 }
 
 function expectArray(node, field, path, state) {
-  const value = readAttachment(node, field, state);
+  const value = node[field];
   if (!Array.isArray(value)) {
     throw invalidField(state, node, field, path, 'an array');
   }
@@ -2217,19 +1812,12 @@ function expectArray(node, field, path, state) {
 }
 
 function expectOptionalArray(node, field, path, state) {
-  if (readEdge(node, field, state) === undefined) return;
-  const values = expectArray(node, field, path, state);
-  if (state.cloneFields)
-    for (
-      let index = 0, length = readEdge(values, 'length', state);
-      index < length;
-      index++
-    )
-      readEdge(values, String(index), state);
+  if (node[field] === undefined) return;
+  expectArray(node, field, path, state);
 }
 
 function expectString(node, field, path, state) {
-  const value = readEdge(node, field, state);
+  const value = node[field];
   if (typeof value !== 'string') {
     throw invalidField(state, node, field, path, 'a string');
   }
@@ -2250,14 +1838,14 @@ function expectTagName(node, field, path, state) {
 }
 
 function expectOptionalBoolean(node, field, path, state) {
-  const value = readEdge(node, field, state);
+  const value = node[field];
   if (value !== undefined && typeof value !== 'boolean') {
     throw invalidField(state, node, field, path, 'a boolean');
   }
 }
 
 function expectOptionalStringOrNull(node, field, path, state) {
-  const value = readEdge(node, field, state);
+  const value = node[field];
   if (value != null && typeof value !== 'string') {
     throw invalidField(state, node, field, path, 'a string or null');
   }

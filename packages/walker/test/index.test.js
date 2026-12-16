@@ -620,40 +620,6 @@ test('includeDependencies follows only a preloaded FileReference.ast', function 
   assert.deepStrictEqual(options.parents, []);
 });
 
-test('a shared dependency requires explicit per-edge traversal', function () {
-  var dependencyText = {type: 'Text', val: 'shared'};
-  var dependency = {type: 'Block', nodes: [dependencyText]};
-  var left = {type: 'FileReference', path: 'left.pg', ast: dependency};
-  var right = {type: 'FileReference', path: 'right.pg', ast: dependency};
-  var root = {type: 'Block', nodes: [left, right]};
-  var parents = [];
-  var options = {
-    aliasMode: 'per-edge',
-    includeDependencies: true,
-    parents: parents,
-  };
-  var dependencyParents = [];
-
-  walk(
-    root,
-    function before(node) {
-      if (node !== dependencyText) return;
-      dependencyParents.push(
-        parents.map(function (parent) {
-          return parent.path || parent.type;
-        }),
-      );
-    },
-    options,
-  );
-
-  assert.deepStrictEqual(dependencyParents, [
-    ['Block', 'left.pg', 'Block'],
-    ['Block', 'right.pg', 'Block'],
-  ]);
-  assert.deepStrictEqual(parents, []);
-});
-
 test('the default walk rejects a shared-node diamond before hooks', function () {
   var shared = {type: 'Text', val: 'shared', filename: 'shared.pg', line: 2};
   var ast = {type: 'Block', nodes: [shared, shared]};
@@ -926,75 +892,6 @@ describe('failure lifecycle', function () {
     );
     assert.strictEqual(first.val, 'changed');
   });
-
-  test('clone mode leaves the complete input graph untouched on failure', function () {
-    var marker = Symbol('marker');
-    var bytes = Buffer.from([1, 2, 3]);
-    var first = {type: 'Text', val: 'first', bytes};
-    first[marker] = {value: 'original'};
-    var second = {type: 'Text', val: 'second'};
-    var ast = {type: 'Block', nodes: [first, second]};
-
-    assert.throws(
-      () =>
-        walk(
-          ast,
-          function before(node) {
-            if (node.val === 'first') {
-              node.val = 'changed';
-              node.bytes[0] = 9;
-              node[marker].value = 'changed';
-            }
-            if (node.val === 'second') throw new Error('later failure');
-          },
-          {clone: true},
-        ),
-      {message: 'later failure'},
-    );
-    assert.strictEqual(first.val, 'first');
-    assert.deepStrictEqual([...bytes], [1, 2, 3]);
-    assert.strictEqual(first[marker].value, 'original');
-  });
-
-  test('clone mode returns the transformed clone on success', function () {
-    var originalText = {type: 'Text', val: 'original'};
-    var ast = {type: 'Block', nodes: [originalText]};
-    var result = walk(
-      ast,
-      function before(node) {
-        if (node.type === 'Text') node.val = 'clone';
-      },
-      {clone: true},
-    );
-
-    assert.notStrictEqual(result, ast);
-    assert.notStrictEqual(result.nodes[0], originalText);
-    assert.strictEqual(result.nodes[0].val, 'clone');
-    assert.strictEqual(originalText.val, 'original');
-  });
-
-  test('clone mode enforces ownership against cloned siblings', function () {
-    var first = {type: 'Text', val: 'first'};
-    var second = {type: 'Text', val: 'second'};
-    var ast = {type: 'Block', nodes: [first, second]};
-    var parents = [];
-
-    assert.throws(
-      () =>
-        walk(
-          ast,
-          function before(node, replace) {
-            if (node.val === 'first') {
-              replace.revisit(parents[0].nodes[1]);
-            }
-          },
-          {clone: true, parents},
-        ),
-      (err) => err.code === 'INVALID_AST' && err.kind === 'ownership',
-    );
-    assert.deepStrictEqual(ast.nodes, [first, second]);
-    assert.deepStrictEqual(parents, []);
-  });
 });
 
 test('unknown node type throws', function () {
@@ -1179,24 +1076,12 @@ describe('input contract', function () {
       assert.strictEqual(walk(ast, null, {includeDependencies}), ast);
     });
 
-    [null, false, true, 0, '', 'once', {}].forEach(function (aliasMode) {
-      assert.throws(() => walk({type: 'Text', val: 'x'}, null, {aliasMode}), {
-        name: 'TypeError',
-        message: 'options.aliasMode must be "reject", "per-edge", or undefined',
-      });
-    });
-    ['reject', 'per-edge'].forEach(function (aliasMode) {
-      var ast = {type: 'Text', val: 'x'};
-      assert.strictEqual(walk(ast, null, {aliasMode}), ast);
-    });
-
-    [null, 0, 1, '', 'true', {}, []].forEach(function (clone) {
-      assert.throws(() => walk({type: 'Text', val: 'x'}, null, {clone}), {
-        name: 'TypeError',
-        message: 'options.clone must be a boolean or undefined',
-      });
-    });
-
+    for (const options of [{aliasMode: 'per-edge'}, {clone: true}]) {
+      assert.throws(
+        () => walk({type: 'Text', val: 'x'}, null, options),
+        /no longer supported/,
+      );
+    }
     [null, false, 0, '', {}].forEach(function (parents) {
       var options = Object.freeze({parents});
       assert.throws(() => walk({type: 'Text', val: 'x'}, null, options), {

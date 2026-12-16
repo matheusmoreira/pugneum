@@ -42,16 +42,12 @@ function storedName(filename, parent, stat, entries) {
   return findIdentity(entries.names);
 }
 
-function storedEntryName(
-  filename,
-  directories,
-  parentKey = path.dirname(filename),
-) {
+function storedEntryName(filename, directories) {
   const parent = path.dirname(filename);
-  let entries = directories?.get(parentKey);
+  let entries = directories?.get(parent);
   if (!entries) {
     entries = directoryEntries(parent);
-    directories?.set(parentKey, entries);
+    directories?.set(parent, entries);
   }
   const requested = path.basename(filename);
   if (entries.names.has(requested)) return requested;
@@ -410,7 +406,6 @@ function matchesEntry(
 
 module.exports = {
   matchesEntry,
-  prospectiveEntry,
   sameFileEntry,
   sameIdentity,
   storedDirectoryPath,

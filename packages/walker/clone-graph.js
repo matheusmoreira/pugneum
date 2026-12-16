@@ -689,21 +689,11 @@ module.exports.readField = function readField(record, key, fields, options) {
     return value === absent || value === absentOwn ? undefined : value;
   }
   const descriptor = Object.getOwnPropertyDescriptor(record, key);
-  let provider = record;
-  if (!descriptor) {
-    if (options?.own || !(key in record)) provider = null;
-    else if (options?.select) {
-      // Own fields belong to the submitted schema role. An inherited
-      // field may still be masked by a pending deletion on its prototype.
-      provider = Object.getPrototypeOf(record);
-      while (
-        provider &&
-        (!options.select(provider, key) || !Object.hasOwn(provider, key))
-      )
-        provider = Object.getPrototypeOf(provider);
-    }
-  }
-  if (!provider || (descriptor && Object.hasOwn(descriptor, 'value'))) {
+  if (
+    descriptor
+      ? Object.hasOwn(descriptor, 'value')
+      : options?.own || !(key in record)
+  ) {
     if (!records) observedData.set(fields, (records = new Map()));
     if (!data) records.set(record, (data = new Map()));
     data.set(
@@ -713,8 +703,7 @@ module.exports.readField = function readField(record, key, fields, options) {
     return descriptor?.value;
   }
   if (!captured) fields.set(record, (captured = new Map()));
-  const value =
-    provider === record ? record[key] : Reflect.get(provider, key, record);
+  const value = record[key];
   captured.set(key, value);
   return value;
 };

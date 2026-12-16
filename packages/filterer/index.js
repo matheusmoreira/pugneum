@@ -262,8 +262,6 @@ function validateGeneratedAst(
       forbiddenNodes: context.ownedNodes,
       maxDepth: remainingDepth,
       [collectCloneFields]: fields,
-      [Symbol.for('pugneum.selectCloneProperty')]:
-        fields && retainedProperties(context.rollback.changes),
       [collectValidatedFields]: accepted.fields,
       [Symbol.for('pugneum.collectSourceRegistries')]: registries,
       [Symbol.for('pugneum.collectValidatedObjects')]: {
@@ -524,40 +522,6 @@ function syntaxProjection(ast, records, fields, attachments) {
   return requiresCopy || fields.size ? fields : undefined;
 }
 
-// Keep the slot for rollback without keeping the input alive. A later
-// assignment, even of the same value, belongs to the receiving object.
-const retiredInputs = Object.create(null);
-function isRetiredInput(key, descriptor) {
-  return descriptor?.get && descriptor.get === retiredInputs[key]?.get;
-}
-
-function retiredInput(key) {
-  return (retiredInputs[key] ??= {
-    configurable: true,
-    enumerable: false,
-    get() {
-      for (
-        let owner = Object.getPrototypeOf(this);
-        owner;
-        owner = Object.getPrototypeOf(owner)
-      ) {
-        const descriptor = Object.getOwnPropertyDescriptor(owner, key);
-        if (descriptor && !isRetiredInput(key, descriptor))
-          return Reflect.get(owner, key, this);
-      }
-    },
-    set(value) {
-      writeFilterField(this, key, value);
-    },
-  });
-}
-
-function retainedProperties(changes) {
-  return (record, key) =>
-    !changes.get(record)?.remove.includes(key) ||
-    !isRetiredInput(key, Object.getOwnPropertyDescriptor(record, key));
-}
-
 // Syntax admission and final publication can both encounter one registry
 // shared by declarations that chose different publishers. A miss contributes
 // a group too. Only unanimous choices can redirect every alias in the graph.
@@ -661,11 +625,9 @@ function acceptGeneratedOutput(
   const {shared: aliases, scoped} = plans;
   if (scoped) fields ||= schemaFields;
   if (fields) {
-    const select = retainedProperties(changes);
     copies = new Map();
     ast = cloneGraph(ast, {
       copies,
-      select,
       // An incoming publisher belongs to this same copy. Its aliases can
       // occur before the publishing Block, even in a frozen container.
       prepareAliases(allocate) {
@@ -682,7 +644,6 @@ function acceptGeneratedOutput(
           registries,
           fields,
           (record, role) => role === 'Mixin' && roots.has(record),
-          select,
         ),
       sharedCopies: aliases
         ? {
@@ -904,11 +865,10 @@ function rootSourceProjection(state, fields) {
     // Work backwards from the substituted maps. Copy only the parts of
     // the private graph that lead to one, keeping unrelated data intact.
     // Roots and rewritten invocations stay in place even in metadata cycles.
-    // Discover references through the same accepted fields, list bounds and
-    // pending input deletions that the published graph will expose.
+    // Discover references through the same accepted fields and list bounds
+    // that the published graph will expose.
     const materialize = (record) =>
       cloneGraph.materializedFields(record, fields);
-    const select = retainedProperties(context.rollback.changes);
     if (scoped) {
       // A declaration may have gained an ordinary wrapper between passes.
       // Carry its scope through every structural edge, but discover metadata
@@ -938,7 +898,6 @@ function rootSourceProjection(state, fields) {
         {has: (value) => aliases.has(value) || !syntaxOwners.has(value)},
         fields,
         (node) => declarations.get(node) === node,
-        select,
       );
     }
     const affected = new Set();
@@ -976,20 +935,11 @@ function rootSourceProjection(state, fields) {
       if (fixed.has(value)) {
         // Discover the visible native stack independently of its storage.
         // Leave application getters and their descriptors alone.
-        const stack = cloneGraph.visibleStack(
-          value,
-          prototypes,
-          materialize,
-          select,
-        );
+        const stack = cloneGraph.visibleStack(value, prototypes, materialize);
         if (stack) nativeStacks.visit(value, stack);
         const keys = attachments.get(value);
         for (const key of Reflect.ownKeys(value)) {
-          if (
-            (value === root && key === sourceRegistry) ||
-            !select(value, key) ||
-            keys.includes(key)
-          )
+          if ((value === root && key === sourceRegistry) || keys.includes(key))
             continue;
           const descriptor = Object.getOwnPropertyDescriptor(value, key);
           follow(value, descriptor.value, key);
@@ -999,7 +949,7 @@ function rootSourceProjection(state, fields) {
           value,
           prototypes,
           materialize,
-          select,
+          undefined,
           nativeStacks.visit,
         ))
           follow(value, child);
@@ -1028,7 +978,6 @@ function rootSourceProjection(state, fields) {
           location: nodeLocation(parent, options),
           detail: 'publishing syntax source aliases',
           stackLayers: nativeStacks.layers,
-          select,
           materialize,
         });
       const replacement = target || copies.get(value);
@@ -1329,7 +1278,6 @@ function rememberNode(node, context) {
   if (!change) {
     change = {
       node,
-      remove: [],
       descriptors: Object.getOwnPropertyDescriptors(node),
     };
     rollback.changes.set(node, change);
@@ -2003,8 +1951,7 @@ function writeFilterField(node, key, value) {
       value,
       writable: true,
       configurable: true,
-      enumerable:
-        isRetiredInput(key, descriptor) || (descriptor?.enumerable ?? true),
+      enumerable: descriptor?.enumerable ?? true,
     });
 }
 
@@ -2012,16 +1959,13 @@ function rewriteFilter(node, type, value, context, {location, accepted} = {}) {
   const role = context.inputs.view(node).type;
   const {remove, lineFlag} = filterFields[role].outputs[type];
   const scalar = type === 'text' || type === 'html';
-  // Roll back to the first snapshot, but commit the latest rewrite. Later
-  // source remaps can use the same snapshot without changing this plan.
-  const change = rememberNode(node, context);
-  for (const key of remove) {
-    if (!Object.hasOwn(node, key)) continue;
-    Object.defineProperty(node, key, retiredInput(key));
-    if (!change.remove.includes(key)) change.remove.push(key);
-  }
-  // Invalidate the old interpretation before any nested consumer runs. An
-  // own null also shadows inherited annotations and keeps key order on undo.
+  // A consumed invocation can return through a later syntax callback.
+  // Remove inputs now so reuse follows ordinary property lookup and writes.
+  rememberNode(node, context);
+  for (const key of remove)
+    if (!Reflect.deleteProperty(node, key))
+      throw new TypeError("Cannot delete filter field '" + key + "'");
+  // An own null shadows annotations inherited from a previous output.
   for (const key of filterFields.outputAnnotations)
     if (key in node)
       Object.defineProperty(node, key, {configurable: true, value: null});
@@ -2832,13 +2776,6 @@ function applyFilters(ast, filters, options, context) {
         });
         published = sources;
       } else if (projection) projection.publishOrigins(context);
-      // Deleting and re-adding an input field changes its enumeration order.
-      // Its output type already selects the live children during this pass.
-      const retain = retainedProperties(context.rollback.changes);
-      for (const {node, remove} of context.rollback.nodes)
-        for (const key of remove)
-          if (!retain(node, key) && !Reflect.deleteProperty(node, key))
-            throw new TypeError(`Cannot delete filter field '${key}'`);
       if (published) sourceRegistries.publishAuthoredInput(ast, published);
       finishSourceWrites(context.sourceState);
     }

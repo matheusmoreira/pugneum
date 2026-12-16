@@ -46,6 +46,10 @@ field writes and deletions for its output type. An immutable destination raises
 `INVALID_AST` before that invocation's callback runs. If a descriptor, callback,
 generated parse, or later traversal fails, the filterer rolls back earlier AST
 rewrites and source registrations so the caller can inspect or retry the pass.
+The filterer removes obsolete inputs as soon as it rewrites a node. Later
+callbacks see ordinary JavaScript property lookup and assignment. On failure,
+rollback restores object identities, values and property descriptors. The
+enumeration order of restored keys can change, including in JSON output.
 Callbacks must leave the compiler's writes reversible, as described below.
 
 The filterer processes two kinds of node.

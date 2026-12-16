@@ -1235,7 +1235,9 @@ function applyFilterResult(
       // above it gains or loses a publisher after this invocation.
       const foreign =
         locations.dependsOnPublisher(node) ||
-        (enclosing ? enclosing !== options.sources : !context.sourceState.root);
+        (enclosing
+          ? enclosing !== options.sources
+          : !context.sourceState.publishes);
       // A writable invocation can still lack room for the private
       // registration. In that case retain the parser's own Block.
       const wrap =
@@ -1602,7 +1604,8 @@ function applyFilters(ast, filters, options, context) {
     const overlay = options.sources;
     // A mixin's registry is a reference to a Block elsewhere in this tree.
     // Resolve it through the validated edges, even for a standalone mixin.
-    const sourceRoot = readRoot('type') === 'Mixin' ? undefined : ast;
+    const rootType = readRoot('type');
+    const sourceRoot = rootType === 'Mixin' ? undefined : ast;
     const retained = sourceRoot && sourceRoot[sourceRegistry];
     // A retained document can be the input to another compilation.
     // Accumulate new output separately and compose the maps on success.
@@ -1633,6 +1636,9 @@ function applyFilters(ast, filters, options, context) {
     Object.defineProperty(options, filterLocations, {value: locations});
     const sourceState = {
       root: sourceRoot,
+      // Only Blocks publish to their descendants. A directly filtered
+      // invocation becomes a Block when it generates Pugneum.
+      publishes: rootType === 'Block' || rootType === 'Filter',
       retained,
       options,
       next: 1,

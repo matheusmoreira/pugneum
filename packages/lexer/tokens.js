@@ -69,106 +69,34 @@ const footnoteIdentifierRe = /^[A-Za-z0-9_-]+$/;
 
 const bracketPairs = {'(': ')', '{': '}', '[': ']'};
 
-const parenShorthands = [
-  {
-    sigil: '@',
-    kind: 'link',
-    label: 'inline links',
-  },
-  {
-    sigil: '!',
-    kind: 'image',
-    label: 'inline images',
-  },
-  {
-    sigil: '*',
-    kind: 'strong',
-    label: 'inline strong',
-  },
-  {
-    sigil: '_',
-    kind: 'emphasis',
-    label: 'inline emphasis',
-  },
-  {
-    sigil: '~',
-    kind: 'del',
-    label: 'inline del',
-  },
-  {
-    sigil: '&',
-    kind: 'ins',
-    label: 'inline ins',
-  },
-  {
-    sigil: '^',
-    kind: 'sup',
-    label: 'inline sup',
-  },
-  {
-    sigil: '%',
-    kind: 'kbd',
-    label: 'inline kbd',
-  },
-  {
-    sigil: ',',
-    kind: 'sub',
-    label: 'inline sub',
-  },
-  {
-    sigil: '?',
-    kind: 'abbr',
-    label: 'inline abbr',
-  },
-  {
-    sigil: '`',
-    kind: 'code',
-    label: 'inline code',
-  },
-  {
-    sigil: '#',
-    kind: 'interpolation',
-    label: 'inline tags',
-  },
-];
+const parenShorthands = {
+  '@': {kind: 'link', label: 'inline links'},
+  '!': {kind: 'image', label: 'inline images'},
+  '*': {kind: 'strong', label: 'inline strong'},
+  _: {kind: 'emphasis', label: 'inline emphasis'},
+  '~': {kind: 'del', label: 'inline del'},
+  '&': {kind: 'ins', label: 'inline ins'},
+  '^': {kind: 'sup', label: 'inline sup'},
+  '%': {kind: 'kbd', label: 'inline kbd'},
+  ',': {kind: 'sub', label: 'inline sub'},
+  '?': {kind: 'abbr', label: 'inline abbr'},
+  '`': {kind: 'code', label: 'inline code'},
+  '#': {kind: 'interpolation', label: 'inline tags'},
+};
 
-const bracketShorthands = [
-  {
-    sigil: '@',
-    kind: 'reference',
-    label: 'reference links',
-  },
-  {
-    sigil: '!',
-    kind: 'ref-image',
-    label: 'reference images',
-  },
-  {
-    sigil: '^',
-    kind: 'footnote-ref',
-    label: 'footnote references',
-  },
-];
+const bracketShorthands = {
+  '@': {kind: 'reference', label: 'reference links'},
+  '!': {kind: 'ref-image', label: 'reference images'},
+  '^': {kind: 'footnote-ref', label: 'footnote references'},
+};
 
-// Sigil -> kind lookups so findEarliestCandidate can classify a candidate in a
-// single left-to-right pass (O(1) per character) instead of running a separate
-// full-tail indexOf for every sigil (which was O(constructs) full scans per
-// call and O(n^2) on a line packed with escapes/shorthands).
-const parenShorthandBySigil = {};
-for (const t of parenShorthands) parenShorthandBySigil[t.sigil] = t.kind;
-const bracketShorthandBySigil = {};
-for (const t of bracketShorthands) bracketShorthandBySigil[t.sigil] = t.kind;
-
-// An opener is lexical. Its closing delimiter and meaning depend on context.
-function isInlineStart(source, start) {
+// Only the opener is lexical. Its closing delimiter depends on context.
+function inlineShorthand(source, start) {
   if (typeof source !== 'string' || !Number.isSafeInteger(start) || start < 0)
-    return false;
+    return;
   const next = source[start + 1];
-  const sigil = source[start];
-  return (
-    (next === '(' && parenShorthandBySigil[sigil] !== undefined) ||
-    (next === '[' && bracketShorthandBySigil[sigil] !== undefined)
-  );
+  if (next === '(') return parenShorthands[source[start]];
+  if (next === '[') return bracketShorthands[source[start]];
 }
 
 function needsInlineParsing(value) {
@@ -176,15 +104,11 @@ function needsInlineParsing(value) {
     if (
       value[i] === '\\' ||
       (value[i] === '#' && value[i + 1] === '{') ||
-      isInlineStart(value, i)
+      inlineShorthand(value, i)
     )
       return true;
   }
   return false;
-}
-
-function escapeForRegex(ch) {
-  return /[\\^$.*+?()[\]{}|]/.test(ch) ? '\\' + ch : ch;
 }
 
 // Format a character as its `U+XXXX` Unicode codepoint label for diagnostics.
@@ -2062,28 +1986,13 @@ class Lexer {
     const first = this.input[0];
     this.rejectNonAsciiStructuralWhitespace(first);
 
-    const inlinePatterns = [];
-    for (const t of parenShorthands) {
-      inlinePatterns.push([
-        new RegExp('^' + escapeForRegex(t.sigil) + '\\('),
-        t.sigil + '(...) ' + t.label,
-      ]);
-    }
-    for (const t of bracketShorthands) {
-      inlinePatterns.push([
-        new RegExp('^' + escapeForRegex(t.sigil) + '\\['),
-        t.sigil + '[...] ' + t.label,
-      ]);
-    }
-    for (const [re, name] of inlinePatterns) {
-      if (re.test(this.input)) {
-        this.error(
-          'INLINE_SYNTAX_AT_LINE_START',
-          name +
-            ' can only appear inside text content,' +
-            ' not at the start of a line.',
-        );
-      }
+    const shorthand = inlineShorthand(this.input, 0);
+    if (shorthand) {
+      const example = first + (this.input[1] === '(' ? '(...)' : '[...]');
+      this.error(
+        'INLINE_SYNTAX_AT_LINE_START',
+        `${example} ${shorthand.label} can only appear inside text content, not at the start of a line.`,
+      );
     }
     this.error(
       'UNEXPECTED_TEXT',
@@ -2181,13 +2090,11 @@ class Lexer {
 
 module.exports = {
   Lexer,
-  bracketShorthandBySigil,
   decodeResource,
   validateWarnings,
   footnoteIdentifierRe,
   horizontalWhitespaceRe,
-  isInlineStart,
-  parenShorthandBySigil,
+  inlineShorthand,
   findAttributeEnd,
   parseVariableAt,
   findClosingQuote,

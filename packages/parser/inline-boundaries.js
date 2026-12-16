@@ -2,8 +2,7 @@
 
 const {
   Lexer,
-  isInlineStart,
-  parenShorthandBySigil,
+  inlineShorthand,
   parseVariableAt,
   findClosingQuote,
   readLeadingField,
@@ -19,7 +18,7 @@ function isEscapedBracketOpener(source, start) {
     Number.isSafeInteger(start) &&
     source[start] === '\\' &&
     source[start + 2] === '[' &&
-    isInlineStart(source, start + 1)
+    !!inlineShorthand(source, start + 1)
   );
 }
 
@@ -132,7 +131,6 @@ function afterGroup(str, close, frame) {
 }
 
 function scanInlineGroupAt(str, start, cache) {
-  if (!isInlineStart(str, start)) return -1;
   const frame = openingFrame(str, start);
   const close = scanCompleteInline(str, start + 2, frame, cache);
   return afterGroup(str, close, frame);
@@ -260,11 +258,7 @@ function scanFrames(str, start, outer, children, scan = {}) {
         i += 2;
         continue;
       }
-      if (
-        active &&
-        delimiter === '(' &&
-        parenShorthandBySigil[next] !== undefined
-      ) {
+      if (active && delimiter === '(' && inlineShorthand(str, i + 1)) {
         // Existing escaped parenthesized examples count their ordinary
         // parentheses. A reference has no surrounding parenthesis depth.
         if (bracket) stack.push(parenFrame('*', true));
@@ -287,7 +281,7 @@ function scanFrames(str, start, outer, children, scan = {}) {
         continue;
       }
     }
-    if ((active || (bracket && next === '[')) && isInlineStart(str, i)) {
+    if ((active || (bracket && next === '[')) && inlineShorthand(str, i)) {
       const child = openingFrame(str, i, frame);
       child.start = i;
       stack.push(child);

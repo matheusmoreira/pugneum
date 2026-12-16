@@ -3,12 +3,10 @@
 const {
   Lexer,
   validateWarnings,
-  bracketShorthandBySigil,
-  isInlineStart,
+  inlineShorthand,
   decodeResource,
   footnoteIdentifierRe,
   horizontalWhitespaceRe,
-  parenShorthandBySigil,
   findAttributeEnd,
   parseVariableAt,
   readLeadingField,
@@ -53,35 +51,11 @@ function foldedSource(source) {
 }
 
 function scanInlineGroup(source, start) {
-  if (!isInlineStart(source, start)) return -1;
+  if (!inlineShorthand(source, start)) return -1;
   const {line, offset} = foldedSource(source.slice(start));
   const end = scanInlineGroupAt(line, 0);
   return end === -1 ? -1 : start + offset(end);
 }
-
-const inlineShorthandByKind = {
-  link: {handler: 'handleLinkShorthand'},
-  image: {handler: 'handleImageShorthand'},
-  strong: {
-    handler: 'handleInlineShorthand',
-    tag: 'strong',
-  },
-  emphasis: {
-    handler: 'handleInlineShorthand',
-    tag: 'em',
-  },
-  del: {handler: 'handleInlineShorthand', tag: 'del'},
-  ins: {handler: 'handleInlineShorthand', tag: 'ins'},
-  sup: {handler: 'handleInlineShorthand', tag: 'sup'},
-  kbd: {handler: 'handleInlineShorthand', tag: 'kbd'},
-  sub: {handler: 'handleInlineShorthand', tag: 'sub'},
-  abbr: {handler: 'handleAbbrShorthand'},
-  code: {handler: 'handleInlineShorthand', tag: 'code'},
-  interpolation: {handler: 'handleInterpolation'},
-  reference: {handler: 'handleReference'},
-  'ref-image': {handler: 'handleReference'},
-  'footnote-ref': {handler: 'handleFootnoteRef'},
-};
 
 const literalText = Symbol.for('pugneum.literalText');
 function referenceFields(content) {
@@ -184,15 +158,35 @@ class InlineReader extends Lexer {
         this.input = value.slice(1) + this.input;
         return;
       }
-      if (earliest.kind === 'invalid-variable')
-        this.raiseVariableError(earliest.variable);
-      if (earliest.kind === 'variable') {
-        value = this.handleVariableRef(value, earliest.variable);
-      } else {
-        const {handler, tag} = inlineShorthandByKind[earliest.kind];
-        value = this[handler](value, tag);
-      }
+      value = this.handleInline(value, earliest);
       sawInlineConstruct = true;
+    }
+  }
+
+  handleInline(value, {kind, variable}) {
+    switch (kind) {
+      case 'invalid-variable':
+        return this.raiseVariableError(variable);
+      case 'variable':
+        return this.handleVariableRef(value, variable);
+      case 'interpolation':
+        return this.handleInterpolation(value);
+      case 'reference':
+      case 'ref-image':
+        return this.handleReference(value);
+      case 'footnote-ref':
+        return this.handleFootnoteRef(value);
+      case 'link':
+        return this.handleLinkShorthand(value);
+      case 'image':
+        return this.handleImageShorthand(value);
+      case 'abbr':
+        return this.handleAbbrShorthand(value);
+      default:
+        return this.handleInlineShorthand(
+          value,
+          kind === 'emphasis' ? 'em' : kind,
+        );
     }
   }
 
@@ -206,12 +200,6 @@ class InlineReader extends Lexer {
     const interpolated = this.interpolated;
     const interpolationAllowed = this.interpolationAllowed;
 
-    // Single left-to-right scan returning the earliest inline candidate. The
-    // candidate kinds are positionally disjoint (each begins with a distinct
-    // character or sigil+delimiter pair), so the first position carrying any
-    // candidate is the earliest — no need to run a separate full-tail indexOf
-    // per construct and sort, which scanned O(constructs * tail) on every call
-    // and made a line of N escapes/shorthands O(N^2).
     for (let i = startPos; i < value.length; i++) {
       const ch = value[i];
 
@@ -225,7 +213,7 @@ class InlineReader extends Lexer {
           if (
             !this.literalBindings &&
             after === '(' &&
-            parenShorthandBySigil[next] !== undefined
+            inlineShorthand(value, i + 1)
           ) {
             return {
               pos: i,
@@ -257,37 +245,16 @@ class InlineReader extends Lexer {
             return {pos: i, kind: 'escaped', literal: '#{', parenDepth};
           }
         }
-        // Backslash that is not a recognized escape: skip the escaped char so
-        // it cannot start a construct or count toward interpolation paren depth
-        // (matches the original paren-tracking pass, which skipped 2 on '\\').
+        // Skip the escaped character when tracking parentheses.
         i++;
         continue;
       }
 
       if (interpolationAllowed) {
         const next = value[i + 1];
-        if (
-          !this.literalBindings &&
-          next === '(' &&
-          parenShorthandBySigil[ch] !== undefined
-        ) {
-          return {
-            pos: i,
-            kind: parenShorthandBySigil[ch],
-            parenDepth,
-          };
-        }
-        if (
-          !this.referenceText &&
-          !this.literalBindings &&
-          next === '[' &&
-          bracketShorthandBySigil[ch] !== undefined
-        ) {
-          return {
-            pos: i,
-            kind: bracketShorthandBySigil[ch],
-            parenDepth,
-          };
+        if (!this.literalBindings && !(this.referenceText && next === '[')) {
+          const shorthand = inlineShorthand(value, i);
+          if (shorthand) return {pos: i, kind: shorthand.kind, parenDepth};
         }
         if (ch === '#' && next === '{') {
           const variable = this.literalBindings
@@ -488,7 +455,7 @@ class InlineReader extends Lexer {
     );
     if (end === -1) {
       const sigil = value[0];
-      const label = sigil + '() ' + parenShorthandBySigil[sigil];
+      const label = sigil + '() ' + inlineShorthand(value, 0).kind;
       if (unclosedQuote) {
         const field = sigil === '?' ? 'abbreviation term' : label + ' URL';
         this.error(errorCode, `Unclosed quote in ${field}.`);
@@ -809,7 +776,7 @@ function pipelessGroups(lines) {
         scan += isEscapedBracketOpener(source, scan) ? 3 : 2;
         continue;
       }
-      if (isInlineStart(source, scan)) {
+      if (inlineShorthand(source, scan)) {
         const end = scanInlineGroupAt(source, scan, cache);
         scan = end === -1 ? source.length + 1 : end;
       } else scan++;
@@ -890,15 +857,6 @@ function expandInline(tokens, options) {
     }
   }
   return output;
-}
-
-// Check the complete lexical inventory, even for rarely used shorthands.
-for (const table of [parenShorthandBySigil, bracketShorthandBySigil]) {
-  for (const kind of Object.values(table)) {
-    const handler = inlineShorthandByKind[kind]?.handler;
-    if (typeof InlineReader.prototype[handler] !== 'function')
-      throw new Error('Missing inline parser for ' + kind);
-  }
 }
 
 module.exports = {

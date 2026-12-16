@@ -660,6 +660,25 @@ test('included Blocks preserve named caller contributions', () => {
   }
 });
 
+test('an unfilled include yield adds no loose content to a named-only call', () => {
+  const source = 'mixin card\n  h2\n    block title\ninclude defaults.pg';
+  const renderCard = (body) =>
+    pg.render(source + body, {
+      filename: '/virtual/page.pg',
+      read: () => '+card\n  block title\n    | Default\n  yield',
+    });
+  assert.equal(renderCard(''), '<h2>Default</h2>');
+  assert.equal(
+    renderCard('\n  block title\n    | Replaced'),
+    '<h2>Replaced</h2>',
+  );
+  assert.throws(() => renderCard('\n  em child'), {
+    code: 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+    filename: '/virtual/page.pg',
+    line: 5,
+  });
+});
+
 test('caller classification stops at tags and nested mixin calls', () => {
   const source =
     'mixin helper\n  block title\nmixin card\n  block title\n    | D\n  block\n+card\n  section\n    block title\n      | Tagged\n  +helper\n    block title\n      | Nested';

@@ -452,7 +452,6 @@ function rootSourceProjection(state) {
     },
     publish(context) {
       const view = locations.publicationSources(retained);
-      const names = view.carrierNames?.get(retained);
       for (const entry of occurrences) {
         if (entry.role === 'MixinParameter') continue;
         const {node, coordinates, type, parent} = entry;
@@ -460,31 +459,37 @@ function rootSourceProjection(state) {
           type === 'Block' || type === 'Mixin'
             ? locations.rootFor(node, type)
             : undefined;
+        // The root publishes both the previous document and this pass's
+        // output. Preserve each incoming map until we apply its own names.
         entry.local = parent?.local;
+        let incoming = node === root ? retained : parent?.incoming;
         if (node !== root && own) {
           if (
-            own === retained &&
-            !entry.local &&
+            ((own === state.retained && !entry.local) ||
+              (own === options.sources && incoming)) &&
             (type === 'Mixin' ||
               hasGeneratedSource(
                 node,
-                retained,
+                own,
                 coordinates?.filename,
                 locations.readOrigins,
               ))
           ) {
+            incoming = own;
             remap(node, sourceRegistry, view.sources, context);
           } else {
             if (type === 'Block') entry.local = own === retained;
             continue;
           }
-        } else if (node !== root && !parent?.inherited) continue;
-        entry.inherited = true;
+        }
+        if (!incoming) continue;
+        entry.incoming = incoming;
+        const names = view.carrierNames?.get(incoming);
         const filename = names?.get(coordinates?.filename);
         remap(node, 'filename', filename, context);
         if (type === 'Block') {
           const remember = (location) => rememberNode(location, context);
-          if (sourceRegistries.isGeneratedBinding(node, retained))
+          if (sourceRegistries.isGeneratedBinding(node, incoming))
             sourceRegistries.bindGeneratedSource(node, view.sources, remember);
         }
         if (type === 'Text' && names)

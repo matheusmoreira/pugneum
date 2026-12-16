@@ -418,9 +418,11 @@ and resource counters. Output, staging, and rollback changes do not trigger rebu
 Changes under the input/base directories are observed, including excluded
 fragments, as are loaded package dependencies and configured assets. Recursive
 scans skip `.git`, `node_modules`, and nested symlinks; an explicitly observed
-dependency in a package is still watched. Add an array of file/directory names
-in `watchTargets` for other inputs used by custom filters. Paths resolve from
-the command's working directory.
+dependency in a package is still watched. Use `watchTargets` for additional
+files or directories, such as custom filter inputs. If a package export points
+to a file that does not exist yet, watch its directory to rebuild when the file
+appears. For example, set `"watchTargets": ["node_modules/theme/parts"]`.
+Paths resolve from the command's working directory.
 
 A failed build leaves the last successfully published pages at their previous
 mount and keeps their `extensionless` setting, even if configuration was edited.

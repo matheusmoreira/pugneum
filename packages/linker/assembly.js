@@ -84,10 +84,9 @@ function linkInner(ast, options, state, depth) {
 
     const parent = linkDependency(extendsNode.file, options, state, depth);
     extend(parent, expectedBlocks, options, state);
-    parent.nodes = declarations.concat(parent.nodes);
-    invalidateSlotSummary(parent, state);
-    state.extendedTrees.add(parent);
-    return parent;
+    // Keep the entry location on the root for later stages.
+    ast.nodes = declarations.concat(parent.nodes);
+    state.extendedTrees.add(ast);
   }
   return ast;
 }

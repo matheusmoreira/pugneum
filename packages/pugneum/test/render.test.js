@@ -1018,6 +1018,41 @@ describe('filter option validation', () => {
 });
 
 describe('public custom filters', () => {
+  it('keeps anonymous overrides separate from the layout source', () => {
+    const layout = 'mixin parent\n  p Parent\nh1 Layout\nblock body';
+    const source =
+      'extends /layout.pg\nmixin child\n  p Child\nblock body\n  :probe\n    Text';
+    const warnings = [];
+    const options = {
+      basedir: '/virtual',
+      read: () => layout,
+      warnings,
+      filters: {
+        probe: {
+          type: 'text',
+          filter(text, attrs, {invocation}) {
+            assert.equal(attrs.filename, '');
+            assert.equal(invocation.source, source);
+            return text;
+          },
+        },
+      },
+    };
+    assert.equal(pg.render(source, options), '<h1>Layout</h1>Text');
+    assert.deepEqual(
+      warnings.map((w) => w.code),
+      ['PUGNEUM:UNUSED_MIXIN'],
+    );
+    assert.match(warnings[0].msg, /'child'/);
+    const broken = 'extends /layout.pg\nblock body\n  p @[missing]';
+    assert.throws(() => pg.render(broken, options), {
+      code: 'PUGNEUM:UNDEFINED_REFERENCE',
+      filename: undefined,
+      source: broken,
+      line: 3,
+    });
+  });
+
   it('keeps scalar entry source on filename-less linker diagnostics', () => {
     var source = 'p before\np @[missing-entry]\np after';
 

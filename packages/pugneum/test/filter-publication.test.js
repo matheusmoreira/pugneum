@@ -1444,3 +1444,40 @@ test('an omitted collector still enforces the generated warning budget', () => {
   );
   assert.equal(doc.nodes[0].type, 'Filter');
 });
+
+test('a serialized fragment keeps a diagnostic name after its publisher is consumed', () => {
+  const pg = require('../');
+  const source = 'mixin idle\n  p Never\np Test';
+  for (const fail of [false, true])
+    for (const earlier of [false, true]) {
+      const child = generate(source);
+      const key = child.nodes[0].filename;
+      const sources = {};
+      const warnings = pg.createWarningCollector();
+      const claim = () =>
+        pg.render('p Loaded', {filename: key, sources, warnings: []});
+      if (earlier) claim();
+      const doc = parseAt(':wrap\n:claim');
+      doc.nodes[0].block = child;
+      const filters = {
+        wrap: {type: 'html', filter: (s) => s},
+        claim: {
+          type: 'text',
+          filter() {
+            if (!earlier) claim();
+            if (fail) throw new Error('stop');
+            return '';
+          },
+        },
+      };
+      const run = () =>
+        filter(doc, filters, {filename: 'host.pg', sources, warnings});
+      if (fail) assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR'});
+      else assert.equal(render(run()), '<p>Test</p>');
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.filename, w.source]),
+        [['PUGNEUM:UNUSED_MIXIN', key + ' [fragment 2]', source]],
+      );
+      assert.equal(sources[key], 'p Loaded');
+    }
+});

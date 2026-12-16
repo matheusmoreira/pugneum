@@ -496,24 +496,22 @@ p @[docs](class="external" target="_blank")
 <p><a class="external" href="https://docs.example.com" target="_blank">docs</a></p>
 ```
 
-A link or image reference starts with a plain name. A space or tab starts
-the label or alternative text. The first unescaped `]` ends a reference
-with no label. Punctuation in the name never opens another group.
+Link and image reference names accept Unicode letters (including combining
+accents), decimal digits and ASCII hyphens. Use the same spelling and case
+in the definition and each reference. Names have no escape syntax.
 
-Write the name literally in the `references` block. When using the name,
-write `\]` for a closing bracket and `\\` for a backslash. These two
-references select different URLs.
+A space or tab after the name starts the link label or image alternative.
+Put punctuation in the label. For example, this link displays `List<T>`.
 
 ```pugneum
 references
-  doc@[x /short
-  doc@[x] /full
+  lista-2 /tipos
 
-p @[doc@[x] or @[doc@[x\] Read more]
+p @[lista-2 List&lt;T&gt;]
 ```
 
 ```html
-<p><a href="/short">doc@[x</a> or <a href="/full">Read more</a></p>
+<p><a href="/tipos">List&lt;T&gt;</a></p>
 ```
 
 If no link text is given, the default text from the definition

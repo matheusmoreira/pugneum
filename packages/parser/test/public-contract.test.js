@@ -251,47 +251,59 @@ test('a raw reference span survives transport before any boundary decision', () 
   }
 });
 
-test('a reference name ends independently of the following expression', () => {
+test('a reference ends before the next expression in raw and expanded streams', () => {
   for (const sigil of ['@', '!']) {
     for (const head of [':text', 'a']) {
-      for (const close of [']', '\\]']) {
-        const body = '(' + sigil + '[k@[x' + close + '#(' + head + '(a A) hi])';
-        const source = 'p ' + body;
-        const raw = lex(source);
-        assert.equal(raw[1].type, 'inline-source');
-        assert.equal(raw[1].val, body);
-        const expanded = parse.expandInline(raw);
-        const literal = close === '\\]';
-        const name = literal ? 'k@[x]#(' + head + '(a' : 'k@[x';
-        assert.equal(expanded[2].val, name);
-        const end = expanded.find((t) => t.type.startsWith('end-ref-'));
-        assert.equal(
-          end.loc.start.column,
-          (literal ? source.lastIndexOf(']') : source.indexOf(']')) + 1,
-        );
-        if (!literal && head === 'a') {
-          for (const tokens of [raw, expanded])
-            assert.throws(() => parse(tokens, {source}), {
-              code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
-              line: 1,
-              column: source.indexOf('A') + 1,
-              source,
-            });
+      const source = 'p (' + sigil + '[ação-2]#(' + head + '(a A) hi])';
+      const raw = lex(source);
+      const expanded = parse.expandInline(raw);
+      const end = expanded.find((t) => t.type.startsWith('end-ref-'));
+      assert.equal(end.loc.start.column, source.indexOf(']') + 1);
+      for (const tokens of [raw, expanded]) {
+        if (head === 'a') {
+          assert.throws(() => parse(tokens, {source}), {
+            code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+            line: 1,
+            column: source.indexOf('A') + 1,
+            source,
+          });
           continue;
         }
-        const ast = parse(raw);
-        assert.deepEqual(parse(expanded), ast);
-        const [, reference, next] = ast.nodes[0].block.nodes;
-        assert.equal(reference.name, name);
-        if (literal) {
-          // The first space separates this name from its label.
-          assert.equal(reference.block.nodes[0].val, 'A) hi');
-          assert.equal(next.val, ')');
-        } else {
-          assert.equal(next.type, 'Filter');
-          assert.equal(next.block.nodes[0].val, 'hi]');
-        }
+        const [, reference, next] = parse(tokens).nodes[0].block.nodes;
+        assert.equal(reference.name, 'ação-2');
+        assert.equal(next.type, 'Filter');
+        assert.equal(next.block.nodes[0].val, 'hi]');
       }
+    }
+  }
+});
+
+test('definitions, links and images share one reference name grammar', () => {
+  for (const name of [
+    'List<T>',
+    'A&copy;B',
+    'a_b',
+    'a.b',
+    'a/b',
+    'a🚲',
+    '\u0301a',
+    'a\u00a0b',
+    'doc\\]x',
+    'doc\\\\part',
+  ]) {
+    for (const [source, line] of [
+      ['references\n  ' + name + ' /docs', 2],
+      ['p @[' + name + ']', 1],
+      ['p ![' + name + ' alt]', 1],
+    ]) {
+      const raw = lex(source);
+      for (const tokens of [raw, parse.expandInline(raw)])
+        assert.throws(() => parse(tokens, {source}), {
+          code: 'PUGNEUM:INVALID_REFERENCE_NAME',
+          line,
+          column: 3,
+          source,
+        });
     }
   }
 });

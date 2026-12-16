@@ -43,9 +43,7 @@ function checkFollowing(first, gap, sibling) {
     s,
   );
 }
-function spellName(name) {
-  return name.replace(/[\\\]]/g, '\\$&');
-}
+
 test('a completed name stays closed before every following expression head', () => {
   const starts = [
     'a',
@@ -122,7 +120,7 @@ test('a completed name stays closed before every following expression head', () 
     for (const suffix of tails) {
       const sibling = '#(' + head + suffix + ' hi])';
       for (const sigil of ['@', '!'])
-        checkFollowing(sigil + '[k@[x]', '', sibling);
+        checkFollowing(sigil + '[café]', '', sibling);
     }
 });
 
@@ -163,12 +161,12 @@ test('inline filters choose literal input before scanning the body', () => {
     const expanded = parse.expandInline(raw, {source});
     assert.deepEqual(parse(raw, {source}), parse(expanded, {source}));
   }
-  const key = '@[k@[x]';
+  const key = '@[café]';
   const pair = key + '#(:text ]@[)';
   assert.equal(parse.scanInlineGroup(pair, 0), key.length);
   assert.equal(
-    pg.render('references\n  k@[x /s\np ' + pair),
-    '<p><a href="/s">k@[x</a>]@[</p>',
+    pg.render('references\n  café /s\np ' + pair),
+    '<p><a href="/s">café</a>]@[</p>',
   );
   assert.equal(parse.scanInlineGroup('#(b @[x)', 0), -1);
   assert.equal(parse.scanInlineGroup('*(#(b(x=")"y): i @[))', 0), -1);
@@ -176,7 +174,7 @@ test('inline filters choose literal input before scanning the body', () => {
 });
 
 test('active children after a reference retain their own grammar', () => {
-  const image = '![k@[x]';
+  const image = '![café]';
   const samples = [
     '#(i(a A) x)',
     '#(i(a z) x)',
@@ -216,7 +214,7 @@ test('active children after a reference retain their own grammar', () => {
       checkFollowing(image, '', candidate);
     }
 
-  const defs = 'references\n  k@[x /s\n  k@[x]#(b /long\n';
+  const defs = 'references\n  café /s\n';
   for (const [child, html] of [
     ['#(i(a z) bad)', '(<img src="/s" alt=""><b><i a z>bad</i> hi]</b>'],
     [
@@ -289,88 +287,8 @@ test('a missing argument quote consumes the remaining source with any allowed pa
   }
 });
 
-test('balanced punctuation in a reference name cannot silently change its target', () => {
-  for (const name of [
-    ...['@', '!', '?', '#', '*', '_', '~', '^', '&', '%', ',', '`'].flatMap(
-      (sigil) => [
-        'doc' + sigil + "('a]b)",
-        'doc*(' + sigil + '("a]b))',
-        'doc@[' + sigil + '("a]b)]',
-      ],
-    ),
-    'doc#(a]b)',
-    'doc*(a]b)',
-    'doc*(#(a]b))',
-    "doc#(it's]b)",
-    "doc#(a(it's]b))",
-    "doc#(x((it's]b)))",
-    "doc*(#(a(it's]b)))",
-    'doc#(a(its]b))',
-    'doc#(a(b"]c))',
-  ]) {
-    const short = name.slice(0, name.indexOf(']'));
-    const defs = 'references\n  ' + name + ' /right\n  ' + short + ' /wrong\n';
-    for (const [sigil, expected] of [
-      ['@', '<a href="/right">Label</a>'],
-      ['!', '<img src="/right" alt="Label">'],
-    ]) {
-      const literal = sigil + '[' + name + ' Label]';
-      assert.equal(parse.scanInlineGroup(literal, 0), short.length + 3);
-      assert.equal(paragraph(literal).nodes[0].name, short);
-      const item = sigil + '[' + spellName(name) + ' Label]';
-      assert.equal(parse.scanInlineGroup(item, 0), item.length, name);
-      assert.equal(paragraph(item).nodes[0].name, name);
-      for (const head of ['p ', 'p.\n  '])
-        assert.equal(
-          pg.render(defs + head + item, {warnings: []}),
-          '<p>' + expected + '</p>',
-        );
-    }
-  }
-  assert.equal(paragraph('@[doc#(a]#(i ok)').nodes[0].name, 'doc#(a');
-});
-
-test('brackets and backslashes have explicit spellings in reference names', () => {
-  for (const slashes of ['', '\\', '\\\\', '\\\\\\']) {
-    for (const nested of ['@[a]', '![a]', '^[a]', '*(a]b)', '@(a]b)']) {
-      const part = slashes + nested;
-      for (const name of ['doc@[' + part + 'b]', 'doc![^[' + part + ']]']) {
-        const short = name.slice(0, -1);
-        const defs =
-          'references\n  ' + name + ' /right\n  ' + short + ' /short\n';
-        for (const [sigil, html] of [
-          ['@', '<a href="/right">Label</a>'],
-          ['!', '<img src="/right" alt="Label">'],
-        ]) {
-          const group = sigil + '[' + spellName(name) + ' Label]';
-          const later = ' #(i next])';
-          const input = group + later;
-          assert.equal(parse.scanInlineGroup(input, 0), group.length, input);
-          assert.equal(paragraph(input).nodes[0].name, name);
-          assert.equal(parse.expandInline(lex('p ' + input))[1].val, name);
-          for (const prefix of ['p ', 'p.\r\n  ']) {
-            assert.equal(
-              pg.render(defs + prefix + input, {warnings: []}),
-              '<p>' + html + ' <i>next]</i></p>',
-              input,
-            );
-          }
-        }
-      }
-    }
-  }
-  for (const sigil of ['@', '!']) {
-    const key = 'doc@[\\@[a]b';
-    const short = sigil + '[' + spellName(key) + ']';
-    for (const suffix of ['', ' #(i next])']) {
-      assert.equal(parse.scanInlineGroup(short + suffix, 0), short.length);
-      assert.equal(paragraph(short + suffix).nodes[0].name, key);
-    }
-  }
-});
-
 test('surrounding prose does not change the grammar of a following expression', () => {
-  const image = '![k@[x]';
+  const image = '![café]';
   const children = [
     '#(i(a A) x)',
     '#(i(a b) x)',
@@ -399,10 +317,10 @@ test('surrounding prose does not change the grammar of a following expression', 
 });
 
 test('a call with attributes stays invalid after a reference across folded lines', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  café /short\n  guia-2 /full\n';
   for (const gap of [' see ', ' see\r\n    ', '\n    see ']) {
-    const item = '![k@[x]' + gap + '#(+call.css hi])';
-    assert.equal(parse.scanInlineGroup(item, 0), '![k@[x]'.length);
+    const item = '![café]' + gap + '#(+call.css hi])';
+    assert.equal(parse.scanInlineGroup(item, 0), '![café]'.length);
     assert.throws(() => pg.render(defs + 'p.\n  ' + item, {warnings: []}), {
       code: 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
     });
@@ -410,12 +328,11 @@ test('a call with attributes stays invalid after a reference across folded lines
 });
 
 test('a paragraph does not absorb a malformed sibling into a name', () => {
-  const defs =
-    'references\n  k@[x /short\n  k@[x] /long\n  k@[x]*( /formatted\n';
+  const defs = 'references\n  café /short\n';
   for (const [item, expected] of [
-    ['![k@[x] #(i(a b) hi])', '<img src="/short" alt=""> <i a b>hi]</i>'],
+    ['![café] #(i(a b) hi])', '<img src="/short" alt=""> <i a b>hi]</i>'],
     [
-      '![k@[x]*( #(i(a b))])',
+      '![café]*( #(i(a b))])',
       '<img src="/short" alt=""><strong> <i a b></i>]</strong>',
     ],
   ]) {
@@ -436,8 +353,8 @@ test('a paragraph does not absorb a malformed sibling into a name', () => {
 });
 
 test('an earlier image leaves a complete tag and its children intact', () => {
-  const defs = 'references\n  k@[x /short\n  r /rec\n';
-  const image = '![k@[x]';
+  const defs = 'references\n  café /short\n  r /rec\n';
+  const image = '![café]';
   const expected = '<img src="/short" alt="">';
   for (const prefix of ['', '#(em x) '])
     for (const next of ['*(ok])', '#(b ok])', '!(pic ])']) {
@@ -456,7 +373,7 @@ test('an earlier image leaves a complete tag and its children intact', () => {
 test('a reference boundary ignores all later nested expressions', () => {
   const depth = 12;
   let source = 'ok';
-  for (let i = 0; i < depth; i++) source = '@[k@[x]#(b ' + source + '])';
+  for (let i = 0; i < depth; i++) source = '@[café]#(b ' + source + '])';
   let frames = 0;
   const push = Array.prototype.push;
   Array.prototype.push = function (...items) {
@@ -569,7 +486,7 @@ test('complete structured children keep their own closing parentheses at any dep
 });
 
 test('image attributes stay attached and invalid attributes report their own error', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  const defs = 'references\n  café /short\n  r /r\n';
   for (const [invalid, valid, code] of [
     ['!(pic)(alt=x data[y])', '!(pic)(id=x data[y])', 'DUPLICATE_ATTRIBUTE'],
     ['!(pic ])(a A)', '!(pic ])(a b)', 'DUPLICATE_ATTRIBUTE'],
@@ -578,7 +495,7 @@ test('image attributes stay attached and invalid attributes report their own err
   ]) {
     assert.throws(() => paragraph(invalid), {code: 'PUGNEUM:' + code});
     const html = pg.render('p ' + valid).slice(3, -4);
-    for (const image of ['![k@[x]', '![r \\@[x]']) {
+    for (const image of ['![café]', '![r \\@[x]']) {
       const first = pg.render(defs + 'p ' + image, {warnings: []}).slice(3, -4);
       for (const gap of ['', ' ', ' see ']) {
         const bad = image + gap + invalid,
@@ -605,7 +522,7 @@ test('image attributes stay attached and invalid attributes report their own err
 });
 
 test('a name and an explicit image alternative both commit attached fields', () => {
-  const defs = 'references\n  k@[x /short\n  r /r\n';
+  const defs = 'references\n  café /short\n  r /r\n';
   for (const value of [
     'hi]',
     'x(hi])',
@@ -615,7 +532,7 @@ test('a name and an explicit image alternative both commit attached fields', () 
     '@[s](d[y])',
     '![s \\@[x] a]',
   ]) {
-    for (const image of ['![k@[x]', '![r \\@[x]']) {
+    for (const image of ['![café]', '![r \\@[x]']) {
       const input = image + '(a t="' + value + '"';
       assert.equal(parse.scanInlineGroup(input, 0), -1, input);
       assert.throws(
@@ -671,7 +588,7 @@ test('an incomplete quoted expression reports its own error after an image', () 
     const complete = field + end;
     assert.equal(expressionError(complete), undefined, complete);
     assert.equal(expressionError(field), 'PUGNEUM:NO_END_BRACKET', field);
-    for (const left of ['![k@[x]', '![r \\@[x]'])
+    for (const left of ['![café]', '![r \\@[x]'])
       for (const gap of ['', ' ', ' see ']) {
         checkFollowing(left, gap, field);
         checkFollowing(left, gap, complete);
@@ -686,7 +603,7 @@ test('an incomplete quoted expression reports its own error after an image', () 
 });
 
 test('each intervening expression keeps its own syntax and diagnostics', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  const defs = 'references\n  café /short\n  r /r\n';
   for (const [bad, good] of [
     ['!(pic ])(a A)', '!(pic ])(a b)'],
     ['@[r #(1bad hi])]', '@[r #(b hi])]'],
@@ -697,7 +614,7 @@ test('each intervening expression keeps its own syntax and diagnostics', () => {
   ]) {
     assert.ok(expressionError(bad), bad);
     assert.equal(expressionError(good), undefined, good);
-    for (const image of ['![k@[x]', '![r \\@[x]'])
+    for (const image of ['![café]', '![r \\@[x]'])
       for (const middle of [
         '',
         ' *(x)',
@@ -725,7 +642,7 @@ test('each intervening expression keeps its own syntax and diagnostics', () => {
 });
 
 test('a closing bracket in a following field stays with that field', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /full\n  r /r\n';
+  const defs = 'references\n  café /short\n  guia-2 /full\n  r /r\n';
   const render = (source) => pg.render(defs + source, {warnings: []});
   for (const first of [
     '#(b hi])',
@@ -735,7 +652,7 @@ test('a closing bracket in a following field stays with that field', () => {
     '!(pic alt])',
     '#(i(title="]")) *(x)',
   ]) {
-    for (const image of ['![k@[x]', '![r \\@[x]']) {
+    for (const image of ['![café]', '![r \\@[x]']) {
       for (const suffix of [' after]', ' #(i(a A) hi])']) {
         const child = first + suffix;
         checkFollowing(image, ' ', child);
@@ -810,7 +727,7 @@ test('earlier and later groups leave each candidate to its own parser', () => {
         const open = head + '(' + fields + ' t="' + example + '"';
         const closed = open + (head.startsWith('#') ? '))' : ')');
         for (const candidate of [open, closed]) {
-          for (const image of ['![r \\@[x]', '![k@[x]'])
+          for (const image of ['![r \\@[x]', '![café]'])
             for (const gap of ['', ' see ']) {
               const s = image + gap + candidate;
               checkFollowing(image, gap, candidate);
@@ -846,7 +763,7 @@ test('a complete child of an unfinished expression cannot escape its parent', ()
   ]) {
     for (const opening of ['#(b ', '*(open ', '!(unclosed ']) {
       const unfinished = opening + nested;
-      for (const image of ['![r \\@[x]', '![k@[x]'])
+      for (const image of ['![r \\@[x]', '![café]'])
         for (const gap of [' ', ' x '])
           for (const tail of ['', ' #(b hi])']) {
             const s = image + gap + unfinished + tail;
@@ -870,7 +787,7 @@ test('a complete child of an unfinished expression cannot escape its parent', ()
 });
 
 test('a quoted resource or field cannot use a later expression as its closer', () => {
-  for (const image of ['![r word]', '![k@[x]', '![r \\@[x]'])
+  for (const image of ['![r word]', '![café]', '![r \\@[x]'])
     for (const value of ['\\@[x]', '![r \\@[x] a]'])
       for (const head of ['!("', '!(pic)(t="', '@[r](t="', '#(i(t="']) {
         const partial = head + value + '"';
@@ -897,17 +814,17 @@ test('balanced prose and escaped examples keep their own closing parentheses', (
 test('two independent wrappers retain their own image decisions when joined', () => {
   checkImageWrapperContinuations([
     '*(![r \\@[x] !(pic ]))',
-    '*(![k@[x] !(pic ]))',
+    '*(![café] !(pic ]))',
     '#(b ![r \\@[x] !(pic ]))',
   ]);
 });
 
 function checkImageWrapperContinuations(rights) {
-  const defs = 'references\n  k@[x /short\n  k@[x] /full\n  r /r\n';
+  const defs = 'references\n  café /short\n  guia-2 /full\n  r /r\n';
   const render = (body) =>
     pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
   for (const [image, url] of [
-    ['![k@[x]', '/short'],
+    ['![café]', '/short'],
     ['![r \\@[x]', '/r'],
   ]) {
     for (const [open, close] of [
@@ -983,8 +900,8 @@ test('fields with bracket examples leave following image wrappers intact', () =>
 });
 
 test('an escaped example nested in prose cannot lengthen an earlier image', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /full\n  r /r\n';
-  for (const first of ['*(![k@[x] *(open]))', '*(![r \\@[x] !(pic "x"))']) {
+  const defs = 'references\n  café /short\n  guia-2 /full\n  r /r\n';
+  for (const first of ['*(![café] *(open]))', '*(![r \\@[x] !(pic "x"))']) {
     const before = pg.render(defs + 'p ' + first, {warnings: []}).slice(3, -4);
     const second = '(k\\@[)])';
     checkNeighbors(defs, first, second, before, '(k@[)])', true);
@@ -992,7 +909,7 @@ test('an escaped example nested in prose cannot lengthen an earlier image', () =
 });
 
 test('an image followed by a quoted field leaves the surrounding prose its required closers', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  const defs = 'references\n  café /short\n  r /r\n';
   const render = (body) =>
     pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
   for (const field of [
@@ -1002,7 +919,7 @@ test('an image followed by a quoted field leaves the surrounding prose its requi
     '@[r](a b t="@[s \\@[x]a]")',
     '!(x)(a b t="@[s \\@[x]a]")',
   ]) {
-    for (const image of ['![r \\@[x] ', '![k@[x] ']) {
+    for (const image of ['![r \\@[x] ', '![café] ']) {
       const text = image + field;
       const plain = render(text);
       const expected = image.length - 1;
@@ -1049,7 +966,7 @@ test('an unfinished quoted resource cannot change a previous image', () => {
   const example = '![r \\@[x] a]';
   for (const sigil of ['!', '@', '?']) {
     const field = sigil + '("' + example + '"';
-    for (const left of ['![r \\@[x] ', '![k@[x] ']) {
+    for (const left of ['![r \\@[x] ', '![café] ']) {
       for (const suffix of ['', ' #(b hi])']) {
         const input = left + field + suffix;
         assert.equal(parse.scanInlineGroup(input, 0), left.length - 1, input);
@@ -1077,9 +994,9 @@ test('an unfinished quoted resource cannot change a previous image', () => {
 });
 
 test('every following expression keeps its attached fields in the same reading', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
-  for (const image of ['![r \\@[x]', '![k@[x]']) {
+  for (const image of ['![r \\@[x]', '![café]']) {
     for (const group of ['@[r]', '![r]', '!(p)'])
       for (const attrs of ['d[y]', 't="]"']) {
         const field = group + '(' + attrs + ')';
@@ -1101,10 +1018,10 @@ test('every following expression keeps its attached fields in the same reading',
 });
 
 test('a common parent keeps complete children in both orders', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
   const children = [];
-  for (const image of ['![r \\@[x]', '![k@[x]'])
+  for (const image of ['![r \\@[x]', '![café]'])
     for (const child of ['*(ok])', '#(i x])', '!(p ])', '@[r](d[y])']) {
       const s = '*(' + image + ' ' + child + ')';
       assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
@@ -1120,10 +1037,10 @@ test('a common parent keeps complete children in both orders', () => {
 });
 
 test('independent image wrappers keep their common parent open', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const render = (value) => pg.render(defs + value, {warnings: []});
   const para = (value) => render('p ' + value).slice(3, -4);
-  const cases = ['*(![r \\@[x] *(ok]))', '*(![k@[x] *(ok]))'];
+  const cases = ['*(![r \\@[x] *(ok]))', '*(![café] *(ok]))'];
   for (const left of cases)
     for (const right of cases)
       for (const [start, end, tag] of [
@@ -1156,7 +1073,7 @@ test('independent image wrappers keep their common parent open', () => {
 });
 
 test('a tag with escaped attribute text is validated in every rich label', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const render = (body) =>
     pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
   for (const wrap of [
@@ -1168,7 +1085,7 @@ test('a tag with escaped attribute text is validated in every rich label', () =>
     const bad = wrap('#(i(a A t="\\@[x]"))');
     const good = wrap('#(i(a b t="\\@[x]"))');
 
-    for (const first of ['![r \\@[x]', '![k@[x]']) {
+    for (const first of ['![r \\@[x]', '![café]']) {
       assert.equal(parse.scanInlineGroup(first + ' ' + bad, 0), first.length);
       assert.throws(() => paragraph(first + ' ' + bad), {
         code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
@@ -1182,7 +1099,7 @@ test('a tag with escaped attribute text is validated in every rich label', () =>
 });
 
 test('every escape retains its field in nested reference text', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const render = (body) =>
     pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
   for (const fields of [
@@ -1204,7 +1121,7 @@ test('every escape retains its field in nested reference text', () => {
         ']'.repeat(depth);
       const bad = withFields('a A');
       const good = withFields('a b');
-      for (const first of ['![r \\@[x]', '![k@[x]']) {
+      for (const first of ['![r \\@[x]', '![café]']) {
         const s = first + ' ' + bad;
         assert.equal(parse.scanInlineGroup(s, 0), first.length);
         assert.throws(
@@ -1221,12 +1138,12 @@ test('every escape retains its field in nested reference text', () => {
 });
 
 test('a failed owner keeps images in colon children and visible inline fields', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   for (const [attrs, code, offset] of [
     ['a A t="]"', 'PUGNEUM:DUPLICATE_ATTRIBUTE', 2],
     ['a="]"b', 'PUGNEUM:MALFORMED_ATTRIBUTE', 5],
   ])
-    for (const first of ['![r \\@[x]', '![k@[x]'])
+    for (const first of ['![r \\@[x]', '![café]'])
       for (const [parent, body] of [
         ['i', ': img(src=p)'],
         ['i', ': em: img(src=p)'],
@@ -1290,8 +1207,8 @@ test('a malformed tag stays invalid even with no active image', () => {
 });
 
 test('a text expression next to a malformed tag cannot conceal its error', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
-  for (const first of ['![r \\@[x]', '![k@[x]'])
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
+  for (const first of ['![r \\@[x]', '![café]'])
     for (const sibling of [
       '!(p)',
       '#(| !(p))',
@@ -1316,8 +1233,8 @@ test('a text expression next to a malformed tag cannot conceal its error', () =>
 });
 
 test('an invalid head keeps its error position across different child kinds', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
-  for (const first of ['![r \\@[x]', '![k@[x]'])
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
+  for (const first of ['![r \\@[x]', '![café]'])
     for (const gap of [' ', '    ', ' x '])
       for (const attr of [
         'clas',
@@ -1363,8 +1280,8 @@ test('an invalid head keeps its error position across different child kinds', ()
 });
 
 test('a failed inline sibling cannot erase a live image from its owning tag', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
-  for (const first of ['![r \\@[x]', '![k@[x]'])
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
+  for (const first of ['![r \\@[x]', '![café]'])
     for (const wrap of [
       '%',
       '#(b %)',
@@ -1414,7 +1331,7 @@ test('a failed inline sibling cannot erase a live image from its owning tag', ()
 });
 
 test('a quoted field in a nested reference remains literal on validation', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const render = (body) =>
     pg.render(defs + 'p ' + body, {warnings: []}).slice(3, -4);
   for (const group of [
@@ -1427,7 +1344,7 @@ test('a quoted field in a nested reference remains literal on validation', () =>
       const closers = ']'.repeat(depth);
       const quoted = wrapper + '#(i(a A t="\\@[x] ' + group + '"))' + closers;
       const good = quoted.replace('i(a A', 'i(a b');
-      for (const lead of ['![r \\@[x]', '![k@[x]']) {
+      for (const lead of ['![r \\@[x]', '![café]']) {
         const input = lead + ' ' + quoted;
         assert.equal(parse.scanInlineGroup(input, 0), lead.length);
         assert.throws(() => paragraph(input), {
@@ -1444,9 +1361,9 @@ test('a quoted field in a nested reference remains literal on validation', () =>
 });
 
 test('an escaped example in following prose cannot extend a reference name', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /full\n  r /r\n';
+  const defs = 'references\n  café /short\n  guia-2 /full\n  r /r\n';
   const h = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
-  for (const image of ['![r \\@[x]', '![k@[x]'])
+  for (const image of ['![r \\@[x]', '![café]'])
     for (const child of ['*(ok)', '#(b ok)', '!(pic)'])
       for (const example of ['\\@[y]', '\\![z]']) {
         const suffix = child + ' ' + example;
@@ -1470,9 +1387,9 @@ test('an escaped example in following prose cannot extend a reference name', () 
 });
 
 test('a shared wrapper keeps the delimiters of a complete nested child', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const html = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
-  for (const first of ['![k@[x]', '![r \\@[x]'])
+  for (const first of ['![café]', '![r \\@[x]'])
     for (const nested of [
       '*((x]))',
       '*(((x])))',
@@ -1481,7 +1398,7 @@ test('a shared wrapper keeps the delimiters of a complete nested child', () => {
       '`((x]))',
     ]) {
       const left = '*(' + first + ' ' + nested + ')';
-      for (const second of ['![r \\@[x]', '![k@[x]']) {
+      for (const second of ['![r \\@[x]', '![café]']) {
         const right = '*(' + second + ' *(y]))';
         const pair = left + ' ' + right;
         const body = '*(' + pair + ')';
@@ -1537,7 +1454,7 @@ test('adjacent wrappers and code spans keep explicit closers in either order', (
 });
 
 test('the active abbreviation term owns its child resource delimiters', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
   for (const ch of ['(', ')']) {
     for (const word of [
@@ -1559,7 +1476,7 @@ test('the active abbreviation term owns its child resource delimiters', () => {
         );
         const tokens = lex('p ' + item);
         assert.deepEqual(parse(tokens), parse(parse.expandInline(tokens)));
-        for (const first of ['![r \\@[x]', '![k@[x]']) {
+        for (const first of ['![r \\@[x]', '![café]']) {
           const body = first + ' #(i(a="]"b) ' + item + ')';
           assert.equal(parse.scanInlineGroup(body, 0), first.length, body);
           assert.throws(
@@ -1575,7 +1492,7 @@ test('the active abbreviation term owns its child resource delimiters', () => {
 });
 
 test('all reference and wrapper trials keep a child tag diagnostic', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const failed = '#(i(a A) !(p))';
   for (const group of [
     '@[r ' + failed + ']',
@@ -1584,7 +1501,7 @@ test('all reference and wrapper trials keep a child tag diagnostic', () => {
     '@(/url ' + failed + ')',
     failed,
   ]) {
-    for (const first of ['![r \\@[x]', '![k@[x]']) {
+    for (const first of ['![r \\@[x]', '![café]']) {
       const input = first + ' ' + group;
       assert.equal(parse.scanInlineGroup(input, 0), first.length, input);
       const tokens = lex('p ' + input);
@@ -1610,13 +1527,13 @@ test('all reference and wrapper trials keep a child tag diagnostic', () => {
 });
 
 test('a malformed tag with an image keeps both lexical and syntax errors', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   for (const [attrs, code] of [
     ['a="]"b', 'PUGNEUM:MALFORMED_ATTRIBUTE'],
     ['t="]" =', 'PUGNEUM:EMPTY_ATTRIBUTE_NAME'],
     ['t="]" a A', 'PUGNEUM:DUPLICATE_ATTRIBUTE'],
   ]) {
-    for (const first of ['![r \\@[x]', '![k@[x]']) {
+    for (const first of ['![r \\@[x]', '![café]']) {
       const head = '#(i(' + attrs + ')';
       for (const image of [
         '!(p)',
@@ -1649,7 +1566,7 @@ test('a malformed tag with an image keeps both lexical and syntax errors', () =>
       }
     }
   }
-  for (const first of ['![r \\@[x]', '![k@[x]']) {
+  for (const first of ['![r \\@[x]', '![café]']) {
     const tail = '#(i(a="x"b) !(p ]))';
     assert.equal(parse.scanInlineGroup(first + ' ' + tail, 0), first.length);
     assert.throws(() => paragraph(first + ' ' + tail), {
@@ -1660,8 +1577,8 @@ test('a malformed tag with an image keeps both lexical and syntax errors', () =>
 
 test('a real image preserves a malformed tag error even after quoted examples', () => {
   const example = '![r \\@[x] a]';
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
-  for (const first of ['![r \\@[x]', '![k@[x]']) {
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
+  for (const first of ['![r \\@[x]', '![café]']) {
     for (const quoted of ['', ' t="]"', ' t="' + example + '"']) {
       const head = first + ' #(i(a A' + quoted + ')';
       // Quoted, escaped and literal examples are data. None of these
@@ -1714,7 +1631,7 @@ test('a real image preserves a malformed tag error even after quoted examples', 
 });
 
 test('both a child image and a sibling leave a malformed tag active', () => {
-  for (const first of ['![r \\@[x]', '![k@[x]']) {
+  for (const first of ['![r \\@[x]', '![café]']) {
     const head = '#(i(a A t="]")';
     for (const image of ['![r \\@[x] a]', '#(img(src="a"))']) {
       const inside = first + ' *(' + head + ' ' + image + '))';
@@ -1734,7 +1651,7 @@ test('both a child image and a sibling leave a malformed tag active', () => {
 });
 
 test('a malformed tag keeps its diagnostic when its child is a real image', () => {
-  for (const left of ['![r \\@[x]', '![k@[x]']) {
+  for (const left of ['![r \\@[x]', '![café]']) {
     for (const nested of ['![r \\@[x] ]', '![r \\@[x] a]']) {
       const input = left + ' #(i(a A) ' + nested + ')';
       assert.equal(parse.scanInlineGroup(input, 0), left.length, input);
@@ -1752,7 +1669,7 @@ test('a malformed tag keeps its diagnostic when its child is a real image', () =
 });
 
 test('rejected groups retain the lexical fields of their descendants', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /long\n';
+  const defs = 'references\n  r /r\n  café /short\n';
   const example = '![r \\@[x] a]';
   const render = (source) => pg.render(defs + source, {warnings: []});
   for (const wrap of [
@@ -1773,7 +1690,7 @@ test('rejected groups retain the lexical fields of their descendants', () => {
         code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
       });
       assert.throws(() => paragraph(open), {code: 'PUGNEUM:NO_END_BRACKET'});
-      for (const image of ['![r \\@[x]', '![k@[x]']) {
+      for (const image of ['![r \\@[x]', '![café]']) {
         for (const sample of [accepted, rejected, open])
           checkFollowing(image, ' ', sample);
         const input = image + ' ' + accepted;
@@ -1791,7 +1708,7 @@ test('rejected groups retain the lexical fields of their descendants', () => {
 });
 
 test('quoted examples remain data in fields following a reference', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  const defs = 'references\n  café /short\n  r /r\n';
   for (const example of [
     '@[s \\@[x]a]',
     '![r \\@[x] ]',
@@ -1811,7 +1728,7 @@ test('quoted examples remain data in fields following a reference', () => {
         code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
       });
       assert.throws(() => paragraph(open), {code: 'PUGNEUM:NO_END_BRACKET'});
-      for (const left of ['![r \\@[x] ', '![k@[x] ']) {
+      for (const left of ['![r \\@[x] ', '![café] ']) {
         for (const trial of [open, bad, good])
           checkFollowing(left.trim(), ' ', trial);
         const render = (s) => pg.render(defs + s, {warnings: []});
@@ -1832,14 +1749,14 @@ test('quoted examples remain data in fields following a reference', () => {
 });
 
 test('a rejected expression cannot promote its quoted data to a sibling', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /long\n';
+  const defs = 'references\n  café /short\n  guia-2 /long\n';
   for (const [candidate, alt, rest] of [
     ['#(i(a A title="*(hi])"))', '#(i(a A title=&quot;*(hi', ')"))'],
     ['#(i(a A title="hi]"))', '#(i(a A title=&quot;hi', '"))'],
     ['!(pic)(a A title="*(hi])")', '!(pic)(a A title=&quot;*(hi', ')")'],
   ]) {
     const good = candidate.replace('a A', 'a b');
-    const image = '![k@[x]';
+    const image = '![café]';
     for (const suffix of ['', ' *(ok])']) {
       const invalid = image + ' ' + candidate + suffix;
       const valid = image + ' ' + good + suffix;
@@ -1853,9 +1770,8 @@ test('a rejected expression cannot promote its quoted data to a sibling', () => 
           pg.render('p ' + good + suffix).slice(3),
       );
     }
-    // Writing the closing bracket as part of the name makes the expression
-    // part of the literal image description instead.
-    const literal = '![k@[x\\] ' + candidate;
+    // The same characters inside image alternative text are literal.
+    const literal = '![guia-2 ' + candidate;
     assert.equal(
       pg.render(defs + 'p ' + literal, {warnings: []}),
       '<p><img src="/long" alt="' + alt + '">' + rest + '</p>',
@@ -1864,7 +1780,7 @@ test('a rejected expression cannot promote its quoted data to a sibling', () => 
 });
 
 test('a following reference validates its own active label', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  const defs = 'references\n  café /short\n  r /r\n';
   for (const [bad, valid, code] of [
     ['1bad', 'b', 'INVALID_TAG_NAME'],
     ['i(a A)', 'i(a b)', 'DUPLICATE_ATTRIBUTE'],
@@ -1872,7 +1788,7 @@ test('a following reference validates its own active label', () => {
     const sibling = '@[r #(' + bad + ' hi])]';
 
     assert.throws(() => paragraph(sibling), {code: 'PUGNEUM:' + code});
-    for (const image of ['![k@[x]', '![r \\@[x]']) {
+    for (const image of ['![café]', '![r \\@[x]']) {
       const render = (s) => pg.render(defs + s, {warnings: []});
 
       const error = {code: 'PUGNEUM:' + code};
@@ -1883,9 +1799,9 @@ test('a following reference validates its own active label', () => {
 });
 
 test('a following reference validates attached fields after the previous image', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  const defs = 'references\n  café /short\n  r /r\n';
   const h = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
-  for (const first of ['![k@[x]', '![r \\@[x]'])
+  for (const first of ['![café]', '![r \\@[x]'])
     for (const head of ['@[r]', '![r]', '![r x]'])
       for (const data of ['*(hi])', '#(b hi])', 'hi]']) {
         const field = ' t="' + data + '")';
@@ -1901,9 +1817,9 @@ test('a following reference validates attached fields after the previous image',
 });
 
 test('a literal image can display unescaped nested reference text', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /long\n  r /r\n';
+  const defs = 'references\n  café /short\n  guia-2 /long\n  r /r\n';
   for (const [start, src, before] of [
-    ['![k@[x\\] ', '/long', ''],
+    ['![guia-2 ', '/long', ''],
     ['![r \\@[x\\] ', '/r', '@[x] '],
   ]) {
     for (const content of [
@@ -1922,7 +1838,7 @@ test('a literal image can display unescaped nested reference text', () => {
 });
 
 test('a closing bracket in an invalid attribute cannot reopen the preceding link', () => {
-  const definitions = 'references\n  k@[x /s\n  k@[x] /full\n  r /r\n';
+  const definitions = 'references\n  café /s\n  guia-2 /full\n  r /r\n';
   for (const [suffix, code] of [
     ['(x=])', 'INCORRECT_NESTING'],
     ['(href=x data[y])', 'DUPLICATE_ATTRIBUTE'],
@@ -1930,26 +1846,26 @@ test('a closing bracket in an invalid attribute cannot reopen the preceding link
   ]) {
     assert.throws(() => paragraph('@[r]' + suffix), {code: 'PUGNEUM:' + code});
     const body = 'see @[r]' + suffix;
-    const item = '@[k@[x] ' + body;
+    const item = '@[café] ' + body;
     assert.equal(parse.scanInlineGroup(item, 0), 7);
     assert.throws(() => paragraph(item), {code: 'PUGNEUM:' + code});
     assert.equal(
-      pg.render(definitions + 'p (' + item.replace('x]', 'x\\]'), {
+      pg.render(definitions + 'p (@[guia-2 ' + body, {
         warnings: [],
       }),
       '<p>(<a href="/full">' + body.slice(0, -2) + '</a>)</p>',
     );
   }
-  const pair = '@[k@[x] see @[r](lang=x data[y])';
+  const pair = '@[café] see @[r](lang=x data[y])';
   assert.equal(parse.scanInlineGroup(pair, 0), 7);
   assert.equal(
     pg.render(definitions + 'p ' + pair, {warnings: []}),
-    '<p><a href="/s">k@[x</a> see <a href="/r" lang="x" data[y]>r</a></p>',
+    '<p><a href="/s">café</a> see <a href="/r" lang="x" data[y]>r</a></p>',
   );
   for (const word of ["it's", 'its']) {
     checkNeighbors(
       definitions,
-      "@[k@[x\\] see @[draft](don't) here]",
+      "@[guia-2 see @[draft](don't) here]",
       '*(' + word + ' fine)',
       '<a href="/full">see @[draft](don\'t) here</a>',
       '<strong>' + word + ' fine</strong>',
@@ -1958,7 +1874,7 @@ test('a closing bracket in an invalid attribute cannot reopen the preceding link
 });
 
 test('head and attribute trials see the same folding as the committed group', () => {
-  const key = '@[k@[x]';
+  const key = '@[café]';
   for (const newline of ['\r\n', '\n', '\r'])
     for (const indent of ['', '  ', '\t'])
       for (const tag of [true, false]) {
@@ -1969,7 +1885,7 @@ test('head and attribute trials see the same folding as the committed group', ()
         const source =
           'references' +
           newline +
-          '  k@[x /ok' +
+          '  café /ok' +
           newline +
           'p.' +
           newline +
@@ -1987,8 +1903,8 @@ test('head and attribute trials see the same folding as the committed group', ()
             input.length,
           );
         const expected = tag
-          ? '<a href="/ok">k@[x</a><i a="x A=x" title="]">text]</i>'
-          : '<a href="/ok" a="x A=x" title="]">k@[x</a>';
+          ? '<a href="/ok">café</a><i a="x A=x" title="]">text]</i>'
+          : '<a href="/ok" a="x A=x" title="]">café</a>';
         assert.equal(pg.render(source), '<p>🌱 ' + expected + '\nNext</p>');
         const tokens = JSON.parse(JSON.stringify(lex(source)));
         const expanded = parse.expandInline(tokens, {source});
@@ -2001,12 +1917,12 @@ test('head and attribute trials see the same folding as the committed group', ()
 });
 
 test('a mixin call can take arguments but never extra HTML attributes', () => {
-  const defs = 'mixin call\n  i C\nreferences\n  k@[x /short\n';
+  const defs = 'mixin call\n  i C\nreferences\n  café /short\n';
   for (const head of ['+call', '+call()']) {
     const suffix = '#(' + head + ' hi])';
     assert.equal(
-      pg.render(defs + 'p @[k@[x]' + suffix),
-      '<p><a href="/short">k@[x</a><i>C</i></p>',
+      pg.render(defs + 'p @[café]' + suffix),
+      '<p><a href="/short">café</a><i>C</i></p>',
     );
     for (const extra of [
       '.css',
@@ -2017,16 +1933,11 @@ test('a mixin call can take arguments but never extra HTML attributes', () => {
       assert.throws(() => pg.render(defs + 'p #(' + rejected + ' hi])'), {
         code: 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
       });
-      const name = 'k@[x]#(' + rejected;
-      const source = defs + '  ' + name + ' /long\np (@[' + name + ' hi])';
-      assert.throws(() => pg.render(source, {warnings: []}), {
-        code: 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
-      });
-      const literal =
-        defs + '  ' + name + ' /long\np (@[' + spellName(name) + ' hi])';
-      assert.equal(
-        pg.render(literal, {warnings: []}),
-        '<p>(<a href="/long">hi</a>)</p>',
+      assert.throws(
+        () => pg.render(defs + 'p (@[café]#(' + rejected + ' hi])'),
+        {
+          code: 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
+        },
       );
     }
   }
@@ -2102,9 +2013,9 @@ test('rich references retain physical coordinates when transported as tokens', (
 });
 
 test('title punctuation cannot change a reference image in the abbreviation term', () => {
-  const defs = 'references\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  café /short\n  guia-2 /full\n';
   const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
-  for (const word of ['*(![k@[x])', '![k@[x]', '![k@[x](title=x)']) {
+  for (const word of ['*(![café])', '![café]', '![café](title=x)']) {
     const child = render(word);
     assert.match(child, /src="\/short"/);
     for (const title of ['t', 't]', 't[]'])
@@ -2140,8 +2051,8 @@ test('title punctuation cannot change a reference image in the abbreviation term
 });
 
 test('a closed invalid variable at the head boundary preserves later images', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
-  for (const first of ['![r \\@[x]', '![k@[x]'])
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
+  for (const first of ['![r \\@[x]', '![café]'])
     for (const gap of [' ', ''])
       for (const variable of ['#{}', '#{bad+}']) {
         const prefix = first + ' #(i(a="x"b)' + gap;
@@ -2169,9 +2080,9 @@ test('a closed invalid variable at the head boundary preserves later images', ()
 });
 
 test('escaped prose between complete wrappers preserves both children', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
-  for (const start of ['![k@[x]', '![r \\@[x]']) {
+  for (const start of ['![café]', '![r \\@[x]']) {
     const first = '*(' + start + ')';
     const last = '*(x])';
     for (const example of ['\\@[l]', '\\![l]']) {
@@ -2221,10 +2132,10 @@ test('a spare closer does not reopen a completed image or formatting group', () 
 });
 
 test('repeated examples in a quoted field stay separate from a real duplicate', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const group = '#(b(a A) !(p))';
   const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
-  for (const first of ['![r \\@[x]', '![k@[x]'])
+  for (const first of ['![r \\@[x]', '![café]'])
     for (const pair of ['\\@[x]', '\\@[x] \\@[y]', '\\![x] \\@[y]']) {
       const quoted = '@[r #(i(a A t="' + pair + ' ' + group + '"))]';
       const input = first + ' ' + quoted;
@@ -2288,10 +2199,10 @@ test('escaped prose keeps its grouping across an abbreviation title separator', 
 });
 
 test('a complete abbreviation term can end at the separator after a child', () => {
-  const defs = 'references\n  k@[x /short\n';
+  const defs = 'references\n  café /short\n';
   const html = (s) => pg.render(defs + 'p ' + s).slice(3, -4);
   for (const suffix of ['*(b])', '`(b])', '!(p)(title="]")', '*(*(b]))']) {
-    const word = '![k@[x]' + suffix;
+    const word = '![café]' + suffix;
     const visible = html(word);
     assert.match(visible, /src="\/short"/);
     for (const quotation of ["'", '']) {
@@ -2310,7 +2221,7 @@ test('a complete abbreviation term can end at the separator after a child', () =
         const expanded = parse.expandInline(raw);
         assert.equal(
           expanded.find((t) => t.type === 'start-ref-image').val,
-          'k@[x',
+          'café',
         );
         assert.deepEqual(parse(raw), parse(expanded));
         checkNeighbors(
@@ -2332,9 +2243,9 @@ test('a complete abbreviation term can end at the separator after a child', () =
 });
 
 test('punctuation in closed invalid variables stays inside the token', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const code = 'PUGNEUM:MALFORMED_ATTRIBUTE';
-  for (const first of ['![r \\@[x]', '![k@[x]'])
+  for (const first of ['![r \\@[x]', '![café]'])
     for (const marker of [
       '#{(}',
       '#{x!(}',
@@ -2424,9 +2335,9 @@ test('only active variables shield punctuation from their enclosing groups', () 
 });
 
 test('balanced intervening prose retains all its own closing parentheses', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
-  for (const image of ['![r \\@[x]', '![k@[x]'])
+  for (const image of ['![r \\@[x]', '![café]'])
     for (const first of [
       '*(' + image + ')',
       '#(b ' + image + ')',
@@ -2474,9 +2385,9 @@ test('balanced intervening prose retains all its own closing parentheses', () =>
 });
 
 test('bounded abbreviation terms retain quoted fields on rejection', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const render = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
-  for (const first of ['![r \\@[x]', '![k@[x]'])
+  for (const first of ['![r \\@[x]', '![café]'])
     for (const title of [' t', ''])
       for (const quote of ['', "'"]) {
         const term = quote + '#(i#a#b(t="\\@[x]"))' + quote;
@@ -2508,9 +2419,9 @@ test('bounded abbreviation terms retain quoted fields on rejection', () => {
 });
 
 test('a complete final field protects quoted examples in a rejected group', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const html = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
-  for (const first of ['![r \\@[x]', '![k@[x]'])
+  for (const first of ['![r \\@[x]', '![café]'])
     for (const element of ['@[r]', '![r]', '!(pic)']) {
       const resource = element + '(a A t="\\@[x] #(b(a A) !(p)) ]")';
       const input = first + ' ' + resource;
@@ -2627,7 +2538,7 @@ test('an abbreviation prints explicitly escaped parentheses before its title', (
 });
 
 test('ordinary grouping can pass into the title without shortening a visible child', () => {
-  const defs = 'references\n  k@[x /short\n';
+  const defs = 'references\n  café /short\n';
   const html = (s) => pg.render(defs + 'p ' + s, {warnings: []}).slice(3, -4);
   for (const [open, depth] of [
     ['\\*(', 1],
@@ -2636,7 +2547,7 @@ test('ordinary grouping can pass into the title without shortening a visible chi
   ])
     for (const suffix of ['*(b])', '!(p)(title="]")', '*(*(x]))']) {
       const close = ')'.repeat(depth);
-      const word = open + '![k@[x]' + suffix;
+      const word = open + '![café]' + suffix;
       const visible = html(word);
       assert.match(visible, /src="\/short"/);
       for (const before of [true, false]) {
@@ -2656,7 +2567,7 @@ test('ordinary grouping can pass into the title without shortening a visible chi
         const expanded = parse.expandInline(raw);
         assert.equal(
           expanded.find((t) => t.type === 'start-ref-image').val,
-          'k@[x',
+          'café',
           item,
         );
         assert.deepEqual(parse(raw), parse(expanded));
@@ -2704,9 +2615,9 @@ test('local and shared bracket recovery agree on independent groups', () => {
 });
 
 test('an unfinished child head preserves earlier completed fields', () => {
-  const defs = 'references\n  r /r\n  k@[x /short\n  k@[x] /full\n';
+  const defs = 'references\n  r /r\n  café /short\n  guia-2 /full\n';
   const example = '\\@[x] #(b(a A) !(p)) ]';
-  for (const first of ['![r \\@[x]', '![k@[x]'])
+  for (const first of ['![r \\@[x]', '![café]'])
     for (const name of ['i(t=', 'i: em(t=', '+label(']) {
       const head = first + ' #(' + name + '"' + example + '")';
       for (const tail of [
@@ -2766,7 +2677,7 @@ test('inline groups reject invalid variable names', () => {
 });
 
 test('the next tag and image stay outside the preceding reference', () => {
-  for (const first of ['![r \\@[x]', '![k@[x]'])
+  for (const first of ['![r \\@[x]', '![café]'])
     for (const marker of [
       '#{(}',
       '#{((}',

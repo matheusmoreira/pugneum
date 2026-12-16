@@ -166,14 +166,14 @@ describe('README examples', () => {
     }
   });
 
-  test('the documented bracket escape selects the full name', () => {
+  test('the reference example keeps punctuation in the displayed label', () => {
     const example = pugneumExamples.find((entry) =>
-      entry.source.includes('doc@[x] /full'),
+      entry.source.includes('lista-2 /tipos'),
     );
     assert.ok(example);
     assert.strictEqual(
       renderExample(example),
-      '<p><a href="/short">doc@[x</a> or <a href="/full">Read more</a></p>',
+      '<p><a href="/tipos">List&lt;T&gt;</a></p>',
     );
   });
 

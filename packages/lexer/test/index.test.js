@@ -1869,8 +1869,8 @@ describe('context-aware reference shorthand boundaries', () => {
   const bare = ['![r \\@[x]', 'r', '@[x'];
   const title = ['title="]"', 'title', ']'];
   const codeBracket = ['`(])', 'code', ']'];
-  const key = ['@[doc@[draft]', 'doc@[draft'];
-  const imageKey = ['![doc@[draft]', 'doc@[draft'];
+  const key = ['@[doc-drafts]', 'doc-drafts'];
+  const imageKey = ['![doc-drafts]', 'doc-drafts'];
 
   test('repeated images keep literal closers separate from formatting and fields', () => {
     const count = 512;
@@ -1902,11 +1902,11 @@ describe('context-aware reference shorthand boundaries', () => {
     const attr = ['data[y]', 'data[y]', true];
     for (const [first, tail, expected] of [
       [
-        '*(![k@[x\\] *(open])',
+        '*(![guia-2 *(open])',
         ' (ok)',
-        [['![k@[x\\] *(open]', 'k@[x]', '*(open']],
+        [['![guia-2 *(open]', 'guia-2', '*(open']],
       ],
-      ['*(![k@[x] *(' + image[0] + '))', '', [['![k@[x]', 'k@[x'], image]],
+      ['*(![café] *(' + image[0] + '))', '', [['![café]', 'café'], image]],
       [outer, after, [image, bare, codeBracket]],
       [outer, ' then `(])', [image, codeBracket]],
       [
@@ -2043,31 +2043,28 @@ describe('context-aware reference shorthand boundaries', () => {
   });
 
   test('neighboring reference names keep their positions and expose live syntax', () => {
-    const source = 'p.\r\n  🌱 @[doc@[draft]\r\n  @[r]';
+    const source = 'p.\r\n  🌱 @[doc-drafts]\r\n  @[r]';
     const tokens = expandedTokens(source, {filename: 'key.pg'});
     assert.deepEqual(
       tokens
         .filter((token) => token.type === 'start-ref-link')
         .map((token) => [token.val, token.loc.start]),
       [
-        ['doc@[draft', {line: 2, column: 6}],
+        ['doc-drafts', {line: 2, column: 6}],
         ['r', {line: 3, column: 3}],
       ],
     );
     assertPhysicalTokenLocations(source, tokens, source);
 
     const count = 512;
-    const original = '@[doc@[draft] @[k@[x]#(a/ hi] '.repeat(count);
-    assertGroupEnd(original, '@[doc@[draft] @[k@[x]'.length, key[0].length + 1);
+    const original = '@[doc-drafts] @[café]#(a/ hi] '.repeat(count);
+    assertGroupEnd(original, '@[doc-drafts] @[café]'.length, key[0].length + 1);
     assertLineError(original, 'UNEXPECTED_TEXT', original.indexOf('/'));
 
     for (const [group, expected] of [
       [key[0], [key]],
-      [
-        '@[doc@[draft] @[k@[x\\]#(a/ hi] ',
-        [key, ['@[k@[x\\]#(a/ hi]', 'k@[x]#(a/', 'hi']],
-      ],
-      ['@[doc@[draft]*(![doc@[draft])', [key, imageKey]],
+      ['@[doc-drafts] @[guia-2 hi] ', [key, ['@[guia-2 hi]', 'guia-2', 'hi']]],
+      ['@[doc-drafts]*(![doc-drafts])', [key, imageKey]],
     ]) {
       const body = group.repeat(count);
       assertGroupEnd(body, key[0].length);
@@ -2077,7 +2074,7 @@ describe('context-aware reference shorthand boundaries', () => {
 
   test('adjacent formatting preserves every reference name and position', () => {
     const count = 2048;
-    const item = '*(![doc@[draft])';
+    const item = '*(![doc-drafts])';
     const body = key[0] + item.repeat(count);
     assertGroupEnd(body, key[0].length);
     assertGroupEnd(body, body.length, body.length - item.length);
@@ -2090,8 +2087,8 @@ describe('context-aware reference shorthand boundaries', () => {
 
   test('code after a reference keeps its own literal brackets and positions', () => {
     const count = 512;
-    const link = ['@[k@[x]', 'k@[x'];
-    const image = ['![k@[x]', 'k@[x'];
+    const link = ['@[café]', 'café'];
+    const image = ['![café]', 'café'];
     const wrapped = '*(' + bare[0] + ')';
     const code = ['`(] *(@[x))', 'code', '] *(@[x)'];
     for (const [first, tail, expected] of [

@@ -82,23 +82,12 @@ function readHead(reader) {
   return true;
 }
 
-// A reference name has no inline grammar. Only the field separator and
-// its own unescaped closing bracket have a structural meaning.
-function nameEnd(str, start) {
-  for (let i = start; i < str.length; i++) {
-    if (str[i] === ']' || whitespaceRe.test(str[i])) return i;
-    if (str[i] === '\\' && (str[i + 1] === '\\' || str[i + 1] === ']')) i++;
-  }
-  return str.length;
-}
-
 function bracketFrame(sigil, parent) {
   // Inside a reference, another bracketed shorthand is displayed as text.
   // It still balances its own brackets with the surrounding text mode.
   const nested = parent?.referenceText;
   return {
     kind: 'bracket',
-    identifier: !nested && sigil !== '^',
     rich: nested ? parent.rich : sigil !== '!',
     referenceText: true,
     attributes: !nested && sigil !== '^',
@@ -148,7 +137,6 @@ function variableLength(str, start, frame) {
   const prose = bracket
     ? bracketFrame('@')
     : parenFrame('*', frame.referenceText);
-  prose.identifier = false;
   if (scanCompleteInline(name, 0, prose) === -1) return length;
 }
 
@@ -210,11 +198,6 @@ function scanFrames(str, start, outer, children, scan = {}) {
   while (i < str.length) {
     const frame = stack.at(-1);
     const bracket = frame.kind === 'bracket';
-    if (frame.identifier) {
-      frame.identifier = false;
-      i = nameEnd(str, i);
-      continue;
-    }
     if (frame.kind === 'interpolation' && !frame.headRead) {
       const head = inlineHead(str, i);
       if (!head.complete) return -1;

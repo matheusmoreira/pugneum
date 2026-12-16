@@ -365,9 +365,8 @@ function smokeParser() {
     filename,
   });
 
-  // Cross the package boundary using only serialized tokens. The parser must
-  // distinguish the mixed reference name from a separate attributed tag.
-  const reference = '@[k@[x]';
+  // Keep Unicode keys and the following tag distinct across serialized tokens.
+  const reference = '@[ação-2]';
   const body = reference + '#(b(title="]") next)';
   const wire = JSON.stringify(lex('p ' + body, {filename}));
   const tokens = JSON.parse(wire);
@@ -377,7 +376,7 @@ function smokeParser() {
   const paragraph = parse(tokens, {filename}).nodes[0];
   const [link, sibling] = paragraph.block.nodes;
   assert.strictEqual(link.type, 'ReferenceLink');
-  assert.strictEqual(link.name, 'k@[x');
+  assert.strictEqual(link.name, 'ação-2');
   assert.strictEqual(link.column, 3);
   assert.strictEqual(sibling.name, 'b');
   assert.strictEqual(sibling.attrs[0].val, ']');

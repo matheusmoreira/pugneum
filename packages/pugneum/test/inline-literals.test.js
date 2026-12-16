@@ -73,45 +73,38 @@ test('an escaped bracket opener prints only its two characters', () => {
   }
 });
 
-test('the first unescaped closing bracket ends a reference name', () => {
-  const defs =
-    'references\n  doc@[x /short\n  doc@[x] /long\n  doc*(x /paren\n  doc]x /bracket\n  doc\\ /slash\n';
+test('a closing bracket after a reference stays in the surrounding prose', () => {
+  const defs = 'references\n  café-2 /guide\n';
   for (const sigil of ['@', '!']) {
-    for (const [spelling, name, path] of [
-      ['doc@[x', 'doc@[x', '/short'],
-      ['doc@[x\\]', 'doc@[x]', '/long'],
-      ['doc*(x', 'doc*(x', '/paren'],
-      ['doc\\]x', 'doc]x', '/bracket'],
-      ['doc\\\\', 'doc\\', '/slash'],
-    ]) {
-      const item = sigil + '[' + spelling + ']';
-      const html =
-        sigil === '@'
-          ? '<a href="' + path + '">' + name + '</a>'
-          : '<img src="' + path + '" alt="">';
-      for (const tail of [' more]', ') plain]', ']', ' *(x])']) {
-        const tokens = check(
-          item + tail,
-          item.length,
-          html + render(tail),
-          defs,
-        );
-        const start = tokens.find((t) => t.type.startsWith('start-ref-'));
-        const end = tokens.find((t) => t.type.startsWith('end-ref-'));
-        assert.equal(start.val, name, item);
-        assert.equal(end.loc.start.column, 'p 🚲 '.length + item.length);
-      }
+    const item = sigil + '[café-2]';
+    const html =
+      sigil === '@'
+        ? '<a href="/guide">café-2</a>'
+        : '<img src="/guide" alt="">';
+    for (const tail of [' more]', ') plain]', ']', ' *(x])']) {
+      const tokens = check(item + tail, item.length, html + render(tail), defs);
+      const end = tokens.find((t) => t.type.startsWith('end-ref-'));
+      assert.equal(end.loc.start.column, 'p 🚲 '.length + item.length);
     }
-    const full = sigil + '[doc@[x\\] label](title="]")';
+    const full = sigil + '[café-2 label\\]](title="]")';
     check(
       full,
       full.length,
       sigil === '@'
-        ? '<a href="/long" title="]">label</a>'
-        : '<img src="/long" alt="label" title="]">',
+        ? '<a href="/guide" title="]">label]</a>'
+        : '<img src="/guide" alt="label]" title="]">',
       defs,
     );
   }
+});
+
+test('reference labels can display punctuation that would be invalid in a key', () => {
+  const source =
+    'references\n  lista-2 /docs List&lt;T&gt;\ntoc\nh2#tipos @[lista-2]\np @[lista-2 A&amp;B]';
+  const html = pg.render(source);
+  assert.ok(html.includes('<a href="#tipos">List&lt;T&gt;</a>'));
+  assert.ok(html.includes('<a href="/docs">List&lt;T&gt;</a>'));
+  assert.ok(html.includes('<a href="/docs">A&amp;B</a>'));
 });
 
 test('literal openers leave the next complete group alone', () => {

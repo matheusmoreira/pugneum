@@ -364,11 +364,25 @@ class Parser {
     return this.node('YieldBlock', tok);
   }
 
+  checkReferenceName(name, token) {
+    if (
+      typeof name !== 'string' ||
+      !/^(?:\p{L}\p{M}*|[\p{Nd}-])+$/u.test(name)
+    ) {
+      this.error(
+        'INVALID_REFERENCE_NAME',
+        'Reference names may contain only letters, decimal digits and hyphens.',
+        token,
+      );
+    }
+  }
+
   parseReferences() {
     const tok = this.advance();
     const definitions = [];
     while (this.peek().type === 'ref-def') {
       const def = this.advance();
+      this.checkReferenceName(def.name, def);
       definitions.push(
         copyAttributeInterpolationSource(
           def,
@@ -387,6 +401,7 @@ class Parser {
 
   parseReference() {
     const tok = this.advance();
+    this.checkReferenceName(tok.val, tok);
     const image = tok.type === 'start-ref-image';
     const end = image ? 'end-ref-image' : 'end-ref-link';
     const block = this.createBlock(tok.loc.start.line);

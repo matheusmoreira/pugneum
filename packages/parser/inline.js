@@ -58,19 +58,6 @@ function scanInlineGroup(source, start) {
 }
 
 const literalText = Symbol.for('pugneum.literalText');
-function referenceFields(content) {
-  const separator = content.search(horizontalWhitespaceRe);
-  const name = (
-    separator === -1 ? content : content.slice(0, separator)
-  ).replace(/\\([\\\]])/g, '$1');
-  return separator === -1
-    ? {name, payload: null, payloadStart: content.length}
-    : {
-        name,
-        payload: content.slice(separator + 1),
-        payloadStart: separator + 1,
-      };
-}
 
 // Code is literal. Only drop a backslash before # when it escapes #{.
 function unescapeCodeSpan(str) {
@@ -568,9 +555,8 @@ class InlineReader extends Lexer {
         `End of line reached with no closing ] for ${sigil}[] reference ${kind}.`,
       );
     }
-    const {name, payload, payloadStart} = referenceFields(
-      inner.substring(0, end),
-    );
+    const content = inner.slice(0, end);
+    const name = content.split(horizontalWhitespaceRe, 1)[0];
     if (!name) {
       const message = `Reference ${kind} ${sigil}[] requires an identifier.`;
       if (image) this.error('INVALID_REF_IMAGE', message);
@@ -578,7 +564,8 @@ class InlineReader extends Lexer {
     }
 
     this.emitToken('start-ref-' + kind, 2, name);
-    this.incrementColumn(payloadStart);
+    const payload = content.slice(name.length + 1);
+    this.incrementColumn(content.length - payload.length);
     if (payload) {
       // Alternative text admits bindings but no formatting shorthands.
       this.addMappedText(payload, this.sourceLocationMap(payload), {

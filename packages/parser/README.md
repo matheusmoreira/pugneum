@@ -114,11 +114,11 @@ Footnote names use `[A-Za-z0-9_-]+`. Immediate links and images need a
 nonempty URL. A link without an explicit label displays its decoded URL as
 literal text.
 
-The parser reads each link or image name as plain text through the first
-space, tab or unescaped `]`. A folded line break contributes one space.
-Only `\]` and `\\` decode in a name. For example, `@[doc@[x]` names
-`doc@[x`, while `@[doc@[x\]]` names `doc@[x]`. Definitions use literal
-names. Token locations span the authored spelling.
+Link and image reference names use Unicode letters (including combining
+accents), decimal digits and ASCII hyphens. Definitions and uses match
+exactly, including case and Unicode spelling. Names have no escape syntax.
+A space, tab or folded line break starts the label or image alternative.
+A closing bracket ends a reference without a label.
 
 In inline prose and reference image alternatives, `\@[`, `\![` and `\^[`
 consume only their own three source characters. Each prints the sigil
@@ -260,6 +260,7 @@ Their `code` values and conditions are:
 | `PUGNEUM:INVALID_FOOTNOTE_REF` | A footnote reference has a missing or invalid identifier. |
 | `PUGNEUM:INVALID_IMAGE` | An image has an empty source or an incomplete quoted source. |
 | `PUGNEUM:INVALID_LINK` | A link has an empty URL or an incomplete quoted URL. |
+| `PUGNEUM:INVALID_REFERENCE_NAME` | A reference definition, link or image uses an invalid name. |
 | `PUGNEUM:INVALID_REF_IMAGE` | A reference image has no identifier. |
 | `PUGNEUM:INVALID_REF_LINK` | A reference link has no identifier. |
 | `PUGNEUM:INVALID_TOKEN` | A well-formed token is not valid in the current grammar position. |

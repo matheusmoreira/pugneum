@@ -274,16 +274,16 @@ function createCompilationContext(overrides) {
         pending = [];
         for (var item of batch) {
           var warning = item.warning;
-          var filename = resolve(item.identity, warning.filename);
-          if (filename !== undefined && filename !== warning.filename)
+          var location = resolve(item.identity, warning);
+          if (location)
             warning = makeWarning(
               warning.code.slice('PUGNEUM:'.length),
               warning.msg,
               {
-                filename,
+                filename: location.filename,
                 line: warning.line,
                 column: warning.column,
-                source: warning.source,
+                source: location.source,
                 byteOffset: warning.byteOffset,
               },
             );

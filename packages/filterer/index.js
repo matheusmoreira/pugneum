@@ -1913,10 +1913,10 @@ function applyFilters(ast, filters, options, context) {
         rememberNode(root, context);
         writeSourceRegistry(root, sources);
       }
-      context.sourceState.warnings.publish((identity, original) =>
-        options[filterLocations].warningFilename(
+      context.sourceState.warnings.publish((identity, warning) =>
+        options[filterLocations].warningLocation(
           identity,
-          original,
+          warning,
           projection ? sources : undefined,
         ),
       );
@@ -1927,7 +1927,7 @@ function applyFilters(ast, filters, options, context) {
     if (rootCall) {
       try {
         context.sourceState.warnings.publish(
-          options[filterLocations].warningFilename,
+          options[filterLocations].warningLocation,
         );
       } catch {
         // Neither a failing collector nor a bad source reader can replace

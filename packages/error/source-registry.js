@@ -1844,21 +1844,26 @@ function trackLocations(
           base: allocationRecords(registry)?.get(key)?.base ?? key,
         };
     },
-    warningFilename(identity, original, finalSources) {
-      if (!identity) return original;
+    warningLocation(identity, warning, finalSources) {
+      if (!identity) return;
+      const original = warning.filename;
       const {token, base} = identity;
       const registry = finalSources || sources().sources;
-      if (hasGeneratedToken(registry, original, token, readOrigins))
-        return original;
+      if (hasGeneratedToken(registry, original, token, readOrigins)) return;
       const names = registrationNames(registry, token);
-      if (names.length === 1) return names[0];
-      consumedWarningName ??= diagnosticNames(
-        authoredNames(),
-        registry,
-        overlay,
-        readOrigins,
-      );
-      return consumedWarningName(token, base, original);
+      let filename;
+      if (names.length === 1) filename = names[0];
+      else {
+        consumedWarningName ??= diagnosticNames(
+          authoredNames(),
+          registry,
+          overlay,
+          readOrigins,
+        );
+        filename = consumedWarningName(token, base, original);
+      }
+      if (filename === original) return;
+      return {filename, source: lookup(registry, filename) ?? warning.source};
     },
     publicationSources(retained) {
       // Composition needs every publisher's table. Resolve those edges
@@ -2087,7 +2092,8 @@ function diagnosticNames(authored, registry, overlay, readOrigins) {
   const reserved = new Set(authored);
   for (const map of new Set([registry, overlay])) {
     if (!map) continue;
-    for (const key of Object.getOwnPropertyNames(map)) reserved.add(key);
+    // Plain entries can deliberately replace an excerpt. Only a loaded
+    // file, an authored occurrence or a live registration claims a name.
     for (const key of physicalNames(map) || []) reserved.add(key);
     const origins = readOrigins(map);
     if (!origins) continue;

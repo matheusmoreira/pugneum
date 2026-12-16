@@ -1256,10 +1256,12 @@ test('a failed sequence of source replacements restores the prior aliases', () =
   }
 });
 
-function firstPassSequence(supplied, rotate) {
-  const root = parseAt(':a\n:b\n:c\n+a\n+b\n+c');
+function replaceSources(supplied, rotate, retained = false) {
+  const doc = parseAt(':a\n:b\n:c\n+a\n+b\n+c');
+  const root = retained ? generate('p Start') : doc;
+  if (retained) root.nodes.unshift(...doc.nodes);
   const [a, b, c] = root.nodes;
-  const sources = supplied ? {} : undefined;
+  const sources = supplied ? filter.sources(root) || {} : undefined;
   const text = ['a', 'b', 'c'].map(
     (name) => 'mixin ' + name + '\n  img(src=' + name + ')',
   );
@@ -1287,30 +1289,34 @@ function firstPassSequence(supplied, rotate) {
   return {root, calls: [a, b, c], text};
 }
 
-test('a first pass keeps the source of each moved declaration across registry copies', () => {
-  for (const supplied of [true, false]) {
-    const {root, calls, text} = firstPassSequence(supplied, 'map');
-    const declarations = calls.map((call) => call.nodes.pop());
-    root.nodes.splice(calls.length, 0, ...declarations);
-    const warnings = [];
-    link.resolve(root, {warnings});
-    assert.deepEqual(
-      warnings.map((w) => [w.code, w.filename, w.source]),
-      calls.map((call, index) => [
-        'PUGNEUM:IMG_WITHOUT_ALT',
-        call.filename,
-        text[index],
-      ]),
-    );
-    for (const declaration of declarations)
-      assert.equal(filter.sources(declaration), filter.sources(root));
-  }
+test('moved declarations keep their sources across successive registry copies', () => {
+  for (const retained of [false, true])
+    for (const supplied of [true, false]) {
+      const {root, calls, text} = replaceSources(supplied, 'map', retained);
+      const declarations = calls.map((call) => call.nodes.pop());
+      root.nodes.splice(calls.length, 0, ...declarations);
+      const warnings = [];
+      link.resolve(root, {warnings});
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.filename, w.source]),
+        calls.map((call, index) => [
+          'PUGNEUM:IMG_WITHOUT_ALT',
+          call.filename,
+          text[index],
+        ]),
+      );
+      // An intermediate destination can still be published by a nested Block.
+      for (const [index, declaration] of declarations.entries()) {
+        const publisher = filter.sources(calls[index]) || filter.sources(root);
+        assert.equal(filter.sources(declaration), publisher);
+      }
+    }
 });
 
 test('a first pass publishes the final registry and origin aliases on every invocation', () => {
   for (const supplied of [true, false]) {
     for (const rotate of ['map', 'table']) {
-      const {root, calls} = firstPassSequence(supplied, rotate);
+      const {root, calls} = replaceSources(supplied, rotate);
       const published = filter.sources(root);
       assert.equal(root.alias, published);
       for (const call of calls.slice(0, -1)) {

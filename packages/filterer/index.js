@@ -133,29 +133,33 @@ module.exports = function applyFilters(ast, filters, options = {}) {
     return invoke(node, resolved, input, body);
   }
 
-  return walk(
-    ast,
-    (node, replace) => {
-      let result;
-      if (node.type === 'Filter') result = blockFilter(node, 1);
-      else if (node.type === 'RawInclude' && node.filters.length)
-        result = include(node, 0);
-      else return;
-      const {line, column, filename} = node;
-      const val = valueFor(result, 'html');
-      const text = {type: 'Text', line, column, filename, val};
-      if (result.type === 'text')
-        Object.defineProperty(text, literalText, {
-          value: {html: val, text: result.value},
-        });
-      replace.final(text);
-    },
-    undefined,
-    {
+  function apply(node, replace) {
+    let result;
+    if (node.type === 'Filter') result = blockFilter(node, 1);
+    else if (node.type === 'RawInclude' && node.filters.length)
+      result = include(node, 0);
+    else return;
+    const {line, column, filename} = node;
+    const val = valueFor(result, 'html');
+    const text = {type: 'Text', line, column, filename, val};
+    if (result.type === 'text')
+      Object.defineProperty(text, literalText, {
+        value: {html: val, text: result.value},
+      });
+    replace.final(text);
+  }
+
+  try {
+    return walk(ast, apply, {
       compilationContext: compilation,
       locate: (node, coords) => nodeLocation(coords ?? node, options),
-    },
-  );
+    });
+  } catch (failure) {
+    // Assembly can combine two valid inputs into one over-deep document.
+    if (thrownCode(failure) !== 'INVALID_AST' || failure.kind !== 'depth')
+      throw failure;
+    throw error('INVALID_AST', failure.message, nodeLocation(failure, options));
+  }
 };
 
 function thrownCode(value) {

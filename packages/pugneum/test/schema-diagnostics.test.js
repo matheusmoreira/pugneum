@@ -10,26 +10,36 @@ const filter = require('pugneum-filterer');
 const link = require('pugneum-linker');
 const pg = require('../');
 
-test('excessive depth after mixin expansion has a located compiler diagnostic', () => {
-  const chain = '  ' + 'div: '.repeat(walk.MAX_AST_DEPTH / 4);
-  const source = [
-    'mixin inner',
-    chain + '| Body',
-    'mixin outer',
-    chain + '+inner',
-    '+outer',
-  ].join('\n');
-  assert.throws(
-    () => pg.render(source, {filename: 'depth.pg'}),
-    (error) => {
-      const record = error.toJSON();
-      assert.equal(record.code, 'PUGNEUM:INVALID_AST');
-      assert.equal(record.location.filename, 'depth.pg');
-      assert.equal(record.location.line, 2);
-      assert.equal(error.source, source);
-      return true;
-    },
-  );
+test('excessive depth after assembly or mixin expansion has a located diagnostic', () => {
+  const chain = 'div: '.repeat(walk.MAX_AST_DEPTH / 4);
+  const body = '  ' + chain + '| Body';
+  const filename = '/virtual/page.pg';
+  for (const [source, line, layout] of [
+    ['include layout.pg\n' + body, 2, chain + 'yield'],
+    ['extends layout.pg\nblock content\n' + body, 3, chain + 'block content'],
+    [
+      [
+        'mixin inner',
+        body,
+        'mixin outer',
+        '  ' + chain + '+inner',
+        '+outer',
+      ].join('\n'),
+      2,
+    ],
+  ]) {
+    assert.throws(
+      () => pg.render(source, {filename, read: () => layout}),
+      (error) => {
+        const record = error.toJSON();
+        assert.equal(record.code, 'PUGNEUM:INVALID_AST');
+        assert.equal(record.location.filename, filename);
+        assert.equal(record.location.line, line);
+        assert.equal(error.source, source);
+        return true;
+      },
+    );
+  }
 });
 
 test('each call owns the given body retained by a comment after filtering', () => {

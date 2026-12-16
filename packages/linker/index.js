@@ -23,13 +23,7 @@ const literalText = Symbol.for('pugneum.literalText');
 const error = diagnostics.error;
 const warn = diagnostics.warn;
 
-const {
-  appendItems,
-  elementContext,
-  htmlContext,
-  isHtmlImage,
-  staticElementName,
-} = nodes;
+const {elementContext, htmlContext, isHtmlImage, staticElementName} = nodes;
 
 // Reached definitions render below these generated elements, not directly
 // beneath the authored footnotes container. Follow the same namespace changes.
@@ -77,7 +71,7 @@ function hasLabelContent(node, footnotes = true, toc = true) {
   const lines = node.type === 'Block' && node.isFootnoteBody;
   return node.nodes.some(
     (child) =>
-      !(lines && isFootnoteSeparator(child, child.type)) &&
+      !(lines && isFootnoteSeparator(child)) &&
       hasLabelContent(child, footnotes, toc),
   );
 }
@@ -558,8 +552,7 @@ function allocateDocumentId(preferred, allocatedIds) {
 function resolveFootnotes(ast, sources, reachableFootnotes) {
   const definitions = Object.create(null);
   const allocatedIds = new Set();
-  const definitionContexts = new WeakMap();
-  let footnotesBlockCount = 0;
+  let definitionContext;
 
   function reserveIds(node, context) {
     if (!context.live) return;
@@ -574,15 +567,13 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
 
   // Preserve validation order across all definitions, but reserve IDs only in
   // the main document and reached bodies. Dead notes cannot rename live anchors.
-  let definitionDepth = 0;
+  let inDefinitions = false;
   walkDocumentContent(
     ast,
     function (node, replace, control, context) {
-      if (definitionDepth === 0) reserveIds(node, context);
+      if (!inDefinitions) reserveIds(node, context);
       if (node.type === 'Footnotes') {
-        definitionDepth++;
-        footnotesBlockCount++;
-        if (footnotesBlockCount > 1) {
+        if (definitionContext) {
           error(
             'DUPLICATE_FOOTNOTES_BLOCK',
             'Only one footnotes block is allowed per document',
@@ -590,6 +581,8 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
             sources,
           );
         }
+        definitionContext = footnoteBodyContext(context);
+        inDefinitions = true;
         for (const def of node.definitions) {
           if (!/^[a-zA-Z0-9_-]+$/.test(def.name)) {
             error(
@@ -610,12 +603,11 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
             );
           }
           definitions[def.name] = def;
-          definitionContexts.set(def, footnoteBodyContext(context));
         }
       }
     },
     function (node) {
-      if (node.type === 'Footnotes') definitionDepth--;
+      if (node.type === 'Footnotes') inDefinitions = false;
     },
   );
   for (const definition of reachableFootnotes) {
@@ -626,21 +618,16 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
         reserveIds(node, context);
       },
       null,
-      definitionContexts.get(definition),
+      definitionContext,
     );
   }
 
-  // Pass 2: resolve all FootnoteRef nodes (assign numbers, replace with sup>a)
-  // This includes refs inside definition content blocks.
-  const numberByName = Object.create(null);
-  const refCountByName = Object.create(null);
-  const defIdByName = Object.create(null);
-  const refIdsByName = Object.create(null);
-  const numberedNames = [];
-  let nextNumber = 1;
+  const numbered = new Map();
 
   function resolveRef(node, replace) {
-    const name = node.name;
+    if (node.type === 'Footnotes') return false;
+    if (node.type !== 'FootnoteRef') return;
+    const {name} = node;
     if (!(name in definitions)) {
       error(
         'UNDEFINED_FOOTNOTE',
@@ -650,30 +637,31 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
       );
     }
 
-    if (!(name in numberByName)) {
-      numberByName[name] = nextNumber++;
-      refCountByName[name] = 0;
-      defIdByName[name] = allocateDocumentId(footnoteDefId(name), allocatedIds);
-      refIdsByName[name] = [];
-      numberedNames.push(name);
+    let note = numbered.get(name);
+    if (!note) {
+      note = {
+        definition: definitions[name],
+        number: numbered.size + 1,
+        id: allocateDocumentId(footnoteDefId(name), allocatedIds),
+        refIds: [],
+      };
+      numbered.set(name, note);
     }
 
-    const num = numberByName[name];
-    const refIndex = ++refCountByName[name];
     const refId = allocateDocumentId(
-      footnoteRefId(name, refIndex),
+      footnoteRefId(name, note.refIds.length + 1),
       allocatedIds,
     );
-    refIdsByName[name].push(refId);
+    note.refIds.push(refId);
 
     const anchorNode = nodes.tag(node, {
       name: 'a',
       attrs: [
-        nodes.attribute(node, 'href', '#' + defIdByName[name]),
+        nodes.attribute(node, 'href', '#' + note.id),
         nodes.attribute(node, 'id', refId),
         nodes.attribute(node, 'role', 'doc-noteref'),
       ],
-      nodes: [nodes.text(node, '[' + num + ']')],
+      nodes: [nodes.text(node, '[' + note.number + ']')],
     });
 
     replace.final(
@@ -684,37 +672,15 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
     );
   }
 
-  // Resolve refs in main document (skip into Footnotes definitions)
-  ast = walkDocumentContent(ast, function before(node, replace) {
-    if (node.type === 'FootnoteRef') {
-      resolveRef(node, replace);
-    }
-    if (node.type === 'Footnotes') {
-      return false;
-    }
-  });
-
-  // Resolve definition bodies in the exact order their names first receive a
-  // number. Newly reached definitions append to the same queue, so every
-  // reachable body is processed once and numeric-looking names cannot be
-  // reordered by Object key enumeration.
-  for (let index = 0; index < numberedNames.length; index++) {
-    const name = numberedNames[index];
-    const def = definitions[name];
-    if (def && def.block) {
-      def.block = walkDocumentContent(
-        def.block,
-        function (innerNode, innerReplace) {
-          if (innerNode.type === 'FootnoteRef') {
-            resolveRef(innerNode, innerReplace);
-          }
-        },
-      );
-    }
+  ast = walkDocumentContent(ast, resolveRef);
+  // Map iteration follows first use, including any notes discovered while
+  // resolving a body. A cycle adds backlinks without revisiting a body.
+  for (const {definition} of numbered.values()) {
+    definition.block = walkDocumentContent(definition.block, resolveRef);
   }
 
   for (const name in definitions) {
-    if (!(name in numberByName)) {
+    if (!numbered.has(name)) {
       warn(
         'UNUSED_FOOTNOTE',
         "Footnote '" + name + "' is defined but never referenced",
@@ -724,58 +690,41 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
     }
   }
 
-  // Pass 3: replace Footnotes node with rendered section
-  // All refs are now numbered so ordering is correct regardless of source position
   return walkDocumentContent(ast, function before(node, replace) {
     if (node.type === 'Footnotes') {
-      const referenced = numberedNames;
-
-      if (referenced.length === 0) {
+      if (numbered.size === 0) {
         replace.final([]);
         return;
       }
 
-      const listItems = referenced.map(function (name) {
-        const def = definitions[name];
-        const totalRefs = refCountByName[name];
-
-        const backLinkNodes = [];
-        for (let i = 1; i <= totalRefs; i++) {
-          const backId = refIdsByName[name][i - 1];
-          const label = i === 1 ? '↩' : '↩' + toSuperscript(i);
-          backLinkNodes.push(
-            nodes.tag(def, {
-              name: 'a',
-              attrs: [
-                nodes.attribute(def, 'href', '#' + backId),
-                nodes.attribute(def, 'role', 'doc-backlink'),
-              ],
-              nodes: [nodes.text(def, label)],
-            }),
-          );
-        }
-
-        // Parser-produced footnote bodies carry deferred line separators that
-        // the renderer resolves after optional mixin variables are bound. Keep
-        // that Block intact so its boundary remains scoped to source content
-        // and cannot attach to a generated backlink. Continue accepting the
-        // legacy flat shape for callers that construct linker ASTs directly.
-        const liContentNodes = def.block
-          ? def.block.isFootnoteBody
-            ? [def.block]
-            : def.block.nodes.slice()
-          : [];
-        appendItems(liContentNodes, backLinkNodes);
-
-        return nodes.tag(def, {
-          name: 'li',
-          attrs: [
-            nodes.attribute(def, 'id', defIdByName[name]),
-            nodes.attribute(def, 'role', 'doc-endnote'),
-          ],
-          nodes: liContentNodes,
-        });
-      });
+      const listItems = Array.from(
+        numbered.values(),
+        ({definition, id, refIds}) => {
+          // The body owns its line separators. Backlinks stay outside it.
+          const content = [definition.block];
+          for (const [index, refId] of refIds.entries()) {
+            const label = index === 0 ? '↩' : '↩' + toSuperscript(index + 1);
+            content.push(
+              nodes.tag(definition, {
+                name: 'a',
+                attrs: [
+                  nodes.attribute(definition, 'href', '#' + refId),
+                  nodes.attribute(definition, 'role', 'doc-backlink'),
+                ],
+                nodes: [nodes.text(definition, label)],
+              }),
+            );
+          }
+          return nodes.tag(definition, {
+            name: 'li',
+            attrs: [
+              nodes.attribute(definition, 'id', id),
+              nodes.attribute(definition, 'role', 'doc-endnote'),
+            ],
+            nodes: content,
+          });
+        },
+      );
 
       const olNode = nodes.tag(node, {
         name: 'ol',
@@ -877,8 +826,7 @@ function scheduleBlock(node, parent, pending, chunks) {
   if (segment) pending.push({segment});
   for (let index = node.nodes.length - 1; index >= 0; index--) {
     const child = node.nodes[index];
-    if (segment && isFootnoteSeparator(child, child.type))
-      pending.push({segment});
+    if (segment && isFootnoteSeparator(child)) pending.push({segment});
     else pending.push({node: child, parent});
   }
 }

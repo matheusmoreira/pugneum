@@ -190,7 +190,7 @@ function splitCallerBlock(block, image) {
       !node.buffer
     )
       return;
-    if (!(lines && isFootnoteSeparator(node, node.type))) loose ??= node;
+    if (!(lines && isFootnoteSeparator(node))) loose ??= node;
     nodes.push(node);
   }
   if (block) collect(block, unnamedNodes);

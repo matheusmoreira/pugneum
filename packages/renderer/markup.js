@@ -91,8 +91,8 @@ function elementNamespace(parent, name) {
   return root ? name : 'html';
 }
 
-function isFootnoteSeparator(node, type) {
-  return type === 'Text' && node.isFootnoteSeparator === true;
+function isFootnoteSeparator(node) {
+  return node.type === 'Text' && node.isFootnoteSeparator === true;
 }
 
 // Indentation and blank definition lines contribute no output. Preserve

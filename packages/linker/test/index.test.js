@@ -1763,6 +1763,12 @@ describe('footnote transitive fixpoint and multi-reference rendering', () => {
       }
     });
     assert.strictEqual(list.block.nodes.length, count);
+    const last = list.block.nodes.at(-1).block.nodes;
+    assert.deepStrictEqual(
+      last.map((node) => node.type),
+      ['Block', 'Tag'],
+    );
+    assert.equal(last[0].nodes[0].val, 'end');
   });
 });
 

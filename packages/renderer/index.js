@@ -157,7 +157,7 @@ function render(ast, options) {
       wroteContent = true;
     }
     for (const child of block.nodes) {
-      if (isFootnoteSeparator(child, child.type)) finishLine();
+      if (isFootnoteSeparator(child)) finishLine();
       else visit(child, parent, collect);
     }
     finishLine();

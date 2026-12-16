@@ -2208,8 +2208,8 @@ function compose(
         publishers,
         registries.has(overlay) ? active : undefined,
       );
-    registryCopies.set(overlay, sources);
-    if (overlayOrigins) registryCopies.set(overlayOrigins, originsOut);
+    // A diagnostic overlay supplies text. Only a registry bound to the AST
+    // participates in graph copying, as recorded above for each publisher.
   }
   finishRegistry(sources, allocations, publishers, registries);
   return {sources, registryCopies, carrierNames};

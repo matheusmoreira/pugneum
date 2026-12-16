@@ -5,7 +5,6 @@ const escapeFilterText = require('./escape-text');
 const walk = require('pugneum-walker');
 
 const packagePrefix = 'pugneum-filter-';
-const validFilterTypes = new Set(['text', 'html']);
 const literalText = Symbol.for('pugneum.literalText');
 
 const nodeLocation = error.location;
@@ -22,9 +21,7 @@ module.exports = function applyFilters(ast, filters, options = {}) {
   const compilation = error.getCompilationContext(options);
 
   function descriptor(node) {
-    const resolved = resolveFilter(node.name, filters, node, options);
-    validateFilterType(resolved, node.name, node, options);
-    return resolved;
+    return resolveFilter(node.name, filters, node, options);
   }
 
   function invoke(node, resolved, input, body, filename) {
@@ -192,6 +189,7 @@ function attachCause(diagnostic, cause) {
   });
   return diagnostic;
 }
+
 function descriptorError(name, message, node, options, cause) {
   const diagnostic = error(
     'INVALID_FILTER_DESCRIPTOR',
@@ -201,92 +199,52 @@ function descriptorError(name, message, node, options, cause) {
   return cause === undefined ? diagnostic : attachCause(diagnostic, cause);
 }
 
-function normalizeFilterDescriptor(candidate, name, node, options) {
-  let objectLike;
-  try {
-    objectLike =
-      candidate !== null &&
-      typeof candidate === 'object' &&
-      !Array.isArray(candidate) &&
-      Object.prototype.toString.call(candidate) === '[object Object]';
-  } catch (cause) {
-    throw descriptorError(
-      name,
-      `descriptor could not be inspected: ${thrownDetail(cause)}`,
-      node,
-      options,
-      cause,
-    );
-  }
-  if (!objectLike) {
-    throw descriptorError(
-      name,
-      'must resolve to an object-like descriptor',
-      node,
-      options,
-    );
-  }
-
-  let type;
-  let filter;
-  let binary;
-  try {
-    type = candidate.type;
-    filter = candidate.filter;
-    binary = candidate.binary;
-  } catch (cause) {
-    throw descriptorError(
-      name,
-      `descriptor could not be read: ${thrownDetail(cause)}`,
-      node,
-      options,
-      cause,
-    );
-  }
-  if (typeof filter !== 'function') {
-    throw descriptorError(
-      name,
-      'must provide a callable filter function',
-      node,
-      options,
-    );
-  }
-  if (binary !== undefined && typeof binary !== 'boolean') {
-    throw descriptorError(
-      name,
-      'must declare binary as a boolean when provided',
-      node,
-      options,
-    );
-  }
-
-  return {type, filter, binary, receiver: candidate};
+function isRecord(value) {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.prototype.toString.call(value) === '[object Object]'
+  );
 }
 
-function validateFilterType(resolved, name, node, options) {
-  if (
-    resolved.type === undefined ||
-    resolved.type === null ||
-    resolved.type === ''
-  ) {
+function normalizeFilterDescriptor(candidate, name, node, options) {
+  let type, filter, binary;
+  try {
+    if (!isRecord(candidate)) throw new TypeError('expected an object');
+    ({type, filter, binary} = candidate);
+    if (typeof filter !== 'function')
+      throw new TypeError('expected a callable filter');
+    if (binary !== undefined && typeof binary !== 'boolean')
+      throw new TypeError('expected binary to be a boolean');
+  } catch (cause) {
+    throw descriptorError(
+      name,
+      'has an invalid descriptor: ' + thrownDetail(cause),
+      node,
+      options,
+      cause,
+    );
+  }
+  if (type == null || type === '') {
     throw error(
       'MISSING_FILTER_TYPE',
-      `Filter '${name}' must declare a type (text or html)`,
+      "Filter '" + name + "' must declare a type (text or html)",
       nodeLocation(node, options),
     );
   }
-  if (
-    typeof resolved.type !== 'string' ||
-    !validFilterTypes.has(resolved.type)
-  ) {
+  if (type !== 'text' && type !== 'html') {
     throw error(
       'INVALID_FILTER_TYPE',
-      `Filter '${name}' has unknown type '${thrownDetail(
-        resolved.type,
-      )}' (must be text or html)`,
+      "Filter '" +
+        name +
+        "' has unknown type '" +
+        thrownDetail(type) +
+        "' (must be text or html)",
       nodeLocation(node, options),
     );
   }
+  return {type, filter, binary, receiver: candidate};
 }
 
 function normalizeTextNewlines(value) {
@@ -302,118 +260,46 @@ function validateStringOutput(result, name, type, node, options) {
     );
   }
 }
+
 function runFilter(resolved, name, input, attrs, context) {
-  let result;
   try {
-    result = resolved.filter.call(resolved.receiver, input, attrs, context);
-  } catch (ex) {
-    // A PUGNEUM:-coded diagnostic thrown directly by plugin code already has
-    // its intended identity; re-throw it unchanged rather than double-wrapping.
-    // Guard ex defensively: a filter may `throw null`/`throw 42`, which has no
-    // `.code`/`.message`.
-    if (thrownCode(ex)?.startsWith('PUGNEUM:')) throw ex;
-    // This error describes the callback itself. Its invocation snapshot
-    // predates any changes made by the callback or its thrown value.
+    return resolved.filter.call(resolved.receiver, input, attrs, context);
+  } catch (cause) {
+    if (thrownCode(cause)?.startsWith('PUGNEUM:')) throw cause;
     throw attachCause(
       error(
         'FILTER_ERROR',
-        `Filter '${name}' failed: ${thrownDetail(ex)}`,
+        "Filter '" + name + "' failed: " + thrownDetail(cause),
         context.invocation,
       ),
-      ex,
+      cause,
     );
   }
-
-  return result;
 }
 
 function getAttributes(node, options) {
   const attrs = Object.create(null);
   for (const attr of node.attrs || []) attrs[attr.name] = attr.val;
-  const filterOptions = options && options.filterOptions;
+  const {filterOptions} = options;
   if (filterOptions === undefined) return attrs;
 
-  let mapIsObject;
   try {
-    mapIsObject =
-      filterOptions !== null &&
-      typeof filterOptions === 'object' &&
-      !Array.isArray(filterOptions) &&
-      Object.prototype.toString.call(filterOptions) === '[object Object]';
+    if (!isRecord(filterOptions))
+      throw new TypeError('filterOptions must be a map');
+    if (!Object.hasOwn(filterOptions, node.name)) return attrs;
+    const selected = filterOptions[node.name];
+    if (!isRecord(selected)) throw new TypeError('expected an options object');
+    return Object.assign(attrs, selected);
   } catch (cause) {
-    throw invalidFilterOptions(
-      node,
-      options,
-      `could not inspect filterOptions: ${thrownDetail(cause)}`,
+    throw attachCause(
+      error(
+        'INVALID_FILTER_OPTIONS',
+        "Options for '" + node.name + "': " + thrownDetail(cause),
+        nodeLocation(node, options),
+      ),
       cause,
     );
   }
-  if (!mapIsObject) {
-    throw invalidFilterOptions(
-      node,
-      options,
-      'filterOptions must be an object-like map',
-    );
-  }
-
-  let hasOptions;
-  let selected;
-  try {
-    hasOptions = Object.prototype.hasOwnProperty.call(filterOptions, node.name);
-    if (hasOptions) selected = filterOptions[node.name];
-  } catch (cause) {
-    throw invalidFilterOptions(
-      node,
-      options,
-      `could not read options for '${node.name}': ${thrownDetail(cause)}`,
-      cause,
-    );
-  }
-  if (!hasOptions) return attrs;
-
-  let optionsAreObject;
-  try {
-    optionsAreObject =
-      selected !== null &&
-      typeof selected === 'object' &&
-      !Array.isArray(selected) &&
-      Object.prototype.toString.call(selected) === '[object Object]';
-  } catch (cause) {
-    throw invalidFilterOptions(
-      node,
-      options,
-      `could not inspect options for '${node.name}': ${thrownDetail(cause)}`,
-      cause,
-    );
-  }
-  if (!optionsAreObject) {
-    throw invalidFilterOptions(
-      node,
-      options,
-      `options for '${node.name}' must be an object-like option bag`,
-    );
-  }
-
-  try {
-    Object.assign(attrs, selected);
-  } catch (cause) {
-    throw invalidFilterOptions(
-      node,
-      options,
-      `could not copy options for '${node.name}': ${thrownDetail(cause)}`,
-      cause,
-    );
-  }
-  return attrs;
-}
-
-function invalidFilterOptions(node, options, message, cause) {
-  const diagnostic = error(
-    'INVALID_FILTER_OPTIONS',
-    message,
-    nodeLocation(node, options),
-  );
-  return cause === undefined ? diagnostic : attachCause(diagnostic, cause);
 }
 
 const builtinFilters = Object.create(null);
@@ -435,11 +321,8 @@ function resolveFilter(name, filters, node, options) {
       cause,
     );
   }
-  if (supplied)
-    return normalizeFilterDescriptor(candidate, name, node, options);
-  if (name in builtinFilters) {
-    candidate = builtinFilters[name];
-  } else {
+  if (!supplied) candidate = builtinFilters[name];
+  if (!supplied && candidate === undefined) {
     // Validate filter name before require() — only allow safe package name
     // characters.
     if (!/^[\w][\w\-.]*$/.test(name)) {

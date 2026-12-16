@@ -682,6 +682,9 @@ function entryFilename(filename, rootFilename, carrier, carrierNames) {
     !hasPhysicalSource(carrier, rootFilename)
   )
     filename = rootFilename;
+  // An explicit entry in another file is independent of a generated
+  // child with that spelling. Only the root follows its own allocation.
+  if (filename !== rootFilename) return filename;
   return carrierNames?.get(carrier)?.get(filename) ?? filename;
 }
 
@@ -1822,6 +1825,15 @@ function trackLocations(
       return carriers.atFailure(frame, fields);
     },
     sources,
+    // A temporary serialization root has its own path, but the entry
+    // still belongs to the document that started this pass.
+    entryFilename(filename, carrierNames) {
+      const carrier = carriers.owners.get(root);
+      if (!carrier) return filename;
+      const entry = edges.get(root);
+      const key = entry ? filenameOf(entry) : read(root, 'filename');
+      return entryFilename(filename, key, carrier, carrierNames);
+    },
     warningIdentity(warning) {
       const registry = sources().sources;
       const key = warning.filename;

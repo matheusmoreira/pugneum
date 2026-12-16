@@ -354,10 +354,8 @@ class Compiler {
       if (this.usedMixinDeclarations.has(identity)) continue;
       const filename = this.locate(site).filename;
       const {sources, carrierNames} = this.locations.sources();
-      const entry = sourceRegistry.entryFilename(
+      const entry = this.locations.entryFilename(
         this.options.filename,
-        this.rootOccurrence.coordinates?.filename,
-        this.locations.roots.get(this.node),
         carrierNames,
       );
       if (filename !== entry) {

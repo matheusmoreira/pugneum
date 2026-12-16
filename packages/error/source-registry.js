@@ -1311,6 +1311,7 @@ function trackLocations(
   const exposed = new WeakSet();
   const generated = new Set();
   const initialPublication = publications.get(overlay);
+  const initialPhysical = new Set(physicalNames(overlay) || []);
   let view, registryCount, outputRegistry, revision;
   let indexedRegistry, indexedRevision;
 
@@ -1375,11 +1376,12 @@ function trackLocations(
   }
 
   function* authoredNames() {
-    // A nested loader can claim the filename a callback just received.
-    // It supplied a new physical input during this pass. Keep it separate
-    // from the generated text even if it has no occurrence in this AST.
-    for (const filename of generated)
-      if (hasPhysicalSource(overlay, filename)) yield filename;
+    // An explicit input at entry can override an existing coordinate.
+    // Later physical inputs from a nested loader need their own names,
+    // even if the generated coordinate came from a previous pass.
+    if (publications.get(overlay) !== initialPublication)
+      for (const filename of physicalNames(overlay) || [])
+        if (!initialPhysical.has(filename)) yield filename;
     for (const filename of ownersByName.keys())
       if (hasAuthoredOwner(filename)) yield filename;
   }

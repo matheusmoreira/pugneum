@@ -1363,6 +1363,19 @@ test('an image example can contain a literal field or an unfinished shorthand', 
   );
 });
 
+test('an escaped opener inside a reference label leaves its closing bracket live', () => {
+  for (const opener of ['*(', '@(', '#(', '!(']) {
+    const link = '@[r Type \\' + opener + ']';
+    for (const tail of ['', ' and close with ) [example]']) {
+      assert.equal(parse.scanInlineGroup(link + tail, 0), link.length);
+      assert.equal(
+        pg.render('references\n  r /\np ' + link + tail),
+        '<p><a href="/">Type ' + opener + '</a>' + tail + '</p>',
+      );
+    }
+  }
+});
+
 test('adjacent references end at their own unescaped label brackets', () => {
   const definitions = 'references\n  doc-drafts /docs\n  r /r\n';
   for (const [sigil, firstHtml] of [

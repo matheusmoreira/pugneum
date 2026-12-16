@@ -241,10 +241,8 @@ function scanFrames(str, start, outer, children, scan = {}) {
         continue;
       }
       if (active && delimiter === '(' && inlineShorthand(str, i + 1)) {
-        // Existing escaped parenthesized examples count their ordinary
-        // parentheses. A reference has no surrounding parenthesis depth.
-        if (bracket) stack.push(parenFrame('*', true));
-        else frame.depth++;
+        // Only a parenthesized group needs to balance a literal opening '('.
+        if (!bracket) frame.depth++;
         i += 3;
         continue;
       }

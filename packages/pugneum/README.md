@@ -11,8 +11,8 @@ test and release tooling need Node.js 22.5 or newer and npm 10.9.9.
 
 ## Syntax
 
-Pugneum is a clean, whitespace sensitive syntax for writing HTML.
-Here is a simple example:
+Pugneum uses indentation to nest HTML elements. It compiles templates to
+static HTML without evaluating JavaScript.
 
 ```pugneum
 html(lang="en")
@@ -59,11 +59,6 @@ That code compiles to:
 > but it preserves newlines that are part of authored text, raw includes, and
 > filter output. The tags, attributes, escaping, and ordering shown are exact;
 > presentation-only indentation and wrapping are not byte-for-byte.
-
-Pugneum is a variant of [pug],
-modified to be fully static.
-All dynamic features have been removed.
-Only the clean language remains.
 
 Structural whitespace—indentation, separators, and spacing within attribute
 lists—uses ASCII spaces, tabs, or physical line breaks. Non-ASCII whitespace is
@@ -1492,5 +1487,3 @@ Compiler warnings currently use these codes:
 ## License
 
 MIT
-
-[pug]: https://pugjs.org

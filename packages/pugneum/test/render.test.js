@@ -1210,21 +1210,28 @@ describe('mixin-expanded document semantics', () => {
     );
   });
 
-  it('keeps substituted interpolation markers literal in generated attributes', () => {
+  it('checks TOC IDs after one substitution and keeps label markers literal', () => {
     const source = [
       'mixin example(id label)',
       '  h2(id="#{id}") #{label}',
       "+example('section#{literal}' 'Text#{literal}')",
-      'toc',
     ].join('\n');
-
-    const html = pg.render(source, {
-      filename: 'single-pass-generated-attrs.pg',
-      warnings: [],
+    const filename = 'single-pass-generated-attrs.pg';
+    assert.strictEqual(
+      pg.render(source, {filename}),
+      '<h2 id="section#{literal}">Text#{literal}</h2>',
+    );
+    assert.throws(() => pg.render(source + '\ntoc', {filename}), {
+      code: 'PUGNEUM:INVALID_TOC_ID',
+      filename,
+      line: 2,
+      column: 6,
     });
-
-    assert.match(html, /id="section#\{literal\}"/);
-    assert.match(html, /href="#section#\{literal\}"/);
+    const valid = source.replace('section#{literal}', 'section-2');
+    assert.match(
+      pg.render(valid + '\ntoc', {filename}),
+      /<a href="#section-2">Text#\{literal\}<\/a>/,
+    );
   });
 
   it('counts only caller content consumed by a rendered slot', () => {

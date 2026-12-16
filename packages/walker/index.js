@@ -574,7 +574,6 @@ function validateAST(ast, options) {
   const allowedTypes = options.allowedTypes;
   const compilationContext = options.compilationContext;
   const locate = options.locate;
-  const objectCollector = options[collectValidatedObjects];
   const forbiddenNodes = options.forbiddenNodes;
   const maxDepth = options.maxDepth === undefined ? Infinity : options.maxDepth;
 
@@ -589,12 +588,6 @@ function validateAST(ast, options) {
   }
   if (allowedTypes !== undefined && typeof allowedTypes.has !== 'function') {
     throw new TypeError('validateAST allowedTypes must provide has(type)');
-  }
-  if (
-    objectCollector !== undefined &&
-    typeof objectCollector.add !== 'function'
-  ) {
-    throw new TypeError('validateAST object collector must provide add(value)');
   }
   if (
     forbiddenNodes !== undefined &&
@@ -622,16 +615,19 @@ function validateAST(ast, options) {
   }
 
   const active = new WeakSet();
-  const completed = new WeakMap();
-  const recordObjects = new WeakSet();
+  // Mutating passes reject any second occurrence. Reuse their ownership
+  // set for this check. Read-only passes can share subtrees, so remember the
+  // depth checked for each accepted node type.
+  const owned = allowAliases
+    ? null
+    : options[collectValidatedObjects] ?? new WeakSet();
+  const recordObjects = allowAliases ? null : new WeakSet();
+  const checkedDepths = allowAliases ? Object.create(null) : null;
   const validationState = {
-    active,
-    allowAliases,
-    objectCollector,
-    completed,
+    owned,
+    recordObjects,
     forbiddenNodes,
     validateDependencyASTs: options[validateDependencyASTs] !== false,
-    recordObjects,
   };
   const stack = [];
   for (let index = roots.length - 1; index >= 0; index--) {
@@ -649,8 +645,8 @@ function validateAST(ast, options) {
       const node = entry.node;
       if (entry.exit) {
         active.delete(node);
-        if (!completed.has(node)) completed.set(node, new Map());
-        completed.get(node).set(entry.type, entry.depth);
+        if (checkedDepths)
+          (checkedDepths[entry.type] ??= new WeakMap()).set(node, entry.depth);
         continue;
       }
 
@@ -707,25 +703,16 @@ function validateAST(ast, options) {
           node,
         );
       }
-      if (recordObjects.has(node) && !allowAliases) {
+      if (owned?.has(node)) {
         throw validationError(
           validationState,
           'alias',
           entry.path,
-          'object is shared by structural and record positions',
+          recordObjects.has(node)
+            ? 'object is shared by structural and record positions'
+            : 'node object is shared by more than one structural position',
           node,
         );
-      }
-      if (completed.has(node)) {
-        if (!allowAliases) {
-          throw validationError(
-            validationState,
-            'alias',
-            entry.path,
-            'node object is shared by more than one structural position',
-            node,
-          );
-        }
       }
       const type = entry.type ?? node.type;
       if (typeof type !== 'string' || !knownNodeTypes.has(type)) {
@@ -749,16 +736,13 @@ function validateAST(ast, options) {
         throw err;
       }
 
-      entry.type = type;
-
       // Reuse a completed subtree only for the same accepted schema and an
       // already-checked depth. A typed alias may require a different schema.
-      const completedDepth = completed.get(node)?.get(type);
+      const completedDepth = checkedDepths?.[type]?.get(node);
       if (
         completedDepth !== undefined &&
         (maxDepth === Infinity || entry.depth <= completedDepth)
       ) {
-        entry.reused = true;
         // A resource charge can observe fresh coordinates at this attachment
         // even when the rest of its schema is already known.
         if (entry.coordinates)
@@ -778,7 +762,7 @@ function validateAST(ast, options) {
         }
       }
 
-      if (objectCollector) objectCollector.add(node, type, entry.parent?.node);
+      owned?.add(node);
       active.add(node);
       const children = validateNodeShape(
         node,
@@ -839,7 +823,7 @@ function currentOccurrence(node, state) {
   if (state?.entry?.node === node) return state?.entry;
 }
 
-function readCoordinate(node, field, state, occurrence) {
+function readCoordinate(node, field, occurrence) {
   if (!occurrence) return node[field];
   // Reuse coordinates when reporting an error on this occurrence.
   const coordinates = (occurrence.coordinates ??= {});
@@ -852,9 +836,9 @@ function readCoordinate(node, field, state, occurrence) {
 function validationLocation(node, state) {
   const occurrence = currentOccurrence(node, state);
   return {
-    column: readCoordinate(node, 'column', state, occurrence),
-    filename: readCoordinate(node, 'filename', state, occurrence),
-    line: readCoordinate(node, 'line', state, occurrence),
+    column: readCoordinate(node, 'column', occurrence),
+    filename: readCoordinate(node, 'filename', occurrence),
+    line: readCoordinate(node, 'line', occurrence),
   };
 }
 
@@ -924,7 +908,7 @@ function validateNodeShape(node, type, path, state) {
       expectString(node, 'name', path, state);
       validateAttributes(node, 'attrs', path, state);
       if (node.block != null)
-        addTypedNode(node, 'block', 'Block', path, children, state);
+        addNode(node, 'block', path, children, state, 'Block');
       break;
     case 'Mixin': {
       expectString(node, 'name', path, state);
@@ -965,15 +949,15 @@ function validateNodeShape(node, type, path, state) {
       expectOptionalBoolean(node, 'buffer', path, state);
       break;
     case 'Include':
-      addTypedNode(node, 'block', 'Block', path, children, state);
-      addTypedNode(node, 'file', 'FileReference', path, children, state);
+      addNode(node, 'block', path, children, state, 'Block');
+      addNode(node, 'file', path, children, state, 'FileReference');
       break;
     case 'Extends':
-      addTypedNode(node, 'file', 'FileReference', path, children, state);
+      addNode(node, 'file', path, children, state, 'FileReference');
       break;
     case 'RawInclude':
       addNodeArray(node, 'filters', path, children, state, 'IncludeFilter');
-      addTypedNode(node, 'file', 'FileReference', path, children, state);
+      addNode(node, 'file', path, children, state, 'FileReference');
       break;
     case 'IncludeFilter':
       expectString(node, 'name', path, state);
@@ -983,7 +967,7 @@ function validateNodeShape(node, type, path, state) {
     case 'ReferenceImage':
       expectString(node, 'name', path, state);
       validateAttributes(node, 'attrs', path, state);
-      addTypedNode(node, 'block', 'Block', path, children, state);
+      addNode(node, 'block', path, children, state, 'Block');
       break;
     case 'FootnoteRef':
       expectString(node, 'name', path, state);
@@ -997,7 +981,7 @@ function validateNodeShape(node, type, path, state) {
       break;
     case 'Given':
       expectString(node, 'name', path, state);
-      addTypedNode(node, 'block', 'Block', path, children, state);
+      addNode(node, 'block', path, children, state, 'Block');
       break;
     case 'Text':
       expectString(node, 'val', path, state);
@@ -1067,13 +1051,8 @@ function addNode(node, field, path, children, state, expectedType) {
   children.push({
     node: child,
     type: expectedType,
-    field,
     path: path + '.' + field,
   });
-}
-
-function addTypedNode(node, field, type, path, children, state) {
-  addNode(node, field, path, children, state, type);
 }
 
 function addOptionalNode(node, field, path, children, state) {
@@ -1099,8 +1078,6 @@ function addNodeArray(node, field, path, children, state, expectedType) {
     children.push({
       node: child,
       type: expectedType,
-      field,
-      index,
       path: path + '.' + field + '[' + index + ']',
     });
   }
@@ -1122,16 +1099,7 @@ function validateAttributes(node, field, path, state) {
   for (let index = 0, length = attrs.length; index < length; index++) {
     const attr = attrs[index];
     const attrPath = path + '.' + field + '[' + index + ']';
-    validateRecord(
-      attr,
-      attrPath,
-      'an attribute object',
-      state,
-      node,
-      'Attribute',
-      field,
-      index,
-    );
+    validateRecord(attr, attrPath, 'an attribute object', state, node);
     validateLocation(attr, attrPath, state);
     expectRecordString(attr, 'name', attrPath, state);
     const val = attr.val;
@@ -1175,7 +1143,6 @@ function validateMixinArguments(node, call, path, state) {
       'a mixin parameter object',
       state,
       node,
-      'MixinParameter',
     );
     expectRecordString(argument, 'name', argumentPath, state);
     const fallback = argument.default;
@@ -1202,7 +1169,6 @@ function validateFootnoteDefinitions(node, path, children, state) {
       'a footnote definition object',
       state,
       node,
-      'FootnoteDefinition',
     );
     validateLocation(definition, definitionPath, state);
     expectRecordString(definition, 'name', definitionPath, state);
@@ -1238,7 +1204,6 @@ function validateReferenceDefinitions(node, path, state) {
       'a reference definition object',
       state,
       node,
-      'ReferenceDefinition',
     );
     validateLocation(definition, definitionPath, state);
     expectRecordString(definition, 'name', definitionPath, state);
@@ -1256,17 +1221,8 @@ function validateReferenceDefinitions(node, path, state) {
   }
 }
 
-function validateRecord(
-  record,
-  path,
-  expected,
-  state,
-  locationNode,
-  role,
-  field,
-  index,
-) {
-  state.record = {node: record, role, parent: state.entry, path, field, index};
+function validateRecord(record, path, expected, state, locationNode) {
+  state.record = {node: record};
   if (!isNode(record)) {
     throw validationError(
       state,
@@ -1286,12 +1242,7 @@ function validateRecord(
       record,
     );
   }
-  if (
-    !state.allowAliases &&
-    (state.active.has(record) ||
-      state.completed.has(record) ||
-      state.recordObjects.has(record))
-  ) {
+  if (state.owned?.has(record)) {
     throw validationError(
       state,
       'alias',
@@ -1300,15 +1251,13 @@ function validateRecord(
       record,
     );
   }
-  if (state.objectCollector) {
-    state.objectCollector.add(record, role, locationNode);
-  }
-  state.recordObjects.add(record);
+  state.owned?.add(record);
+  state.recordObjects?.add(record);
 }
 
 function validateLocation(record, path, state) {
   const occurrence = currentOccurrence(record, state);
-  const filename = readCoordinate(record, 'filename', state, occurrence);
+  const filename = readCoordinate(record, 'filename', occurrence);
   if (filename !== undefined && typeof filename !== 'string') {
     throw validationError(
       state,
@@ -1319,7 +1268,7 @@ function validateLocation(record, path, state) {
     );
   }
   for (const field of ['line', 'column']) {
-    const value = readCoordinate(record, field, state, occurrence);
+    const value = readCoordinate(record, field, occurrence);
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
       throw validationError(
         state,
@@ -1406,7 +1355,7 @@ function errorLocation(
   const location = {};
   for (const field of ['filename', 'line', 'column']) {
     try {
-      location[field] = readCoordinate(node, field, state, occurrence);
+      location[field] = readCoordinate(node, field, occurrence);
     } catch {
       // Diagnostic-only providers cannot replace the schema failure.
     }

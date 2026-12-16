@@ -126,26 +126,11 @@ test('a completed name stays closed before every following expression head', () 
     }
 });
 
-test('generated text at expression heads leaves authored variables alone', () => {
-  const defs = 'mixin show(x)\n  em #{x}\n';
+test('expression heads recognize variables and reject malformed names', () => {
   for (const marker of ['#{v}', '#{x1}', '#{}']) {
     const call = '#(+show(' + marker + '))';
     const source = '#(b' + marker + ') #(i: ' + marker + ') ' + call;
     const raw = lex('p ' + source);
-    const literal = parse.escapeInlineInterpolations(source);
-    const quoted = marker === '#{v}' ? '#(+show("\\#{v}"))' : call;
-    assert.equal(
-      literal,
-      '#(b|\\' + marker + ') #(i: |\\' + marker + ') ' + quoted,
-    );
-    const spaced = '#(b| \\' + marker + ') #(i: | \\' + marker + ') ' + quoted;
-    assert.equal(
-      pg.render(defs + 'p ' + literal),
-      pg.render(defs + 'p ' + spaced),
-    );
-    assert.equal(parse.escapeInlineInterpolations(literal), literal);
-
-    assert.deepEqual(lex('p ' + source), raw);
     if (marker === '#{v}') {
       const variables = parse
         .expandInline(raw)
@@ -2551,24 +2536,6 @@ test('a complete final field protects quoted examples in a rejected group', () =
     }
 });
 
-test('literalizing a failed group cannot change the diagnostic owner', () => {
-  const prefix = '#{invalid1} ';
-  const tag = '#(i(a="x"b) #{(} !(p) ])';
-  const first = '![r \\@[x]';
-  const line = first + ' ' + tag;
-  const generated = parse.escapeInlineInterpolations(prefix + line + ' #{v}');
-  assert.ok(generated.startsWith('\\#{invalid1} '), generated);
-  assert.ok(generated.endsWith(' \\#{v}'), generated);
-  assert.equal(
-    parse.scanInlineGroup(generated, prefix.length + 1),
-    prefix.length + 1 + first.length,
-    generated,
-  );
-  assert.throws(() => paragraph(generated), {
-    code: 'PUGNEUM:MALFORMED_ATTRIBUTE',
-  });
-});
-
 test('a brace beyond the enclosing group cannot finish a variable', () => {
   for (const [left, content] of [
     ['*(#{x)', '<strong>#{x</strong>'],
@@ -2584,12 +2551,6 @@ test('a brace beyond the enclosing group cannot finish a variable', () => {
     ]) {
       const line = left + ' | ' + right;
       assert.equal(parse.scanInlineGroup(line, 0), left.length, line);
-      const generated = parse.escapeInlineInterpolations(line);
-      assert.equal(
-        parse.scanInlineGroup(generated, 0),
-        parse.escapeInlineInterpolations(left).length,
-        line,
-      );
       if (!left.startsWith('?'))
         assert.throws(
           () => paragraph(left + ' ' + right),
@@ -2782,28 +2743,7 @@ test('an unfinished child head preserves earlier completed fields', () => {
   });
 });
 
-test('a failed suffix leaves earlier marker classifications and argument quoting intact', () => {
-  for (const [source, expected] of [
-    ['@[r#{x}]', '@[r#{x}]'],
-    ['![r#{x}]', '![r#{x}]'],
-    ['@[r#{x} hi #{v}]', '@[r#{x} hi \\#{v}]'],
-    ['#(i(aria-#{x}="#{v}"))', '#(i(aria-#{x}="\\#{v}"))'],
-    ['#(+label(#{v}))', '#(+label("\\#{v}"))'],
-    ['*(🚲 @[r#{x}] #{v})', '*(🚲 @[r#{x}] \\#{v})'],
-    ['*(x\r\n    @[r#{x}] #{v})', '*(x\r\n    @[r#{x}] \\#{v})'],
-  ]) {
-    assert.equal(parse.escapeInlineInterpolations(source), expected, source);
-    for (const wrapper of ['', '#(b ']) {
-      const input =
-        wrapper + source + ' #{v} !() #{later}' + (wrapper ? ')' : '');
-      const want =
-        wrapper + expected + ' \\#{v} !() \\#{later}' + (wrapper ? ')' : '');
-      assert.equal(parse.escapeInlineInterpolations(input), want, input);
-    }
-  }
-});
-
-test('inline boundaries use the literal marker grammar of generated text', () => {
+test('inline groups reject invalid variable names', () => {
   for (const group of [
     '*(#{(}x)|y)',
     '#(b #{(}x)|y)',
@@ -2813,10 +2753,6 @@ test('inline boundaries use the literal marker grammar of generated text', () =>
     '*(#{(}x)|y !(p))',
     '*(x #{x(y)}|z)',
   ]) {
-    const generated = parse.escapeInlineInterpolations(group);
-    const expected = pg.render('p ' + generated, {warnings: []}).slice(3, -4);
-    assert.match(expected, /\|/);
-    assert.equal(parse.scanInlineGroup(generated, 0), generated.length, group);
     assert.throws(
       () => paragraph(group),
       {code: 'PUGNEUM:INVALID_VARIABLE_NAME'},
@@ -2825,7 +2761,7 @@ test('inline boundaries use the literal marker grammar of generated text', () =>
   }
 });
 
-test('a generated literal cannot conceal an invalid tag with an image', () => {
+test('the next tag and image stay outside the preceding reference', () => {
   for (const first of ['![r \\@[x]', '![k@[x]'])
     for (const marker of [
       '#{(}',
@@ -2839,50 +2775,10 @@ test('a generated literal cannot conceal an invalid tag with an image', () => {
         const group = '#(i(a A) ' + marker + ' ' + image + ' ])';
         const item = first + ' ' + group;
         assert.equal(parse.scanInlineGroup(item, 0), first.length, item);
-        const generated = parse.escapeInlineInterpolations(item);
-        assert.equal(
-          parse.scanInlineGroup(generated, 0),
-          first.length,
-          generated,
-        );
-        assert.equal(parse.escapeInlineInterpolations(generated), generated);
-        const error = {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'};
-        const raw = lex('p ' + generated);
-        assert.throws(() => parse(raw), error, item);
-        assert.throws(() => parse(parse.expandInline(raw)), error, item);
       }
 });
 
-test('generated group scans map inserted escapes and quotes to authored offsets', () => {
-  const groups = [
-    '#(+label(#{name} path\\name foo"bar))',
-    '#(b#{v} *(more))',
-    '*(#{(}x)|y)',
-    '@[r#{key} hello #{who}]',
-    '*(before\r\n    #{v} after)',
-    '?(ABC #{title})',
-  ];
-  for (const line of [groups, groups.toReversed()]) {
-    const prefix = '🚲 #{start} \\#{prior} ';
-    const input = prefix + line.join(' | ') + ' | end';
-    const view = parse.prepareInlineText(input);
-    assert.equal(view.text, parse.escapeInlineInterpolations(input));
-    assert.equal(
-      view.text,
-      '🚲 \\#{start} \\#{prior} ' +
-        line.map((item) => parse.escapeInlineInterpolations(item)).join(' | ') +
-        ' | end',
-    );
-    let start = prefix.length;
-    for (const item of line) {
-      assert.equal(view.scanInlineGroup(start), start + item.length, item);
-      assert.equal(view.scanInlineGroup(start + 1), -1, item);
-      start += item.length + 3;
-    }
-  }
-});
-
-test('nested marker punctuation cannot change the owner of a generated diagnostic', () => {
+test('nested marker punctuation leaves a preceding reference intact', () => {
   for (const marker of ['#{x@[}', '#{x![}', '#{x^[}', '#{x@[z]}', '#{((}'])
     for (const [open, close] of [
       ['*(word ', ')'],
@@ -2893,10 +2789,6 @@ test('nested marker punctuation cannot change the owner of a generated diagnosti
       const tag = '#(i(a A) ' + open + marker + ' !(p)' + close + ' ])';
       const item = first + ' ' + tag;
       assert.equal(parse.scanInlineGroup(item, 0), first.length, item);
-      const generated = parse.prepareInlineText(item);
-      assert.equal(generated.scanInlineGroup(0), first.length, generated.text);
-      const error = {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'};
-      assert.throws(() => paragraph(generated.text), error, generated.text);
     }
 });
 
@@ -3041,89 +2933,6 @@ test('a group can close beyond a heading phrase without using any of its punctua
     }
 });
 
-test('every marker in a committed diagnostic keeps its own spelling and extent', () => {
-  const first = '![r \\@[x]';
-  for (const marker of ['#{!(}', '#{#(}', '#{(}', '#{*(}'])
-    for (const later of ['#{x1}', '#{x#{1}', '#{!(}']) {
-      const item = first + ' #(i(a A) ' + marker + ' ' + later + ' !(p) ])';
-      const view = parse.prepareInlineText(item);
-      assert.equal(view.scanInlineGroup(0), first.length, item);
-      assert.equal(
-        parse.escapeInlineInterpolations(view.text),
-        view.text,
-        item,
-      );
-      const raw = lex('p ' + view.text);
-      for (const tokens of [raw, parse.expandInline(raw)])
-        assert.throws(
-          () => parse(tokens),
-          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE', column: 19},
-          item,
-        );
-    }
-});
-
-test('generated marker roles belong to the final reference label', () => {
-  for (const sigil of ['@', '!'])
-    for (const text of ['', ' label']) {
-      const key = sigil + '[k#{v}' + text + ']';
-      const item = '@[r #{@[}] ' + key + ']';
-      const generated = '@[r \\#{@[}] ' + key.replace('#{', '\\#{') + ']';
-      const view = parse.prepareInlineText(item);
-      assert.equal(view.text, generated);
-      assert.equal(parse.escapeInlineInterpolations(view.text), generated);
-      assert.equal(view.scanInlineGroup(0), item.length);
-      assert.equal(parse.escapeInlineInterpolations(key), key);
-    }
-});
-
-test('diagnostic evidence preserves an introducer at each expression head', () => {
-  for (const gap of ['', ' '])
-    for (const later of [
-      '#(i#{x1} !(p))',
-      '#(b#{v} !(p))',
-      '#(b #{x1} !(p))',
-    ]) {
-      const source = '![r \\@[x] #(i(a A)' + gap + '#{!(} ' + later + ' ])';
-      const generated = parse.prepareInlineText(source);
-      const head = '![r \\@[x] #(i(a A)' + (gap || '|') + '\\#{!\\(} ';
-      const expected =
-        head +
-        later.replace(/([ib])(#\{)/, '$1|$2').replace('#{', '\\#{') +
-        ' ])';
-      assert.equal(generated.text, expected, source);
-      assert.equal(generated.scanInlineGroup(0), 9, source);
-      assert.throws(
-        () => paragraph(generated.text),
-        {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE', column: 19},
-        source,
-      );
-    }
-});
-
-test('calls newly exposed in a generated label keep their own arguments', () => {
-  const key = '@[k#{v}]';
-  const label = '@[r #{@[}] ![k#{v} #(+ex(#{v}))]]';
-  const generated = '@[r \\#{@[}] ![k\\#{v} #(+ex("\\#{v}"))]]';
-  for (const prefix of ['', '🚲 #{intro} ', '📚 #{intro}\r\n   ']) {
-    const s = prefix + label + ' ' + key;
-    const view = parse.prepareInlineText(s);
-    assert.equal(
-      view.text,
-      prefix.replace('#{', '\\#{') + generated + ' ' + key,
-    );
-    assert.equal(
-      view.scanInlineGroup(prefix.length),
-      prefix.length + label.length,
-    );
-    assert.equal(
-      view.scanInlineGroup(prefix.length + label.length + 1),
-      s.length,
-    );
-    assert.equal(parse.escapeInlineInterpolations(view.text), view.text);
-  }
-});
-
 test('brackets in a complete following group cannot erase a literal title', () => {
   for (const example of ['\\@[x', '\\![x', '\\^[x', '\\@[q *(x]) t']) {
     const first = '?(\\@[\\)] ' + example + ')';
@@ -3230,7 +3039,7 @@ test('a literal opener before a wrapper closer preserves the next child and its 
     });
 });
 
-test('committed diagnostics retain marker spans across formatting and label readers', () => {
+test('escaped marker punctuation preserves the location of a later attribute error', () => {
   const first = '![r \\@[x]';
   for (const [begin, end] of [
     ['*(', ')'],
@@ -3243,22 +3052,15 @@ test('committed diagnostics retain marker spans across formatting and label read
       first + ' ' + begin + '#{(} #(i(a A) ' + child + ') ]' + end;
     for (const child of ['!(p)', '#(img)', '*(p)', 'text', '?(word !(p))']) {
       const item = wrap(child);
-      const view = parse.prepareInlineText(item);
       assert.equal(parse.scanInlineGroup(item, 0), first.length, item);
-      assert.equal(view.scanInlineGroup(0), first.length, item);
-      assert.equal(view.text, item.replace('#{(}', '\\#{\\(}'), item);
-      assert.equal(
-        parse.escapeInlineInterpolations(view.text),
-        view.text,
-        item,
-      );
-      const raw = lex('p 🚲 ' + view.text);
+      const escaped = item.replace('#{(}', '\\#{\\(}');
+      const raw = lex('p 🚲 ' + escaped);
       for (const stream of [raw, parse.expandInline(raw)])
         assert.throws(
           () => parse(stream),
           {
             code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
-            column: 'p 🚲 '.length + view.text.indexOf('A') + 1,
+            column: 'p 🚲 '.length + escaped.indexOf('A') + 1,
           },
           item,
         );
@@ -3353,11 +3155,6 @@ test('an earlier escape cannot shorten a complete following abbreviation', () =>
     assert.equal(parse.scanInlineGroup(left, 0), left.length, left);
     const pair = left + ' ' + title;
     assert.equal(parse.scanInlineGroup(pair, 0), left.length, pair);
-    assert.equal(
-      parse.prepareInlineText(pair).scanInlineGroup(0),
-      left.length,
-      pair,
-    );
     const raw = lex('p 🚲 ' + pair);
     const expanded = parse.expandInline(raw);
     assert.deepEqual(parse(raw), parse(expanded), pair);
@@ -3540,11 +3337,6 @@ test('a literal opener in an abbreviation leaves the next term intact', () => {
         const pair = left + sep + right;
         const expected = a + sep + b;
         assert.equal(parse.scanInlineGroup(pair, 0), left.length, pair);
-        assert.equal(
-          parse.prepareInlineText(pair).scanInlineGroup(0),
-          left.length,
-          pair,
-        );
         assert.equal(h(pair), expected, pair);
         assert.equal(
           h('*(' + pair + ')'),
@@ -3606,11 +3398,6 @@ test('a bounded term keeps literal closers and openers inside a rich label', () 
             tail.replace('~(tail)', '<del>tail</del>') +
             '</a>';
           assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
-          assert.equal(
-            parse.prepareInlineText(s).scanInlineGroup(0),
-            s.length,
-            s,
-          );
           const raw = lex('p 🚲 ' + s),
             expanded = parse.expandInline(raw);
           assert.deepEqual(parse(raw), parse(expanded), s);
@@ -3661,11 +3448,6 @@ test('literal and structural closers stay distinct at every wrapper depth', () =
           const s = prefix + sep + right + closers;
           const expected = open + h(left) + sep + rightHtml + close;
           assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
-          assert.equal(
-            parse.prepareInlineText(s).scanInlineGroup(0),
-            s.length,
-            s,
-          );
           assert.equal(h(s), expected, s);
           const raw = lex('p ' + s);
           assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), s);
@@ -4046,11 +3828,6 @@ test('successive escaped titles keep their shared label and attached fields', ()
             b +
             '</a>';
           assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
-          assert.equal(
-            parse.prepareInlineText(s).scanInlineGroup(0),
-            s.length,
-            s,
-          );
           assert.equal(h(s), html, s);
           const raw = lex('p 🚲 ' + s),
             expanded = parse.expandInline(raw);
@@ -4098,11 +3875,6 @@ test('a completed label keeps its attributes before a complete sibling', () => {
         for (const gap of ['', ' ', ' | ']) {
           const pair = a + gap + b;
           assert.equal(parse.scanInlineGroup(pair, 0), a.length, pair);
-          assert.equal(
-            parse.prepareInlineText(pair).scanInlineGroup(0),
-            a.length,
-            pair,
-          );
           assert.equal(h(pair), left + gap + right, pair);
           assert.equal(
             h('~(' + pair + ')'),
@@ -4161,7 +3933,6 @@ test('only the actual label ending can own an attribute list', () => {
         ')'.repeat(depth - 1) +
         '</strong></a>';
       assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
-      assert.equal(parse.prepareInlineText(s).scanInlineGroup(0), s.length, s);
       assert.equal(h(s), expected, s);
       const raw = lex('p ' + s),
         expanded = parse.expandInline(raw);
@@ -4194,11 +3965,6 @@ test('explicit closers separate siblings and allow real shared wrappers', () => 
       for (const gap of [' ', '', ' | ']) {
         const s = left + gap + right;
         assert.equal(parse.scanInlineGroup(s, 0), left.length, s);
-        assert.equal(
-          parse.prepareInlineText(s).scanInlineGroup(0),
-          left.length,
-          s,
-        );
         assert.equal(h(s), first + gap + second, s);
         const raw = lex('p ' + s);
         assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
@@ -4255,11 +4021,6 @@ test('a shared wrapper needs explicit closers around its abbreviation and link',
             (nested ? '</strong>' : ')').repeat(depth - 1) +
             '</strong>';
           assert.equal(parse.scanInlineGroup(s, 0), s.length, s);
-          assert.equal(
-            parse.prepareInlineText(s).scanInlineGroup(0),
-            s.length,
-            s,
-          );
           assert.equal(h(s), html, s);
           const raw = lex('p ' + s);
           assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));

@@ -46,9 +46,8 @@ function inlineHead(str, start) {
       interpolated: true,
     },
   );
-  const head = readHead(reader);
   return {
-    complete: head !== undefined,
+    complete: readHead(reader),
     end: str.length - reader.input.length,
     rich: reader.interpolationAllowed,
   };
@@ -60,15 +59,13 @@ function readHead(reader) {
   // Trials operate on one folded logical line. A lexical failure can leave
   // the diagnostic column inside a field whose entire input was consumed.
   const endColumn = reader.colno + reader.input.length;
-  let malformed = false;
   while (!endsHead(reader.input, 0)) {
     const before = reader.input;
     try {
       reader.advance();
     } catch (error) {
       if (!error.code?.startsWith('PUGNEUM:')) throw error;
-      if (reader.unclosedField) return;
-      malformed = true;
+      if (reader.unclosedField) return false;
       // A delimited field can fail after consuming its entire spelling.
       // Continue with the actual lexer so a following colon child still
       // chooses its own text mode. The committed reader reports the error.
@@ -84,7 +81,7 @@ function readHead(reader) {
       reader.colno = endColumn - reader.input.length;
     }
   }
-  return {malformed};
+  return true;
 }
 
 // A reference name has no inline grammar. Only the field separator and
@@ -355,7 +352,6 @@ function findInterpolationEnd(str, referenceText, cache) {
 
 module.exports = {
   isEscapedBracketOpener,
-  readHead,
   findInterpolationEnd,
   parseBracketContent,
   parseTextUntil,

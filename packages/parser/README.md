@@ -152,29 +152,6 @@ The title after the term remains data.
   invalid opener or incomplete group. Use `lex.isInlineStart` to distinguish
   those cases. This helper locates a span. Full parsing still checks the
   enclosing syntax.
-- `parse.escapeInlineInterpolations(source)` protects live interpolation
-  markers in generated prose, resources, attributes and call arguments.
-  It preserves reference identifiers, attribute names and other inline
-  markup. It quotes call arguments when needed to keep their literal value.
-  A malformed marker such as `#{x1}` keeps its spelling in a URL or image
-  alternative. At a tag head the generator introduces literal text with
-  `|` and no extra space. For example, `?(#(b#{v}) title)` becomes
-  `?(#(b|\#{v}) title)` so the tag stays inside the abbreviation word.
-- `parse.prepareInlineText(source)` prepares literal interpolation text for a
-  generator. Its `text` equals the result of
-  `parse.escapeInlineInterpolations(source)`. The returned object's
-  `scanInlineGroup(start)` scans that generated spelling. Both the start and
-  returned end are UTF-16 offsets in the original source. For example,
-  `*(#{(}x)|y)` becomes `*(\#{(}x)|y)` and the group ends after the final
-  parenthesis. The pipe stays inside the strong element.
-  When a malformed marker would hide a syntax error, the parser protects
-  the punctuation responsible. In `#{!(} *(ok) !() )` the middle group
-  is complete, but the earlier `!(` could still absorb the invalid image.
-  Preparation produces `\#{!\(} *(ok) !() )` so the image error survives.
-  Complete children within a marker keep their own delimiters, including
-  quotes in attached attributes. `scanProtectedMarker(start)` returns the
-  original offset after a protected marker at `start`, or `-1` elsewhere.
-  This lets a generator skip the marker without opening another group.
 
 ### AST contract (v1)
 

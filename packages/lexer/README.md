@@ -201,9 +201,8 @@ The following helpers expose lexical rules to source generators.
   to preserve literal interpolation text through re-lexing, including inside
   inline code spans.
 
-The former `lex.scanInlineGroup` and `lex.escapeInlineInterpolations` helpers
-now live on `parse` in `pugneum-parser`. They use the same grammar as the
-source-to-AST path.
+Use `parse.scanInlineGroup` from `pugneum-parser` to locate a complete inline
+group in authored source.
 
 ## License
 

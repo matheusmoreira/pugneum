@@ -3,23 +3,18 @@
 const {
   Lexer,
   validateWarnings,
-  assertInterpolationSource,
   bracketShorthandBySigil,
   isInlineStart,
   decodeResource,
-  interpolationOpenerIsLive,
   footnoteIdentifierRe,
   horizontalWhitespaceRe,
-  mixinArgumentsFrame,
   parenShorthandBySigil,
   parseExpressionUntil,
   parseVariableAt,
   readLeadingField,
   retainAttributeInterpolationSource,
-  scanMixinArguments,
   trimAsciiWhitespaceStart,
   validVariableAt,
-  variableMarkers,
 } = require('pugneum-lexer/tokens');
 const {
   findInterpolationEnd,
@@ -27,110 +22,10 @@ const {
   parseBracketContent,
   parseTextUntil,
   scanInlineGroupAt,
-  readHead,
 } = require('./inline-boundaries');
 
-const {MAX_PARSE_DEPTH, Parser} = require('./parser');
+const {MAX_PARSE_DEPTH} = require('./parser');
 const MAX_INLINE_ELEMENT_DEPTH = MAX_PARSE_DEPTH - 1;
-
-// A diagnostic can belong to any element, including a shorthand with
-// attached attributes. Validate one complete outer expression at a time.
-function invalidExpression(reader, from) {
-  const tokens = reader.tokens.slice(from);
-  tokens.push(reader.tokEnd(reader.tok('eos')));
-  try {
-    new Parser(tokens, {mixinContext: ['def']}).parse();
-    return false;
-  } catch (failure) {
-    if (!failure.code?.startsWith('PUGNEUM:')) throw failure;
-    return true;
-  }
-}
-
-// Only trials can continue after an error, and only across complete groups.
-function readExpressions(line, visit) {
-  const evidence = {variables: new Map(), invalid: false};
-  const reader = new InlineReader('', {}, {originalInput: line, evidence});
-  reader.onElement = (start, from, unfinished) => {
-    visit(reader, {
-      start,
-      from,
-      end: unfinished ? undefined : reader.colno - 1,
-    });
-    evidence.invalid = false;
-  };
-  try {
-    reader.addText('text', line);
-  } catch (failure) {
-    if (!failure.code?.startsWith('PUGNEUM:')) throw failure;
-  }
-}
-
-// In the authored reading a closed invalid variable remains one text token.
-// Keep it until we know which generated groups have actually finished before
-// the next diagnostic. A successful authored group alone proves nothing
-// about the reach of an opener introduced by escaping its contents.
-function diagnosticMarkers(source) {
-  const {line, offset} = foldedSource(source);
-  const markers = [];
-  readExpressions(line, (reader, {start, from}) => {
-    const {variables, invalid} = reader.evidence;
-    if (!variables.size || (!invalid && !invalidExpression(reader, from)))
-      return;
-    for (const [index, {length, prefix}] of variables) {
-      const end = index + length;
-      const escapes = [];
-      // A child already used to find the field's boundary must keep its
-      // own delimiters. In particular, its quotes cannot close the field.
-      for (let i = index + 2; i < end - 1; i++) {
-        const child = reader.committed.get(i);
-        if (child && i + child.length <= end - 1) {
-          i += child.length - 1;
-        } else if ('()[]\\'.includes(line[i]) || line.startsWith('#{', i)) {
-          escapes.push(offset(i));
-        }
-      }
-      if (!escapes.length) continue;
-      markers.push({
-        start: offset(index),
-        end: offset(end),
-        prefix,
-        escapes,
-        errorStart: offset(start),
-      });
-    }
-    variables.clear();
-  });
-  return markers;
-}
-
-function preserveDiagnostics(projection, markers, view) {
-  const {line, offset} = foldedSource(view.text);
-  const spans = [];
-  readExpressions(line, (reader, {start, end}) => {
-    if (end !== undefined)
-      spans.push({
-        start: view.authored(offset(start)),
-        end: view.authored(offset(end)),
-      });
-  });
-  let next = 0;
-  for (const {start, end, prefix, escapes, errorStart} of markers) {
-    if (projection.markers.has(start)) continue;
-    // Only a group containing this punctuation can settle it. An
-    // unrelated sibling can finish while an earlier opener stays live.
-    const loose = [];
-    for (const at of escapes) {
-      while (next < spans.length && spans[next].end <= at) next++;
-      const group = spans[next];
-      if (!group || group.start > at || group.end > errorStart) loose.push(at);
-    }
-    if (!loose.length) continue;
-    projection.protect(start, prefix);
-    projection.markers.set(start, end);
-    for (const at of loose) projection.protect(at, '\\');
-  }
-}
 
 // Outside groups, physical lines retain their authored indentation. Every
 // continuation inside a group contributes one space and its unindented tail.
@@ -138,9 +33,7 @@ function foldedLine(value, first) {
   return first ? value : trimAsciiWhitespaceStart(value);
 }
 
-// Public helpers accept authored strings, including CRLF. Keep the boundary
-// after each logical unit so generated escapes and returned spans still index
-// the original UTF-16 source.
+// Map a folded group's end back to its UTF-16 offset in the authored source.
 function foldedSource(source) {
   if (!/[\r\n]/.test(source)) return {line: source, offset: (i) => i};
   const pieces = source.split(/(\r\n?|\n)/);
@@ -164,179 +57,6 @@ function scanInlineGroup(source, start) {
   const {line, offset} = foldedSource(source.slice(start));
   const end = scanInlineGroupAt(line, 0);
   return end === -1 ? -1 : start + offset(end);
-}
-
-// Generated inline text only inserts escapes, introducers and quotes.
-// Retain their positions so a caller can split the authored text at the
-// boundaries of the exact spelling that will be parsed.
-class InlineProjection {
-  constructor(base) {
-    this.insertions = new Map(base?.insertions);
-    this.markers = new Map(base?.markers);
-  }
-
-  // A syntax change belongs to one authored position even when a
-  // reader revisits that position through an enclosing diagnostic.
-  protect(at, value) {
-    if (!this.insertions.has(at)) this.insertions.set(at, value);
-  }
-
-  insert(at, value) {
-    this.insertions.set(at, (this.insertions.get(at) ?? '') + value);
-  }
-
-  view(source) {
-    const positions = [];
-    const pieces = [];
-    let copied = 0;
-    let extra = 0;
-    for (const at of Array.from(this.insertions.keys()).sort((a, b) => a - b)) {
-      const value = this.insertions.get(at);
-      pieces.push(source.slice(copied, at), value);
-      copied = at;
-      extra += value.length;
-      positions.push({at, after: at + extra, extra});
-    }
-    pieces.push(source.slice(copied));
-    const text = pieces.join('');
-    function shift(index, key) {
-      let lo = 0,
-        hi = positions.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (positions[mid][key] <= index) lo = mid + 1;
-        else hi = mid;
-      }
-      return lo ? positions[lo - 1].extra : 0;
-    }
-    return {
-      text,
-      authored: (index) => index - shift(index, 'after'),
-      projected: (index) => index + shift(index, 'at'),
-    };
-  }
-
-  apply(source) {
-    const {text, authored, projected} = this.view(source);
-    return {
-      text,
-      scanProtectedMarker: (start) => this.markers.get(start) ?? -1,
-      scanInlineGroup(start) {
-        const end = scanInlineGroup(text, projected(start));
-        return end === -1 ? -1 : authored(end);
-      },
-    };
-  }
-}
-
-function escapeInlineInterpolations(source) {
-  return prepareInlineText(source).text;
-}
-
-function inlineFields(view) {
-  // Only the grammar consuming a field can mark it. Reference identifiers
-  // and attribute names keep their exact spelling.
-  const {line, offset} = foldedSource(view.text);
-  const inlineMarkers = {
-    line,
-    replacements: new Map(),
-    calls: [],
-    through: 0,
-  };
-  const reader = new InlineReader(
-    line,
-    {},
-    {originalInput: line, inlineMarkers},
-  );
-  try {
-    reader.addText('text', line);
-  } catch (failure) {
-    if (!failure.code?.startsWith('PUGNEUM:')) throw failure;
-    // An absent replacement in a consumed field means keep its spelling.
-    // Only unread text still needs a fallback. Protect valid bindings there
-    // without turning the punctuation of an invalid name into prose.
-    for (const marker of variableMarkers(line.slice(inlineMarkers.through))) {
-      const index = inlineMarkers.through + marker;
-      if (!inlineMarkers.replacements.has(index))
-        inlineMarkers.replacements.set(index, '\\');
-    }
-  }
-
-  return {
-    ...inlineMarkers,
-    line,
-    offset: (index) => view.authored(offset(index)),
-  };
-}
-
-function prepareInlineText(source) {
-  assertInterpolationSource(source);
-  const diagnostics = new InlineProjection();
-  if (!source.includes('#{')) return diagnostics.apply(source);
-
-  const markers = diagnosticMarkers(source);
-  for (;;) {
-    // Adding protection changes which fields own the following text.
-    // Keep only confirmed escapes between passes. Each retry protects
-    // at least one more marker at its original source position.
-    const projection = new InlineProjection(diagnostics);
-    generateInlineText(source, projection);
-    if (markers.length)
-      preserveDiagnostics(diagnostics, markers, projection.view(source));
-    if (projection.markers.size === diagnostics.markers.size)
-      return projection.apply(source);
-  }
-}
-
-function generateInlineText(source, projection) {
-  // Literal punctuation can change which reader owns a later field.
-  let fields;
-  for (;;) {
-    fields = inlineFields(projection.view(source));
-    const before = projection.insertions.size;
-    for (const [index, prefix] of fields.replacements) {
-      // Plain names can wait. A text introducer at a head affects its body.
-      if (prefix === '\\' && validVariableAt(fields.line, index)) continue;
-      if (interpolationOpenerIsLive(fields.line, index))
-        projection.protect(fields.offset(index), prefix);
-    }
-    if (projection.insertions.size === before) break;
-  }
-  quoteArguments(projection, source, fields);
-  for (const [index, prefix] of fields.replacements) {
-    if (interpolationOpenerIsLive(fields.line, index))
-      projection.insert(fields.offset(index), prefix);
-  }
-}
-
-// A top-level call receives an unquoted argument verbatim, whereas a nested
-// call decodes its interpolation escapes. Quoted literal arguments have the
-// same value in both positions. Ask the inline parser which calls actually
-// execute so call-like text in code, image alternatives and attributes stays
-// in its original spelling.
-function quoteArguments(projection, source, {line, offset, calls}) {
-  for (const token of calls) {
-    if (!token.args.some((arg) => arg.includes('#{'))) continue;
-    const unquoted = [];
-    const start = line.indexOf('(', token.loc.start.column - 1) + 1;
-    scanMixinArguments(line, start, mixinArgumentsFrame(), undefined, unquoted);
-    if (!unquoted.some(({value}) => !variableMarkers(value).next().done))
-      continue;
-    // Parentheses may balance across two unquoted arguments. Quote the whole
-    // unquoted portion of the list to preserve these argument boundaries.
-    for (const {start, value} of unquoted) {
-      const from = offset(start);
-      const to = offset(start + value.length);
-      projection.insert(from, '"');
-      for (const match of source.slice(from, to).matchAll(/\\+|"/g)) {
-        const at = from + match.index;
-        if (match[0] === '"') projection.insert(at, '\\');
-        else if (!validVariableAt(source, at + match[0].length))
-          projection.insert(at, match[0]);
-      }
-      projection.insert(to, '"');
-    }
-  }
 }
 
 const inlineShorthandByKind = {
@@ -394,71 +114,13 @@ class InlineReader extends Lexer {
   constructor(input, options, childContext = {}) {
     super(input, options, childContext);
     this.referenceText = childContext.referenceText || false;
-    this.evidence = childContext.evidence;
     this.literalBindings = childContext.literalBindings || false;
     this.inlineOffset = childContext.inlineOffset ?? 0;
     this.committed = childContext.committed ?? new Map();
     this.depth = childContext.depth || 0;
-    this.inlineMarkers = childContext.inlineMarkers;
-    if (this.inlineMarkers) this.onBinding = this.recordInlineMarker;
-  }
-
-  // A child passes tokens to its parent only after a successful read.
-  // Preserve completed decisions even if a later child fails. Generation
-  // works on one folded line, with absolute offsets into that same line.
-  tokEnd(token) {
-    if (this.inlineMarkers) {
-      this.inlineMarkers.through = this.inlineOffset + this.colno - 1;
-      if (token.type === 'call') this.inlineMarkers.calls.push(token);
-    }
-    return super.tokEnd(token);
-  }
-
-  recordInlineMarker(offset, prefix = '\\') {
-    const location = this.sourceLocation(this.lineno, this.colno + offset);
-    this.inlineMarkers.replacements.set(location.column - 1, prefix);
-  }
-
-  recordInlineBindings(value, offset) {
-    for (const marker of variableMarkers(value))
-      this.recordInlineMarker(offset + marker);
-  }
-
-  // Both expression heads and inline text can meet a malformed variable.
-  // Only a trial may continue, and only at a known closing brace.
-  skipInvalidVariable(variable, prefix = '\\') {
-    if (!this.evidence || variable.length === undefined)
-      this.raiseVariableError(variable);
-    this.evidence.variables.set(this.inlineOffset + this.colno - 1, {
-      length: variable.length,
-      prefix,
-    });
-    // Marker text can itself satisfy a required child after a colon.
-    // Keep that token while checking the rest of the expression.
-    const text = this.tok('text', '#{' + variable.name + '}');
-    this.incrementColumn(variable.length);
-    this.tokens.push(this.tokEnd(text));
-    return variable.length;
-  }
-
-  emitVariable() {
-    // A literal at an expression head needs a text introducer. Omit its
-    // optional space, which would split an unquoted abbreviation word.
-    const prefix = '|\\';
-    if (!this.inlineMarkers) {
-      const variable = parseVariableAt(this.input, 0);
-      if (variable.error)
-        return this.consume(this.skipInvalidVariable(variable, prefix));
-      return super.emitVariable(variable);
-    }
-    this.recordInlineMarker(0, prefix);
-    this.consume(2);
-    this.incrementColumn(2);
   }
 
   addText(type, value, prefix, escaped) {
-    if (this.inlineMarkers)
-      this.inlineMarkers.through = this.inlineOffset + this.colno - 1;
     prefix = prefix || '';
     escaped = escaped || 0;
     // Readers share boundaries only within this logical span. Every child
@@ -534,39 +196,14 @@ class InlineReader extends Lexer {
         return;
       }
 
-      const from = this.tokens.length;
-      let remainder;
-      try {
-        remainder = this._processInlineElement(
-          type,
-          value,
-          prefix,
-          escaped,
-          earliest,
-        );
-      } catch (error) {
-        if (!this.evidence || !error.code?.startsWith('PUGNEUM:')) throw error;
-        // Only a trial can resume after a failed sibling. The same grammar
-        // must have a complete boundary before we visit any later children.
-        const end = scanInlineGroupAt(
-          value,
-          0,
-          this.inlineBoundaryCache,
-          this.referenceText,
-        );
-        this.evidence.invalid = true;
-        if (end < 0) {
-          if (this.onElement && isInlineStart(value, 0))
-            this.onElement(endColumn - value.length - 1, from, true);
-          throw error;
-        }
-        remainder = value.slice(end);
-        this.colno = endColumn - this.inlineOffset - remainder.length;
-      }
-      if (this.onElement && isInlineStart(value, 0))
-        this.onElement(endColumn - value.length - 1, from);
+      value = this._processInlineElement(
+        type,
+        value,
+        prefix,
+        escaped,
+        earliest,
+      );
       sawInlineConstruct = true;
-      value = remainder;
       prefix = '';
       escaped = 0;
     }
@@ -584,7 +221,7 @@ class InlineReader extends Lexer {
     }
     if (earliest.kind === 'invalid-variable') {
       this.incrementColumn(prefix.length + earliest.pos + escaped);
-      return value.slice(this.skipInvalidVariable(earliest.variable));
+      this.raiseVariableError(earliest.variable);
     }
 
     const descriptor = inlineShorthandByKind[earliest.kind];
@@ -688,11 +325,6 @@ class InlineReader extends Lexer {
           };
         }
         if (ch === '#' && next === '{') {
-          if (this.inlineMarkers) {
-            if (!this.literalBindings || validVariableAt(value, i))
-              this.recordInlineMarker(i);
-            continue;
-          }
           const variable = this.literalBindings
             ? validVariableAt(value, i)
             : parseVariableAt(value, i);
@@ -741,8 +373,6 @@ class InlineReader extends Lexer {
         interpolated: options.interpolated,
         boundedText: options.boundedText,
         literalBindings: options.literalBindings,
-        inlineMarkers: this.inlineMarkers,
-        evidence: this.evidence,
         inlineOffset: this.inlineOffset + this.colno - 1,
         committed: this.committed,
         referenceText:
@@ -764,10 +394,6 @@ class InlineReader extends Lexer {
       boundedText,
       nested: true,
     });
-    if (this.evidence) {
-      const head = readHead(child);
-      if (!head || head.malformed) this.evidence.invalid = true;
-    }
     child.getTokens();
     return child;
   }
@@ -942,11 +568,6 @@ class InlineReader extends Lexer {
         text = content.substring(field.afterStart + 1);
         textStart = field.afterStart + 1;
       }
-    }
-    if (this.inlineMarkers) {
-      if (sigil !== '?') this.recordInlineBindings(field.raw, 2 + field.start);
-      if (sigil !== '@' && text !== null)
-        this.recordInlineBindings(text, 2 + textStart);
     }
     const decodedUrl = decodeResource(field.raw);
     return {
@@ -1168,7 +789,6 @@ class InlineReader extends Lexer {
       }
       throw ex;
     }
-    if (this.inlineMarkers) this.recordInlineBindings(range.src, 2);
     const content = unescapeCodeSpan(range.src);
 
     tok = this.tok('start-interpolation');
@@ -1424,7 +1044,5 @@ for (const table of [parenShorthandBySigil, bracketShorthandBySigil]) {
 
 module.exports = {
   expandInline,
-  escapeInlineInterpolations,
-  prepareInlineText,
   scanInlineGroup,
 };

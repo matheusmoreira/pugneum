@@ -2,12 +2,7 @@
 
 const {Parser} = require('./parser');
 const {isEscapedBracketOpener} = require('./inline-boundaries');
-const {
-  expandInline,
-  escapeInlineInterpolations,
-  prepareInlineText,
-  scanInlineGroup,
-} = require('./inline');
+const {expandInline, scanInlineGroup} = require('./inline');
 
 module.exports = parse;
 
@@ -159,5 +154,3 @@ parse.expandInline = function (tokens, options) {
 };
 parse.isEscapedBracketOpener = isEscapedBracketOpener;
 parse.scanInlineGroup = scanInlineGroup;
-parse.prepareInlineText = prepareInlineText;
-parse.escapeInlineInterpolations = escapeInlineInterpolations;

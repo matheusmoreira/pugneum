@@ -69,42 +69,6 @@ describe('generated-source interpolation helpers', () => {
     });
   });
 
-  test('inline literalization quotes only active calls and preserves raw offsets', () => {
-    const call = '#(+show(#{name}))';
-    const live = '#(+show("\\#{name}"))';
-    for (const inert of [
-      '`(' + call + ')',
-      '![img ' + call + ']',
-      '!(/img ' + call + ')',
-      '#(b(title="' + call + '") example)',
-      '\\' + call,
-    ]) {
-      const source = '🪴 ' + inert + ' ' + call + ' *(' + call + ')';
-      const expected =
-        '🪴 ' +
-        lex.escapeLiveInterpolations(inert) +
-        ' ' +
-        live +
-        ' *(' +
-        live +
-        ')';
-      assert.equal(parse.escapeInlineInterpolations(source), expected);
-      assert.equal(parse.escapeInlineInterpolations(expected), expected);
-    }
-    for (const newline of ['\n', '\r', '\r\n']) {
-      const source = '#(span:' + newline + '  +show(#{name}))';
-      assert.equal(
-        parse.escapeInlineInterpolations(source),
-        '#(span:' + newline + '  +show("\\#{name}"))',
-      );
-    }
-    const incomplete = '#(+show(#{name}';
-    assert.equal(
-      parse.escapeInlineInterpolations(incomplete),
-      lex.escapeLiveInterpolations(incomplete),
-    );
-  });
-
   test('neutralized interpolation stays literal inside a code span', () => {
     const escaped = lex.escapeLiveInterpolations('price #{n}');
     const tokens = expandedTokens('p `(' + escaped + ')`', {
@@ -115,46 +79,6 @@ describe('generated-source interpolation helpers', () => {
     );
 
     assert.strictEqual(content.val, 'price #{n}');
-  });
-
-  test('inline literalization preserves reference and attribute names at their raw offsets', () => {
-    for (const newline of [' ', '\n', '\r', '\r\n']) {
-      const prefix = '🪴 @[ref#{v} ';
-      const inner = '#(b("data-#{v}"="#{v}") #{v})';
-      const image = '![ref#{v} #{v}](data-#{v}=#{v})';
-      const source = prefix + inner + ']' + newline + image;
-      const expected =
-        prefix +
-        '#(b("data-#{v}"="\\#{v}") \\#{v})]' +
-        newline +
-        '![ref#{v} \\#{v}](data-#{v}=\\#{v})';
-      assert.equal(parse.escapeInlineInterpolations(source), expected);
-      assert.equal(parse.escapeInlineInterpolations(expected), expected);
-    }
-  });
-
-  test('inline literalization distinguishes malformed rich markers, resources and call arguments', () => {
-    const resource = '!(/#{no1} alt #{})';
-    const attr = '#(b(title="#{no1}") ';
-    const call = '#(+show(#{no1}))';
-    for (const newline of [' ', '\r\n']) {
-      const source =
-        '🪴 #{v} #{no1} ' +
-        resource +
-        newline +
-        attr +
-        '#{no1}) ' +
-        call +
-        ' #{';
-      const expected =
-        '🪴 \\#{v} \\#{no1} ' +
-        resource +
-        newline +
-        attr +
-        '\\#{no1}) #(+show(#{no1})) \\#{';
-      assert.equal(parse.escapeInlineInterpolations(source), expected);
-      assert.equal(parse.escapeInlineInterpolations(expected), expected);
-    }
   });
 
   test('both helpers require a string', () => {
@@ -1886,11 +1810,6 @@ describe('context-aware reference shorthand boundaries', () => {
   function assertGroupEnd(body, end, start = 0) {
     const context = body.slice(start, start + 80);
     assert.equal(parse.scanInlineGroup(body, start), end, context);
-    assert.equal(
-      parse.prepareInlineText(body).scanInlineGroup(start),
-      end,
-      context,
-    );
   }
 
   function rawLine(body) {

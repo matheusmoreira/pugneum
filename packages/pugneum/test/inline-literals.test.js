@@ -14,7 +14,6 @@ function render(s, defs = definitions) {
 }
 function check(s, end, html, defs = definitions) {
   assert.equal(parse.scanInlineGroup(s, 0), end, s);
-  assert.equal(parse.prepareInlineText(s).scanInlineGroup(0), end, s);
   const raw = lex('p 🚲 ' + s);
   const tokens = parse.expandInline(raw);
   assert.deepEqual(parse(raw), parse(tokens), s);
@@ -201,7 +200,6 @@ test('literal atom sequences obey the same delimiter rule in every prefix', () =
           // A list immediately after a reference belongs to the reference.
           if (bracket && s[end] === '(') continue;
           assert.equal(parse.scanInlineGroup(s, 0), end, s);
-          assert.equal(parse.prepareInlineText(s).scanInlineGroup(0), end, s);
         }
   }
 });
@@ -255,35 +253,7 @@ test('adjacent unquoted resources and terms search linear source volume', () => 
       }
 });
 
-test('a generated marker cannot swallow a malformed sibling in prose', () => {
-  for (const tag of [
-    '#(i(a A) !(p))',
-    '#(b: i(a A) text)',
-    '#(i(a A) ![r])',
-    '*(#(i(a A)))',
-  ]) {
-    for (const prefix of ['', '🚲 #{x} ', '*(ok) ']) {
-      const item = prefix + '#{!(} ' + tag + ' )';
-      const view = parse.prepareInlineText(item);
-      assert.equal(
-        view.scanProtectedMarker(prefix.length),
-        prefix.length + '#{!(}'.length,
-      );
-      assert.equal(view.scanProtectedMarker(prefix.length + 1), -1);
-      const where = view.text.indexOf('A');
-      assert.equal(parse.escapeInlineInterpolations(view.text), view.text);
-      const raw = lex('p ' + view.text);
-      for (const stream of [raw, parse.expandInline(raw)])
-        assert.throws(
-          () => parse(stream),
-          {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE', column: where + 3},
-          item,
-        );
-    }
-  }
-});
-
-test('generated diagnostics use the parser for every active shorthand', () => {
+test('active shorthands keep their diagnostics inside wrappers', () => {
   for (const [child, reason] of [
     ['!(p)(a A)', 'DUPLICATE_ATTRIBUTE'],
     ['![r](a A)', 'DUPLICATE_ATTRIBUTE'],
@@ -307,124 +277,11 @@ test('generated diagnostics use the parser for every active shorthand', () => {
       ['*(~(', '))'],
     ]) {
       const item = open + '#{!(} ' + child + ' )' + close;
-      const view = parse.prepareInlineText(item);
-      // The marker opens nothing in the authored diagnostic. The last
-      // parenthesis follows the wrapper and remains plain prose.
       assert.equal(parse.scanInlineGroup(item, 0), item.length - 1, item);
-      assert.equal(view.scanInlineGroup(0), item.length - 1, item);
-      assert.equal(
-        parse.escapeInlineInterpolations(view.text),
-        view.text,
-        item,
-      );
-      assert.throws(() => parse(lex('p ' + view.text)), error, item);
+      const escaped = open + '\\#{!\\(} ' + child + ' )' + close;
+      assert.throws(() => parse(lex('p ' + escaped)), error, item);
     }
   }
-});
-
-test('generated diagnostics leave independent punctuation and data alone', () => {
-  const invalid = '#(i(a A) !(p))';
-  for (const part of ['*(#{(}x)|y)', '#{!(} ok )', '?()']) {
-    const prepared = parse.escapeInlineInterpolations(part);
-    assert.equal(
-      parse.prepareInlineText(part).scanProtectedMarker(part.indexOf('#{')),
-      -1,
-    );
-    for (const rest of [invalid, '!(p)(a A)']) {
-      assert.equal(
-        parse.escapeInlineInterpolations(part + ' ' + rest),
-        prepared + ' ' + rest,
-      );
-      assert.equal(
-        parse.escapeInlineInterpolations(rest + ' ' + part),
-        rest + ' ' + prepared,
-      );
-    }
-  }
-  for (const data of [
-    '!(s ' + invalid + ')',
-    '?(a !(p)(a A))',
-    '`(!(p)(a A))',
-    '#(b ok)',
-    '!(p)',
-  ]) {
-    const item = '*(#{!(} ' + data + ' ))';
-    const text = item.replace('#{', '\\#{');
-    assert.equal(parse.escapeInlineInterpolations(item), text, item);
-  }
-});
-
-test('an earlier generated expression keeps its own marker punctuation', () => {
-  const valid = '#{!(} ok )';
-  const hidden = '#{!(} !(p)(a A) )';
-  const earlier = parse.escapeInlineInterpolations(valid);
-  const input = valid + ' ' + hidden;
-  const view = parse.prepareInlineText(input);
-  assert.equal(
-    view.text,
-    earlier + ' ' + parse.escapeInlineInterpolations(hidden),
-  );
-  assert.equal(view.scanProtectedMarker(0), -1);
-  assert.equal(
-    view.scanProtectedMarker(valid.length + 1),
-    valid.length + 1 + '#{!(}'.length,
-  );
-  assert.throws(() => parse(lex('p ' + view.text)), {
-    code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
-  });
-});
-
-test('an invalid variable used as literal text can be a complete colon child', () => {
-  for (const child of ['#(i: #{x1})', '#(i: #{})', '#(i: #{v})']) {
-    const item = '#{!(} ' + child + ' )';
-    const view = parse.prepareInlineText(item);
-    assert.equal(view.scanProtectedMarker(0), -1, item);
-    assert.equal(
-      render(view.text),
-      '#{<img src="}" alt="' + child + ' ">',
-      item,
-    );
-  }
-});
-
-test('argument quoting preserves a quoted abbreviation term', () => {
-  const define = 'mixin show(x)\n  b #{x}\n';
-  for (const quote of ["'", '"'])
-    for (const [before, after, tag] of [
-      ['', '', ''],
-      ['*(', ')', 'strong'],
-      ['#(i ', ')', 'i'],
-    ])
-      for (const count of [0, 1, 2, 3]) {
-        const value = 'a' + '\\'.repeat(count) + '#{x}';
-        const visible = 'a' + '\\'.repeat(Math.floor(count / 2)) + '#{x}';
-        const item =
-          '?(' +
-          quote +
-          before +
-          '#(+show(' +
-          value +
-          '))' +
-          after +
-          quote +
-          ' title|end)';
-        const child = '<b>' + visible + '</b>';
-        const html =
-          '<abbr title="title|end">' +
-          (tag ? '<' + tag + '>' + child + '</' + tag + '>' : child) +
-          '</abbr>';
-        assert.equal(parse.scanInlineGroup(item, 0), item.length, item);
-        const view = parse.prepareInlineText(item);
-        assert.equal(view.scanInlineGroup(0), item.length, item);
-        assert.equal(parse.prepareInlineText(view.text).text, view.text, item);
-        const raw = lex(define + 'p ' + view.text);
-        assert.deepEqual(parse(raw), parse(parse.expandInline(raw)));
-        assert.equal(
-          pg.render(define + 'p ' + view.text),
-          '<p>' + html + '</p>',
-          item,
-        );
-      }
 });
 
 test('children keep matching quotes inside a rich abbreviation term', () => {
@@ -458,11 +315,6 @@ test('children keep matching quotes inside a rich abbreviation term', () => {
       ]) {
         const input = outer + ' *(next)';
         assert.equal(parse.scanInlineGroup(input, 0), outer.length, input);
-        assert.equal(
-          parse.prepareInlineText(input).scanInlineGroup(0),
-          outer.length,
-          input,
-        );
         const raw = lex(define + 'p ' + input);
         const expanded = parse.expandInline(raw);
         assert.deepEqual(parse(raw), parse(expanded));
@@ -483,7 +335,7 @@ test('children keep matching quotes inside a rich abbreviation term', () => {
   }
 });
 
-test('a quoted term can contain both quote styles after generation', () => {
+test('a quoted term can contain both quote styles', () => {
   const defs = 'mixin show(x)\n  b #{x}\n';
   const call = '#(+show(#{x}))';
   for (const [a, b] of [
@@ -494,9 +346,8 @@ test('a quoted term can contain both quote styles after generation', () => {
     const html =
       '<abbr title="outer"><abbr title="inner"><b>#{x}</b></abbr></abbr>';
     const prefix = '🚲 #{v} ';
-    const view = parse.prepareInlineText(prefix + term + ' *(x)');
     assert.equal(
-      view.scanInlineGroup(prefix.length),
+      parse.scanInlineGroup(prefix + term + ' *(x)', prefix.length),
       prefix.length + term.length,
       term,
     );
@@ -512,10 +363,7 @@ test('a title brace cannot finish a marker inside the visible term', () => {
     for (const prefix of ['', 'escaped \\' + quote + ' '])
       for (const title of ['}title', 'caption }']) {
         const item = '?(' + quote + prefix + '#{x' + quote + ' ' + title + ')';
-        const view = parse.prepareInlineText(item);
         assert.equal(parse.scanInlineGroup(item, 0), item.length, item);
-        assert.equal(view.scanInlineGroup(0), item.length, item);
-        assert.equal(view.text, item.replace('#{', '\\#{'), item);
         assert.throws(() => parse(lex('p ' + item)), {
           code: 'PUGNEUM:NO_END_BRACKET',
         });
@@ -534,7 +382,7 @@ test('a missing quoted term reports the abbreviation field', () => {
   );
 });
 
-test('generated literal bindings introduce no whitespace inside an abbreviation word', () => {
+test('escaped literal bindings introduce no whitespace inside an abbreviation word', () => {
   for (const marker of ['#{v}', '#{}', '#{x1}']) {
     for (const [before, after, left, right] of [
       ['', '', '', ''],
@@ -553,15 +401,7 @@ test('generated literal bindings introduce no whitespace inside an abbreviation 
           '</b>' +
           right +
           '</abbr>';
-        const view = parse.prepareInlineText(input);
         assert.equal(parse.scanInlineGroup(input, 0), input.length, input);
-        assert.equal(view.scanInlineGroup(0), input.length, input);
-        assert.equal(view.text, expected, input);
-        assert.equal(
-          parse.escapeInlineInterpolations(expected),
-          expected,
-          input,
-        );
         const raw = lex('p ' + expected);
         assert.deepEqual(parse(raw), parse(parse.expandInline(raw)), input);
         assert.equal(pg.render('p ' + expected), '<p>' + html + '</p>', input);
@@ -570,40 +410,7 @@ test('generated literal bindings introduce no whitespace inside an abbreviation 
   }
 });
 
-test('only the expression containing a marker can settle its punctuation', () => {
-  const error = {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'};
-  const earlier = '*(#{(}x)|y)';
-  const done = '*(\\#{(}x)|y)';
-  for (const marker of ['#{(}', '#{x[}']) {
-    const protectedText = marker === '#{(}' ? '\\#{\\(}' : '\\#{x\\[}';
-    for (const before of ['', earlier + ' ']) {
-      for (const between of ['*(ok)', '@(url ok) #(i body)', earlier]) {
-        const tail = ' ' + between + ' !(p)(a A) )';
-        const body = before + marker + tail;
-        const view = parse.prepareInlineText(body);
-        assert.equal(
-          view.scanProtectedMarker(before.length),
-          before.length + marker.length,
-          body,
-        );
-        if (before) {
-          assert.equal(view.scanProtectedMarker(2), -1, body);
-          assert.equal(view.scanInlineGroup(0), earlier.length, body);
-        }
-        assert.equal(
-          view.text,
-          (before ? done + ' ' : '') +
-            protectedText +
-            tail.replace('#{', '\\#{'),
-          body,
-        );
-        assert.throws(() => parse(lex('p ' + view.text)), error, body);
-      }
-    }
-  }
-});
-
-test('the end of an unfinished expression retains pending diagnostic evidence', () => {
+test('an unfinished expression reports its own error after escaped punctuation', () => {
   for (const [start, fixed, code] of [
     ['?("open)', '?("open")', 'INVALID_ABBR'],
     ['!("open)', '!("open")', 'INVALID_IMAGE'],
@@ -613,138 +420,9 @@ test('the end of an unfinished expression retains pending diagnostic evidence', 
     const failure = {code: 'PUGNEUM:' + code};
     assert.throws(() => parse(lex('p ' + start)), failure, start);
     for (const gap of [' ', ' *(ok) ']) {
-      const body = '#{!(}' + gap + start + ' )';
-      const view = parse.prepareInlineText(body);
-      assert.equal(view.scanProtectedMarker(0), 5, body);
-      assert.equal(view.text, '\\#{!\\(}' + gap + start + ' )', body);
-      assert.equal(parse.escapeInlineInterpolations(view.text), view.text);
-      assert.throws(() => parse(lex('p ' + view.text)), failure, body);
-
-      const valid = '#{!(}' + gap + fixed + ' )';
-      const protectedView = parse.prepareInlineText(valid);
-      assert.equal(protectedView.scanProtectedMarker(0), -1, valid);
-      assert.equal(protectedView.text, '\\' + valid, valid);
+      const prefix = '\\#{!\\(}' + gap;
+      assert.throws(() => parse(lex('p ' + prefix + start + ' )')), failure);
+      assert.doesNotThrow(() => parse(lex('p ' + prefix + fixed + ' )')));
     }
   }
-});
-
-test('an incomplete generated group cannot replace a later child error', () => {
-  const failure = {code: 'PUGNEUM:DUPLICATE_ATTRIBUTE'};
-  for (const between of [' ', ' *(ok) ']) {
-    const tail = between + '#(i(a A) !(p))';
-    const body = '*(#{(}x)' + tail;
-    const view = parse.prepareInlineText(body);
-    assert.equal(view.scanProtectedMarker(2), 6, body);
-    assert.equal(view.text, '*(\\#{\\(}x)' + tail, body);
-    assert.throws(() => parse(lex('p ' + view.text)), failure, body);
-
-    const balanced = '*(#{(}x)|y)' + tail;
-    const active = parse.prepareInlineText(balanced);
-    assert.equal(active.text, '*(\\#{(}x)|y)' + tail, balanced);
-    assert.equal(active.scanProtectedMarker(2), -1, balanced);
-    assert.equal(active.scanInlineGroup(0), '*(#{(}x)|y)'.length, balanced);
-    assert.throws(() => parse(lex('p ' + active.text)), failure, balanced);
-  }
-});
-
-test('a complete marker child keeps its quotes beside a diagnostic', () => {
-  for (const quote of ['"', "'"]) {
-    for (const [tag, child] of [
-      ['strong', '*('],
-      ['em', '_('],
-    ]) {
-      const text = quote + 'x' + quote;
-      const marker = '#{' + child + text + ')}';
-      const start = '?(' + quote + marker + ' ';
-      const end = quote + ' t)';
-      for (const [invalid, code] of [
-        ['!()', 'PUGNEUM:INVALID_IMAGE'],
-        ['#(i(a A) !(p))', 'PUGNEUM:DUPLICATE_ATTRIBUTE'],
-      ]) {
-        const item = start + invalid + end;
-        const generated = start.replace('#{', '\\#{') + invalid + end;
-        const view = parse.prepareInlineText(item);
-        assert.equal(view.scanInlineGroup(0), item.length, item);
-        assert.equal(view.scanProtectedMarker(3), -1, item);
-        assert.equal(view.text, generated, item);
-        const raw = lex('p ' + view.text);
-        for (const read of [
-          () => parse(raw),
-          () => parse(parse.expandInline(raw)),
-        ])
-          assert.throws(read, {code}, item);
-      }
-    }
-  }
-});
-
-test('a generated reference cannot swallow a malformed sibling of its label', () => {
-  const failure = {code: 'PUGNEUM:INVALID_IMAGE'};
-  for (const between of [' ', ' ] ', ' ] *(ok) ']) {
-    const before = '@[r #{!(}' + between;
-    const item = before + '!() )]';
-    const view = parse.prepareInlineText(item);
-    assert.equal(view.scanProtectedMarker(4), 9, item);
-    assert.equal(view.scanInlineGroup(0), parse.scanInlineGroup(item, 0), item);
-    assert.equal(view.text, item.replace('#{!(}', '\\#{!\\(}'), item);
-    const raw = lex('p ' + view.text);
-    for (const read of [() => parse(raw), () => parse(parse.expandInline(raw))])
-      assert.throws(read, failure, item);
-
-    const good = before + '!(photo) )]';
-    const valid = parse.prepareInlineText(good);
-    assert.equal(valid.scanProtectedMarker(4), -1, good);
-    assert.equal(valid.scanInlineGroup(0), good.length, good);
-    assert.equal(valid.text, good.replace('#{', '\\#{'), good);
-    assert.equal(
-      render(valid.text),
-      '<a href="/r">#{<img src="}" alt="' +
-        between.trimStart() +
-        '!(photo) "></a>',
-      good,
-    );
-  }
-});
-
-test('marker protection respects complete child spans even when another marker changes', () => {
-  for (const q of ["'", '"']) {
-    const word = '*(' + q + 'x' + q + ')';
-    for (const between of ['} #{', '} *(ok) #{', '']) {
-      const first = '?(' + q + '#{' + word + between;
-      for (const opener of ['!(', '#(']) {
-        const item = first + opener + '} !() )' + q + ' title)';
-        const view = parse.prepareInlineText(item);
-        assert.ok(view.text.includes(word), item);
-        assert.equal(view.scanInlineGroup(0), item.length, item);
-        assert.equal(
-          parse.escapeInlineInterpolations(view.text),
-          view.text,
-          item,
-        );
-        const bad = {code: 'PUGNEUM:INVALID_IMAGE'};
-        for (const run of [
-          () => parse(lex('p ' + view.text)),
-          () => parse(parse.expandInline(lex('p ' + view.text))),
-        ])
-          assert.throws(run, bad, item);
-      }
-    }
-  }
-});
-
-test('a completed child keeps the quotes in its attached attributes', () => {
-  const failure = {code: 'PUGNEUM:INVALID_IMAGE'};
-  for (const q of ['"', "'"])
-    for (const head of ['!(p)', '![r]', '@[r ok]']) {
-      const child = head + '(title=' + q + 'inside' + q + ')';
-      const start = '?(' + q + '#{' + child;
-      for (const gap of ['} ', '} #{!(} ', '!(} ']) {
-        const item =
-          start + gap + '!()' + (gap === '} ' ? '' : ' )') + q + ' title)';
-        const view = parse.prepareInlineText(item);
-        assert.ok(view.text.includes(child), item);
-        assert.equal(view.scanInlineGroup(0), item.length, item);
-        assert.throws(() => parse(lex('p ' + view.text)), failure, item);
-      }
-    }
 });

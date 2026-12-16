@@ -84,14 +84,7 @@ function hasLiveInterpolation(source) {
   }
 }
 
-function* variableMarkers(source) {
-  for (let start = source.indexOf('#{'); start !== -1; ) {
-    if (validVariableAt(source, start)) yield start;
-    start = source.indexOf('#{', start + 2);
-  }
-}
-
-function escapeInterpolationOpeners(source, replacement) {
+function escapeLiveInterpolations(source) {
   assertInterpolationSource(source);
   const pieces = [];
   let copiedThrough = 0;
@@ -100,9 +93,8 @@ function escapeInterpolationOpeners(source, replacement) {
   for (;;) {
     const marker = source.indexOf('#{', searchFrom);
     if (marker === -1) break;
-    const escaped = replacement ? replacement(marker) : '\\#{';
-    if (escaped !== undefined && interpolationOpenerIsLive(source, marker)) {
-      pieces.push(source.slice(copiedThrough, marker), escaped);
+    if (interpolationOpenerIsLive(source, marker)) {
+      pieces.push(source.slice(copiedThrough, marker), '\\#{');
       copiedThrough = marker + 2;
     }
     searchFrom = marker + 2;
@@ -111,10 +103,6 @@ function escapeInterpolationOpeners(source, replacement) {
   if (pieces.length === 0) return source;
   pieces.push(source.slice(copiedThrough));
   return pieces.join('');
-}
-
-function escapeLiveInterpolations(source) {
-  return escapeInterpolationOpeners(source);
 }
 
 const whitespaceRe = /[ \t\r\n]/;
@@ -425,10 +413,6 @@ function scanExpressionGroup(str, start) {
   }
 }
 
-function mixinArgumentsFrame() {
-  return {kind: 'mixin-arguments', depth: 1, quote: null, atStart: true};
-}
-
 // Quoting cooks every escaped character. Only markers that were live in the
 // authored spelling may bind in a caller; decoding an opener, name or closer
 // must not manufacture a variable. Encode that distinction for the shared
@@ -456,11 +440,8 @@ function quotedArgumentInterpolationSource(value, liveMarkers) {
   return pieces.join('');
 }
 
-// Boundary discovery and direct lexing use the same argument grammar. Direct
-// lexing also collects the decoded arguments here.
-function scanMixinArguments(str, start, frame, args, unquoted) {
+function scanMixinArguments(str, start, frame, args) {
   let argument = '';
-  let argumentStart = start;
   let quoted = false;
   let liveMarkers;
   for (let i = start; i < str.length; i++) {
@@ -472,13 +453,11 @@ function scanMixinArguments(str, start, frame, args, unquoted) {
       } else {
         const escaped = ch === '\\' && i + 1 < str.length;
         if (escaped) i++;
-        if (args) {
-          if (!escaped && validVariableAt(str, i)) {
-            liveMarkers ??= new Set();
-            liveMarkers.add(argument.length);
-          }
-          argument += str[i];
+        if (!escaped && validVariableAt(str, i)) {
+          liveMarkers ??= new Set();
+          liveMarkers.add(argument.length);
         }
+        argument += str[i];
       }
       continue;
     }
@@ -491,12 +470,7 @@ function scanMixinArguments(str, start, frame, args, unquoted) {
       (frame.atStart || frame.afterQuote) && nonAsciiWhitespaceRe.test(ch);
     if (unicodePadding) frame.invalidBoundary ??= i;
     if (closesList || whitespaceRe.test(ch) || unicodePadding) {
-      if (unquoted && !frame.atStart && !quoted)
-        unquoted.push({
-          start: argumentStart,
-          value: str.slice(argumentStart, i),
-        });
-      if (args && !frame.atStart) {
+      if (!frame.atStart) {
         const index = args.length;
         args.push(argument);
         const interpolationSource = quoted
@@ -528,16 +502,13 @@ function scanMixinArguments(str, start, frame, args, unquoted) {
       frame.invalidBoundary ??= i;
       frame.afterQuote = false;
     }
-    if (unquoted && frame.atStart) argumentStart = i;
     if (frame.atStart && (ch === "'" || ch === '"')) {
       frame.quote = ch;
       quoted = true;
     } else {
       if (ch === '(') frame.depth++;
       else if (ch === ')') frame.depth--;
-      if (args) {
-        argument += ch;
-      }
+      argument += ch;
     }
     frame.atStart = false;
   }
@@ -1513,7 +1484,7 @@ class Lexer {
       // backslash escapes the next quoted character.
       const argumentList = /^[ \t]*\(/.exec(this.input);
       if (argumentList) {
-        const frame = mixinArgumentsFrame();
+        const frame = {depth: 1, quote: null, atStart: true};
         const input = this.input;
         const end = scanMixinArguments(
           input,
@@ -1543,12 +1514,7 @@ class Lexer {
             'End of source reached with no closing ) for mixin call arguments.',
           );
         }
-        const spelling = input.slice(0, end + 1);
-        // Report raw binding offsets before argument decoding changes them.
-        if (this.onBinding)
-          for (const offset of variableMarkers(spelling))
-            this.onBinding(offset);
-        this.advanceLocation(spelling);
+        this.advanceLocation(input.slice(0, end + 1));
       }
       this.tokens.push(this.tokEnd(tok));
       return true;
@@ -2046,7 +2012,6 @@ class Lexer {
 
       // start looping through the value
       for (; i < str.length; i++) {
-        if (this.onBinding && validVariableAt(str, i)) this.onBinding(0);
         const run = backslashRun(str, i);
         if (run) {
           if (run.variable) {
@@ -2425,20 +2390,16 @@ class Lexer {
 
 module.exports = {
   Lexer,
-  assertInterpolationSource,
   bracketShorthandBySigil,
   decodeResource,
   validateWarnings,
-  escapeInterpolationOpeners,
   escapeLiveInterpolations,
   footnoteIdentifierRe,
   hasLiveInterpolation,
-  interpolationOpenerIsLive,
   horizontalWhitespaceRe,
   isNesting,
   isInlineStart,
   isValidAttributeName,
-  mixinArgumentsFrame,
   parenShorthandBySigil,
   parseExpressionUntil,
   parseVariableAt,
@@ -2447,10 +2408,8 @@ module.exports = {
   retainAttributeInterpolationSource,
   scanChar,
   scanExpressionGroup,
-  scanMixinArguments,
   throwUnclosed,
   trimAsciiWhitespaceStart,
   validVariableAt,
-  variableMarkers,
   whitespaceRe,
 };

@@ -672,11 +672,6 @@ test('a reference preserves the syntax and diagnostics of the following head', (
       const sibling = '#(' + prefix + suffix + ' hi])';
       const line = first + sibling;
       assert.equal(parse.scanInlineGroup(line, 0), first.length, sibling);
-      assert.equal(
-        parse.prepareInlineText(line).scanInlineGroup(0),
-        first.length,
-        sibling,
-      );
       const raw = lex('p ' + line);
       try {
         parse(lex('p ' + sibling));
@@ -1647,7 +1642,7 @@ test('whitespace-led inline text shares its boundary with pipeless text', () => 
   }
 });
 
-test('direct variables keep their inline boundary when escaped', () => {
+test('direct variables keep their inline boundary', () => {
   for (const [group, markup] of [
     ['#(span#{x})', '<span>VALUE</span>'],
     ['#(span: #{x})', '<span>VALUE</span>'],
@@ -1661,8 +1656,6 @@ test('direct variables keep their inline boundary when escaped', () => {
       pg.render(source),
       '<p>' + markup.replaceAll('VALUE', 'Bound') + ' <b>Next</b></p>',
     );
-    const create = parse.escapeInlineInterpolations(group);
-    assert.equal(parse.escapeInlineInterpolations(create), create);
   }
   const folded =
     '\ufeffmixin demo(x)\r\n  p.\r\n    🌱 #(span#{x} tail\r\n      *(end)) after\r\n+demo(x)';
@@ -2136,7 +2129,6 @@ test('escaped closing parentheses stay literal across physical lines', () => {
   const lines = first + '\n    inside] end)';
   const separate = source + lines + '\n  Next';
   assert.equal(parse.scanInlineGroup(lines, 0), first.length);
-  assert.equal(parse.prepareInlineText(lines).scanInlineGroup(0), first.length);
   assert.deepEqual(
     expandedTokens(separate).find((t) => t.type === 'end-interpolation').loc
       .start,

@@ -163,7 +163,7 @@ test('discarded mixin body size does not multiply per-call materialization', () 
   }
 });
 
-test('mixin slot discovery includes deferred footnote bodies', () => {
+test('reached footnote bodies can consume named and unnamed slots', () => {
   for (const named of [false, true]) {
     for (const other of [false, true]) {
       const source =
@@ -188,6 +188,55 @@ test('mixin slot discovery includes deferred footnote bodies', () => {
       assert.doesNotMatch(html, /fallback/);
     }
   }
+});
+
+test('a later footnote reference can reach slots in both forwarding calls', () => {
+  const ast = parse(
+    lex(
+      [
+        'mixin relay',
+        '  footnotes',
+        '    first ^[second]',
+        '    second fallback',
+        'mixin post',
+        '  +relay',
+        '    block title',
+        '      block heading',
+        '+post',
+        '  block heading',
+        '    | My title',
+        'p ^[first]',
+      ].join('\n'),
+    ),
+  );
+  const second = ast.nodes[0].block.nodes[0].definitions[1];
+  second.block.nodes = [
+    {type: 'NamedBlock', mode: 'replace', name: 'title', nodes: []},
+  ];
+  assert.match(resolveAndRender(ast), /role="doc-endnote">My title/);
+});
+
+test('an unused footnote cannot supply the only unnamed slot', () => {
+  const source =
+    'mixin wrap\n  block title\n  footnotes\n    x fallback\n+wrap\n  p Body';
+  const ast = parse(lex(source));
+  ast.nodes[0].block.nodes[1].definitions[0].block.nodes = [
+    {type: 'MixinBlock'},
+  ];
+  assert.throws(() => resolveAndRender(ast), {
+    code: 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+    line: 6,
+    column: 3,
+  });
+});
+
+test('mixin expansion can fail before the caller slots are checked', () => {
+  const source =
+    'mixin card\n  +missing\n  block title\n+card\n  block titel\n    | My title';
+  assert.throws(() => pg.render(source, {warnings: []}), {
+    code: 'PUGNEUM:UNDEFINED_MIXIN',
+    line: 2,
+  });
 });
 
 test('outer calls defer discarded nested declarations and caller contributions', () => {
@@ -764,7 +813,7 @@ test('caller-supplied helpers can yield before their first named site', () => {
   assertHtml(source, 'Kept');
 });
 
-test('discovery isolates deferred declarations across callee and caller scopes', () => {
+test('only reached footnotes expose slots and their declarations stay local', () => {
   const inherited = [
     'mixin relay',
     '  block wanted',
@@ -790,6 +839,14 @@ test('discovery isolates deferred declarations across callee and caller scopes',
     note.block.nodes = [
       {type: 'NamedBlock', name: 'inject', mode: 'replace', nodes: []},
     ];
+    if (!reached) {
+      assert.throws(() => resolveAndRender(ast), {
+        code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK',
+        line: 11,
+        column: 3,
+      });
+      continue;
+    }
     const html = resolveAndRender(ast);
     assert.ok(html.includes('PASS'));
     assert.ok(!html.includes('changed'));

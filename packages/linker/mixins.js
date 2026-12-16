@@ -7,7 +7,6 @@ const {
   validateMixinCall,
   bindMixinParameters,
   resolveRetainedInterpolation,
-  inspectMixinSlots,
   splitCallerBlock,
   discardedImageLabelTypes,
   createMixinScope,
@@ -49,6 +48,7 @@ function expandMixinInstances(ast, options, isolateCommentBlock) {
   const expander = new MixinExpander(options, isolateCommentBlock);
   expander.expandBlock(ast);
   const reachableFootnotes = expander.expandReachableFootnotes();
+  for (const frame of expander.deferredCalls) expander.validateSlots(frame);
   return {
     ...expander.features,
     reachableFootnotes,
@@ -73,6 +73,7 @@ class MixinExpander {
     this.features = {references: false, toc: false, footnotes: false};
     this.footnoteDefinitions = new Map();
     this.footnoteNames = new Set();
+    this.deferredCalls = [];
     this.commentDepth = 0;
     this.imageAlternative = null;
     this.imageElement = null;
@@ -224,12 +225,16 @@ class MixinExpander {
         const capture = (scope) =>
           snapshotMixinScope(scope, copies, this.noteBindings);
         const scope = capture(this.mixinScope);
-        const stack = this.callStack.map((frame) => ({
-          ...frame,
-          namedBlocks: Object.assign(Object.create(null), frame.namedBlocks),
-          callerScope: capture(frame.callerScope),
-          calleeScope: capture(frame.calleeScope),
-        }));
+        // A reached note can yield into any enclosing call. Share the slots
+        // it encounters, but capture the bindings and available blocks here.
+        const stack = this.callStack.map((frame) => {
+          frame.deferValidation = true;
+          return {
+            ...frame,
+            namedBlocks: Object.assign(Object.create(null), frame.namedBlocks),
+            callerScope: capture(frame.callerScope),
+          };
+        });
         for (const definition of node.definitions) {
           if (!this.footnoteDefinitions.has(definition.name))
             this.footnoteDefinitions.set(definition.name, {
@@ -332,12 +337,7 @@ class MixinExpander {
       }
       bindings = this.noteBindings.get(this.mixinScope);
     }
-    bindings[mixin.name] = {
-      declaration: mixin,
-      identity: mixin,
-      scope: this.mixinScope,
-      slots: new Map(),
-    };
+    bindings[mixin.name] = {declaration: mixin, scope: this.mixinScope};
     return [];
   }
 
@@ -356,9 +356,9 @@ class MixinExpander {
       );
     }
     const declared = binding.declaration;
-    this.usedMixinDeclarations.add(binding.identity);
+    this.usedMixinDeclarations.add(declared);
 
-    validateMixinCall(mixin, binding, this.callStack, (code, message) =>
+    validateMixinCall(mixin, declared, this.callStack, (code, message) =>
       this.error(code, message, location),
     );
     this.compilation.charge(
@@ -376,21 +376,15 @@ class MixinExpander {
         : null,
     );
 
-    const content = splitCallerBlock(mixin.block, this.imageAlternative);
-    if (content.loose || content.suppliedBlockNames.size)
-      this.validateSlots(binding, content, environment);
-
-    const callerScope = this.mixinScope;
-    const calleeScope = createMixinScope(binding.scope);
-    this.callStack.push({
-      name: mixin.name,
-      declarationIdentity: binding.identity,
+    const frame = {
+      declaration: declared,
       environment,
-      ...content,
-      callerScope,
-      calleeScope,
-    });
-    this.mixinScope = calleeScope;
+      callerScope: this.mixinScope,
+      ...splitCallerBlock(mixin.block, this.imageAlternative),
+      slots: {named: new Set(), unnamed: false},
+    };
+    this.callStack.push(frame);
+    this.mixinScope = createMixinScope(binding.scope);
     try {
       const body = this.expandBody(
         this.copySyntax(
@@ -399,9 +393,13 @@ class MixinExpander {
           "materializing mixin '" + mixin.name + "'",
         ),
       );
+      if (mixin.block) {
+        if (frame.deferValidation) this.deferredCalls.push(frame);
+        else this.validateSlots(frame);
+      }
       return mixinContents(body);
     } finally {
-      this.mixinScope = callerScope;
+      this.mixinScope = frame.callerScope;
       this.callStack.pop();
     }
   }
@@ -442,6 +440,7 @@ class MixinExpander {
       );
     }
     return this.withCallerScope((current) => {
+      current.slots.unnamed = true;
       return current.unnamedNodes.length
         ? this.expandNodes(
             this.copySyntax(
@@ -464,7 +463,8 @@ class MixinExpander {
       );
     }
     const frame = this.callStack.at(-1);
-    return frame.suppliedBlockNames.has(given.name)
+    frame.slots.named.add(given.name);
+    return given.name in frame.namedBlocks
       ? this.expandNodes(
           this.copySyntax(
             mixinContents(given.block),
@@ -482,10 +482,12 @@ class MixinExpander {
     }
 
     const frame = this.callStack.at(-1);
+    frame.slots.named.add(namedBlock.name);
     const callerBlocks = frame.namedBlocks[namedBlock.name];
     if (!callerBlocks) return this.expandNodes(namedBlock.nodes);
 
-    delete frame.namedBlocks[namedBlock.name];
+    // Suppress recursive substitution while keeping the name visible to given.
+    frame.namedBlocks[namedBlock.name] = null;
     try {
       const result = [];
       for (const part of selectedParts(namedBlock, callerBlocks)) {
@@ -508,64 +510,21 @@ class MixinExpander {
     }
   }
 
-  validateSlots(binding, content, environment) {
-    const projection = this.imageAlternative
-      ? 'image'
-      : this.commentDepth
-      ? 'comment'
-      : 'document';
-    const slotKey = this.imageElement || projection;
-    let slots = binding.slots.get(slotKey);
-    if (!slots) {
-      slots = inspectMixinSlots(
-        binding,
-        content,
-        projection,
-        this.imageElement || htmlContext,
-        environment,
-        {
-          scope: this.mixinScope,
-          callStack: this.callStack,
-          html: htmlContext,
-          noteBindings: this.noteBindings,
-          charge: (node) =>
-            this.compilation.charge(
-              'astNodes',
-              1,
-              this.locate(node),
-              'inspecting forwarded mixin slots',
-            ),
-          element: (node, parent, bindings) => {
-            const element = elementContext(node, parent);
-            if (isHtmlImage(node, element)) return null;
-            return annotationContext(element, () =>
-              projectedEncoding(node.attrs, (value, attr) =>
-                resolveRetainedInterpolation(
-                  value,
-                  attr,
-                  (name) => bindings?.[name] ?? null,
-                ),
-              ),
-            );
-          },
-        },
-      );
-      if (slots.cacheable) binding.slots.set(slotKey, slots);
-    }
-    const {name: mixinName} = binding.declaration;
-    if (content.loose && slots.namedBlockNames.size && !slots.hasUnnamedSlot) {
+  validateSlots({declaration, namedBlocks, loose, slots}) {
+    const mixinName = declaration.name;
+    if (loose && slots.named.size && !slots.unnamed) {
       this.error(
         'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
         `Content outside named blocks in call to mixin '${mixinName}' which uses named blocks`,
-        content.loose,
+        loose,
       );
     }
-    for (const name of content.suppliedBlockNames) {
-      if (!slots.namedBlockNames.has(name)) {
+    for (const name in namedBlocks) {
+      if (!slots.named.has(name)) {
         this.error(
           'UNEXPECTED_NAMED_BLOCK',
           `Mixin '${mixinName}' does not define named block '${name}'`,
-          content.namedBlocks[name][0],
+          namedBlocks[name][0],
         );
       }
     }

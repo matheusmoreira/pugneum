@@ -229,9 +229,13 @@ Deferred footnote bodies capture the visible mixin declaration environment at
 registration. A helper declared while rendering one reached footnote is local
 to that evaluation, including declarations supplied through caller slots.
 
-A bare `block` receives only unnamed content. The linker reports
-`UNEXPECTED_NAMED_BLOCK` at a contribution that has no matching `block` or
-`given` in the callee. To forward a named slot, make both names explicit.
+A bare `block` receives only unnamed content. The linker records the named
+`block` and `given` sites it reaches while expanding each call. It reports
+`UNEXPECTED_NAMED_BLOCK` at any supplied name it never reaches. A slot in
+a footnote counts only if the document uses that footnote. The linker checks
+those calls after expanding all referenced footnotes.
+
+To forward a named slot, make both names explicit.
 
 ```pugneum
 mixin card

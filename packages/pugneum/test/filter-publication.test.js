@@ -1388,3 +1388,59 @@ test('definition warnings select the record source inside a shared mixin', () =>
     );
   }
 });
+
+test('a throwing collector cannot leave a published filter rewrite on failure', () => {
+  const text = 'p(title=“A”) Words';
+  for (const failedParse of [false, true]) {
+    const doc = parseAt(failedParse ? ':make\n:late' : ':make');
+    const [invocation] = doc.nodes;
+    const filters = {
+      make: {type: 'pugneum', filter: () => text},
+      late: {type: 'pugneum', filter: () => 'p @[broken'},
+    };
+    const failure = new Error('collector failed');
+    const sink = [];
+    let calls = 0;
+    Object.defineProperty(sink, 'push', {
+      value(warning) {
+        assert.equal(this, sink);
+        assert.equal(warning.source, text);
+        calls++;
+        throw failure;
+      },
+    });
+    assert.throws(
+      () => filter(doc, filters, {warnings: sink}),
+      failedParse ? {code: 'PUGNEUM:NO_END_BRACKET'} : (e) => e === failure,
+    );
+    assert.equal(calls, 1);
+    assert.equal(filter.sources(doc), undefined);
+    assert.equal(doc.nodes[0], invocation);
+    assert.equal(invocation.type, 'Filter');
+    filters.late = more;
+    const warnings = [];
+    filter(doc, filters, {warnings});
+    assert.equal(warnings.length, 1);
+    assert.equal(filter.sources(doc)[warnings[0].filename], text);
+  }
+});
+
+test('an omitted collector still enforces the generated warning budget', () => {
+  const source = 'p(x=“A”) A';
+  const doc = parseAt(':make');
+  assert.throws(
+    () =>
+      filter(
+        doc,
+        {make: {type: 'pugneum', filter: () => source}},
+        {compilationLimits: {diagnostics: 0}},
+      ),
+    {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      resource: 'diagnostics',
+      source,
+      attempted: 1,
+    },
+  );
+  assert.equal(doc.nodes[0].type, 'Filter');
+});

@@ -99,6 +99,7 @@ function createCompilationContext(overrides) {
   var limits = normalizeCompilationLimits(overrides);
   var used = Object.create(null);
   var warningWrappers = new WeakMap();
+  var warningDeliveries = new WeakMap();
   for (var name of Object.keys(limits)) used[name] = 0;
 
   function assertResource(resource) {
@@ -215,6 +216,12 @@ function createCompilationContext(overrides) {
     Object.defineProperty(wrapper, warningContextBrand, {
       value: context,
     });
+    function deliver(items) {
+      var result = Reflect.apply(warnings.push, warnings, items);
+      synchronizeLength();
+      return result;
+    }
+    warningDeliveries.set(wrapper, deliver);
     Object.defineProperty(wrapper, 'push', {
       configurable: true,
       value: function () {
@@ -225,14 +232,51 @@ function createCompilationContext(overrides) {
           items.length > 0 ? items[0] : undefined,
           'recording diagnostics',
         );
-        var result = Reflect.apply(warnings.push, warnings, items);
-
-        synchronizeLength();
-        return result;
+        return deliver(items);
       },
     });
     warningWrappers.set(warnings, wrapper);
     return wrapper;
+  }
+
+  // A generated filename can change until its producing pass closes.
+  // Charge each diagnostic at the call site, but let the collector see
+  // only its final identity. Each batch belongs to one pass.
+  function deferWarnings(warnings) {
+    var deliver = warningDeliveries.get(wrapWarnings(warnings));
+    var pending = [];
+    return {
+      collect: function (identify) {
+        var sink = [];
+        sink.push = function (...items) {
+          for (var warning of items)
+            pending.push({warning, identity: identify(warning)});
+          return pending.length;
+        };
+        return wrapWarnings(sink);
+      },
+      publish: function (resolve) {
+        var batch = pending;
+        pending = [];
+        for (var item of batch) {
+          var warning = item.warning;
+          var filename = resolve(item.identity, warning.filename);
+          if (filename !== undefined && filename !== warning.filename)
+            warning = makeWarning(
+              warning.code.slice('PUGNEUM:'.length),
+              warning.msg,
+              {
+                filename,
+                line: warning.line,
+                column: warning.column,
+                source: warning.source,
+                byteOffset: warning.byteOffset,
+              },
+            );
+          deliver([warning]);
+        }
+      },
+    };
   }
 
   context = Object.freeze({
@@ -244,6 +288,7 @@ function createCompilationContext(overrides) {
     },
     remaining,
     snapshot,
+    deferWarnings,
     wrapWarnings,
     [compilationContextBrand]: true,
   });

@@ -1821,6 +1821,17 @@ function trackLocations(
       return carriers.atFailure(frame, fields);
     },
     sources,
+    warningIdentity(warning) {
+      return generatedToken(sources().sources, warning.filename, readOrigins);
+    },
+    warningFilename(token, original, finalSources) {
+      if (!token) return original;
+      const registry = finalSources || sources().sources;
+      if (hasGeneratedToken(registry, original, token, readOrigins))
+        return original;
+      const names = registrationNames(registry, token);
+      return names.length === 1 ? names[0] : original;
+    },
     publicationSources(retained) {
       // Composition needs every publisher's table. Resolve those edges
       // before allocating names or committing declaration matches, since

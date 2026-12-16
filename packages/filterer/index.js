@@ -1379,6 +1379,7 @@ function parsePugneum(result, name, node, options, sourceState, mixinContext) {
   if (nearest === 'call' && mixinContext.insideDefinition) seed.unshift('def');
   const reopts = Object.assign({}, options, {
     filename: generated.filename,
+    warnings: sourceState.warnings.collect(() => generated.token),
     mixinContext: seed,
     source: result,
   });
@@ -1638,9 +1639,9 @@ function applyFilters(ast, filters, options, context) {
     const compilation = error.getCompilationContext(options);
     delete options.compilationLimits;
     options.compilationContext = compilation;
-    if (options.warnings !== undefined) {
-      options.warnings = compilation.wrapWarnings(options.warnings);
-    }
+    const warnings = compilation.deferWarnings(
+      options.warnings === undefined ? [] : options.warnings,
+    );
     const ownedNodes = new WeakMap();
     const files = [];
     const inputs = filterInputs(fields);
@@ -1660,6 +1661,7 @@ function applyFilters(ast, filters, options, context) {
     locations.input = inputs.view;
     Object.defineProperty(options, filterLocations, {value: locations});
     const sourceState = {
+      warnings,
       root: sourceRoot,
       // Rewriting a direct invocation turns its root into a Block.
       // Other fragments retain a local binding on their generated
@@ -1904,20 +1906,37 @@ function applyFilters(ast, filters, options, context) {
       const sources = projection
         ? projection.publish(context)
         : options.sources;
-      if (
+      const publish =
         root &&
         hasSourceChanges(context, options) &&
-        root[sourceRegistry] !== sources
-      ) {
+        root[sourceRegistry] !== sources;
+      if (publish) {
         assertCanRetainSources(root, root, options);
         rememberNode(root, context);
         writeSourceRegistry(root, sources);
-        sourceRegistries.publishAuthoredInput(root, sources);
       }
+      context.sourceState.warnings.publish((token, original) =>
+        options[filterLocations].warningFilename(
+          token,
+          original,
+          projection ? sources : undefined,
+        ),
+      );
+      if (publish) sourceRegistries.publishAuthoredInput(root, sources);
     }
     return ast;
   } catch (failure) {
-    if (rootCall) rollbackFilterPass(context);
+    if (rootCall) {
+      try {
+        context.sourceState.warnings.publish(
+          options[filterLocations].warningFilename,
+        );
+      } catch {
+        // Neither a failing collector nor a bad source reader can replace
+        // the original failure or prevent rollback.
+      }
+      rollbackFilterPass(context);
+    }
     throw failure;
   }
 }
@@ -2196,7 +2215,7 @@ function serializeFilterBody(node, invocation, options, context, mixinContext) {
       [Symbol.for('pugneum.enclosingMixinCall')]: enclosingDefinition,
       [Symbol.for('pugneum.sourceLocations')]: locations.forSerialization(node),
       compilationContext: options && options.compilationContext,
-      warnings: options && options.warnings,
+      warnings: context.sourceState.warnings.collect(locations.warningIdentity),
       filename: (options && options.filename) || node.filename,
       source: options && options.source,
       sources: options && options.sources,

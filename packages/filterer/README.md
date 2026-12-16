@@ -234,6 +234,13 @@ empty strings and nonenumerable keys work too. Registry accessors retain
 their original receiver and run only when needed. Changing an excerpt
 leaves the compiled template and its rendered output unchanged.
 
+Warnings from parsing generated text or rendering a nested body count
+toward the diagnostics limit immediately. The filterer sends them to the
+collector in order when that pass ends, including on failure. This lets
+the collector see each generated source under its final filename. A nested
+render has its own pass, so its warnings can arrive before those of the
+enclosing filter.
+
 ### Nested and binary filters
 
 Nested block filters such as `:outer:inner` run from the inside out. A structured

@@ -45,7 +45,6 @@ test('public AST value edits supersede retained interpolation source', () => {
         : `mixin show(x)\n  div(data-x="${value}")\n+show(Value)`;
       const options = {source, lex, parse, warnings: []};
       const original = parse(lex(source), options);
-      const originalJson = JSON.stringify(original);
       const renderPipeline = (ast) => render(link(load(ast, options), options));
       const expectedValue =
         '\\'.repeat(Math.floor(count / 2)) + (count % 2 ? '#{x}' : 'Value');
@@ -59,16 +58,11 @@ test('public AST value edits supersede retained interpolation source', () => {
       for (const replacement of ['replacement', '#{x}', '\\#{x}']) {
         if (replacement === '\\'.repeat(Math.ceil(count / 2)) + '#{x}')
           continue;
-        const transformed = walk(
-          original,
-          (node) => {
-            if (node.type === 'References')
-              node.definitions[0].url = replacement;
-            if (node.type === 'Tag' && node.name === 'div')
-              node.attrs[0].val = replacement;
-          },
-          {clone: true},
-        );
+        const transformed = walk(parse(lex(source), options), (node) => {
+          if (node.type === 'References') node.definitions[0].url = replacement;
+          if (node.type === 'Tag' && node.name === 'div')
+            node.attrs[0].val = replacement;
+        });
         const outputValue =
           replacement === '#{x}'
             ? 'Value'
@@ -80,7 +74,6 @@ test('public AST value edits supersede retained interpolation source', () => {
           : `<div data-x="${outputValue}"></div>`;
         assert.strictEqual(renderPipeline(transformed), expected);
         if (!reference) assert.strictEqual(render(transformed), expected);
-        assert.strictEqual(JSON.stringify(original), originalJson);
       }
     }
   }

@@ -510,10 +510,10 @@ test('only loose content rejects a named-only caller with deferred joins', () =>
   [lines.nodes[0], lines.nodes[2]] = call.block.nodes;
   call.block = lines;
   const stages = [render, (ast) => render(link.resolve(ast))];
-  for (const stage of stages) assert.equal(stage(doc), 'XY');
+  for (const stage of stages) assert.equal(stage(structuredClone(doc)), 'XY');
   lines.nodes[1] = {type: 'Block', nodes: [lines.nodes[1]]};
   for (const stage of stages)
-    assert.throws(() => stage(doc), {
+    assert.throws(() => stage(structuredClone(doc)), {
       code: 'PUGNEUM:UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
     });
 });

@@ -95,10 +95,14 @@ describe('render()', () => {
 
     assert.strictEqual(html, '<em>value</em>');
     var used = context.snapshot().used;
+    assert.equal(
+      used.materializedNodes,
+      0,
+      'A simple document needs no syntax copies',
+    );
     for (const resource of [
       'sourceBytes',
       'astNodes',
-      'materializedNodes',
       'filterInvocations',
       'generatedBytes',
       'outputBytes',

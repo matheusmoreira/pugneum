@@ -1,4 +1,3 @@
-const {inheritGeneratedLocation} = require('pugneum-error/source-registry');
 const attributeInterpolationResolved = Symbol.for(
   'pugneum.attributeInterpolationResolved',
 );
@@ -97,7 +96,6 @@ function at(origin, value, filename = origin.filename) {
   value.line = origin.line;
   value.column = origin.column;
   value.filename = filename;
-  inheritGeneratedLocation(origin, value);
   return value;
 }
 
@@ -174,17 +172,97 @@ function tag(origin, properties) {
   return at(origin, result);
 }
 
-function mixinIdentity(identities, mixin) {
-  let identity = identities.get(mixin);
-  if (!identity) {
-    identity = {};
-    identities.set(mixin, identity);
+// Only syntax is repeated. Source coordinates are plain fields. Interpolation
+// spellings and literal-text annotations are immutable parser/filter data.
+const syntaxFields = new Set([
+  'type',
+  'name',
+  'line',
+  'column',
+  'filename',
+  'val',
+  'expr',
+  'mode',
+  'path',
+  'fullPath',
+  'url',
+  'defaultText',
+  'default',
+  'call',
+  'buffer',
+  'isInline',
+  'selfClosing',
+  'isFootnoteBody',
+  'isFootnoteSeparator',
+  'usesNamedBlocks',
+  'usesUnnamedBlock',
+  'mustEscape',
+]);
+const childFields = new Set([
+  'nodes',
+  'block',
+  'attrs',
+  'args',
+  'definitions',
+  'file',
+  'filters',
+]);
+const annotations = [
+  'pugneum.literalText',
+  'pugneum.attributeInterpolationSource',
+  'pugneum.attributeInterpolationValue',
+  'pugneum.attributeInterpolationResolved',
+  'pugneum.mixinArgumentInterpolation',
+].map(Symbol.for);
+
+function copySyntax(root, compilation, location, detail, defer) {
+  function copy(value, expanding) {
+    if (value === null || typeof value !== 'object') return value;
+    if (expanding && defer(value)) return value;
+    compilation.charge('materializedNodes', 1, location, detail);
+    let out;
+    if (Array.isArray(value))
+      out = value.map((child) => copy(child, expanding));
+    else {
+      out = {};
+      if (value.type === 'BlockComment' && !value.buffer) expanding = false;
+      for (const key of Object.keys(value)) {
+        if (syntaxFields.has(key)) out[key] = value[key];
+        else if (childFields.has(key)) out[key] = copy(value[key], expanding);
+        else if (key === 'attributeBlocks') out[key] = value[key]?.slice();
+      }
+      if (value.type === 'FileReference') {
+        if (value.raw) {
+          compilation.charge(
+            'generatedBytes',
+            value.raw.length,
+            location,
+            detail,
+          );
+          out.raw = Buffer.from(value.raw);
+        }
+        // Preserve lazy decoding for binary include filters.
+        Object.defineProperty(out, 'str', {
+          enumerable: true,
+          get: () => value.str,
+        });
+      }
+    }
+    for (const key of annotations) {
+      const annotation = Object.getOwnPropertyDescriptor(value, key);
+      if (annotation && 'value' in annotation)
+        Object.defineProperty(out, key, {
+          value: annotation.value,
+          configurable: true,
+        });
+    }
+    return out;
   }
-  return identity;
+  return copy(root, Boolean(defer));
 }
 
 module.exports = {
-  mixinIdentity,
+  copySyntax,
   slotChildField,
   asciiLowerCase,
   childNamespaceMode,

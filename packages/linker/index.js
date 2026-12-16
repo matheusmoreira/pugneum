@@ -1,4 +1,3 @@
-const sourceRegistry = require('pugneum-error/source-registry');
 const {Tokenizer, TokenizerMode} = require('parse5');
 const {
   compactSvg,
@@ -8,7 +7,6 @@ const {
   isFootnoteSeparator,
   sanitizeCommentContent,
 } = require('pugneum-renderer/markup');
-const {readField, scopedAliases} = require('pugneum-walker/clone-graph');
 const walk = require('pugneum-walker');
 const makeError = require('pugneum-error');
 const assemble = require('./assembly');
@@ -19,11 +17,8 @@ const resolveRetainedInterpolation =
   expandMixinInstances.resolveRetainedInterpolation;
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
-const retainedSources = Symbol.for('pugneum.sourceRegistry');
-const generatedOrigins = Symbol.for('pugneum.generatedSourceOrigins');
 const literalText = Symbol.for('pugneum.literalText');
 
-const diagnosticSources = diagnostics.sources;
 const error = diagnostics.error;
 const warn = diagnostics.warn;
 
@@ -292,15 +287,7 @@ const DEFAULT_MAX_LINK_DEPTH = assemble.DEFAULT_MAX_DEPTH;
 
 module.exports = link;
 
-// Public entry. `link` assembles the tree (template inheritance + includes) and
-// then resolves document-level constructs (references/footnotes/toc) + lints —
-// the full single-call behaviour most callers want. The pipeline (packages/
-// pugneum) instead calls `link.assemble` and, AFTER the filterer has run,
-// `link.resolve`, so the constructs a pugneum-type filter emits (@[ref]/^[fn]/toc
-// inside e.g. a table cell) participate in the same resolution as the rest of
-// the tree instead of reaching the renderer unresolved. Splitting the passes is
-// also why resolution is now document-global — one pass over the assembled tree
-// rather than per-include-level, so references/footnotes/toc cross include/extends.
+// Staged callers can run filters between assembly and document resolution.
 function link(ast, options) {
   options = prepareLink(ast, options);
   return resolveDocument(assemble(ast, options), options);
@@ -323,7 +310,7 @@ link.assemble = function (ast, options) {
 function resolveDocument(ast, options) {
   const expansion = expandMixinInstances(ast, options, isolateCommentBlock);
   ast = expansion.ast;
-  const sources = diagnosticSources(options);
+  const sources = options;
   const warnings = options.warnings;
   const census = censusDocumentSemantics(ast, sources);
   const features = census.features;
@@ -358,273 +345,31 @@ function resolveDocument(ast, options) {
   return ast;
 }
 link.resolve = function (ast, options) {
-  options = prepareLink(ast, options, true);
-  return resolveDocument(
-    assemble.cloneAst(
-      ast,
-      false,
-      options.compilationContext,
-      diagnostics.context(
-        ast,
-        diagnosticSources(options),
-        options[Symbol.for('pugneum.linkerOwnership')].fields,
-      ),
-      'taking ownership for document resolution',
-      options[Symbol.for('pugneum.linkerOwnership')],
-    ),
-    options,
-  );
+  return resolveDocument(ast, prepareLink(ast, options));
 };
 
-function prepareLink(ast, options, resolveOnly = false) {
+function prepareLink(ast, options) {
   options = validateOptions(options);
-  const fields = new WeakMap();
-  assemble.validateRoot(ast, diagnosticSources(options), fields);
   if (options.warnings === undefined) options.warnings = [];
-  const normalized = Object.assign({}, options);
-  const compilation = makeError.getCompilationContext(normalized);
+  const compilationContext = makeError.getCompilationContext(options);
+  const normalized = {
+    ...options,
+    filename: options.filename ?? ast?.filename,
+    compilationContext,
+    warnings: compilationContext.wrapWarnings(options.warnings),
+  };
   delete normalized.compilationLimits;
-  normalized.compilationContext = compilation;
-  normalized.warnings = compilation.wrapWarnings(options.warnings);
-  const roles = new Map();
-  const parents = new WeakMap();
-  // A detached declaration refers to a source map without publishing it.
-  // Retain its registry and origin table even when composition has no work.
-  const sourceRegistries = new WeakSet();
-  const shared = new WeakSet();
-  // Direct resolution keeps declarations as templates until their calls run.
-  // Their sources are independent of any private metadata substitutions.
-  const templates = resolveOnly ? new WeakMap() : undefined;
-  // Matching, reservation and composition share preflight's own table
-  // edge, including when a diagnostic stops validation partway through.
-  const readOrigins = (registry) =>
-    registry && readField(registry, generatedOrigins, fields, {own: true});
-  const carriers = sourceRegistry.trackCarriers(
-    (record, key) => readField(record, key, fields),
-    {readOrigins},
-  );
-  carriers.add(ast, 'Block');
-  let failedPath, lastOccurrence;
-  function composeSources(failed, carrier, charge = false) {
-    if (!carriers.registries.size) return;
-    const {
-      authored,
-      active,
-      reserve: reserveName,
-    } = sourceRegistry.trackFilenames(options.sources, readOrigins);
-    const reserve = (name, registry) =>
-      reserveName(name, registry || options.sources);
-    function reserveOccurrence(entry, registry, path) {
-      // Ownership copies keep the record's first accepted filename. An alias
-      // can also supply a different filename for this attachment's diagnostics.
-      const owned = readField(entry.node, 'filename', fields);
-      reserve(sourceRegistry.localFilename(path, owned), registry);
-      const input = sourceRegistry.filterInputLocation(
-        entry.node,
-        entry.type,
-        registry,
-        readField,
-        fields,
-      );
-      if (input) reserve(input.filename, input.carrier);
-      if (entry.coordinates?.filename !== owned)
-        reserve(
-          sourceRegistry.localFilename(path, entry.coordinates?.filename),
-          registry,
-        );
-    }
-    reserve(options.filename, carriers.owners.get(ast));
-    const occurrences = carriers.occurrences(templates);
-    for (const [entry, registry, path] of occurrences) {
-      reserveOccurrence(entry, registry, path);
-      if (charge) {
-        let location;
-        const coordinates = entry.coordinates;
-        const locate = () => {
-          if (!location) {
-            // The context only requests this location for a charge that will
-            // throw. Finish reserving accepted names without charging again.
-            for (const other of occurrences) reserveOccurrence(...other);
-            const view = sourceRegistry.compose(
-              carriers.registries,
-              options.sources,
-              authored,
-              active,
-              readOrigins,
-            );
-            const original = sourceRegistry.localFilename(
-              path,
-              coordinates.filename,
-            );
-            location = diagnostics.context(
-              {
-                ...coordinates,
-                filename:
-                  view.carrierNames.get(registry)?.get(original) ?? original,
-              },
-              {...diagnosticSources(options), byFilename: view.sources},
-            );
-          }
-          return location;
-        };
-        compilation.charge(
-          'astNodes',
-          1,
-          {
-            line: coordinates.line,
-            column: coordinates.column,
-            get filename() {
-              return locate().filename;
-            },
-            get source() {
-              return locate().source;
-            },
-          },
-          'collecting AST source contexts',
-        );
-      }
-    }
-    if (failed) reserve(failed.filename, carrier);
-    const composed = sourceRegistry.compose(
-      carriers.registries,
-      options.sources,
-      authored,
-      active,
-      readOrigins,
-    );
-    normalized.sources = composed.sources;
-    return composed;
-  }
-  function preflightLocation(record, coordinates, parent) {
-    // The compilation context requests this resolution only when a budget is
-    // exhausted. Ordinary successful traversal leaves source providers lazy.
-    let location;
-    function resolve() {
-      if (location) return location;
-      if (retainedSources in record)
-        carriers.add(record, readField(record, 'type', fields), parent);
-      carriers.synchronize(true);
-      const path = carriers.atCharge(record, parent, lastOccurrence);
-      const carrier = path?.registry;
-      const original = sourceRegistry.localFilename(path, coordinates.filename);
-      const composed = composeSources({filename: original}, carrier);
-      const filename =
-        composed?.carrierNames.get(carrier)?.get(original) ?? original;
-      location = diagnostics.context(
-        {...coordinates, filename},
-        diagnosticSources(normalized),
-      );
-      return location;
-    }
-    return {
-      line: coordinates.line,
-      column: coordinates.column,
-      get filename() {
-        return resolve().filename;
-      },
-      get source() {
-        return resolve().source;
-      },
-    };
-  }
+  assemble.validateRoot(ast, normalized);
   try {
     walk.validate(ast, {
-      compilationContext: compilation,
-      locate: preflightLocation,
+      allowAliases: false,
+      compilationContext,
+      locate: (_, coordinates) => makeError.location(coordinates, normalized),
       maxDepth: walk.MAX_AST_DEPTH,
-      [Symbol.for('pugneum.collectCloneFields')]: fields,
-      [Symbol.for('pugneum.collectSourceRegistries')]: sourceRegistries,
-      [Symbol.for('pugneum.collectValidatedObjects')]: {
-        occurrence(entry, role) {
-          lastOccurrence = entry;
-          if (roles.has(entry.node)) shared.add(entry.node);
-          carriers.occurrence(entry, role);
-        },
-        invalid(failure, entry) {
-          carriers.synchronize(true);
-          failedPath = carriers.atFailure(entry);
-        },
-        add(record, role, parent) {
-          carriers.add(record, role, parent);
-          parents.set(record, parent);
-          const previous = roles.get(record);
-          if (previous === undefined) roles.set(record, role);
-          else if (previous instanceof Set) previous.add(role);
-          else if (previous !== role)
-            roles.set(record, new Set([previous, role]));
-        },
-      },
     });
-    // Recheck live entries once the accepted schema and tables are fixed.
-    carriers.synchronize(true);
-    const ownership = assemble.syntaxOwnership(
-      roles,
-      fields,
-      shared,
-      sourceRegistries,
-    );
-    const composed = composeSources(undefined, undefined, true);
-    if (composed) {
-      normalized.filename = sourceRegistry.entryFilename(
-        options.filename,
-        readField(ast, 'filename', fields),
-        carriers.owners.get(ast),
-        composed.carrierNames,
-      );
-      ownership.registryCopies = composed.registryCopies;
-      ownership.coordinateSources = carriers.coordinates;
-      ownership.isolatedDeclarations = carriers.isolated;
-      ownership.document = carriers.document;
-      ownership.conditionalCopies = carriers.conditionalCopies;
-      const scoped = carriers.isolatedCopies(
-        composed.registryCopies,
-        templates,
-      );
-      ownership.templates = templates;
-      if (scoped)
-        ownership.edgeCopies = scopedAliases(
-          scoped,
-          roles,
-          parents,
-          sourceRegistries,
-          fields,
-          (record) => !!carriers.roots.get(record),
-        );
-      ownership.sources = composed.sources;
-      for (const registry of composed.registryCopies.values())
-        sourceRegistries.add(registry);
-      if (composed.carrierNames.size || carriers.relocated)
-        ownership.carrierNames = composed.carrierNames;
-      if (!carriers.owners.get(ast)) {
-        if (!fields.has(ast)) fields.set(ast, new Map());
-        fields.get(ast).set(retainedSources, composed.sources);
-      }
-    }
-    normalized[Symbol.for('pugneum.linkerOwnership')] = ownership;
   } catch (failure) {
-    if (!failure || failure.code !== 'INVALID_AST') throw failure;
-    const original = sourceRegistry.localFilename(failedPath, failure.filename);
-    const composed = composeSources({filename: original}, failedPath?.registry);
-    const name =
-      composed?.carrierNames.get(failedPath?.registry)?.get(original) ??
-      original;
-    if (name && name !== failure.filename) {
-      failure.filename = name;
-      failure.inheritLocation({});
-    }
-    error(
-      'INVALID_AST',
-      failure.message,
-      {
-        filename:
-          failure.filename ||
-          readField(ast, 'filename', fields) ||
-          normalized.filename,
-        line: failure.line,
-        column: failure.column,
-      },
-      diagnosticSources(normalized),
-    );
+    if (failure?.code !== 'INVALID_AST') throw failure;
+    error('INVALID_AST', failure.message, failure, normalized);
   }
   return normalized;
 }

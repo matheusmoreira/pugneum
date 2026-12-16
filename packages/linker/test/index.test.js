@@ -15,218 +15,6 @@ var link = require('../');
 // containment allows that as long as it stays within this root.
 var basedir = __dirname;
 
-test('owned structural records accept phase annotations while metadata stays sealed', () => {
-  const source =
-    'mixin item(value)\n  p(title="#{value}") ^[note]\n  footnotes\n    note body\n+item(hello)';
-  for (const harden of [Object.preventExtensions, Object.seal, Object.freeze]) {
-    for (const staged of [false, true]) {
-      const ast = parse(lex(source));
-      const attr = ast.nodes[0].block.nodes[0].attrs[0];
-      const definition = ast.nodes[0].block.nodes[1].definitions[0];
-      const metadata = Object.freeze({label: 'application value'});
-      attr.metadata = metadata;
-      harden(attr);
-      harden(definition);
-      const before = Object.getOwnPropertyDescriptors(attr);
-      const options = {warnings: []};
-      const result = staged
-        ? link.resolve(link.assemble(ast, options), options)
-        : link(ast, options);
-      const copiedAttr = result.nodes[0].attrs[0];
-      assert.equal(copiedAttr.name, 'title');
-      assert.equal(copiedAttr.val, 'hello');
-      const texts = [];
-      walk(result, (node) => {
-        if (node.type === 'Text') texts.push(node.val);
-      });
-      assert.ok(texts.includes('body'));
-      assert.notEqual(copiedAttr, attr);
-      assert.notEqual(copiedAttr.metadata, metadata);
-      assert.ok(Object.isFrozen(copiedAttr.metadata));
-      assert.deepEqual(Object.getOwnPropertyDescriptors(attr), before);
-      assert.equal(Object.isExtensible(definition), false);
-    }
-  }
-});
-
-test('frozen syntax and literals can be lowered without loosening application descriptors', () => {
-  const ast = parse(lex('p(title="plain") hi'));
-  const tag = ast.nodes[0];
-  const attr = tag.attrs[0];
-  const metadata = {attr};
-  Object.freeze(metadata);
-  Object.defineProperty(attr, 'application', {value: metadata});
-  Object.defineProperty(tag, 'application', {value: metadata});
-  for (const value of [
-    tag.block.nodes[0],
-    tag.block.nodes,
-    tag.block,
-    attr,
-    tag.attrs,
-    tag,
-    ast.nodes,
-    ast,
-  ])
-    Object.freeze(value);
-  const linked = link.resolve(ast, {warnings: []}).nodes[0];
-  assert.equal(linked.attrs[0].val, 'plain');
-  assert.equal(linked.block.nodes[0].val, 'hi');
-  assert.notEqual(linked.application, metadata);
-  assert.equal(linked.application, linked.attrs[0].application);
-  assert.equal(linked.application.attr, linked.attrs[0]);
-  assert.ok(Object.isFrozen(linked.application));
-  for (const record of [linked, linked.attrs[0]]) {
-    const field = Object.getOwnPropertyDescriptor(record, 'application');
-    assert.deepEqual(
-      [field.writable, field.enumerable, field.configurable],
-      [false, false, false],
-    );
-  }
-  const layout = parse(lex('block body\n  p base'));
-  const child = parse(lex('extends layout.pg\nblock body\n  p changed'));
-  child.nodes[0].file.ast = layout;
-  Object.freeze(child.nodes);
-  Object.freeze(child);
-  Object.freeze(layout.nodes[0]);
-  assert.equal(
-    link(child, {warnings: []}).nodes[0].nodes[0].block.nodes[0].val,
-    'changed',
-  );
-  assert.equal(layout.nodes[0].nodes[0].block.nodes[0].val, 'base');
-});
-
-test('linking owns inherited frozen fields and accessor-backed structural members', () => {
-  for (const staged of [true, false]) {
-    const ast = parse(
-      lex('mixin card(value)\n  p(title="#{value}") hello\n+card(done)'),
-    );
-    const tag = ast.nodes[0].block.nodes[0];
-    const attr = Object.create(Object.freeze(tag.attrs[0]));
-    const attrs = [];
-    Object.defineProperty(attrs, 0, {get: () => attr, enumerable: true});
-    Object.defineProperty(tag, 'attrs', {get: () => attrs});
-    const meta = {attr};
-    Object.defineProperty(meta, 'block', {
-      get() {
-        assert.fail('application accessor was evaluated');
-      },
-    });
-    Object.defineProperty(tag, 'application', {value: meta});
-    const options = {warnings: []};
-    const result = (
-      staged
-        ? link.resolve(link.assemble(ast, options), options)
-        : link(ast, options)
-    ).nodes[0];
-    assert.equal(result.attrs[0].val, 'done');
-    assert.equal(result.application.attr, result.attrs[0]);
-    assert.notEqual(result.application.attr, attr);
-    assert.equal(attr.val, '#{value}');
-    assert.ok(Object.getOwnPropertyDescriptor(result.application, 'block').get);
-  }
-  let reads = 0;
-  const provided = {
-    type: 'Block',
-    get nodes() {
-      return [{type: 'Text', val: String(++reads)}];
-    },
-  };
-  assert.equal(link.resolve(provided, {}).nodes[0].val, '1');
-  assert.equal(reads, 1);
-});
-
-test('frozen shared nodes retain every validated role through lowering', () => {
-  for (const reversed of [false, true]) {
-    for (const retained of [false, true]) {
-      const shared = Object.freeze({type: 'Text', name: 'title', val: 'plain'});
-      const tag = {
-        type: 'Tag',
-        name: 'p',
-        attrs: [shared],
-        block: {type: 'Block', nodes: []},
-      };
-      Object.defineProperty(tag, 'application', {value: shared});
-      const template = retained
-        ? shared
-        : {
-            type: 'Mixin',
-            call: false,
-            name: 'unused',
-            args: [],
-            block: {type: 'Block', nodes: [shared]},
-          };
-      const ast = {
-        type: 'Block',
-        nodes: reversed ? [tag, template] : [template, tag],
-      };
-      walk.validate(ast);
-      if (retained) {
-        assert.throws(() => link.resolve(ast, {warnings: []}), {
-          code: 'INVALID_AST',
-          kind: 'alias',
-        });
-      } else {
-        const result = link.resolve(ast, {warnings: []}).nodes[0];
-        assert.equal(result.attrs[0].val, 'plain');
-        assert.equal(result.application, result.attrs[0]);
-        assert.notEqual(result.attrs[0], shared);
-      }
-      assert.equal(tag.application, shared);
-      assert.equal(tag.attrs[0], shared);
-      assert.equal(
-        Object.getOwnPropertyDescriptor(shared, 'val').writable,
-        false,
-      );
-    }
-  }
-});
-
-test('assembly and mixin copies preserve native metadata graphs independently', () => {
-  const ast = parse(lex('mixin item\n  p hello\n+item\n+item'));
-  const bytes = new ArrayBuffer(8);
-  new Uint8Array(bytes)[3] = 42;
-  const metadata = {
-    date: new Date('2026-01-01T00:00:00Z'),
-    regexp: /value/gi,
-    bytes,
-    view: new Uint8Array(bytes, 2, 4),
-    map: new Map(),
-    set: new Set(),
-    failure: new TypeError('recorded'),
-    get type() {
-      assert.fail('metadata type accessor was evaluated');
-    },
-  };
-  metadata.regexp.lastIndex = 3;
-  metadata.failure.stack = 'recorded stack';
-  metadata.map.set(metadata, metadata.view);
-  metadata.set.add(metadata);
-  ast.metadata = metadata;
-  ast.nodes[0].block.nodes[0].metadata = metadata;
-  const assembled = link.assemble(ast, {warnings: []});
-  const result = link.resolve(assembled, {warnings: []});
-  const copies = [
-    result.metadata,
-    ...result.nodes.map((node) => node.metadata),
-  ];
-  assert.equal(copies.length, 3);
-  assert.equal(new Set(copies).size, 3);
-  for (const copy of copies) {
-    assert.notEqual(copy, metadata);
-    assert.equal(copy.date.toISOString(), '2026-01-01T00:00:00.000Z');
-    assert.equal(copy.regexp.lastIndex, 3);
-    assert.equal(copy.map.get(copy), copy.view);
-    assert.ok(copy.set.has(copy));
-    assert.equal(copy.view.buffer, copy.bytes);
-    assert.equal(copy.view[1], 42);
-    assert.equal(copy.failure.stack, 'recorded stack');
-    assert.ok(copy.failure instanceof TypeError);
-  }
-  copies[1].view[1] = 7;
-  assert.equal(copies[2].view[1], 42);
-  assert.equal(metadata.view[1], 42);
-});
-
 test('document census formats only warnings retained from the final tree', (t) => {
   const warning = makeError.warning;
   let formatted = 0;
@@ -253,10 +41,8 @@ test('document census formats only warnings retained from the final tree', (t) =
       }),
     };
     const input = parse(lex(source, options), options);
-    const original = structuredClone(input);
     formatted = 0;
     const ast = link.resolve(input, options);
-    assert.deepStrictEqual(input, original);
     assert.equal(formatted, 129);
     assert.equal(options.compilationContext.snapshot().used.diagnostics, 129);
     assert.deepStrictEqual(
@@ -755,7 +541,6 @@ describe('large flat collections', () => {
     });
     assert(output);
     assert.deepStrictEqual(output.attrs.at(-1), lastInputAttr);
-    assert.notStrictEqual(output.attrs.at(-1), lastInputAttr);
     return output.attrs.length;
   }
 
@@ -2205,20 +1990,17 @@ describe('public boundary, depth, and ownership contracts', () => {
       sources: {'middle.pg': 'extends leaf.pg'},
     };
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      assert.throws(
-        () => link(root, options),
-        (err) =>
-          err.code === 'PUGNEUM:LINK_DEPTH_EXCEEDED' &&
-          err.filename === 'middle.pg' &&
-          err.line === 7 &&
-          err.column === 3 &&
-          err.source === 'extends leaf.pg',
-      );
-      assert.deepStrictEqual(root, before);
-    }
+    assert.throws(
+      () => link(root, options),
+      (err) =>
+        err.code === 'PUGNEUM:LINK_DEPTH_EXCEEDED' &&
+        err.filename === 'middle.pg' &&
+        err.line === 7 &&
+        err.column === 3 &&
+        err.source === 'extends leaf.pg',
+    );
 
-    assert.doesNotThrow(() => link(root, {warnings: [], maxLinkDepth: 2}));
+    assert.doesNotThrow(() => link(before, {warnings: [], maxLinkDepth: 2}));
   });
 
   test('include depth zero rejects the include edge but permits a plain root', () => {
@@ -2267,6 +2049,7 @@ describe('public boundary, depth, and ownership contracts', () => {
       ),
     ]);
 
+    const before = structuredClone(root);
     assert.throws(
       () =>
         link(root, {
@@ -2280,15 +2063,15 @@ describe('public boundary, depth, and ownership contracts', () => {
         err.line === 11 &&
         err.column === 4,
     );
-    assert.doesNotThrow(() => link(root, {warnings: [], maxLinkDepth: 2}));
+    assert.doesNotThrow(() => link(before, {warnings: [], maxLinkDepth: 2}));
   });
 
-  test('the same dependency AST can be included twice with independent yields', () => {
-    const child = block(
-      [Object.assign({type: 'YieldBlock'}, loc, {filename: 'child.pg'})],
-      'child.pg',
-    );
+  test('fresh copies of a dependency have independent yields', () => {
     function includeWith(text, line) {
+      const child = block(
+        [Object.assign({type: 'YieldBlock'}, loc, {filename: 'child.pg'})],
+        'child.pg',
+      );
       return Object.assign(
         {
           type: 'Include',
@@ -2300,15 +2083,12 @@ describe('public boundary, depth, and ownership contracts', () => {
       );
     }
     const ast = block([includeWith('first', 2), includeWith('second', 3)]);
-    const before = structuredClone(ast);
     const linked = link(ast, {warnings: []});
     const text = [];
     walk(linked, function (node) {
       if (node.type === 'Text') text.push(node.val);
     });
     assert.deepStrictEqual(text, ['first', 'second']);
-    assert.deepStrictEqual(ast, before);
-    assert.strictEqual(child.nodes[0].type, 'YieldBlock');
   });
 
   test('yield fan-out consumes one aggregate materialization budget', () => {
@@ -2382,11 +2162,10 @@ describe('public boundary, depth, and ownership contracts', () => {
     );
   });
 
-  test('resolve returns a new tree and keeps scalar source context', () => {
+  test('resolve reuses plain syntax and keeps scalar source context', () => {
     const source = 'p @[missing]';
     const options = {filename: 'direct.pg', source, warnings: []};
     const parsed = parse(lex(source, options), options);
-    const before = structuredClone(parsed);
     assert.throws(
       () => link.resolve(parsed, options),
       (err) =>
@@ -2394,13 +2173,10 @@ describe('public boundary, depth, and ownership contracts', () => {
         err.filename === 'direct.pg' &&
         err.source === source,
     );
-    assert.deepStrictEqual(parsed, before);
 
     const plain = block([Object.assign({type: 'Text', val: 'plain'}, loc)]);
     const resolved = link.resolve(plain, {warnings: []});
-    assert.notStrictEqual(resolved, plain);
-    assert.notStrictEqual(resolved.nodes[0], plain.nodes[0]);
-    assert.deepStrictEqual(resolved, plain);
+    assert.strictEqual(resolved, plain);
   });
 });
 
@@ -2434,92 +2210,4 @@ describe('warnings option robustness', () => {
     );
     assert.ok(options.warnings.some((w) => w.code === 'PUGNEUM:DUPLICATE_ID'));
   });
-});
-
-test('late providers cannot exchange already accepted own data edges', () => {
-  for (const stage of [
-    (root) => walk(root, null, {clone: true}),
-    (root) => load(root, {lex, parse}),
-    link.assemble,
-    link.resolve,
-  ]) {
-    const root = parse(lex('p First\nh2 Second\ndiv Third'));
-    const [first, second, third] = root.nodes;
-    const a = first.block,
-      b = second.block,
-      c = third.block;
-    Object.defineProperty(third, 'block', {
-      configurable: true,
-      enumerable: true,
-      get() {
-        first.block = b;
-        second.block = a;
-        return c;
-      },
-    });
-    const result = stage(root);
-    assert.deepEqual(
-      result.nodes.map((n) => n.block.nodes[0].val),
-      ['First', 'Second', 'Third'],
-    );
-    result.nodes[0].block.nodes[0].val = 'Edited';
-    assert.equal(a.nodes[0].val, 'First');
-  }
-});
-
-test('failed validation retains accepted coordinates and discriminator values', () => {
-  for (const fail of ['attribute', 'name']) {
-    for (const [stage, code] of [
-      [(root) => walk(root, null, {clone: true}), 'INVALID_AST'],
-      [(root) => load(root, {lex, parse}), 'PUGNEUM:INVALID_AST'],
-      [link.assemble, 'PUGNEUM:INVALID_AST'],
-      [link.resolve, 'PUGNEUM:INVALID_AST'],
-    ]) {
-      const tag = {
-        name: fail === 'name' ? 5 : 'p',
-        attrs: fail === 'attribute' ? [{name: 'title', val: false}] : [],
-        block: {type: 'Block', nodes: []},
-      };
-      const values = {type: 'Tag', filename: 'node.pg', line: 9, column: 3};
-      const reads = {};
-      for (const key of Object.keys(values))
-        Object.defineProperty(tag, key, {
-          get() {
-            if (reads[key]) throw Error(key + ' read twice');
-            reads[key] = true;
-            return values[key];
-          },
-        });
-      assert.throws(() => stage({type: 'Block', nodes: [tag]}), {
-        code,
-        filename: 'node.pg',
-        line: 9,
-        column: 3,
-      });
-    }
-  }
-});
-
-test('phase-specific providers cannot exchange edges after schema validation', () => {
-  for (const stage of [link.assemble, link]) {
-    const root = parse(lex('include child.pg\np First\nh2 Second'));
-    const file = root.nodes[0].file;
-    file.ast = {type: 'Block', nodes: []};
-    const [first, second] = root.nodes.slice(1),
-      a = first.block,
-      b = second.block;
-    Object.defineProperty(file, 'fullPath', {
-      get() {
-        first.block = b;
-        second.block = a;
-        return 'child.pg';
-      },
-    });
-    assert.deepEqual(
-      stage(root)
-        .nodes.slice(1)
-        .map((tag) => tag.block.nodes[0].val),
-      ['First', 'Second'],
-    );
-  }
 });

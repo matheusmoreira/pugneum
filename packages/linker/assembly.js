@@ -1,155 +1,18 @@
 const walk = require('pugneum-walker');
-const {
-  bindGeneratedSource,
-  hasSourceBinding,
-  inheritAuthoredInputs,
-  isGeneratedBinding,
-  localFilename,
-  projectLocation,
-  publishAuthoredInput,
-  remapScalarBody,
-} = require('pugneum-error/source-registry');
-const cloneGraph = require('pugneum-walker/clone-graph');
-const filterFields = require('pugneum-walker/filter-fields');
 const diagnostics = require('./diagnostics');
 const nodes = require('./nodes');
 
 const DEFAULT_MAX_DEPTH = 256;
-const retainedSources = Symbol.for('pugneum.sourceRegistry');
-const readLazySource = Symbol.for('pugneum.readLazySource');
-const bodyAndAttributes = ['block', 'attrs'];
-const mutableFields = new Map(
-  Object.entries({
-    Block: ['nodes'],
-    NamedBlock: ['nodes'],
-    Tag: bodyAndAttributes,
-    InterpolatedTag: bodyAndAttributes,
-    BlockComment: ['block'],
-    Mixin: [...bodyAndAttributes, 'args'],
-    ReferenceLink: [
-      ...bodyAndAttributes,
-      Symbol.for('pugneum.mixinEnvironment'),
-    ],
-    ReferenceImage: [
-      ...bodyAndAttributes,
-      Symbol.for('pugneum.mixinEnvironment'),
-      Symbol.for('pugneum.referenceImageAltOmitted'),
-    ],
-    Filter: filterFields.Filter.input,
-    RawInclude: filterFields.RawInclude.input,
-    IncludeFilter: ['attrs'],
-    FileReference: ['ast', 'raw', 'fullPath'],
-    Include: ['block', 'file'],
-    Extends: ['file'],
-    Given: ['block'],
-    FootnoteRef: ['block'],
-    Footnotes: ['definitions'],
-    References: ['definitions'],
-    FootnoteDefinition: [
-      'block',
-      Symbol.for('pugneum.mixinCallStack'),
-      Symbol.for('pugneum.mixinBindingScope'),
-    ],
-    Attribute: [
-      'val',
-      Symbol.for('pugneum.attributeInterpolationSource'),
-      Symbol.for('pugneum.attributeInterpolationValue'),
-      Symbol.for('pugneum.attributeInterpolationResolved'),
-    ],
-  }),
-);
-
-const recordRoles = new Set([
-  'Attribute',
-  'MixinParameter',
-  'FootnoteDefinition',
-  'ReferenceDefinition',
-]);
-
-function syntaxOwnership(roles, fields, shared, sourceRegistries) {
-  const types = new WeakMap();
-  const structuredFiles = new WeakSet();
-  function remember(source, key, value) {
-    if (!fields.has(source)) fields.set(source, new Map());
-    fields.get(source).set(key, value);
-  }
-  function collect(record, role) {
-    // Parameters alone have opaque location metadata. A second role with
-    // validated coordinates needs a writable location on the owned copy.
-    if (
-      !types.has(record) ||
-      types.get(record) === 'MixinParameter' ||
-      !recordRoles.has(role)
-    )
-      types.set(record, role);
-    if (role === 'Include' || role === 'Extends')
-      structuredFiles.add(cloneGraph.readField(record, 'file', fields));
-    const selected = mutableFields.get(role) || [];
-    for (const key of selected) {
-      if (fields.get(record)?.has(key)) continue;
-      const descriptor = Object.getOwnPropertyDescriptor(record, key);
-      if (!descriptor && !(key in record)) continue;
-      const value = cloneGraph.readField(record, key, fields);
-      if (!descriptor?.writable || !descriptor.configurable)
-        remember(record, key, value);
-    }
-    if (!recordRoles.has(role)) {
-      const type = Object.getOwnPropertyDescriptor(record, 'type');
-      if (!type || !Object.hasOwn(type, 'value'))
-        remember(record, 'type', role);
-    }
-  }
-  for (const [record, role] of roles) {
-    if (typeof role === 'string') collect(record, role);
-    else for (const item of role) collect(record, item);
-  }
-  const ownership = {
-    types,
-    fields,
-    structuredFiles,
-    shared,
-    sourceRegistries,
-    recordCopy(source, copy) {
-      if (types.has(source)) types.set(copy, types.get(source));
-      if (sourceRegistries.has(source)) sourceRegistries.add(copy);
-      const coordinate = ownership.coordinateSources?.get(source);
-      if (coordinate) ownership.coordinateSources.set(copy, coordinate);
-      const template = ownership.templates?.get(source);
-      if (template) ownership.templates.set(copy, template);
-    },
-    sharedContainers: new WeakSet(),
-    mixinIdentities: new WeakMap(),
-    fixedCoordinates: new Set(),
-    dependencies: new WeakMap(),
-  };
-  return ownership;
-}
-
 function assemble(ast, options) {
-  const state = createState(options);
-  const result = linkInner(ast, options, state, 0, {
-    file: state.ownership.document,
-  });
-  // An extends chain returns the layout root, which can have a different
-  // source carrier from the entry that supplied this stage's registry.
-  if (state.ownership.registryCopies) {
-    if (result[retainedSources] !== options.sources)
-      Object.defineProperty(result, retainedSources, {
-        configurable: true,
-        writable: true,
-        value: options.sources,
-      });
-    publishAuthoredInput(result, options.sources);
-  }
-  return result;
+  return linkInner(ast, options, createState(options), 0);
 }
 
-function validateRoot(ast, sources, fields) {
+function validateRoot(ast, sources) {
   if (
     ast === null ||
     typeof ast !== 'object' ||
     Array.isArray(ast) ||
-    cloneGraph.readField(ast, 'type', fields) !== 'Block'
+    ast.type !== 'Block'
   ) {
     diagnostics.error(
       'INVALID_AST',
@@ -158,7 +21,7 @@ function validateRoot(ast, sources, fields) {
       sources,
     );
   }
-  if (!Array.isArray(cloneGraph.readField(ast, 'nodes', fields))) {
+  if (!Array.isArray(ast.nodes)) {
     diagnostics.error(
       'INVALID_AST',
       'The top level block should always contain a nodes array',
@@ -174,7 +37,6 @@ function validateRoot(ast, sources, fields) {
 function createState(options) {
   return {
     compilation: options.compilationContext,
-    ownership: options[Symbol.for('pugneum.linkerOwnership')],
     declaredBlocks: new WeakMap(),
     slotSummaries: new WeakMap(),
     slotParents: new WeakMap(),
@@ -187,23 +49,12 @@ function createState(options) {
 }
 
 function linkDependency(file, options, state, depth) {
-  const dependency = state.ownership.dependencies.get(file);
-  return linkInner(dependency.ast, options, state, depth + 1, dependency);
+  return linkInner(file.ast, options, state, depth + 1);
 }
 
-function linkInner(ast, options, state, depth, dependency) {
-  const sources = diagnostics.sources(options);
-  validateRoot(ast, sources, state.ownership.fields);
-  // Each physical AST is copied at its ownership boundary. FileReference.ast
-  // values stay deferred until their own linkInner call, so the same child AST
-  // can safely be used at multiple include/extends sites without preserving an
-  // alias between rendered occurrences.
-  ast = cloneOwnedAst(
-    ast,
-    state,
-    diagnostics.context(ast, sources, state.ownership.fields),
-    dependency,
-  );
+function linkInner(ast, options, state, depth) {
+  const sources = options;
+  validateRoot(ast, sources);
   let extendsNode = null;
   if (ast.nodes.length) {
     const hasExtends = ast.nodes[0].type === 'Extends';
@@ -243,7 +94,6 @@ function linkInner(ast, options, state, depth, dependency) {
     invalidateSlotSummary(parent, state);
     state.declaredBlocks.set(parent, findDeclaredBlocks(parent, state));
     state.extendedTrees.add(parent);
-    inheritAuthoredInputs(parent, ast);
     return parent;
   }
   state.declaredBlocks.set(ast, findDeclaredBlocks(ast, state));
@@ -336,13 +186,11 @@ function extend(parent, overrides, sources, state) {
       // Every effective slot owns its occurrence. Later filters and document
       // resolution mutate subtrees, so sharing node.nodes here would process
       // one occurrence and merely alias the already-resolved result elsewhere.
-      const children = cloneAst(
+      const children = nodes.copySyntax(
         node.nodes,
-        false,
         state.compilation,
         diagnostics.context(node, sources),
         'materializing inheritance block ' + node.name,
-        state.ownership,
       );
       const previous = slotSummary(parentBlock, state).children;
       let summaries = childSlotSummaries(children, parentBlock, state);
@@ -413,19 +261,13 @@ function applyIncludes(ast, options, state, depth) {
     },
     function after(node, replace) {
       if (node.type === 'Include') {
-        assertLinkEdge(
-          depth,
-          state.maxDepth,
-          node,
-          diagnostics.sources(options),
-        );
+        assertLinkEdge(depth, state.maxDepth, node, options);
         // linkInner, not the public entry: the included subtree is linted as
         // part of the final assembled tree, not once per include depth.
         let childAST = linkDependency(node.file, options, state, depth);
         if (state.extendedTrees.has(childAST)) {
           childAST = removeBlocks(childAST, state);
         }
-        inheritAuthoredInputs(ast, childAST);
         replace.final(applyYield(childAST, node.block, node, options, state));
       }
     },
@@ -444,248 +286,6 @@ function removeBlocks(ast, state) {
   });
 }
 
-// A custom loader may keep decoded text in receiver-keyed state. Keep it lazy
-// for binary filters and memoize a text read only on the owned attachment.
-function ownedTextView(source, {get: readOriginal, enumerable}) {
-  function read(file, undo) {
-    const value = readOriginal.call(source);
-    const previous = Object.getOwnPropertyDescriptor(file, 'str');
-    undo?.push(() => {
-      if (previous) Object.defineProperty(file, 'str', previous);
-      else Reflect.deleteProperty(file, 'str');
-    });
-    Object.defineProperty(file, 'str', {
-      configurable: true,
-      enumerable,
-      writable: true,
-      value,
-    });
-    return value;
-  }
-  function get() {
-    return read(this);
-  }
-  Object.defineProperty(get, readLazySource, {value: read});
-  return {configurable: true, enumerable, get};
-}
-
-// Clone owned graph state through the shared native-aware copier. Dependency
-// attachments stay deferred by structural identity, never metadata spelling.
-function cloneAst(
-  value,
-  deferDependencies,
-  compilation,
-  location,
-  detail,
-  ownership,
-  {names: inheritedNames, file} = {},
-) {
-  const {types: nodeTypes, fields, carrierNames} = ownership;
-  const carriers = carrierNames && new WeakMap();
-  let remap = Boolean(inheritedNames);
-  const copies = new Map();
-  const fixedCoordinates = new Set();
-  const isolated = [];
-  let edgeCopies = ownership.edgeCopies;
-  if (file && edgeCopies) {
-    edgeCopies = {
-      get(value) {
-        const aliases = ownership.edgeCopies.get(value);
-        const declaration = ownership.conditionalCopies.get(aliases);
-        if (!declaration || file.isolated?.has(declaration)) return aliases;
-      },
-    };
-  }
-  const result = cloneGraph(value, {
-    copies,
-    edgeCopies,
-    sharedCopies: ownership.registryCopies,
-    sourceRegistries: ownership.sourceRegistries,
-    compilationContext: compilation,
-    location,
-    detail,
-    extensible: (source) => nodeTypes.has(source),
-    materialize: (source) => cloneGraph.materializedFields(source, fields),
-    property(source, key, descriptor) {
-      const role = nodeTypes.get(source);
-      if (
-        carriers &&
-        role &&
-        role !== 'MixinParameter' &&
-        key === 'filename' &&
-        Object.hasOwn(descriptor, 'value') &&
-        !descriptor.writable
-      ) {
-        descriptor.writable = true;
-        fixedCoordinates.add(copies.get(source));
-      }
-      // The surrounding physical tree cannot inspect an unmaterialized child's
-      // providers. Its Include/Extends retrieves the child when the edge is followed.
-      if (
-        deferDependencies &&
-        key === 'ast' &&
-        ownership.structuredFiles.has(source)
-      )
-        descriptor.value = undefined;
-      if (
-        ownership.registryCopies &&
-        key === retainedSources &&
-        hasSourceBinding(role)
-      )
-        descriptor.configurable = true;
-      if (filterFields[role]?.destinations?.has(key))
-        descriptor.configurable = true;
-      // Reading a loader text view memoizes it on this owned FileReference.
-      if (key === 'str' && role === 'FileReference' && descriptor.get) {
-        if (!descriptor.get[readLazySource])
-          Object.assign(descriptor, ownedTextView(source, descriptor), {
-            set: undefined,
-          });
-        descriptor.configurable = true;
-      }
-      return true;
-    },
-    reference: (source, key) =>
-      deferDependencies &&
-      key === 'ast' &&
-      nodeTypes.get(source) === 'FileReference',
-    // A list or parent reached through application metadata can survive
-    // even when its only structural occurrence gets expanded away.
-    reused(source, copy) {
-      ownership.sharedContainers.add(copy);
-    },
-    copied(source, copy) {
-      ownership.recordCopy(source, copy);
-      const coordinate = ownership.coordinateSources?.get(source);
-      if (
-        carriers &&
-        (carrierNames.has(coordinate?.registry) || coordinate?.local)
-      )
-        remap = true;
-      if (ownership.shared.has(source)) ownership.shared.add(copy);
-      if (
-        (file ? file.isolated : ownership.isolatedDeclarations)?.has(source)
-      ) {
-        isolated.push(copy);
-        carriers?.set(copy, undefined);
-      } else if (carriers && hasSourceBinding(nodeTypes.get(source))) {
-        // Use the binding accepted for name allocation even if a later
-        // getter removed it from the record or its prototype.
-        const carrier = cloneGraph.readField(source, retainedSources, fields);
-        // A declaration waiting for its own publisher also stops an
-        // enclosing rename, even when it has no projection of its own.
-        if (
-          carrier &&
-          (ownership.registryCopies.has(carrier) ||
-            (nodeTypes.get(source) === 'Mixin' &&
-              isGeneratedBinding(source, carrier)))
-        ) {
-          const names = carrierNames.get(carrier);
-          carriers.set(copy, names);
-          if (names) remap = true;
-        }
-      }
-      if (deferDependencies && ownership.structuredFiles.has(source))
-        ownership.dependencies.set(copy, {
-          ast: cloneGraph.readField(source, 'ast', fields),
-          file: file?.dependencies?.get(source),
-        });
-      if (
-        nodeTypes.get(source) === 'FileReference' &&
-        !Object.hasOwn(source, 'str')
-      ) {
-        for (
-          let proto = Object.getPrototypeOf(source);
-          proto;
-          proto = Object.getPrototypeOf(proto)
-        ) {
-          const descriptor = Object.getOwnPropertyDescriptor(proto, 'str');
-          if (!descriptor) continue;
-          if (descriptor.get && !descriptor.get[readLazySource])
-            Object.defineProperty(
-              copy,
-              'str',
-              ownedTextView(source, descriptor),
-            );
-          break;
-        }
-      }
-    },
-  });
-  for (const declaration of isolated)
-    bindGeneratedSource(declaration, declaration[retainedSources]);
-  if (remap) {
-    // The same source record can be a declaration in one include and an
-    // attribute in another. Only a validated carrier edge changes sources.
-    walk.validate(result, {
-      allowRootArray: Array.isArray(result),
-      compilationContext: compilation,
-      locate: () => location,
-      [Symbol.for('pugneum.collectValidatedObjects')]: {
-        occurrence(entry, role) {
-          if (role === 'MixinParameter') return;
-          const record = entry.node;
-          entry.names =
-            hasSourceBinding(entry.type) && carriers.has(record)
-              ? carriers.get(record)
-              : entry.parent
-              ? entry.parent.names
-              : inheritedNames;
-          const coordinate = ownership.coordinateSources.get(record);
-          const names = coordinate
-            ? carrierNames.get(coordinate.registry)
-            : entry.names;
-          if (
-            !deferDependencies &&
-            (entry.parent?.shared || ownership.shared.has(record))
-          ) {
-            // A template can be reached at different source roots. Keep its
-            // authored name on the owned graph until a real occurrence runs.
-            // Descendants inherit this even when validation skips a reused edge.
-            entry.shared = true;
-            const filenames = (ownership.sharedFilenames ??= new WeakMap());
-            filenames.set(record, record.filename);
-            return;
-          }
-          const local = localFilename(coordinate, record.filename);
-          const filename = names?.get(local) ?? local;
-          if (filename !== record.filename) record.filename = filename;
-          projectLocation(record, filename, ownership.sources);
-          if (!names) return;
-          const dependency = ownership.dependencies.get(record);
-          if (dependency) dependency.names = names;
-          if (role === 'Text') remapScalarBody(record, names);
-        },
-        add() {},
-      },
-    });
-  }
-  // Shared records may still receive a location when a slot runs. Restore
-  // those descriptors together with their materialized copies after expansion.
-  for (const record of fixedCoordinates) {
-    if (ownership.sharedFilenames?.has(record))
-      ownership.fixedCoordinates.add(record);
-    else Object.defineProperty(record, 'filename', {writable: false});
-  }
-  return result;
-}
-
-// Clone one physical syntax tree while retaining dependency ASTs as deferred
-// inputs. Each dependency is copied independently when its include/extends edge
-// is followed, which gives every rendered occurrence single ownership even if
-// a direct API caller reuses the same FileReference.ast object.
-function cloneOwnedAst(value, state, location, dependency) {
-  return cloneAst(
-    value,
-    true,
-    state.compilation,
-    location,
-    'taking ownership of an assembled AST',
-    state.ownership,
-    dependency,
-  );
-}
-
 function applyYield(ast, block, includeNode, options, state) {
   if (!block || !block.nodes.length) return ast;
   let replaced = false;
@@ -697,13 +297,11 @@ function applyYield(ast, block, includeNode, options, state) {
       replaced = true;
       replace.final(
         nodes.block(node, [
-          cloneAst(
+          nodes.copySyntax(
             block,
-            false,
             options.compilationContext,
-            diagnostics.context(includeNode, diagnostics.sources(options)),
+            diagnostics.context(includeNode, options),
             'materializing an include yield',
-            state.ownership,
           ),
         ]),
       );
@@ -714,7 +312,7 @@ function applyYield(ast, block, includeNode, options, state) {
       'MISSING_YIELD',
       'Included template has no yield block but the include passes a block into it',
       includeNode,
-      diagnostics.sources(options),
+      options,
     );
   }
   return ast;
@@ -738,8 +336,6 @@ function checkExtendPosition(ast, hasExtends, sources) {
   });
 }
 
-assemble.cloneAst = cloneAst;
-assemble.syntaxOwnership = syntaxOwnership;
 assemble.DEFAULT_MAX_DEPTH = DEFAULT_MAX_DEPTH;
 assemble.validateRoot = validateRoot;
 

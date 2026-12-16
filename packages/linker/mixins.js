@@ -1,17 +1,8 @@
 'use strict';
 
 const makeError = require('pugneum-error');
-const {
-  declarationUse,
-  sourceContext,
-  localFilename,
-  projectLocation,
-  sourceOrigin,
-  remapScalarBody,
-} = require('pugneum-error/source-registry');
 const walk = require('pugneum-walker');
 const {isFootnoteSeparator} = require('pugneum-renderer/markup');
-const cloneGraph = require('pugneum-walker/clone-graph');
 const diagnostics = require('./diagnostics');
 const {
   inspectMixinSlots,
@@ -23,14 +14,12 @@ const {
 } = require('pugneum-walker/mixin-slots');
 const {
   asciiLowerCase,
-  at,
   block,
   documentLeaf,
   elementContext,
   htmlContext,
   isHtmlImage,
-  mixinIdentity,
-  slotChildField,
+  copySyntax,
   text,
 } = require('./nodes');
 
@@ -81,8 +70,6 @@ function expandMixinInstances(ast, options, isolateCommentBlock) {
   const expander = new MixinExpander(options || {}, isolateCommentBlock);
   expander.expandBlock(ast);
   expander.expandReachableFootnotes(ast);
-  for (const record of expander.fixedCoordinates)
-    Object.defineProperty(record, 'filename', {writable: false});
   return {
     ast,
     finish() {
@@ -94,28 +81,9 @@ function expandMixinInstances(ast, options, isolateCommentBlock) {
 class MixinExpander {
   constructor(options, isolateCommentBlock) {
     this.options = options;
-    const ownership = options[Symbol.for('pugneum.linkerOwnership')];
-    this.ownership = ownership;
     this.compilation = makeError.getCompilationContext(options);
     this.isolateCommentBlock = isolateCommentBlock;
-    this.mixinIdentities = ownership.mixinIdentities;
-    this.fixedCoordinates = ownership.fixedCoordinates;
-    this.callerSources = new WeakMap();
-    const templates = (ownership.templates ??= new WeakMap());
-    this.childSite = (node, parent) => {
-      const template = templates.get(node);
-      if (!template) return parent;
-      return template.paths
-        ? template.paths.get(sourceContext(parent, template.hasDeclaration)) ??
-            parent
-        : template.site;
-    };
-    this.callerWrapper = (wrapper, block, site) => {
-      templates.set(wrapper, {site});
-      const filename = this.at(block, site).filename;
-      if (filename !== undefined) wrapper.filename = filename;
-    };
-    this.mixinDeclarations = new Map();
+    this.mixinDeclarations = new Set();
     this.usedMixinDeclarations = new Set();
     this.rootMixinScope = createMixinScope(null);
     this.mixinScope = this.rootMixinScope;
@@ -126,51 +94,10 @@ class MixinExpander {
     this.commentDepth = 0;
     this.imageAlternative = null;
     this.imageElement = null;
-    this.finished = false;
-  }
-
-  names(site) {
-    return this.ownership.carrierNames?.get(site?.registry);
-  }
-
-  // The incoming source follows execution, including when the same template
-  // appears more than once under a single declaration or call. Diagnostics
-  // can inspect a template without changing a record that survives elsewhere.
-  at(node, site) {
-    const original = this.ownership.sharedFilenames?.get(node);
-    if (original === undefined) return node;
-    const local = localFilename(site, original);
-    const filename = this.names(site)?.get(local) ?? local;
-    return filename === node.filename ? node : at(node, {}, filename);
-  }
-
-  project(node, site, role) {
-    const location = this.at(node, site);
-    if (location !== node) node.filename = location.filename;
-    if (!this.ownership.sharedFilenames?.has(node)) return;
-    projectLocation(node, node.filename, this.ownership.sources);
-    if (role === 'Text' && site) remapScalarBody(node, this.names(site));
-  }
-
-  // A retained, opaque body needs the same source mapping as an executed
-  // body, but must not expand declarations, calls or variables.
-  projectRetained(root, site) {
-    if (!this.ownership.sharedFilenames) return;
-    walk.validate(root, {
-      [Symbol.for('pugneum.collectValidatedObjects')]: {
-        occurrence: (entry, role) => {
-          if (role === 'MixinParameter') return;
-          const parent = entry.parent ? entry.parent.site : site;
-          entry.site = this.childSite(entry.node, parent);
-          this.project(entry.node, entry.site, role);
-        },
-        add() {},
-      },
-    });
   }
 
   locate(node) {
-    return diagnostics.context(node, diagnostics.sources(this.options));
+    return diagnostics.context(node, this.options);
   }
 
   error(code, message, node) {
@@ -184,52 +111,35 @@ class MixinExpander {
   }
 
   warnUnusedMixins() {
-    if (this.finished) return;
-    this.finished = true;
-    const entry = this.options.filename;
-    const sources = this.options.sources;
-    for (const [identity, {mixin, site}] of this.mixinDeclarations) {
-      if (this.usedMixinDeclarations.has(identity)) continue;
-      const location = this.at(mixin, site);
-      const filename = location.filename;
-      if (
-        filename !== entry &&
-        sourceOrigin(sources, filename) !== sourceOrigin(sources, entry)
-      )
-        continue;
+    for (const mixin of this.mixinDeclarations) {
+      if (mixin.filename !== this.options.filename) continue;
+      if (this.usedMixinDeclarations.has(mixin)) continue;
       this.warn(
         'UNUSED_MIXIN',
         "Mixin '" + mixin.name + "' is defined but never called",
-        location,
+        mixin,
       );
     }
   }
 
-  expandBlock(block, parent) {
-    const site = this.childSite(block, parent);
-    this.project(block, site, 'Block');
-    block.nodes = this.expandNodes(block.nodes, site);
+  expandBlock(block) {
+    block.nodes = this.expandNodes(block.nodes);
     return block;
   }
 
-  expandBody(body, parent) {
+  expandBody(body) {
     if (body == null) return body;
-    if (body.type === 'Block') return this.expandBlock(body, parent);
-    const site = this.childSite(body, parent);
-    return block(this.at(body, site), this.expandNode(body, site));
+    if (body.type === 'Block') return this.expandBlock(body);
+    return block(body, this.expandNode(body));
   }
 
-  expandNodes(nodes, parent) {
+  expandNodes(nodes) {
     const expanded = [];
-    for (const node of nodes)
-      appendItems(
-        expanded,
-        this.expandNode(node, this.childSite(node, parent)),
-      );
+    for (const node of nodes) appendItems(expanded, this.expandNode(node));
     return expanded;
   }
 
-  expandNode(node, site) {
+  expandNode(node) {
     if (this.imageAlternative && discardedImageLabelTypes.has(node.type))
       return [];
     // Calls may introduce these nodes after the authored comment was isolated.
@@ -238,31 +148,27 @@ class MixinExpander {
       // Choose local reference labels after calls and slots have produced
       // their visible output. Declarations and endnotes remain opaque.
       if (node.type === 'ReferenceLink' || node.type === 'ReferenceImage')
-        this.expandBlock(node.block, site);
-      this.project(node, site);
+        this.expandBlock(node.block);
       return [this.isolateCommentBlock(node)];
     }
     this.compilation.charge(
       'astNodes',
       1,
-      this.locate(this.at(node, site)),
+      this.locate(node),
       'expanding document AST nodes',
     );
     switch (node.type) {
       case 'Mixin':
-        return node.call
-          ? this.expandMixinCall(node, site)
-          : this.declareMixin(node, site);
+        return node.call ? this.expandMixinCall(node) : this.declareMixin(node);
       case 'NamedBlock':
-        return this.expandNamedBlock(node, site);
+        return this.expandNamedBlock(node);
       case 'MixinBlock':
-        return this.expandMixinBlock(this.at(node, site));
+        return this.expandMixinBlock(node);
       case 'Given':
-        return this.expandGiven(node, site);
+        return this.expandGiven(node);
       case 'Variable':
-        return this.expandVariable(node, this.at(node, site));
+        return this.expandVariable(node);
     }
-    this.project(node, site, node.type);
     if (
       [
         'Tag',
@@ -273,8 +179,6 @@ class MixinExpander {
       ].includes(node.type) &&
       node.attrs
     ) {
-      for (const attr of node.attrs)
-        this.project(attr, this.childSite(attr, site));
       if (!this.imageAlternative)
         node.attrs = this.resolveAttributes(node.attrs);
       else if (node.type === 'Tag' || node.type === 'InterpolatedTag') {
@@ -291,14 +195,14 @@ class MixinExpander {
 
     switch (node.type) {
       case 'Block':
-        node.nodes = this.expandNodes(node.nodes, site);
+        node.nodes = this.expandNodes(node.nodes);
         break;
       case 'Tag':
       case 'InterpolatedTag':
-        node.block = this.expandTagBody(node, site);
+        node.block = this.expandTagBody(node);
         break;
       case 'Filter':
-        node.block = this.expandBody(node.block, site);
+        node.block = this.expandBody(node.block);
         break;
       case 'ReferenceLink':
       case 'ReferenceImage':
@@ -308,13 +212,13 @@ class MixinExpander {
           this.imageAlternative = previous || node;
           this.imageElement = parent || htmlContext;
           try {
-            this.expandBlock(node.block, site);
+            this.expandBlock(node.block);
           } finally {
             this.imageAlternative = previous;
             this.imageElement = parent;
           }
         } else {
-          this.expandBlock(node.block, site);
+          this.expandBlock(node.block);
         }
         if (this.callStack.length > 0) {
           setHidden(node, mixinEnvironment, this.callStack.at(-1).environment);
@@ -330,34 +234,19 @@ class MixinExpander {
         if (node.buffer) {
           this.commentDepth++;
           try {
-            node.block = this.expandBody(node.block, site);
+            node.block = this.expandBody(node.block);
           } finally {
             this.commentDepth--;
           }
         } else {
-          this.projectRetained(node.block, site);
           node.block = this.isolateCommentBlock(node.block);
         }
-        break;
-      case 'FootnoteRef':
-        if (node.block) this.projectRetained(node.block, site);
-        break;
-      case 'Include':
-      case 'Extends':
-      case 'RawInclude':
-      case 'IncludeFilter':
-        this.projectRetained(node, site);
-        break;
-      case 'References':
-        for (const definition of node.definitions)
-          this.project(definition, this.childSite(definition, site));
         break;
       case 'Footnotes': {
         // Definition bodies render only when a reachable FootnoteRef selects
         // them. Register now and expand those bodies in first-reference order.
         const scopeCopies = new Map();
         for (const definition of node.definitions) {
-          this.project(definition, this.childSite(definition, site));
           setHidden(
             definition,
             mixinBindingScope,
@@ -386,7 +275,7 @@ class MixinExpander {
             );
           }
           if (!(definition.name in this.footnoteDefinitions)) {
-            this.footnoteDefinitions[definition.name] = {definition, site};
+            this.footnoteDefinitions[definition.name] = definition;
           }
         }
         break;
@@ -396,9 +285,9 @@ class MixinExpander {
     return [node];
   }
 
-  expandTagBody(node, site) {
+  expandTagBody(node) {
     const parent = this.imageElement;
-    if (!parent) return this.expandBody(node.block, site);
+    if (!parent) return this.expandBody(node.block);
     const context = elementContext(node, parent);
     if (isHtmlImage(node, context)) return block(node, []);
     const environment = this.callStack.at(-1)?.environment;
@@ -411,7 +300,7 @@ class MixinExpander {
       return node.attrs;
     });
     try {
-      return this.expandBody(node.block, site);
+      return this.expandBody(node.block);
     } finally {
       this.imageElement = parent;
     }
@@ -462,22 +351,18 @@ class MixinExpander {
     return environment[name];
   }
 
-  expandVariable(variable, location) {
-    const value = this.resolveVariable(variable.name, location);
+  expandVariable(variable) {
+    const value = this.resolveVariable(variable.name, variable);
     if (value === null) {
       if (this.imageAlternative)
         setHidden(this.imageAlternative, referenceImageAltOmitted, true);
       return [];
     }
-    return [text(location, value)];
+    return [text(variable, value)];
   }
 
-  declareMixin(mixin, site) {
-    const identity = mixinIdentity(this.mixinIdentities, mixin);
-    const use = declarationUse(identity, site?.registry);
-    if (!this.mixinDeclarations.has(use)) {
-      this.mixinDeclarations.set(use, {mixin, site});
-    }
+  declareMixin(mixin) {
+    this.mixinDeclarations.add(mixin);
     let bindings = this.mixinScope.bindings;
     if (this.noteBindings) {
       // A reached note and its caller contributions may declare helpers in
@@ -490,18 +375,15 @@ class MixinExpander {
     }
     bindings[mixin.name] = {
       declaration: mixin,
-      site,
-      identity,
-      use,
+      identity: mixin,
       scope: this.mixinScope,
       slots: new Map(),
     };
     return [];
   }
 
-  expandMixinCall(mixin, site) {
-    const location = this.at(mixin, site);
-    const blockSite = this.childSite(mixin.block, site);
+  expandMixinCall(mixin) {
+    const location = mixin;
     const binding = resolveMixinBinding(
       this.mixinScope,
       mixin.name,
@@ -515,7 +397,7 @@ class MixinExpander {
       );
     }
     const declared = binding.declaration;
-    this.usedMixinDeclarations.add(binding.use);
+    this.usedMixinDeclarations.add(binding.identity);
 
     if (
       (mixin.attrs && mixin.attrs.length > 0) ||
@@ -590,14 +472,11 @@ class MixinExpander {
           html: htmlContext,
           maxDepth: MAX_MIXIN_DEPTH,
           noteBindings: this.noteBindings,
-          childSite: this.childSite,
-          callerSources: this.callerSources,
-          blockSite,
-          charge: (node, site) =>
+          charge: (node) =>
             this.compilation.charge(
               'astNodes',
               1,
-              this.locate(this.at(node, site)),
+              this.locate(node),
               'inspecting forwarded mixin slots',
             ),
           bind: (declaration, args, outer) =>
@@ -634,14 +513,8 @@ class MixinExpander {
       namedBlocks = Object.create(null);
       const unnamedNodes = [];
       if (mixin.block) {
-        for (const part of callerBlockOccurrences(
-          mixin.block,
-          undefined,
-          undefined,
-          blockSite,
-          this.childSite,
-        )) {
-          const {node, carrier} = part;
+        for (const part of callerBlockOccurrences(mixin.block, undefined)) {
+          const {node} = part;
           if (this.imageAlternative && discardedImageLabelTypes.has(node.type))
             continue;
           if (
@@ -650,25 +523,16 @@ class MixinExpander {
           )
             continue;
           if (node.type === 'NamedBlock') {
-            appendCallerContent(
-              (namedBlocks[node.name] ??= []),
-              {node, carrier},
-              this.callerSources,
-            );
+            (namedBlocks[node.name] ??= []).push(node);
           } else if (slots.usesUnnamedBlock) {
-            appendCallerContent(
-              unnamedNodes,
-              part,
-              undefined,
-              this.callerWrapper,
-            );
+            appendCallerContent(unnamedNodes, part);
           } else if (
             !(part.group?.lines && isFootnoteSeparator(node, node.type))
           ) {
             this.error(
               'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
               `Content outside named blocks in call to mixin '${mixin.name}' which uses named blocks`,
-              this.at(node, carrier),
+              node,
             );
           }
         }
@@ -686,7 +550,6 @@ class MixinExpander {
       declarationIdentity: binding.identity,
       environment,
       block: mixin.block,
-      blockSite,
       namedBlocks,
       suppliedBlockNames: new Set(Object.keys(namedBlocks || {})),
       unnamedBlock,
@@ -696,13 +559,11 @@ class MixinExpander {
     this.mixinScope = calleeScope;
     try {
       const body = this.expandBody(
-        this.cloneAst(
+        this.copySyntax(
           declared.block,
           location,
           "materializing mixin '" + mixin.name + "'",
-          this.ownership.templates.get(declared)?.aliases?.get(binding.site),
         ),
-        binding.site,
       );
       return mixinContents(body);
     } finally {
@@ -711,38 +572,19 @@ class MixinExpander {
     }
   }
 
-  cloneAst(value, node, detail, substitutions) {
-    const {
-      types,
-      sourceRegistries,
-      recordCopy,
-      sharedContainers,
-      sharedFilenames,
-      fixedCoordinates,
-      mixinIdentities,
-    } = this.ownership;
-    const frame = this.callStack.at(-1);
-    if (!Array.isArray(value) && consumesTemplate(value, frame)) return value;
-    return cloneGraph(value, {
-      sourceRegistries,
-      substitutions,
-      compilationContext: this.compilation,
-      location: this.locate(node),
+  copySyntax(value, node, detail) {
+    return copySyntax(
+      value,
+      this.compilation,
+      this.locate(node),
       detail,
-      extensible: (source) => types.has(source),
-      reference: expansionReferences(value, frame, sharedContainers),
-      reused(source, copy) {
-        sharedContainers.add(copy);
-      },
-      copied(source, copy) {
-        recordCopy(source, copy);
-        if (sharedFilenames?.has(source))
-          sharedFilenames.set(copy, sharedFilenames.get(source));
-        if (fixedCoordinates.has(source)) fixedCoordinates.add(copy);
-        if (types.get(source) === 'Mixin' && source.call === false)
-          mixinIdentities.set(copy, mixinIdentity(mixinIdentities, source));
-      },
-    });
+      // Expansion reads these templates and copies only the selected bodies.
+      (child) =>
+        child.type === 'Mixin' ||
+        child.type === 'Given' ||
+        (child.type === 'NamedBlock' &&
+          this.callStack.at(-1)?.namedBlocks?.[child.name]),
+    );
   }
 
   withCallerScope(callback) {
@@ -770,19 +612,18 @@ class MixinExpander {
         current.namedBlocks !== null ? current.unnamedBlock : current.block;
       return target
         ? this.expandNodes(
-            this.cloneAst(
+            this.copySyntax(
               mixinContents(target),
               mixinBlock,
               'materializing an unnamed mixin block',
             ),
-            current.blockSite,
           )
         : [];
     });
   }
 
-  expandGiven(given, site) {
-    const location = this.at(given, site);
+  expandGiven(given) {
+    const location = given;
     if (this.callStack.length === 0) {
       this.error(
         'GIVEN_OUTSIDE_CALL',
@@ -793,55 +634,40 @@ class MixinExpander {
     const frame = this.callStack.at(-1);
     return frame.suppliedBlockNames.has(given.name)
       ? this.expandNodes(
-          this.cloneAst(
+          this.copySyntax(
             mixinContents(given.block),
             location,
             "materializing given block '" + given.name + "'",
           ),
-          this.childSite(given.block, site),
         )
       : [];
   }
 
-  expandNamedBlock(namedBlock, site) {
+  expandNamedBlock(namedBlock) {
     if (this.callStack.length === 0) {
-      this.project(namedBlock, site);
-      namedBlock.nodes = this.expandNodes(namedBlock.nodes, site);
+      namedBlock.nodes = this.expandNodes(namedBlock.nodes);
       return [namedBlock];
     }
 
     const frame = this.callStack.at(-1);
     const callerBlocks = frame.namedBlocks?.[namedBlock.name];
-    // Without a contribution, expand in place. A structural alias that
-    // survives in both positions must still reach the ownership check.
-    if (!callerBlocks) return this.expandNodes(namedBlock.nodes, site);
+    if (!callerBlocks) return this.expandNodes(namedBlock.nodes);
 
     delete frame.namedBlocks[namedBlock.name];
     try {
       const result = [];
-      const fallback = {node: namedBlock, site};
-      const sites = this.callerSources.get(callerBlocks);
-      const contributions = callerBlocks.map((node, index) => ({
-        node,
-        site: sites[index],
-      }));
-      for (const part of selectedParts(
-        fallback,
-        contributions,
-        (part) => part.node.mode,
-      )) {
+      for (const part of selectedParts(namedBlock, callerBlocks)) {
         const expand = () =>
           this.expandNodes(
-            this.cloneAst(
-              part.node.nodes,
-              this.at(namedBlock, site),
+            this.copySyntax(
+              part.nodes,
+              namedBlock,
               "materializing named mixin block '" + namedBlock.name + "'",
             ),
-            part.site,
           );
         appendItems(
           result,
-          part === fallback ? expand() : this.withCallerScope(expand),
+          part === namedBlock ? expand() : this.withCallerScope(expand),
         );
       }
       return result;
@@ -856,10 +682,7 @@ class MixinExpander {
         this.error(
           'UNEXPECTED_NAMED_BLOCK',
           `Mixin '${declared.name}' does not define named block '${name}'`,
-          this.at(
-            callerBlocks[name][0],
-            this.callerSources.get(callerBlocks[name])[0],
-          ),
+          callerBlocks[name][0],
         );
       }
     }
@@ -878,9 +701,8 @@ class MixinExpander {
     collectFootnoteRefs(ast, enqueue);
 
     for (let index = 0; index < names.length; index++) {
-      const entry = this.footnoteDefinitions[names[index]];
-      if (!entry || this.expandedFootnotes.has(entry.definition)) continue;
-      const {definition, site} = entry;
+      const definition = this.footnoteDefinitions[names[index]];
+      if (!definition || this.expandedFootnotes.has(definition)) continue;
       this.expandedFootnotes.add(definition);
       const savedStack = this.callStack;
       const savedScope = this.mixinScope;
@@ -890,7 +712,7 @@ class MixinExpander {
       this.mixinScope = definition[mixinBindingScope] || this.rootMixinScope;
       this.noteBindings = new WeakMap();
       try {
-        this.expandBlock(definition.block, site);
+        this.expandBlock(definition.block);
       } finally {
         this.callStack = savedStack;
         this.mixinScope = savedScope;
@@ -970,43 +792,6 @@ function mixinContents(body) {
 
 function appendItems(target, items) {
   for (const item of items) target.push(item);
-}
-
-// These nodes are consumed without modification. Each selected part gets
-// its own materialization when expansion enters the corresponding frame.
-function consumesTemplate(node, frame) {
-  return (
-    node.type === 'Mixin' ||
-    node.type === 'Given' ||
-    (node.type === 'NamedBlock' && frame?.namedBlocks?.[node.name])
-  );
-}
-
-// Borrow only the incoming edge that expansion will consume. Keep the
-// complete graph for opaque bodies, metadata and containers that may also
-// occur on a retained path. The copier preserves aliases within that graph.
-function expansionReferences(root, frame, sharedContainers) {
-  if (sharedContainers.has(root)) return;
-  const active = new WeakSet([root]);
-  return (source, key, child) => {
-    if (!active.has(source)) return false;
-    if (Array.isArray(source)) {
-      if (
-        typeof key !== 'string' ||
-        !/^(0|[1-9]\d*)$/.test(key) ||
-        key >= source.length
-      )
-        return false;
-    } else if (
-      slotChildField(source.type) !== key ||
-      (source.type === 'BlockComment' && !source.buffer)
-    )
-      return false;
-    if (!child) return false;
-    if (!Array.isArray(child) && consumesTemplate(child, frame)) return true;
-    if (!sharedContainers.has(child)) active.add(child);
-    return false;
-  };
 }
 
 // Deferred bodies retain the bindings visible at registration. Copy scope

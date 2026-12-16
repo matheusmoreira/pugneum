@@ -313,6 +313,27 @@ describe('render()', () => {
     assert.strictEqual(pg.render('hr'), '<hr>');
   });
 
+  it('keeps reference images compact only inside SVG', () => {
+    const source = [
+      'references',
+      '  icon /mark',
+      'svg',
+      '  | ![icon Logo]',
+      '  foreignObject',
+      '    | ![icon Logo]',
+      '  | ![icon Logo]',
+      'p ![icon Logo]',
+    ].join('\n');
+
+    assert.equal(
+      pg.render(source),
+      '<svg><img src="/mark" alt="Logo" />' +
+        '<foreignObject><img src="/mark" alt="Logo"></foreignObject>' +
+        '<img src="/mark" alt="Logo" /></svg>' +
+        '<p><img src="/mark" alt="Logo"></p>',
+    );
+  });
+
   it('preserves content and namespace boundaries in SVG', () => {
     var source = [
       'svg',

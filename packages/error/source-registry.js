@@ -235,8 +235,47 @@ function separateDeclaration(
 // the parser. These records can outlive a transparent generated Block or
 // become the root of a new filter pass. Ownership copies preserve this
 // identity without making the node a publisher.
-function rememberGeneratedLocation(record, token) {
-  generatedLocations.set(record, {coordinate: token});
+function rememberGeneratedLocation(record, token, filename) {
+  generatedLocations.set(record, {coordinate: token, filename});
+}
+
+// A coordinate can move to a differently allocated copy of the same
+// document. Only follow a name assigned by the compiler. An explicit
+// filename edit on this record still selects the caller's new source.
+function projectLocation(record, filename, registry, remember) {
+  const location = generatedLocations.get(record);
+  if (!location) return;
+  // Once different documents are combined, an old registration can
+  // still be present elsewhere in the same map. Keep the source actually
+  // selected for this occurrence, including an unregistered address.
+  const selected = generatedToken(registry, filename, originsOf);
+  const current = location.coordinate;
+  const token =
+    current &&
+    selected &&
+    !hasGeneratedToken(registry, filename, current, originsOf)
+      ? selected
+      : current;
+  const assigned = selected ? filename : undefined;
+  if (location.filename === assigned && token === current) return;
+  remember?.(location);
+  location.filename = assigned;
+  location.coordinate = token;
+}
+
+function localFilename(path, filename) {
+  return path?.from !== undefined && path.from === filename
+    ? path.local
+    : filename;
+}
+
+function localCoordinates(path, coordinates) {
+  if (!path?.local) return coordinates;
+  return {
+    line: coordinates.line,
+    column: coordinates.column,
+    filename: localFilename(path, coordinates.filename),
+  };
 }
 
 // Rewriting a Filter can replace the coordinate inherited at parse time.
@@ -259,7 +298,13 @@ function inheritGeneratedLocation(origin, node, role) {
   if (physicalLocations.has(origin))
     rememberPhysicalLocation(node, physicalLocations.get(origin));
   const token = coordinateToken(origin, role);
-  if (token) rememberGeneratedLocation(node, token);
+  if (token)
+    rememberGeneratedLocation(
+      node,
+      token,
+      Object.getOwnPropertyDescriptor(node, 'filename')?.value ??
+        generatedLocations.get(origin)?.filename,
+    );
 }
 
 // A compiler-selected map can belong to a Block or identify a declaration
@@ -271,6 +316,11 @@ function bindGeneratedSource(block, registry, remember) {
   if (!location) generatedLocations.set(block, (location = {}));
   remember?.(location);
   location.token = token;
+  if (token)
+    location.filename = Object.getOwnPropertyDescriptor(
+      block,
+      'filename',
+    )?.value;
   location.binding = new WeakSet([registry]);
 }
 
@@ -1015,15 +1065,26 @@ function trackCarriers(
   // source. Its own coordinates and the default for its children are
   // independent. Follow only the publishers on this occurrence's path.
   const coordinates = new WeakMap();
+  let relocated = false;
   function childPath(record, role, parent, fields, own) {
     if (serializationRoots.has(record)) return serializationRoots.get(record);
     const path = scopePath(record, role, parent?.scope || parent, fields, own);
     if (!path || path.waiting) return path;
     const token = coordinateToken(record, role);
     const physical = physicalLocations.get(record);
-    if (token ? !path.outer : !physical) return path;
+    const assigned = token && generatedLocations.get(record)?.filename;
+    if (token) {
+      // A single publisher with this exact registration needs no name
+      // lookup. Leave its coordinate and origin providers lazy.
+      if (
+        !path.outer &&
+        (!assigned ||
+          generatedEntries.get(path.registry)?.get(assigned) === token)
+      )
+        return path;
+    } else if (!physical) return path;
     const key = read(record, 'filename', fields);
-    let registry;
+    let registry, local;
     if (!token) {
       if (
         key !== physical ||
@@ -1041,15 +1102,38 @@ function trackCarriers(
           registry = outer.registry;
           break;
         }
+        if (assigned && assigned === key) {
+          const names = registrationNames(outer.registry, token);
+          if (
+            names.length === 1 &&
+            hasGeneratedToken(outer.registry, names[0], token, readOrigins)
+          ) {
+            registry = outer.registry;
+            local = names[0];
+            break;
+          }
+        }
         if (!registry && isGeneratedFilename(outer.registry, key, readOrigins))
           registry = outer.registry;
       }
-      if (!registry || registry === path.registry) return path;
+      if (!registry || (registry === path.registry && !local)) return path;
     }
-    coordinates.set(record, registry);
     const frames = (path.frames ??= new WeakMap());
     if (!frames.has(registry)) frames.set(registry, {registry, scope: path});
-    return frames.get(registry);
+    let frame = frames.get(registry);
+    if (local) {
+      // The selected filename belongs only to this occurrence. Its children
+      // still inherit the enclosing scope, including any physical homonym.
+      const locals = (frame.locals ??= new Map());
+      if (!locals.has(local)) locals.set(local, new Map());
+      const matches = locals.get(local);
+      if (!matches.has(key))
+        matches.set(key, {registry, scope: path, from: key, local});
+      frame = matches.get(key);
+      relocated = true;
+    }
+    coordinates.set(record, frame);
+    return frame;
   }
   // Share ordinary paths within a scope. A generated Block also retains
   // the accepted fields a declaration can use to identify its publisher.
@@ -1138,13 +1222,16 @@ function trackCarriers(
   return {
     registries,
     coordinates,
+    get relocated() {
+      return relocated;
+    },
     inheritPath(record, origin) {
       const path = paths.get(origin);
       if (path) serializationRoots.set(record, path);
     },
     coordinateSource(record) {
       const path = paths.get(record);
-      return path?.scope ? path.registry : undefined;
+      return path?.scope ? path : undefined;
     },
     isolated,
     document,
@@ -1200,7 +1287,7 @@ function trackCarriers(
     requireRegistration,
     waitingFor: (record) => paths.get(record)?.waiting,
     pathFor,
-    atFailure: (frame, fields) => framePath(frame, fields)?.registry,
+    atFailure: framePath,
     synchronize,
     get owners() {
       synchronize();
@@ -1274,7 +1361,7 @@ function trackCarriers(
             published.set(registry, own);
           }
         }
-        yield [entry, carrier];
+        yield [entry, carrier, path];
         const children = entry.reused
           ? entry.reusedFrom?.children
           : entry.children;
@@ -1336,12 +1423,13 @@ function trackCarriers(
         if (!frame.type || frame.node !== parent) continue;
         const path = framePath(frame, fields);
         const role = references.has(record) ? 'Mixin' : 'Block';
-        return pathFor(record, role, path, fields)?.registry;
+        return pathFor(record, role, path, fields);
       }
       const role = references.has(record) ? 'Mixin' : 'Block';
       return (
-        pathFor(record, role, paths.get(parent), fields)?.registry ||
-        owners.get(parent || record)
+        pathFor(record, role, paths.get(parent), fields) || {
+          registry: owners.get(parent || record),
+        }
       );
     },
   };
@@ -1642,7 +1730,11 @@ function trackLocations(
       }
       release(entry);
       const carrier = carriers.owners.get(record);
-      reserve(entry, filenameOf(entry), carrier || options.sources);
+      reserve(
+        entry,
+        localFilename(carriers.coordinateSource(record), filenameOf(entry)),
+        carrier || options.sources,
+      );
       if (scalar) {
         reserve(
           entry,
@@ -1799,8 +1891,9 @@ function trackLocations(
       return carriers.owners;
     },
     roots: carriers.roots,
-    coordinateSource(record) {
-      return carriers.coordinateSource(record);
+    coordinateSource: carriers.coordinateSource,
+    localFilename(record, name) {
+      return localFilename(carriers.coordinateSource(record), name);
     },
     // Generated declarations receive their source binding after validation.
     bindDeclaration(record, registry) {
@@ -1988,6 +2081,17 @@ function trackLocations(
       return token;
     },
     location,
+    atPath(coordinates, path) {
+      return location(localCoordinates(path, coordinates), path?.registry);
+    },
+    atRecord(record, coordinates, fallback) {
+      return location(
+        localCoordinates(carriers.coordinateSource(record), coordinates),
+        carriers.owners.get(record),
+        undefined,
+        fallback,
+      );
+    },
     preflight(record, coordinates, parent, fields, prepare, project) {
       return location(coordinates, undefined, () => {
         // Without a field cache the walker defers these getters until a
@@ -2001,10 +2105,12 @@ function trackLocations(
         if (registryKey in record && !carriers.roots.has(record))
           add(record, read(record, 'type', fields), parent, fields, !prepare);
         const last = prepare?.();
-        const carrier = carriers.atCharge(record, parent, last, fields);
+        const path = carriers.atCharge(record, parent, last, fields);
+        const carrier = path?.registry;
+        if (project) coordinates = project(coordinates, carrier);
         return {
           carrier,
-          coordinates: project ? project(coordinates, carrier) : coordinates,
+          coordinates: localCoordinates(path, coordinates),
         };
       });
     },
@@ -2506,6 +2612,8 @@ module.exports = {
   remapScalarBody,
   rememberFilterInput,
   rememberGeneratedLocation,
+  localFilename,
+  projectLocation,
   rememberPhysicalLocation,
   reserveFilename,
   savedScalarBody,

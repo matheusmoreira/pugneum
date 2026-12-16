@@ -4,6 +4,8 @@ const makeError = require('pugneum-error');
 const {
   declarationUse,
   sourceContext,
+  localFilename,
+  projectLocation,
   sourceOrigin,
   remapScalarBody,
 } = require('pugneum-error/source-registry');
@@ -137,7 +139,8 @@ class MixinExpander {
   at(node, site) {
     const original = this.ownership.sharedFilenames?.get(node);
     if (original === undefined) return node;
-    const filename = this.names(site)?.get(original) ?? original;
+    const local = localFilename(site, original);
+    const filename = this.names(site)?.get(local) ?? local;
     return filename === node.filename ? node : at(node, {}, filename);
   }
 
@@ -145,6 +148,7 @@ class MixinExpander {
     const location = this.at(node, site);
     if (location !== node) node.filename = location.filename;
     if (!this.ownership.sharedFilenames?.has(node)) return;
+    projectLocation(node, node.filename, this.ownership.sources);
     if (role === 'Text' && site) remapScalarBody(node, this.names(site));
   }
 

@@ -404,7 +404,7 @@ function prepareLink(ast, options, resolveOnly = false) {
     {readOrigins},
   );
   carriers.add(ast, 'Block');
-  let failedCarrier, lastOccurrence;
+  let failedPath, lastOccurrence;
   function composeSources(failed, carrier, charge = false) {
     if (!carriers.registries.size) return;
     const {
@@ -414,11 +414,11 @@ function prepareLink(ast, options, resolveOnly = false) {
     } = sourceRegistry.trackFilenames(options.sources, readOrigins);
     const reserve = (name, registry) =>
       reserveName(name, registry || options.sources);
-    function reserveOccurrence(entry, registry) {
+    function reserveOccurrence(entry, registry, path) {
       // Ownership copies keep the record's first accepted filename. An alias
       // can also supply a different filename for this attachment's diagnostics.
       const owned = readField(entry.node, 'filename', fields);
-      reserve(owned, registry);
+      reserve(sourceRegistry.localFilename(path, owned), registry);
       const input = sourceRegistry.filterInputLocation(
         entry.node,
         entry.type,
@@ -428,12 +428,15 @@ function prepareLink(ast, options, resolveOnly = false) {
       );
       if (input) reserve(input.filename, input.carrier);
       if (entry.coordinates?.filename !== owned)
-        reserve(entry.coordinates?.filename, registry);
+        reserve(
+          sourceRegistry.localFilename(path, entry.coordinates?.filename),
+          registry,
+        );
     }
     reserve(options.filename, carriers.owners.get(ast));
     const occurrences = carriers.occurrences(templates);
-    for (const [entry, registry] of occurrences) {
-      reserveOccurrence(entry, registry);
+    for (const [entry, registry, path] of occurrences) {
+      reserveOccurrence(entry, registry, path);
       if (charge) {
         let location;
         const coordinates = entry.coordinates;
@@ -441,8 +444,7 @@ function prepareLink(ast, options, resolveOnly = false) {
           if (!location) {
             // The context only requests this location for a charge that will
             // throw. Finish reserving accepted names without charging again.
-            for (const [other, carrier] of occurrences)
-              reserveOccurrence(other, carrier);
+            for (const other of occurrences) reserveOccurrence(...other);
             const view = sourceRegistry.compose(
               carriers.registries,
               options.sources,
@@ -450,7 +452,10 @@ function prepareLink(ast, options, resolveOnly = false) {
               active,
               readOrigins,
             );
-            const original = coordinates.filename;
+            const original = sourceRegistry.localFilename(
+              path,
+              coordinates.filename,
+            );
             location = diagnostics.context(
               {
                 ...coordinates,
@@ -499,11 +504,12 @@ function prepareLink(ast, options, resolveOnly = false) {
       if (retainedSources in record)
         carriers.add(record, readField(record, 'type', fields), parent);
       carriers.synchronize(true);
-      const carrier = carriers.atCharge(record, parent, lastOccurrence);
-      const composed = composeSources(coordinates, carrier);
+      const path = carriers.atCharge(record, parent, lastOccurrence);
+      const carrier = path?.registry;
+      const original = sourceRegistry.localFilename(path, coordinates.filename);
+      const composed = composeSources({filename: original}, carrier);
       const filename =
-        composed?.carrierNames.get(carrier)?.get(coordinates.filename) ??
-        coordinates.filename;
+        composed?.carrierNames.get(carrier)?.get(original) ?? original;
       location = diagnostics.context(
         {...coordinates, filename},
         diagnosticSources(normalized),
@@ -536,7 +542,7 @@ function prepareLink(ast, options, resolveOnly = false) {
         },
         invalid(failure, entry) {
           carriers.synchronize(true);
-          failedCarrier = carriers.atFailure(entry);
+          failedPath = carriers.atFailure(entry);
         },
         add(record, role, parent) {
           carriers.add(record, role, parent);
@@ -587,7 +593,7 @@ function prepareLink(ast, options, resolveOnly = false) {
       ownership.sources = composed.sources;
       for (const registry of composed.registryCopies.values())
         sourceRegistries.add(registry);
-      if (composed.carrierNames.size)
+      if (composed.carrierNames.size || carriers.relocated)
         ownership.carrierNames = composed.carrierNames;
       if (!carriers.owners.get(ast)) {
         if (!fields.has(ast)) fields.set(ast, new Map());
@@ -597,11 +603,12 @@ function prepareLink(ast, options, resolveOnly = false) {
     normalized[Symbol.for('pugneum.linkerOwnership')] = ownership;
   } catch (failure) {
     if (!failure || failure.code !== 'INVALID_AST') throw failure;
-    const composed = composeSources(failure, failedCarrier);
-    const name = composed?.carrierNames
-      .get(failedCarrier)
-      ?.get(failure.filename);
-    if (name) {
+    const original = sourceRegistry.localFilename(failedPath, failure.filename);
+    const composed = composeSources({filename: original}, failedPath?.registry);
+    const name =
+      composed?.carrierNames.get(failedPath?.registry)?.get(original) ??
+      original;
+    if (name && name !== failure.filename) {
       failure.filename = name;
       failure.inheritLocation({});
     }

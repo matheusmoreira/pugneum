@@ -4,6 +4,8 @@ const {
   hasSourceBinding,
   inheritAuthoredInputs,
   isGeneratedBinding,
+  localFilename,
+  projectLocation,
   publishAuthoredInput,
   remapScalarBody,
 } = require('pugneum-error/source-registry');
@@ -110,8 +112,8 @@ function syntaxOwnership(roles, fields, shared, sourceRegistries) {
     recordCopy(source, copy) {
       if (types.has(source)) types.set(copy, types.get(source));
       if (sourceRegistries.has(source)) sourceRegistries.add(copy);
-      const registry = ownership.coordinateSources?.get(source);
-      if (registry) ownership.coordinateSources.set(copy, registry);
+      const coordinate = ownership.coordinateSources?.get(source);
+      if (coordinate) ownership.coordinateSources.set(copy, coordinate);
       const template = ownership.templates?.get(source);
       if (template) ownership.templates.set(copy, template);
     },
@@ -554,7 +556,11 @@ function cloneAst(
     },
     copied(source, copy) {
       ownership.recordCopy(source, copy);
-      if (carriers && carrierNames.has(ownership.coordinateSources.get(source)))
+      const coordinate = ownership.coordinateSources?.get(source);
+      if (
+        carriers &&
+        (carrierNames.has(coordinate?.registry) || coordinate?.local)
+      )
         remap = true;
       if (ownership.shared.has(source)) ownership.shared.add(copy);
       if (
@@ -626,7 +632,9 @@ function cloneAst(
               ? entry.parent.names
               : inheritedNames;
           const coordinate = ownership.coordinateSources.get(record);
-          const names = coordinate ? carrierNames.get(coordinate) : entry.names;
+          const names = coordinate
+            ? carrierNames.get(coordinate.registry)
+            : entry.names;
           if (
             !deferDependencies &&
             (entry.parent?.shared || ownership.shared.has(record))
@@ -639,9 +647,10 @@ function cloneAst(
             filenames.set(record, record.filename);
             return;
           }
-          if (names?.has(record.filename)) {
-            record.filename = names.get(record.filename);
-          }
+          const local = localFilename(coordinate, record.filename);
+          const filename = names?.get(local) ?? local;
+          if (filename !== record.filename) record.filename = filename;
+          projectLocation(record, filename, ownership.sources);
           if (!names) return;
           const dependency = ownership.dependencies.get(record);
           if (dependency) dependency.names = names;

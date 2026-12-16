@@ -99,8 +99,12 @@ function reserveOccurrenceFilenames(
   const seen = new WeakMap();
   const compatible = new Map();
   const pending = [];
-  function reserve(entry, carrier) {
-    locations.reserve(entry.coordinates?.filename, carrier);
+  function reserve(entry, path) {
+    const carrier = path?.registry;
+    locations.reserve(
+      sourceRegistry.localFilename(path, entry.coordinates?.filename),
+      carrier,
+    );
     const input = sourceRegistry.filterInputLocation(
       entry.node,
       entry.type,
@@ -144,7 +148,7 @@ function reserveOccurrenceFilenames(
       fields,
     );
     entry.carrier = entry.sourcePath?.registry;
-    reserve(entry, entry.carrier);
+    reserve(entry, entry.sourcePath);
   }
   // A skipped subtree can turn a generated filename into an authored spelling
   // in a different physical source. Only that additional work consumes budget.
@@ -157,15 +161,14 @@ function reserveOccurrenceFilenames(
     function observe(child) {
       const current = locations.pathFor(child.node, child.type, path, fields);
       if (current === child.sourcePath) return;
-      const carrier = current?.registry;
       if (compilation)
         compilation.charge(
           'astNodes',
           1,
-          locations.location(child.coordinates || {}, carrier),
+          locations.atPath(child.coordinates || {}, current),
           'collecting AST source contexts',
         );
-      reserve(child, carrier);
+      reserve(child, current);
       revisit(child, current);
     }
     for (const child of Object.values(expanded.children)) {
@@ -266,7 +269,7 @@ class Compiler {
       options.warnings === undefined ? [] : options.warnings,
     );
     this.callStack = [];
-    let failedCarrier;
+    let failedPath;
     try {
       walk.validate(node, {
         compilationContext: this.compilation,
@@ -283,7 +286,7 @@ class Compiler {
             this.locations.add(record, role, parent, this.fields, false),
           occurrence,
           invalid: (_, frame) => {
-            failedCarrier = this.locations.atFailure(frame, this.fields);
+            failedPath = this.locations.atFailure(frame, this.fields);
           },
         },
         maxDepth: walk.MAX_AST_DEPTH,
@@ -294,7 +297,7 @@ class Compiler {
     } catch (failure) {
       if (!failure || failure.code !== 'INVALID_AST') throw failure;
       reserve();
-      const location = this.locations.location(failure, failedCarrier);
+      const location = this.locations.atPath(failure, failedPath);
       if (
         failure.kind === 'shape' &&
         ((failure.nodeType === 'Tag' && failure.field === 'name') ||
@@ -321,7 +324,7 @@ class Compiler {
   }
 
   locate(site = this.currentSite) {
-    return this.locations.location(site.occurrence.coordinates, site.carrier);
+    return this.locations.atPath(site.occurrence.coordinates, site.sourcePath);
   }
 
   error(code, message, site) {

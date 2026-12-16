@@ -499,11 +499,24 @@ function rootSourceProjection(state) {
         entry.incoming = incoming;
         // Moving a generated record across a scope keeps its coordinates
         // with the original source. This does not change its child scope.
-        const provider = locations.coordinateSource(node) || incoming;
+        const path = locations.coordinateSource(node);
+        const provider = path?.registry || incoming;
         if (provider !== retained && provider !== options.sources) continue;
         const names = view.carrierNames?.get(provider);
-        const filename = names?.get(coordinates?.filename);
-        remap(node, 'filename', filename, context);
+        const local = sourceRegistries.localFilename(
+          path,
+          coordinates?.filename,
+        );
+        const filename = names?.get(local) ?? local;
+        if (filename !== coordinates?.filename) {
+          remap(node, 'filename', filename, context);
+        }
+        sourceRegistries.projectLocation(
+          node,
+          filename,
+          view.sources,
+          (location) => rememberNode(location, context),
+        );
         if (type === 'Block') {
           const remember = (location) => rememberNode(location, context);
           if (sourceRegistries.isGeneratedBinding(node, incoming))
@@ -767,7 +780,7 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   const accepted = locations.readOrigins(current);
   const carrier = locations.owners.get(invocation);
   const input = locations.input(invocation);
-  const inputFilename = input.filename;
+  const inputFilename = locations.localFilename(invocation, input.filename);
   const retained = locations.sources(inputFilename, carrier).sources;
   const retainedOrigins = locations.readOrigins(retained);
   const inputOrigins = retainedOrigins || accepted || Object.create(null);
@@ -846,12 +859,7 @@ function nodeLocation(node, options, missingSource) {
   const locations = options?.[filterLocations];
   const coordinates = nodeCoordinates(locations ? locations.input(node) : node);
   return locations
-    ? locations.location(
-        coordinates,
-        locations.owners.get(node),
-        undefined,
-        missingSource,
-      )
+    ? locations.atRecord(node, coordinates, missingSource)
     : coordinates;
 }
 
@@ -926,7 +934,8 @@ function createFilterContext(node, options, context, input, serialized) {
       if (start !== undefined) {
         owner = locations.inputOwner(start);
         coordinates = nodeCoordinates(view(start));
-        filename = coordinates.filename;
+        filename = locations.localFilename(start, coordinates.filename);
+        coordinates.filename = filename;
         if (filename) inputToken = locations.inputToken(filename, owner);
         if (filename && !inputToken && owner === invocationOwner)
           authoredToken = locations.authoredInputToken(filename, owner);
@@ -936,7 +945,8 @@ function createFilterContext(node, options, context, input, serialized) {
       // One callback reads each publisher and local key once, regardless
       // of how many identity filters the input has passed through.
       body = Object.freeze(
-        owner === invocationOwner && filename === (filter.filename || '')
+        owner === invocationOwner &&
+          filename === locations.localFilename(node, filter.filename || '')
           ? {
               filename: invocation.filename,
               line: coordinates.line,
@@ -1314,7 +1324,11 @@ function applyFilterResult(
       for (const [record, role] of candidate.records) {
         if (role !== 'Mixin' || record.call) {
           if (role !== 'MixinParameter')
-            sourceRegistries.rememberGeneratedLocation(record, generated.token);
+            sourceRegistries.rememberGeneratedLocation(
+              record,
+              generated.token,
+              generated.filename,
+            );
           continue;
         }
         Object.defineProperty(record, sourceRegistry, {
@@ -2185,7 +2199,7 @@ function serializeFilterBody(node, invocation, options, context, mixinContext) {
     },
   );
   function location(record) {
-    return locations.location(record, locations.owners.get(record));
+    return locations.atRecord(record, record);
   }
   if (externalContext) {
     throw error(

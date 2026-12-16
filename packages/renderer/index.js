@@ -61,8 +61,14 @@ function validate(node, options, compilation) {
   }
 }
 
-function render(ast, options) {
-  options ||= {};
+function render(ast, options = {}) {
+  if (
+    options === null ||
+    typeof options !== 'object' ||
+    Array.isArray(options)
+  ) {
+    throw new TypeError('options must be an object (non-null and non-array)');
+  }
   const compilation = makeError.getCompilationContext(options);
   validate(ast, options, compilation);
 

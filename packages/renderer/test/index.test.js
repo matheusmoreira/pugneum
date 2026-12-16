@@ -1171,6 +1171,13 @@ describe('aggregate compilation limits', () => {
     assert.equal(shared.snapshot().used.outputBytes, 6);
   });
 
+  test('the standalone renderer requires an options object when supplied', () => {
+    const ast = block([text('ok')]);
+    assert.equal(render(ast), 'ok');
+    for (const options of [null, false, 0, 'oops', [], () => {}])
+      assert.throws(() => render(ast, options), TypeError);
+  });
+
   test('compilation limits use the provided options', () => {
     for (const inherited of [false, true]) {
       const context = require('pugneum-error').createCompilationContext({

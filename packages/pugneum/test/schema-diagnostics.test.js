@@ -216,7 +216,7 @@ test('slot discovery preserves caller sources across transparent blocks and repe
   }
 });
 
-test('private syntax scopes participate in preflight display name allocation', () => {
+test('generated fragments participate in preflight display name allocation', () => {
   const options = {filename: 'host.pg'};
   const parsed = (text, filename) => parse(lex(text, {filename}), {filename});
   for (const collision of [true, false]) {
@@ -226,16 +226,18 @@ test('private syntax scopes participate in preflight display name allocation', (
       gen: {type: 'pugneum', filter: () => source},
       other: {type: 'pugneum', filter: () => 'p Other'},
     });
-    const [item, other] = second.nodes.splice(0);
+    const other = second.nodes.pop();
+    const item = second.nodes[0];
     const key = item.filename;
     if (collision) item.nodes.unshift(parsed('p Fresh', other.filename));
     const original = Object.getOwnPropertyDescriptors(item);
-    const reuse = parsed(':reuse', options.filename).nodes[0];
-    second.nodes.push(reuse);
+    const probe = parsed(':probe', options.filename).nodes[0];
+    second.nodes.unshift(probe);
     const doc = {type: 'Block', nodes: [first, second]};
-    const filters = {reuse: {type: 'syntax', filter: () => [item]}};
+    const filters = {probe: {type: 'text', filter: () => ''}};
     const frame = {filename: key + ' [fragment 2]', source, line: 1, column: 1};
-    const charges = collision ? [34, 35, 79, 105] : [27, 28, 50];
+    // Visit the generated Block during preflight and the image before and after filtering.
+    const charges = collision ? [16, 25, 41, 67] : [16, 18, 30, 49];
     for (const astNodes of charges) {
       assert.throws(
         () => filter(doc, filters, {compilationLimits: {astNodes}}),
@@ -246,7 +248,7 @@ test('private syntax scopes participate in preflight display name allocation', (
         },
         String(astNodes),
       );
-      assert.equal(reuse.type, 'Filter');
+      assert.equal(probe.type, 'Filter');
       assert.deepEqual(Object.getOwnPropertyDescriptors(item), original);
       assert.equal(item.nodes.at(-1).filename, key);
     }
@@ -259,26 +261,28 @@ test('private syntax scopes participate in preflight display name allocation', (
   }
 });
 
-test('preflight and traversal agree on the source of returned syntax', () => {
+test('preflight and traversal agree on the source of composed fragments', () => {
   const opts = {filename: 'host.pg'};
-  for (const kind of ['attached', 'returning', 'independent']) {
+  for (const kind of ['attached', 'copy', 'independent']) {
     const source = 'img(src=x)';
-    const second = generatedFragment(source);
-    const key = second.nodes[0].filename;
-    const detached = kind === 'attached' ? undefined : second.nodes.pop();
-    const doc = link.assemble({
-      type: 'Block',
-      nodes: [generatedFragment('p Other'), second],
-    });
-    const slot = doc.nodes[1];
+    const first = generatedFragment('p Other');
+    const key = first.nodes[0].filename;
     const independent = kind === 'independent';
-    const output = independent
-      ? generatedFragment('img(src=y)').nodes.pop()
-      : detached ?? slot.nodes.pop();
+    const second = independent
+      ? {
+          type: 'Block',
+          nodes: [parse(lex(source, {filename: key}), {filename: key})],
+        }
+      : generatedFragment(source);
+    const assembled = link.assemble({type: 'Block', nodes: [first, second]});
+    const doc =
+      kind === 'copy' ? walk(assembled, null, {clone: true}) : assembled;
+    const slot = doc.nodes[1];
+    const output = slot.nodes[0];
     const original = output.filename;
-    const invocation = parse(lex(':reuse', opts), opts).nodes[0];
-    slot.nodes.push(invocation);
-    const filters = {reuse: {type: 'syntax', filter: () => [output]}};
+    const invocation = parse(lex(':probe', opts), opts).nodes[0];
+    slot.nodes.unshift(invocation);
+    const filters = {probe: {type: 'text', filter: () => ''}};
     const frame = {
       filename: independent ? key : key + ' [fragment 2]',
       source: independent ? '' : source,
@@ -286,11 +290,11 @@ test('preflight and traversal agree on the source of returned syntax', () => {
       column: 1,
     };
     for (const [astNodes, msg] of [
-      // Entering the returned Block, reading its list and visiting the image.
-      [25, /validating AST nodes/],
-      [26, /validating AST collection entries/],
-      [27, /validating AST nodes/],
-      [49, /applying filters to AST nodes/],
+      // The same image is charged during both validations and traversal.
+      [18, /validating AST nodes/],
+      [19, /validating AST collection entries/],
+      [30, /applying filters to AST nodes/],
+      [49, /validating AST nodes/],
     ]) {
       assert.throws(
         () => filter(doc, filters, {compilationLimits: {astNodes}}),
@@ -1368,36 +1372,29 @@ test('retained comment content follows the selected slot even when unbuffered', 
   }
 });
 
-test('each call owns the given body retained by a syntax filter comment', () => {
+test('each call owns the given body retained by a comment after filtering', () => {
   for (const buffer of [true, false])
     for (const supplied of [false, true])
       for (const calls of [1, 2]) {
         const source =
-          'mixin box\n  :note\n  p Hello' +
+          'mixin box\n  p Hello' +
           ('\n+box' + (supplied ? '\n  block slot' : '')).repeat(calls);
-        const filters = {
-          note: {
-            type: 'syntax',
-            filter: () => [
-              {
-                type: 'BlockComment',
-                val: '',
-                buffer,
-                block: parse(lex('given slot\n  i hidden'), {
-                  mixinContext: ['def'],
-                }),
-              },
-            ],
-          },
-        };
+        const doc = parse(lex(source));
+        doc.nodes[0].block.nodes.unshift({
+          type: 'BlockComment',
+          val: '',
+          buffer,
+          block: parse(lex('given slot\n  :content'), {
+            mixinContext: ['def'],
+          }),
+        });
+        filter(doc, {content: {type: 'pugneum', filter: () => 'i hidden'}});
         const comment = buffer
           ? '<!--' + (supplied ? '<i>hidden</i>' : '') + '-->'
           : '';
         const expected = (comment + '<p>Hello</p>').repeat(calls);
-        const doc = filter(parse(lex(source)), filters);
         walk.validate(doc, {allowAliases: false});
         assert.equal(render(doc), expected);
-        assert.equal(pg.render(source, {filters, warnings: []}), expected);
         for (const stage of [link, link.resolve]) {
           const result = stage(doc);
           walk.validate(result, {allowAliases: false});

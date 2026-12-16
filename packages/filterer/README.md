@@ -222,11 +222,17 @@ later pass since the compiler can replace it. Application metadata keeps its
 own references. Use the callback's third argument for source locations while
 filtering.
 
-`link.resolve` and the renderer read retained sources automatically. Explicit
-downstream `options.sources` entries override retained entries, including
-nonenumerable own filename keys and explicit empty strings. Registry
-accessors retain their original receiver and run only when needed. The
-loader still records the source text of included files.
+`link.resolve` and the renderer read retained sources automatically. A file
+recorded by the loader always keeps its filename. If that name is also in
+use for generated output, the compiler assigns the generated text a separate
+name. This applies even when an earlier render loaded the file or a nested
+render uses its callback's filename.
+
+To replace a diagnostic excerpt deliberately, pass a plain `options.sources`
+map to the next stage with the generated filename as an own key. Explicit
+empty strings and nonenumerable keys work too. Registry accessors retain
+their original receiver and run only when needed. Changing an excerpt
+leaves the compiled template and its rendered output unchanged.
 
 ### Nested and binary filters
 

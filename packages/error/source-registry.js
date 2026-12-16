@@ -1356,7 +1356,6 @@ function trackLocations(
   const exposed = new WeakSet();
   const generated = new Set();
   const initialPublication = publications.get(overlay);
-  const initialPhysical = new Set(physicalNames(overlay) || []);
   let view, registryCount, outputRegistry, revision;
   let indexedRegistry, indexedRevision;
 
@@ -1421,12 +1420,6 @@ function trackLocations(
   }
 
   function* authoredNames() {
-    // An explicit input at entry can override an existing coordinate.
-    // Later physical inputs from a nested loader need their own names,
-    // even if the generated coordinate came from a previous pass.
-    if (publications.get(overlay) !== initialPublication)
-      for (const filename of physicalNames(overlay) || [])
-        if (!initialPhysical.has(filename)) yield filename;
     for (const filename of ownersByName.keys())
       if (hasAuthoredOwner(filename)) yield filename;
   }
@@ -1980,27 +1973,28 @@ function allocateNames(
     return (
       overlay &&
       Object.hasOwn(overlay, name) &&
+      !hasPhysicalSource(overlay, name) &&
       (!registries.has(overlay) ||
         (active && !active.has(name)) ||
-        hasPhysicalSource(overlay, name) ||
         !overlayOrigins ||
         !Object.hasOwn(overlayOrigins, name))
     );
   }
-  for (const registry of registries) {
-    for (const name of physicalNames(registry) || [])
-      if (!isOverride(name)) authored.add(name);
-  }
-  // A marker without text still reserves its physical name for diagnostics.
-  for (const name of physicalNames(overlay) || [])
-    if (!Object.hasOwn(overlay, name)) authored.add(name);
+  // A loaded file always owns its name, even without text or when its
+  // map is supplied as a diagnostic overlay. Only plain entries can
+  // replace the excerpt of an existing generated coordinate.
+  for (const registry of registries)
+    for (const name of physicalNames(registry) || []) authored.add(name);
+  for (const name of physicalNames(overlay) || []) authored.add(name);
   const terminals = new Set();
   if (overlay && !registries.has(overlay))
     reserveAuthoredOrigins(terminals, overlay, overlayOrigins);
-  // A physical input can override a known coordinate. It cannot supply
-  // a free spelling for a new allocation, including a name returned to
-  // a callback and then claimed by a nested loader.
-  const reserved = new Set(physicalNames(overlay) || []);
+  // A retained overlay can already hold a generated output under a
+  // suffix. Allocate new names outside that set as well. Plain text
+  // overrides still address the chosen spelling.
+  const reserved = new Set(
+    overlayOrigins ? Object.getOwnPropertyNames(overlayOrigins) : [],
+  );
   const occupied = new Set();
   const carriers = [];
   for (const registry of registries) {
@@ -2074,7 +2068,7 @@ function allocateNames(
 
   // Each accepted filename can be overridden independently, even after an
   // earlier override made two entries equal. At one spelling, the overlay
-  // supplies a single descriptor. Only a physical file replaces its origin.
+  // supplies a single descriptor and preserves the generated origin.
   function providerFor(entry) {
     const {group, key, retained, prior} = entry;
     const wasSuffix = key !== group.base;
@@ -2082,11 +2076,7 @@ function allocateNames(
       const overrides = (group.overrides ??= new Map());
       if (!overrides.has(key)) overrides.set(key, new Map());
       const origins = overrides.get(key);
-      const origin = hasPhysicalSource(overlay, key)
-        ? key
-        : prior
-        ? identify(prior, 'original')
-        : entry.origin;
+      const origin = prior ? identify(prior, 'original') : entry.origin;
       if (!origins.has(origin)) origins.set(origin, {wasSuffix, override: key});
       return origins.get(origin);
     }

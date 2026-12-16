@@ -27,143 +27,97 @@ test('ownership follows schema roles without reading record type metadata', () =
   assert.equal(applyFilters(ast), ast);
 });
 
-test('syntax provenance follows real roles and owns immutable generated records', () => {
+test('filtering preserves application metadata and locates generated references', () => {
   const options = {
     filename: 'entry.pg',
     source: 'p first\n:emit',
     warnings: [],
   };
-  const sourceAst = () => parseSource(options.source, options);
-  const meta = [{symbol: 'custom'}];
-  const text = {
-    type: 'Text',
-    val: 'ok',
-    attrs: {custom: true},
-    definitions: meta,
-  };
-  const input = sourceAst();
-  input.metadata = meta;
+  const input = parseSource(options.source, options);
+  const metadata = Object.freeze([{symbol: 'custom'}]);
+  input.metadata = metadata;
+  const text = input.nodes[0].block.nodes[0];
+  text.attrs = {custom: true};
+  text.definitions = metadata;
+  const marker = Symbol('metadata');
+  const invocation = input.nodes[1];
+  Object.defineProperty(invocation, marker, {value: metadata});
   const output = applyFilters(
     input,
-    {emit: {type: 'syntax', filter: () => [text]}},
+    {emit: {type: 'pugneum', filter: () => '| ok'}},
     options,
   );
-  assert.deepEqual(meta, [{symbol: 'custom'}]);
-  assert.equal(output.nodes[1].nodes[0], text);
-  assert.equal(render(link.resolve(output, options)), '<p>first</p>ok');
-
-  const marker = Symbol('metadata');
-  const attr = Object.freeze({name: 'title', val: 'literal'});
-  const tag = {
-    type: 'Tag',
-    name: 'img',
-    attrs: [attr],
-    block: {type: 'Block', nodes: []},
-  };
-  const metadata = Object.freeze({attr, tag});
-  Object.defineProperty(tag, marker, {value: metadata});
-  Object.freeze(tag);
-  const immutable = applyFilters(
-    sourceAst(),
-    {emit: {type: 'syntax', filter: () => [tag]}},
-    options,
-  ).nodes[1].nodes[0];
-  assert.notEqual(immutable, tag);
-  assert.equal(immutable.filename, 'entry.pg');
-  assert.equal(immutable.line, 2);
-  assert.equal(immutable.attrs[0].column, 1);
-  assert.equal(immutable[marker].attr, immutable.attrs[0]);
-  assert.equal(immutable[marker].tag, immutable);
-  assert.ok(Object.isFrozen(immutable[marker]));
+  assert.deepEqual(metadata, [{symbol: 'custom'}]);
+  assert.equal(text.definitions, metadata);
+  assert.equal(output.nodes[1], invocation);
+  assert.equal(invocation[marker], metadata);
   assert.equal(
-    Object.getOwnPropertyDescriptor(immutable, marker).configurable,
+    Object.getOwnPropertyDescriptor(invocation, marker).configurable,
     false,
   );
-  assert.equal(Object.hasOwn(tag, 'filename'), false);
-  assert.equal(Object.hasOwn(attr, 'line'), false);
-  const missing = Object.preventExtensions({
-    type: 'ReferenceLink',
-    name: 'missing',
-    attrs: [],
-    block: {type: 'Block', nodes: []},
-  });
-  assert.throws(
-    () =>
-      link.resolve(
-        applyFilters(
-          sourceAst(),
-          {emit: {type: 'syntax', filter: () => [missing]}},
-          options,
-        ),
-        options,
-      ),
-    {
-      code: 'PUGNEUM:UNDEFINED_REFERENCE',
-      filename: 'entry.pg',
-      line: 2,
-      column: 1,
-    },
+  assert.equal(render(link.resolve(output, options)), '<p>first</p>ok');
+
+  const generated = 'p first\np @[missing]';
+  const invalid = applyFilters(
+    parseSource(options.source, options),
+    {emit: {type: 'pugneum', filter: () => generated}},
+    options,
   );
+  assert.throws(() => link.resolve(invalid, options), {
+    code: 'PUGNEUM:UNDEFINED_REFERENCE',
+    filename: '<filter emit output #1 from entry.pg:2:1>',
+    source: generated,
+    line: 2,
+    column: 3,
+  });
 });
 
-test('assembled and generated invocations own rewrite destinations without reading them', () => {
-  for (const type of ['text', 'html', 'syntax', 'pugneum', 'include']) {
+test('assembled invocations own rewrite destinations without reading them', () => {
+  for (const type of ['text', 'html', 'pugneum', 'include']) {
     const scalar = ['text', 'html', 'include'].includes(type);
     const source = type === 'include' ? 'include:test data' : ':test';
     const descriptor = {
       type: type === 'include' ? 'text' : type,
-      filter: () => (type === 'syntax' ? [{type: 'Text', val: 'NEW'}] : 'NEW'),
+      filter: () => (type === 'pugneum' ? '| NEW' : 'NEW'),
     };
-    if (type === 'pugneum') descriptor.filter = () => '| NEW';
-    for (const owner of type === 'include'
-      ? ['assembly']
-      : ['assembly', 'generated']) {
-      const ast = parseSource(source);
-      const invocation = ast.nodes[0];
-      if (type === 'include') invocation.file.str = 'body';
-      const dormant = {
-        get() {
-          assert.fail('read obsolete destination');
-        },
-      };
-      const active = scalar ? 'val' : 'nodes';
-      Object.defineProperty(invocation, active, {
-        value: scalar ? 'WRONG' : [{type: 'Text', val: 'WRONG'}],
-      });
-      if (type !== 'include') {
-        Object.defineProperty(invocation, scalar ? 'nodes' : 'val', dormant);
-        Object.defineProperty(invocation, 'attributeBlocks', dormant);
-      }
-      Object.defineProperty(invocation, 'annotation', dormant);
-      const tree =
-        owner === 'assembly' ? link.assemble(ast) : parseSource(':emit');
-      applyFilters(tree, {
-        test: descriptor,
-        emit: {type: 'syntax', filter: () => [invocation]},
-      });
-      assert.equal(render(link.resolve(tree)), 'NEW');
+    const ast = parseSource(source);
+    const invocation = ast.nodes[0];
+    if (type === 'include') invocation.file.str = 'body';
+    const dormant = {
+      get() {
+        assert.fail('read obsolete destination');
+      },
+    };
+    const active = scalar ? 'val' : 'nodes';
+    Object.defineProperty(invocation, active, {
+      value: scalar ? 'WRONG' : [{type: 'Text', val: 'WRONG'}],
+    });
+    if (type !== 'include') {
+      Object.defineProperty(invocation, scalar ? 'nodes' : 'val', dormant);
+      Object.defineProperty(invocation, 'attributeBlocks', dormant);
+    }
+    Object.defineProperty(invocation, 'annotation', dormant);
+    const tree = link.assemble(ast);
+    applyFilters(tree, {test: descriptor});
+    assert.equal(render(link.resolve(tree)), 'NEW');
+    assert.equal(invocation.type, type === 'include' ? 'RawInclude' : 'Filter');
+    const rewritten = tree.nodes[0];
+    assert.equal(
+      Object.getOwnPropertyDescriptor(rewritten, 'annotation').get,
+      dormant.get,
+    );
+    if (type !== 'include' && scalar)
       assert.equal(
-        invocation.type,
-        type === 'include' ? 'RawInclude' : 'Filter',
-      );
-      const rewritten =
-        owner === 'assembly' ? tree.nodes[0] : tree.nodes[0].nodes[0];
-      assert.equal(
-        Object.getOwnPropertyDescriptor(rewritten, 'annotation').get,
+        Object.getOwnPropertyDescriptor(rewritten, 'nodes').get,
         dormant.get,
       );
-      if (type !== 'include' && scalar)
-        assert.equal(
-          Object.getOwnPropertyDescriptor(rewritten, 'nodes').get,
-          dormant.get,
-        );
-    }
   }
 });
 
-test('mutable generated invocations leave inherited and own destination getters lazy', () => {
+test('mutable invocations leave inherited and own destination getters lazy', () => {
   for (const inherited of [false, true]) {
-    const invocation = parseSource(':text\n  OK').nodes[0];
+    const ast = parseSource(':text\n  OK');
+    const invocation = ast.nodes[0];
     const owner = inherited
       ? Object.create(Object.getPrototypeOf(invocation))
       : invocation;
@@ -171,17 +125,15 @@ test('mutable generated invocations leave inherited and own destination getters 
     for (const key of ['nodes', 'val'])
       Object.defineProperty(owner, key, {configurable: true, get});
     if (inherited) Object.setPrototypeOf(invocation, owner);
-    const tree = applyFilters(parseSource(':emit'), {
-      emit: {type: 'syntax', filter: () => [invocation]},
-    });
-    assert.equal(tree.nodes[0].nodes[0], invocation);
+    const tree = applyFilters(ast);
+    assert.equal(tree.nodes[0], invocation);
     assert.equal(invocation.val, 'OK');
     assert.equal(Object.getOwnPropertyDescriptor(owner, 'nodes').get, get);
   }
 });
 
 test('in-place invocations reject immutable destinations before callbacks and replace configurable accessors', () => {
-  for (const type of ['text', 'html', 'syntax', 'pugneum', 'include']) {
+  for (const type of ['text', 'html', 'pugneum', 'include']) {
     const scalar = ['text', 'html', 'include'].includes(type);
     const source = type === 'include' ? 'include:test data' : ':test';
     for (const configurable of [false, true]) {
@@ -198,11 +150,7 @@ test('in-place invocations reject immutable destinations before callbacks and re
             type: type === 'include' ? 'text' : type,
             filter() {
               calls++;
-              return type === 'syntax'
-                ? [{type: 'Text', val: 'NEW'}]
-                : type === 'pugneum'
-                ? '| NEW'
-                : 'NEW';
+              return type === 'pugneum' ? '| NEW' : 'NEW';
             },
           },
         });
@@ -222,55 +170,73 @@ test('in-place invocations reject immutable destinations before callbacks and re
   }
 });
 
-test('failed syntax output restores missing and explicit original location descriptors', () => {
+test('failed rewrites restore missing and explicit original location descriptors', () => {
   const options = {filename: 'first.pg', source: ':emit\n:fail'};
   const input = parseSource(options.source, options);
-  const child = {type: 'Text', val: 'fresh'};
-  Object.defineProperty(child, 'filename', {
+  const invocation = input.nodes[0];
+  delete invocation.column;
+  Object.defineProperty(invocation, 'filename', {
     configurable: true,
     writable: true,
-    value: '',
+    enumerable: false,
+    value: 'first.pg',
   });
-  input.annotation = child;
-  const before = Object.getOwnPropertyDescriptors(child);
-  assert.throws(
-    () =>
-      applyFilters(
-        input,
-        {
-          emit: {type: 'syntax', filter: () => [child]},
-          fail: {
-            type: 'text',
-            filter() {
-              throw new Error('later');
-            },
-          },
-        },
-        options,
-      ),
-    {code: 'PUGNEUM:FILTER_ERROR'},
+  input.annotation = invocation;
+  const before = Object.getOwnPropertyDescriptors(invocation);
+  const filters = {
+    emit: {type: 'pugneum', filter: () => '| fresh'},
+    fail: {
+      type: 'text',
+      filter() {
+        throw new Error('later');
+      },
+    },
+  };
+  assert.throws(() => applyFilters(input, filters, options), {
+    code: 'PUGNEUM:FILTER_ERROR',
+    message: /later/,
+  });
+  assert.equal(input.annotation, invocation);
+  assert.deepEqual(Object.getOwnPropertyDescriptors(invocation), before);
+  assert.equal(applyFilters.sources(input), undefined);
+  filters.fail.filter = () => '';
+  applyFilters(input, filters, options);
+  assert.equal(input.nodes[0], invocation);
+  assert.equal(
+    invocation.filename,
+    '<filter emit output #1 from first.pg:1:?>',
   );
-  assert.equal(input.annotation, child);
-  assert.deepEqual(Object.getOwnPropertyDescriptors(child), before);
-  const retry = parseSource('p before\n:emit', {filename: 'retry.pg'});
-  applyFilters(retry, {emit: {type: 'syntax', filter: () => [child]}});
-  assert.equal(child.filename, 'retry.pg');
-  assert.equal(child.line, 2);
+  assert.equal(invocation.column, 1);
+  assert.equal(render(input), 'fresh');
 });
 
-test('copies of reusable immutable syntax receive independent call-site locations', () => {
+test('repeated generated filters receive independent call-site locations', () => {
   const source = ':emit\n:emit';
-  const fragment = Object.freeze({type: 'Text', val: 'X'});
-  const root = applyFilters(parseSource(source), {
-    emit: {type: 'syntax', filter: () => [fragment]},
+  const contexts = [];
+  const root = applyFilters(parseSource(source, {filename: 'entry.pg'}), {
+    emit: {type: 'pugneum', filter: () => ':inner\n  X'},
+    inner: {
+      type: 'text',
+      filter(input, attrs, context) {
+        contexts.push(context);
+        return input;
+      },
+    },
   });
-  const copies = root.nodes.map((node) => node.nodes[0]);
-  assert.notEqual(copies[0], copies[1]);
+  assert.notEqual(contexts[0], contexts[1]);
   assert.deepEqual(
-    copies.map((node) => node.line),
-    [1, 2],
+    contexts.map(({invocation}) => invocation.filename),
+    [
+      '<filter emit output #1 from entry.pg:1:1>',
+      '<filter emit output #2 from entry.pg:2:1>',
+    ],
   );
-  assert.equal(Object.hasOwn(fragment, 'line'), false);
+  for (const {invocation, body} of contexts) {
+    assert.equal(invocation.source, ':inner\n  X');
+    assert.deepEqual(body, {...invocation, line: 2, column: 3});
+    assert.ok(Object.isFrozen(body));
+    assert.ok(Object.isFrozen(invocation));
+  }
   assert.equal(render(root), 'XX');
 });
 
@@ -724,8 +690,7 @@ test('assembled sealed file references and decorated lazy reads preserve ownersh
   }
 });
 
-test('immutable syntax owns inherited and accessor-backed structural edges', () => {
-  const options = {filename: 'entry.pg', source: ':emit', warnings: []};
+test('assembly preserves inherited and accessor-backed structural edges for filtering', () => {
   const text = Object.freeze({type: 'Text', val: 'kept'});
   const members = [];
   Object.defineProperty(members, 0, {get: () => text, enumerable: true});
@@ -738,14 +703,7 @@ test('immutable syntax owns inherited and accessor-backed structural edges', () 
     },
   });
   Object.defineProperty(block, 'application', {value: meta});
-  const result = applyFilters(
-    parseSource(options.source, options),
-    {
-      emit: {type: 'syntax', filter: () => [block]},
-    },
-    options,
-  ).nodes[0].nodes[0];
-  assert.equal(result.nodes[0].filename, 'entry.pg');
+  const result = applyFilters(link.assemble(block));
   assert.notEqual(result.nodes[0], text);
   assert.equal(result.application.text, result.nodes[0]);
   assert.equal(result.application.members, result.nodes);
@@ -761,18 +719,12 @@ test('immutable syntax owns inherited and accessor-backed structural edges', () 
       return [{type: 'Text', val: String(++reads)}];
     },
   };
-  const generated = applyFilters(
-    parseSource(options.source, options),
-    {
-      emit: {type: 'syntax', filter: () => [provided]},
-    },
-    options,
-  );
+  const generated = applyFilters(link.assemble(provided));
   assert.equal(render(generated), '1');
   assert.equal(reads, 1);
 });
 
-test('syntax preflight rejects a generated object shared by node and attribute roles', () => {
+test('filter preflight rejects an object shared by node and attribute roles', () => {
   for (const reversed of [false, true]) {
     const shared = Object.freeze({type: 'Text', name: 'title', val: 'plain'});
     const tag = {
@@ -789,13 +741,11 @@ test('syntax preflight rejects a generated object shared by node and attribute r
       code: 'INVALID_AST',
       kind: 'alias',
     });
-    assert.throws(
-      () =>
-        applyFilters(parseSource(':emit'), {
-          emit: {type: 'syntax', filter: () => output},
-        }),
-      {code: 'PUGNEUM:INVALID_FILTER_OUTPUT', message: /shared by/},
-    );
+    assert.throws(() => applyFilters(root), {
+      code: 'INVALID_AST',
+      kind: 'alias',
+      message: /shared by/,
+    });
     assert.equal(Object.hasOwn(shared, 'line'), false);
   }
 });
@@ -830,15 +780,10 @@ test('identity chains preserve body origins while transformed inputs get their o
       assert.equal(received, 'first\nsecond');
     }
   }
-  for (const type of ['html', 'text', 'pugneum', 'syntax']) {
+  for (const type of ['html', 'text', 'pugneum']) {
     const source = ':outer:inner\n  authored';
     const options = {filename: 'body.pg', source};
-    const result =
-      type === 'pugneum'
-        ? 'p changed'
-        : type === 'syntax'
-        ? [{type: 'Text', val: '<changed>&'}]
-        : '<changed>&';
+    const result = type === 'pugneum' ? 'p changed' : '<changed>&';
     applyFilters(
       parseSource(source, options),
       {
@@ -928,7 +873,7 @@ test('reused anonymous bodies retain their own source in a named document', () =
   );
 });
 
-test('syntax results retain unchanged identity inputs across ownership copies', () => {
+test('assembled filters retain unchanged identity inputs across ownership copies', () => {
   const filename = 'input.pg';
   const source = ':text\n  caption Original';
   const sources = {[filename]: source + '\n// Refreshed'};
@@ -937,7 +882,9 @@ test('syntax results retain unchanged identity inputs across ownership copies', 
       const tree = parseSource(':table', {filename: 'holder.pg'});
       const block =
         mode === 'generated'
-          ? parseSource('p caption Original', {filename}).nodes[0].block
+          ? applyFilters(parseSource(':caption', {filename}), {
+              caption: {type: 'html', filter: () => 'caption Original'},
+            })
           : applyFilters(
               parseSource(source, {filename}),
               {},
@@ -949,7 +896,6 @@ test('syntax results retain unchanged identity inputs across ownership copies', 
       if (mode === 'edited') block.nodes[0].val = 'caption Edited';
       tree.nodes[0].block = block;
       if (frozen) Object.freeze(tree.nodes[0]);
-      const bring = {type: 'syntax', filter: () => [tree]};
       const frame =
         mode === 'identity'
           ? {filename, source: sources[filename], line: 2, column: 3}
@@ -959,10 +905,10 @@ test('syntax results retain unchanged identity inputs across ownership copies', 
               line: 1,
               column: 1,
             };
-      assert.throws(
-        () => applyFilters(parseSource(':bring'), {bring}, {sources}),
-        {code: 'PUGNEUM:TABLE_WITHOUT_ROWS', ...frame},
-      );
+      assert.throws(() => applyFilters(link.assemble(tree), {}, {sources}), {
+        code: 'PUGNEUM:TABLE_WITHOUT_ROWS',
+        ...frame,
+      });
     }
 });
 
@@ -1016,69 +962,57 @@ test('reused identity bodies resolve the current source and retain a fallback', 
 });
 
 test('early serialization explains dependence on an enclosing mixin', () => {
-  for (const type of ['pugneum', 'syntax']) {
-    for (const generated of [
-      'p #{value}',
-      'p(title="#{value}") attr',
-      'block',
-      'given slot\n  p given',
-      'mixin local(arg)\n  p #{arg}\n+local(#{value})',
-    ]) {
-      const filters = {
-        generated: {
-          type,
-          filter: () =>
-            type === 'pugneum'
-              ? generated
-              : parseSource(generated, {mixinContext: ['def']}).nodes,
+  for (const generated of [
+    'p #{value}',
+    'p(title="#{value}") attr',
+    'block',
+    'given slot\n  p given',
+    'mixin local(arg)\n  p #{arg}\n+local(#{value})',
+  ]) {
+    const filters = {
+      generated: {type: 'pugneum', filter: () => generated},
+      outer: {
+        type: 'html',
+        filter() {
+          assert.fail('dependent body must fail before outer callback');
         },
-        outer: {
-          type: 'html',
-          filter() {
-            assert.fail('dependent body must fail before outer callback');
-          },
-        },
-      };
-      const source =
-        'mixin container(value)\n  :generated\n+container("bound")' +
-        (generated === 'block'
-          ? '\n  p supplied'
-          : generated.startsWith('given')
-          ? '\n  block slot\n    p supplied'
-          : '');
-      const options = {filename: 'mixin-filter.pg', source, warnings: []};
-      const direct = applyFilters(
-        parseSource(source, options),
-        filters,
-        options,
-      );
-      const expected =
-        generated === 'block'
-          ? '<p>supplied</p>'
-          : generated.startsWith('given')
-          ? '<p>given</p>'
-          : generated.startsWith('p(')
-          ? '<p title="bound">attr</p>'
-          : '<p>bound</p>';
-      assert.equal(render(link.resolve(direct, options), options), expected);
-      const chained = source.replace(':generated', ':outer:generated');
-      assert.throws(
-        () =>
-          applyFilters(
-            parseSource(chained, {...options, source: chained}),
-            filters,
-            {...options, source: chained},
-          ),
-        (err) => {
-          assert.equal(err.code, 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT');
-          assert.ok(err.msg.includes('enclosing mixin'));
-          assert.ok(err.filename);
-          assert.ok(err.line >= 1);
-          assert.ok(err.column >= 1);
-          return true;
-        },
-      );
-    }
+      },
+    };
+    const source =
+      'mixin container(value)\n  :generated\n+container("bound")' +
+      (generated === 'block'
+        ? '\n  p supplied'
+        : generated.startsWith('given')
+        ? '\n  block slot\n    p supplied'
+        : '');
+    const options = {filename: 'mixin-filter.pg', source, warnings: []};
+    const direct = applyFilters(parseSource(source, options), filters, options);
+    const expected =
+      generated === 'block'
+        ? '<p>supplied</p>'
+        : generated.startsWith('given')
+        ? '<p>given</p>'
+        : generated.startsWith('p(')
+        ? '<p title="bound">attr</p>'
+        : '<p>bound</p>';
+    assert.equal(render(link.resolve(direct, options), options), expected);
+    const chained = source.replace(':generated', ':outer:generated');
+    assert.throws(
+      () =>
+        applyFilters(
+          parseSource(chained, {...options, source: chained}),
+          filters,
+          {...options, source: chained},
+        ),
+      (err) => {
+        assert.equal(err.code, 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT');
+        assert.ok(err.msg.includes('enclosing mixin'));
+        assert.ok(err.filename);
+        assert.ok(err.line >= 1);
+        assert.ok(err.column >= 1);
+        return true;
+      },
+    );
   }
   const generated =
     'mixin local(value)\n  p(title="#{value}") #{value}\n+local("owned")';
@@ -1144,71 +1078,53 @@ test('early mixin serialization preserves escaped argument evaluation context', 
 
 test('early serialization checks the authored parity of quoted mixin arguments', () => {
   const source = 'mixin outer(v)\n  :identity:gen\n+outer(Value)';
-  for (const type of ['pugneum', 'syntax']) {
-    for (const count of [1, 2, 3, 4]) {
-      const generated =
-        'mixin local(v)\n  p #{v}\n+local("' + '\\'.repeat(count) + '#{v}")';
-      const run = () =>
-        render(
-          link.resolve(
-            applyFilters(parseSource(source), {
-              identity: {type: 'html', filter: (value) => value},
-              gen: {
-                type,
-                filter: () =>
-                  type === 'syntax' ? parseSource(generated).nodes : generated,
-              },
-            }),
-          ),
-        );
-      if (count % 2)
-        assert.equal(
-          run(),
-          '<p>' + '\\'.repeat(Math.floor(count / 2)) + '#{v}</p>',
-        );
-      else assert.throws(run, {code: 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT'});
-    }
+  for (const count of [1, 2, 3, 4]) {
+    const generated =
+      'mixin local(v)\n  p #{v}\n+local("' + '\\'.repeat(count) + '#{v}")';
+    const run = () =>
+      render(
+        link.resolve(
+          applyFilters(parseSource(source), {
+            identity: {type: 'html', filter: (value) => value},
+            gen: {type: 'pugneum', filter: () => generated},
+          }),
+        ),
+      );
+    if (count % 2)
+      assert.equal(
+        run(),
+        '<p>' + '\\'.repeat(Math.floor(count / 2)) + '#{v}</p>',
+      );
+    else assert.throws(run, {code: 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT'});
   }
 });
 
-test('syntax parameter ownership fails at its producer before later callbacks', () => {
-  for (const existing of [false, true]) {
-    const shared = {name: 'value'};
-    const mixin = (name) => ({
-      type: 'Mixin',
-      name,
-      call: false,
-      args: [shared],
-      block: {type: 'Block', nodes: []},
-    });
-    const source = (existing ? '' : ':first\n') + ':produce\n:later';
-    const options = {filename: 'owner.pg', source};
-    const ast = parseSource(source, options);
-    if (existing) ast.nodes.unshift(mixin('a'));
-    const original = structuredClone(ast);
-    assert.throws(
-      () =>
-        applyFilters(
-          ast,
-          {
-            first: {type: 'syntax', filter: () => [mixin('a')]},
-            produce: {type: 'syntax', filter: () => [mixin('b')]},
-            later: {
-              type: 'text',
-              filter() {
-                assert.fail('later callback ran');
-              },
-            },
-          },
-          options,
-        ),
-      (err) => {
-        assert.equal(err.code, 'PUGNEUM:INVALID_FILTER_OUTPUT');
-        assert.equal(err.filename, 'owner.pg');
-        assert.equal(err.line, existing ? 1 : 2);
-        return true;
+test('shared mixin parameters fail input validation before callbacks', () => {
+  for (const invocationFirst of [false, true]) {
+    const ast = parseSource(
+      'mixin a(value)\n  p #{value}\nmixin b(value)\n  p #{value}',
+      {
+        filename: 'owner.pg',
       },
     );
+    ast.nodes[1].args[0] = ast.nodes[0].args[0];
+    const [invocation] = parseSource(':probe').nodes;
+    if (invocationFirst) ast.nodes.unshift(invocation);
+    else ast.nodes.push(invocation);
+    const original = structuredClone(ast);
+    let calls = 0;
+    const probe = {
+      type: 'text',
+      filter() {
+        calls++;
+        return 'unexpected';
+      },
+    };
+    assert.throws(() => applyFilters(ast, {probe}), {
+      code: 'INVALID_AST',
+      kind: 'alias',
+    });
+    assert.equal(calls, 0);
     assert.deepEqual(ast, original);
   }
 });
@@ -1271,10 +1187,9 @@ test('generated source registries survive standalone stages with optional or fro
   }
 });
 
-test('generated source and origin entries own their keys over inherited descriptors', () => {
+test('generated source entries own their keys over inherited descriptors', () => {
   const filename = 'entry.pg';
   const key = '<filter emit output #1 from entry.pg:1:1>';
-  const originKey = Symbol.for('pugneum.generatedSourceOrigins');
   const generated = 'p @[missing]';
   const filters = {emit: {type: 'pugneum', filter: () => generated}};
   for (const descriptor of [
@@ -1289,18 +1204,16 @@ test('generated source and origin entries own their keys over inherited descript
     },
   ]) {
     const inherited = Object.defineProperty({}, key, descriptor);
-    const origins = Object.create(inherited);
-    const sources = Object.assign(Object.create(inherited), {
-      [originKey]: origins,
-    });
+    const sources = Object.create(inherited);
     const options = {filename, sources};
     const ast = applyFilters(parseSource(':emit', options), filters, options);
     assert.equal(ast.nodes[0].filename, key);
+    const registry = applyFilters.sources(ast);
     assert.equal(
-      Object.getOwnPropertyDescriptor(sources, key).value,
+      Object.getOwnPropertyDescriptor(registry, key).value,
       generated,
     );
-    assert.equal(Object.getOwnPropertyDescriptor(origins, key).value, filename);
+    assert.deepEqual(Reflect.ownKeys(sources), []);
     assert.throws(() => link.resolve(ast), {
       code: 'PUGNEUM:UNDEFINED_REFERENCE',
       filename: key,
@@ -1309,9 +1222,9 @@ test('generated source and origin entries own their keys over inherited descript
   }
 });
 
-test('a child registry owns its origin table through failure and retry', () => {
-  const parent = {};
-  const originKey = Symbol.for('pugneum.generatedSourceOrigins');
+test('inherited input maps remain independent through failure and retry', () => {
+  const parent = {'parent.pg': ':emit'};
+  const child = Object.create(parent);
   const filters = {
     emit: {type: 'pugneum', filter: () => 'p Generated'},
     broken: null,
@@ -1320,17 +1233,23 @@ test('a child registry owns its origin table through failure and retry', () => {
     const options = {filename, sources};
     return applyFilters(parseSource(source, options), filters, options);
   };
-  const parentKey = apply(':emit', 'parent.pg', parent).nodes[0].filename;
-  const child = Object.create(parent);
+  const first = apply(':emit', 'parent.pg', parent);
+  const firstKey = first.nodes[0].filename;
+  const firstRegistry = applyFilters.sources(first);
+  const before = Object.getOwnPropertyDescriptors(firstRegistry);
   assert.throws(() => apply(':emit\n:broken', 'child.pg', child), {
     code: 'PUGNEUM:INVALID_FILTER_DESCRIPTOR',
   });
   assert.deepEqual(Reflect.ownKeys(child), []);
-  assert.deepEqual(Object.keys(parent[originKey]), [parentKey]);
-  const childKey = apply(':emit', 'child.pg', child).nodes[0].filename;
-  assert.ok(Object.hasOwn(child, originKey));
-  assert.deepEqual({...child[originKey]}, {[childKey]: 'child.pg'});
-  assert.deepEqual({...parent[originKey]}, {[parentKey]: 'parent.pg'});
+  const second = apply(':emit', 'child.pg', child);
+  const secondRegistry = applyFilters.sources(second);
+  assert.notEqual(firstRegistry, secondRegistry);
+  assert.equal(secondRegistry[second.nodes[0].filename], 'p Generated');
+  assert.equal(Object.hasOwn(secondRegistry, firstKey), false);
+  assert.equal(Object.hasOwn(secondRegistry, 'parent.pg'), false);
+  assert.deepEqual(Object.getOwnPropertyDescriptors(firstRegistry), before);
+  assert.deepEqual(Reflect.ownKeys(child), []);
+  assert.deepEqual(Reflect.ownKeys(parent), ['parent.pg']);
 });
 
 test('generated source carrier is restored on failed repeated filtering', () => {
@@ -1364,7 +1283,7 @@ test('generated source carrier is restored on failed repeated filtering', () => 
   assert.deepEqual(ast, before);
 });
 
-test("repeated filtering reuses a frozen root's retained mutable registry", () => {
+test('a frozen root keeps its previous registry when publication is impossible', () => {
   const filename = 'entry.pg';
   const sources = {};
   const generated = {type: 'pugneum', filter: () => 'p output'};
@@ -1373,88 +1292,80 @@ test("repeated filtering reuses a frozen root's retained mutable registry", () =
     {generated},
     {filename, sources},
   );
+  const registry = applyFilters.sources(ast);
+  const before = Object.getOwnPropertyDescriptors(registry);
+  const [pending] = parseSource(':generated', {filename}).nodes;
+  ast.nodes.push(pending);
   Object.freeze(ast);
+  let calls = 0;
+  generated.filter = () => {
+    calls++;
+    return 'p next';
+  };
   for (const options of [{filename, sources}, {filename}]) {
-    ast.nodes.push(...parseSource(':generated', options).nodes);
-    assert.equal(applyFilters(ast, {generated}, options), ast);
-    assert.equal(applyFilters.sources(ast), sources);
-    assert.equal(sources[ast.nodes.at(-1).filename], 'p output');
+    assert.throws(() => applyFilters(ast, {generated}, options), {
+      code: 'PUGNEUM:INVALID_AST',
+      filename,
+    });
+    assert.equal(calls, 0);
+    assert.equal(ast.nodes[1], pending);
+    assert.equal(pending.type, 'Filter');
+    assert.equal(applyFilters.sources(ast), registry);
+    assert.deepEqual(Object.getOwnPropertyDescriptors(registry), before);
+    assert.deepEqual(Reflect.ownKeys(sources), []);
   }
-  assert.equal(new Set(ast.nodes.map((node) => node.filename)).size, 3);
 });
 
 test('a failed outer pass preserves independently committed source origins', () => {
-  const origins = Symbol.for('pugneum.generatedSourceOrigins');
-  for (const prior of [undefined, Object.freeze({'kept.pg': 'authored.pg'})]) {
-    const sources = {};
-    if (prior)
-      Object.defineProperty(sources, origins, {
-        value: prior,
-        configurable: true,
-      });
+  for (const sources of [{}, Object.freeze({'kept.pg': 'p kept'})]) {
+    const before = Object.getOwnPropertyDescriptors(sources);
     const outer = parseSource(':generated\n:sub', {filename: 'outer.pg'});
     let inner;
     const innerSource = 'mixin idle\n  p hidden\np inner';
     const generated = {type: 'pugneum', filter: () => 'p discarded'};
-    assert.throws(
-      () =>
-        applyFilters(
-          outer,
-          {
-            generated,
-            sub: {
-              type: 'text',
-              filter() {
-                const options = {filename: 'inner.pg', sources};
-                inner = applyFilters(
-                  parseSource(':generated', options),
-                  {
-                    generated: {type: 'pugneum', filter: () => innerSource},
-                  },
-                  options,
-                );
-                throw Error('outer failed');
-              },
-            },
-          },
-          {filename: 'outer.pg', sources},
-        ),
-      {code: 'PUGNEUM:FILTER_ERROR'},
-    );
+    const failure = Error('outer failed');
+    const filters = {
+      generated,
+      sub: {
+        type: 'text',
+        filter() {
+          const options = {filename: 'inner.pg', sources};
+          inner = applyFilters(
+            parseSource(':generated', options),
+            {generated: {type: 'pugneum', filter: () => innerSource}},
+            options,
+          );
+          throw failure;
+        },
+      },
+    };
+    const run = () =>
+      applyFilters(outer, filters, {filename: 'outer.pg', sources});
+    assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR', cause: failure});
+    assert.equal(applyFilters.sources(outer), undefined);
+    assert.deepEqual(Object.getOwnPropertyDescriptors(sources), before);
     const identity = inner.nodes[0].filename;
-    assert.equal(applyFilters.sources(inner), sources);
-    assert.deepEqual(Object.keys(sources), [identity]);
-    assert.equal(sources[identity], innerSource);
-    assert.deepEqual({...sources[origins]}, {...prior, [identity]: 'inner.pg'});
+    const registry = applyFilters.sources(inner);
+    assert.notEqual(registry, sources);
+    assert.equal(registry[identity], innerSource);
     const warnings = [];
     assert.equal(
       render(link.resolve(inner, {filename: 'inner.pg', warnings})),
       '<p>inner</p>',
     );
     assert.deepEqual(
-      warnings.map((warning) => warning.code),
-      ['PUGNEUM:UNUSED_MIXIN'],
+      warnings.map(({code, filename, source}) => [code, filename, source]),
+      [['PUGNEUM:UNUSED_MIXIN', identity, innerSource]],
     );
-
-    const fresh = {};
-    if (prior)
-      Object.defineProperty(fresh, origins, {value: prior, configurable: true});
-    assert.throws(
-      () =>
-        applyFilters(
-          outer,
-          {generated, sub: null},
-          {filename: 'outer.pg', sources: fresh},
-        ),
-      {code: 'PUGNEUM:INVALID_FILTER_DESCRIPTOR'},
-    );
-    assert.equal(fresh[origins], prior);
-    assert.equal(Object.hasOwn(fresh, origins), !!prior);
+    filters.sub.filter = () => 'ok';
+    assert.equal(render(run()), '<p>discarded</p>ok');
+    assert.notEqual(applyFilters.sources(outer), registry);
+    assert.equal(Object.hasOwn(applyFilters.sources(outer), identity), false);
+    assert.deepEqual(Object.getOwnPropertyDescriptors(sources), before);
   }
 });
 
 test('a generated parse failure leaves retry warning filenames unchanged', () => {
-  const origins = Symbol.for('pugneum.generatedSourceOrigins');
   const sources = {};
   const doc = parseSource(':a\n:b', {filename: 'host.pg'});
   const first = '<filter a output #1 from host.pg:1:1>';
@@ -1462,13 +1373,7 @@ test('a generated parse failure leaves retry warning filenames unchanged', () =>
   let output = 'p *(oops';
   const filters = {
     a: {type: 'pugneum', filter: () => 'img(src=a)'},
-    b: {
-      type: 'pugneum',
-      filter() {
-        Object.preventExtensions(sources[origins]);
-        return output;
-      },
-    },
+    b: {type: 'pugneum', filter: () => output},
   };
   const run = () => applyFilters(doc, filters, {sources});
   assert.throws(run, {
@@ -1476,7 +1381,8 @@ test('a generated parse failure leaves retry warning filenames unchanged', () =>
     filename: second,
     source: output,
   });
-  const remaining = Reflect.ownKeys(sources);
+  assert.deepEqual(Reflect.ownKeys(sources), []);
+  assert.equal(applyFilters.sources(doc), undefined);
   output = 'img(src=b)';
   run();
   const warnings = [];
@@ -1488,184 +1394,53 @@ test('a generated parse failure leaves retry warning filenames unchanged', () =>
       ['PUGNEUM:IMG_WITHOUT_ALT', second, output],
     ],
   );
-  assert.deepEqual(remaining, []);
+  assert.deepEqual(Reflect.ownKeys(sources), []);
 });
 
-test('failed publication restores a replaced origin table and its aliases', () => {
-  const origins = Symbol.for('pugneum.generatedSourceOrigins');
-  const sources = {};
-  const options = {filename: 'host.pg', sources};
-  const generate = {type: 'pugneum', filter: () => 'p Generated'};
-  applyFilters(parseSource(':generate', options), {generate}, options);
-  const table = sources[origins];
-  const prior = Object.getOwnPropertyDescriptors(sources);
-  const priorOrigins = Object.getOwnPropertyDescriptors(table);
-  const doc = parseSource(':a\n:b', options);
-  const [a] = doc.nodes;
-  Object.defineProperty(a, 'pinned', {value: table});
-  const before = Object.getOwnPropertyDescriptors(a);
-  const filters = {
-    a: generate,
-    b: {
-      type: 'pugneum',
-      filter() {
-        Object.preventExtensions(table);
-        return 'p More';
-      },
-    },
-  };
-  const run = () => applyFilters(doc, filters, options);
-  assert.throws(run, {
-    code: 'PUGNEUM:INVALID_AST',
-    message: /Cannot remap a retained source reference in place/,
-  });
-  assert.equal(applyFilters.sources(doc), undefined);
-  assert.deepEqual(Object.getOwnPropertyDescriptors(a), before);
-  assert.equal(sources[origins], table);
-  assert.deepEqual(Object.getOwnPropertyDescriptors(sources), prior);
-  assert.deepEqual(Object.getOwnPropertyDescriptors(table), priorOrigins);
-  doc.nodes[0] = parseSource(':a', options).nodes[0];
-  run();
-  assert.equal(doc.nodes[0].filename, '<filter a output #1 from host.pg:1:1>');
-});
-
-for (const copy of ['the outer pass', 'the inner pass', 'both passes']) {
-  test(`outer rollback removes pending origins copied by ${copy}`, () => {
-    const origins = Symbol.for('pugneum.generatedSourceOrigins');
-    const sources = {};
-    const outer = parseSource(':a\n:b\n:fail', {filename: 'outer.pg'});
-    const inner = parseSource(':keep', {filename: 'inner.pg'});
-    const keep = {type: 'pugneum', filter: () => 'p Kept'};
-    const failure = Error('outer failed');
-    let first, second;
-    const filters = {
-      a: {type: 'pugneum', filter: () => 'p First'},
-      b: {
-        type: 'pugneum',
-        filter() {
-          first = sources[origins];
-          if (copy !== 'the inner pass') Object.preventExtensions(first);
-          return 'p Second';
-        },
-      },
-      fail: {
-        type: 'text',
-        filter() {
-          second = sources[origins];
-          if (copy !== 'the outer pass') Object.preventExtensions(second);
-          applyFilters(inner, {keep}, {sources});
-          throw failure;
-        },
-      },
-    };
-    const run = () => applyFilters(outer, filters, {sources});
-    assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR', cause: failure});
-    const key = inner.nodes[0].filename;
-    assert.equal(applyFilters.sources(inner), sources);
-    assert.deepEqual({...sources}, {[key]: 'p Kept'});
-    assert.deepEqual({...sources[origins]}, {[key]: 'inner.pg'});
-    for (const table of [first, second])
-      if (table !== sources[origins])
-        assert.deepEqual(Reflect.ownKeys(table), []);
-    filters.fail.filter = () => '';
-    run();
-    assert.equal(
-      outer.nodes[0].filename,
-      '<filter a output #1 from outer.pg:1:1>',
-    );
-    assert.equal(sources[origins][key], 'inner.pg');
-  });
-}
-
-test('rollback keeps an inner registration that reuses a deleted filename', () => {
-  const origins = Symbol.for('pugneum.generatedSourceOrigins');
-  for (const copy of [true, false]) {
-    const sources = {};
-    const options = {filename: 'host.pg', sources};
-    const outer = parseSource(':make\n:more\n:fail', options);
-    const inner = parseSource(':make', options);
-    const make = {type: 'pugneum', filter: () => 'img(src=kept)'};
-    const failure = Error('outer failed');
-    let first, key;
-    const filters = {
-      make,
-      more: {
-        type: 'pugneum',
-        filter() {
-          first = sources[origins];
-          if (copy) Object.preventExtensions(first);
-          return 'p More';
-        },
-      },
-      fail: {
-        type: 'text',
-        filter() {
-          key = outer.nodes[0].filename;
-          delete sources[key];
-          delete sources[origins][key];
-          applyFilters(inner, {make}, options);
-          throw failure;
-        },
-      },
-    };
-    assert.throws(() => applyFilters(outer, filters, options), {
-      code: 'PUGNEUM:FILTER_ERROR',
-      cause: failure,
-    });
-    assert.equal(inner.nodes[0].filename, key);
-    assert.deepEqual({...sources}, {[key]: 'img(src=kept)'});
-    assert.deepEqual({...sources[origins]}, {[key]: 'host.pg'});
-    if (copy) assert.deepEqual(Reflect.ownKeys(first), []);
-  }
-});
-
-test('rollback keeps a physical source written over a copied origin', () => {
+test('authored sources reserve generated names across rollback and retry', () => {
   const load = require('pugneum-loader');
-  const origins = Symbol.for('pugneum.generatedSourceOrigins');
   const sources = {};
+  const filename = '<filter a output #1 from host.pg:1:1>';
+  const source = 'p Physical';
+  load(parseSource(source, {filename}), {
+    filename,
+    source,
+    sources,
+    lex: require('pugneum-lexer'),
+    parse: require('pugneum-parser'),
+    canonicalize: (name) => name,
+  });
+  assert.equal(sources[filename], source);
+  const before = Object.getOwnPropertyDescriptors(sources);
   const doc = parseSource(':a\n:b\n:fail', {filename: 'host.pg'});
   const failure = Error('later callback');
-  let filename, copy;
   const filters = {
     a: {type: 'pugneum', filter: () => 'p First'},
-    b: {
-      type: 'pugneum',
-      filter() {
-        Object.preventExtensions(sources[origins]);
-        return 'p Second';
-      },
-    },
+    b: {type: 'pugneum', filter: () => 'p Second'},
     fail: {
       type: 'text',
       filter() {
-        filename = doc.nodes[0].filename;
-        copy = sources[origins];
-        const source = 'p Physical';
-        load(parseSource(source, {filename}), {
-          filename,
-          source,
-          sources,
-          lex: require('pugneum-lexer'),
-          parse: require('pugneum-parser'),
-          canonicalize: (name) => name,
-        });
         throw failure;
       },
     },
   };
-  assert.throws(() => applyFilters(doc, filters, {sources}), {
-    code: 'PUGNEUM:FILTER_ERROR',
-    cause: failure,
-  });
-  assert.equal(sources[filename], 'p Physical');
-  assert.deepEqual(Reflect.ownKeys(copy), []);
-  assert.ok(!Object.hasOwn(sources, origins));
+  const run = () => applyFilters(doc, filters, {sources});
+  assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR', cause: failure});
+  assert.equal(applyFilters.sources(doc), undefined);
+  assert.deepEqual(Object.getOwnPropertyDescriptors(sources), before);
+  filters.fail.filter = () => 'ok';
+  assert.equal(render(run()), '<p>First</p><p>Second</p>ok');
+  const retained = applyFilters.sources(doc);
+  assert.equal(retained[filename], source);
+  assert.equal(doc.nodes[0].filename, '<filter a output #2 from host.pg:1:1>');
+  assert.equal(retained[doc.nodes[0].filename], 'p First');
+  assert.equal(retained[doc.nodes[1].filename], 'p Second');
+  assert.deepEqual(Object.getOwnPropertyDescriptors(sources), before);
 });
 
 test('a new source registry requires a publishable root carrier before the callback', () => {
   const options = {filename: 'entry.pg', source: 'p entry\n:generated'};
   const ast = parseSource(options.source, options);
-  const carrier = Symbol.for('pugneum.sourceRegistry');
   Object.preventExtensions(ast);
   let calls = 0;
   const generated = {
@@ -1682,12 +1457,11 @@ test('a new source registry requires a publishable root carrier before the callb
     column: 1,
   });
   assert.equal(calls, 0);
-  assert.equal(Object.hasOwn(ast, carrier), false);
+  assert.equal(applyFilters.sources(ast), undefined);
 
   const writable = parseSource(options.source, options);
   const oldSources = Object.freeze({'foreign.pg': 'p foreign'});
-  Object.defineProperty(writable, carrier, {value: oldSources, writable: true});
-  applyFilters(writable, {generated}, options);
+  applyFilters(writable, {generated}, {...options, sources: oldSources});
   assert.equal(calls, 1);
   assert.notEqual(applyFilters.sources(writable), oldSources);
   assert.equal(applyFilters.sources(writable)['foreign.pg'], 'p foreign');
@@ -1695,10 +1469,7 @@ test('a new source registry requires a publishable root carrier before the callb
     applyFilters.sources(writable)[writable.nodes[1].filename],
     'p output',
   );
-  assert.equal(
-    Object.getOwnPropertyDescriptor(writable, carrier).configurable,
-    false,
-  );
+  assert.deepEqual(Reflect.ownKeys(oldSources), ['foreign.pg']);
 });
 
 test('extending a populated frozen registry owns and retains warning origins', () => {
@@ -1711,8 +1482,7 @@ test('extending a populated frozen registry owns and retains warning origins', (
     options,
   );
   const registry = Object.freeze(applyFilters.sources(first));
-  const originKey = Symbol.for('pugneum.generatedSourceOrigins');
-  const oldOrigins = {...registry[originKey]};
+  const before = Object.getOwnPropertyDescriptors(registry);
   const second = applyFilters(
     parseSource(options.source, options),
     {
@@ -1732,53 +1502,29 @@ test('extending a populated frozen registry owns and retains warning origins', (
     warnings.filter((item) => item.code === 'PUGNEUM:UNUSED_MIXIN').length,
     1,
   );
-  assert.notEqual(applyFilters.sources(second)[originKey], registry[originKey]);
-  assert.deepEqual({...registry[originKey]}, oldOrigins);
+  const next = applyFilters.sources(second);
+  assert.notEqual(next, registry);
+  assert.equal(next[first.nodes[0].filename], 'p first');
+  assert.notEqual(second.nodes[0].filename, first.nodes[0].filename);
+  assert.deepEqual(Object.getOwnPropertyDescriptors(registry), before);
 });
 
-test('syntax filter diagnostics use only source text belonging to their filename', () => {
-  for (const filename of ['library.pg', 'entry.pg', '']) {
+test('filter diagnostics use only source text belonging to their filename', () => {
+  for (const filename of ['library.pg', 'entry.pg', undefined]) {
     for (const mapped of [undefined, '', 'library text']) {
-      const source = 'p ordinary entry\n:generated';
+      const source = 'p ordinary entry\n:bad';
       const options = {filename: 'entry.pg', source, sources: {}};
       if (mapped !== undefined)
         options.sources[filename || 'entry.pg'] = mapped;
-      assert.throws(
-        () =>
-          applyFilters(
-            parseSource(source, options),
-            {
-              generated: {
-                type: 'syntax',
-                filter: () => [
-                  {
-                    type: 'Filter',
-                    name: 'bad',
-                    attrs: [],
-                    filename,
-                    line: 1,
-                    column: 1,
-                  },
-                ],
-              },
-              bad: null,
-            },
-            options,
-          ),
-        (err) => {
-          assert.equal(err.code, 'PUGNEUM:INVALID_FILTER_DESCRIPTOR');
-          assert.equal(err.filename, filename || 'entry.pg');
-          assert.equal(
-            err.source,
-            mapped !== undefined
-              ? mapped
-              : filename === 'library.pg'
-              ? ''
-              : source,
-          );
-          return true;
-        },
-      );
+      const ast = parseSource(source, options);
+      if (filename) ast.nodes[1] = parseSource(':bad', {filename}).nodes[0];
+      assert.throws(() => applyFilters(ast, {bad: null}, options), {
+        code: 'PUGNEUM:INVALID_FILTER_DESCRIPTOR',
+        filename: filename || 'entry.pg',
+        source: mapped ?? (filename === 'library.pg' ? '' : source),
+        line: filename ? 1 : 2,
+        column: 1,
+      });
     }
   }
 });
@@ -1903,30 +1649,16 @@ test('extending a frozen source map preserves nonenumerable foreign entries', ()
     Object.freeze(sources);
     const options = {
       filename: 'entry.pg',
-      source: ':insert\n:external',
+      source: ':insert',
       sources,
     };
+    const ast = parseSource(options.source, options);
+    ast.nodes.push(...parseSource(':bad', {filename: 'foreign.pg'}).nodes);
     assert.throws(
       () =>
         applyFilters(
-          parseSource(options.source, options),
-          {
-            insert: {type: 'pugneum', filter: () => 'p inserted'},
-            external: {
-              type: 'syntax',
-              filter: () => [
-                {
-                  type: 'Filter',
-                  name: 'bad',
-                  attrs: [],
-                  filename: 'foreign.pg',
-                  line: 1,
-                  column: 1,
-                },
-              ],
-            },
-            bad: null,
-          },
+          ast,
+          {insert: {type: 'pugneum', filter: () => 'p inserted'}, bad: null},
           options,
         ),
       (err) => {
@@ -1989,51 +1721,47 @@ test('generated warning ownership reaches the authored source through every leve
 });
 
 test('structured serialization finalizes nested text results exactly once', () => {
-  for (const producerType of ['pugneum', 'syntax']) {
-    for (const outerType of ['html', 'text']) {
-      for (const wrapper of [false, true]) {
-        const source = ':outer:producer\n  ignored';
-        const generated = wrapper
-          ? 'div\n  :literal\n    ignored'
-          : ':literal\n  ignored';
-        const expectedInput =
-          (wrapper ? '<div>' : '') +
-          '&lt;b&gt;&amp;amp;' +
-          (wrapper ? '</div>' : '');
-        const order = [];
-        const filters = {
-          producer: {
-            type: producerType,
-            filter() {
-              order.push('producer');
-              return producerType === 'pugneum'
-                ? generated
-                : parseSource(generated).nodes;
-            },
+  for (const outerType of ['html', 'text']) {
+    for (const wrapper of [false, true]) {
+      const source = ':outer:producer\n  ignored';
+      const generated = wrapper
+        ? 'div\n  :literal\n    ignored'
+        : ':literal\n  ignored';
+      const expectedInput =
+        (wrapper ? '<div>' : '') +
+        '&lt;b&gt;&amp;amp;' +
+        (wrapper ? '</div>' : '');
+      const order = [];
+      const filters = {
+        producer: {
+          type: 'pugneum',
+          filter() {
+            order.push('producer');
+            return generated;
           },
-          literal: {
-            type: 'text',
-            filter() {
-              order.push('literal');
-              return '<b>&amp;';
-            },
+        },
+        literal: {
+          type: 'text',
+          filter() {
+            order.push('literal');
+            return '<b>&amp;';
           },
-          outer: {
-            type: outerType,
-            filter(input) {
-              order.push('outer');
-              assert.equal(input, expectedInput);
-              return input;
-            },
+        },
+        outer: {
+          type: outerType,
+          filter(input) {
+            order.push('outer');
+            assert.equal(input, expectedInput);
+            return input;
           },
-        };
-        const ast = applyFilters(parseSource(source), filters);
-        assert.deepEqual(order, ['producer', 'literal', 'outer']);
-        assert.equal(
-          render(ast),
-          outerType === 'text' ? escapeText(expectedInput) : expectedInput,
-        );
-      }
+        },
+      };
+      const ast = applyFilters(parseSource(source), filters);
+      assert.deepEqual(order, ['producer', 'literal', 'outer']);
+      assert.equal(
+        render(ast),
+        outerType === 'text' ? escapeText(expectedInput) : expectedInput,
+      );
     }
   }
 });
@@ -2045,18 +1773,9 @@ test('precomputed scalar text keeps its original value at a later text edge', ()
       const scalar = applyFilters(parseSource(':text\n  ' + input)).nodes[0];
       if (edited) scalar.val = 'new &amp; value';
       const expected = edited || outerType === 'html' ? scalar.val : input;
-      const ast = applyFilters(parseSource(':make'), {
-        make: {
-          type: 'syntax',
-          filter: () => [
-            {
-              type: 'Filter',
-              name: 'inspect',
-              attrs: [],
-              block: {type: 'Block', nodes: [scalar]},
-            },
-          ],
-        },
+      const tree = parseSource(':inspect');
+      tree.nodes[0].block = {type: 'Block', nodes: [scalar]};
+      const ast = applyFilters(tree, {
         inspect: {
           type: outerType,
           filter(value) {
@@ -2101,35 +1820,28 @@ test('included text retains its type across a containing filter boundary', () =>
   }
 });
 
-test('all generated body descendants execute inside-out in source order', () => {
+test('all filter body descendants execute inside-out in source order', () => {
   for (const variant of ['first', 'last', 'tag', 'block']) {
     const order = [];
-    let expected;
+    const inner = parseSource(':inner\n  input').nodes[0];
+    let nodes = [
+      {type: 'Text', val: 'before <raw>'},
+      inner,
+      {type: 'Text', val: 'after'},
+    ];
+    let expected = 'before <raw>&lt;inner&gt;&amp;after';
+    if (variant === 'first') {
+      nodes = [inner, nodes[0], nodes[2]];
+      expected = '&lt;inner&gt;&amp;before <raw>after';
+    } else if (variant === 'tag') {
+      const tag = parseSource('div').nodes[0];
+      tag.block.nodes = nodes;
+      nodes = [tag];
+      expected = '<div>' + expected + '</div>';
+    } else if (variant === 'block') nodes = [{type: 'Block', nodes}];
+    const tree = parseSource(':outer\n  ignored');
+    tree.nodes[0].block.nodes = nodes;
     const filters = {
-      produce: {
-        type: 'syntax',
-        filter() {
-          const inner = parseSource(':inner\n  input').nodes[0];
-          let nodes = [
-            {type: 'Text', val: 'before <raw>'},
-            inner,
-            {type: 'Text', val: 'after'},
-          ];
-          expected = 'before <raw>&lt;inner&gt;&amp;after';
-          if (variant === 'first') {
-            nodes = [inner, nodes[0], nodes[2]];
-            expected = '&lt;inner&gt;&amp;before <raw>after';
-          } else if (variant === 'tag') {
-            const tag = parseSource('div').nodes[0];
-            tag.block.nodes = nodes;
-            nodes = [tag];
-            expected = '<div>' + expected + '</div>';
-          } else if (variant === 'block') nodes = [{type: 'Block', nodes}];
-          const outer = parseSource(':outer\n  ignored').nodes[0];
-          outer.block.nodes = nodes;
-          return [outer];
-        },
-      },
       inner: {
         type: 'text',
         filter() {
@@ -2146,10 +1858,7 @@ test('all generated body descendants execute inside-out in source order', () => 
         },
       },
     };
-    assert.equal(
-      render(applyFilters(parseSource(':produce'), filters)),
-      expected,
-    );
+    assert.equal(render(applyFilters(tree, filters)), expected);
     assert.deepEqual(order, ['inner', 'outer']);
   }
 });
@@ -2168,16 +1877,18 @@ test('structured siblings share mixin scope across typed text segments', () => {
           '<p>owned</p><last>';
       const outer = parseSource(':outer').nodes[0];
       outer.block = wrapped ? {type: 'Block', nodes: [body]} : body;
-      const ast = applyFilters(parseSource(':produce'), {
-        produce: {type: 'syntax', filter: () => [outer]},
-        outer: {
-          type,
-          filter(input) {
-            assert.equal(input, expected);
-            return input;
+      const ast = applyFilters(
+        {type: 'Block', nodes: [outer]},
+        {
+          outer: {
+            type,
+            filter(input) {
+              assert.equal(input, expected);
+              return input;
+            },
           },
         },
-      });
+      );
       assert.equal(
         render(ast),
         type === 'text' ? escapeText(expected) : expected,
@@ -2445,15 +2156,12 @@ test('early serialization diagnoses attribute interpolation by schema role', () 
         },
       },
     ];
-    const gen = {
-      type: 'syntax',
-      filter: () => [
-        {type: 'Tag', name: 'p', attrs, block: {type: 'Block', nodes: []}},
-      ],
-    };
-    const root = parseSource('mixin outer(v)\n  :' + name + ':gen\n+outer(x)');
+    const root = parseSource('mixin outer(v)\n  :' + name + '\n+outer(x)');
+    const body = parseSource('p');
+    body.nodes[0].attrs = attrs;
+    root.nodes[0].block.nodes[0].block = body;
     assert.throws(
-      () => applyFilters(root, {gen}),
+      () => applyFilters(root),
       (e) =>
         e.code === 'PUGNEUM:UNSUPPORTED_FILTER_CONSTRUCT' &&
         e.msg.includes('attribute interpolation'),
@@ -2610,10 +2318,10 @@ test('consumed filter fields are absent before the next callback', () => {
   let keys;
   applyFilters(doc, {
     reuse: {
-      type: 'syntax',
+      type: 'text',
       filter() {
         keys = Reflect.ownKeys(input);
-        return [{type: 'Text', val: input.name}];
+        return input.name;
       },
     },
   });

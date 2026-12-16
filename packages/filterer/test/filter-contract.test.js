@@ -222,3 +222,41 @@ test('a retained child keeps its declaration when its parent adds another source
     assert.equal(images(parent, []), '<p>Parent</p><p>More</p>');
   }
 });
+
+test('a plugin with its own filterer keeps its document after an outer failure', () => {
+  const modules = [
+    require.resolve('../'),
+    require.resolve('pugneum-error/source-registry'),
+  ];
+  const cached = modules.map((key) => require.cache[key]);
+  let plugin;
+  try {
+    for (const key of modules) delete require.cache[key];
+    plugin = require('../');
+  } finally {
+    modules.forEach((key, i) => {
+      require.cache[key] = cached[i];
+    });
+  }
+  assert.notEqual(plugin, apply);
+  const sources = {};
+  const child = parse(':generate');
+  const parent = parse(':generate\n:fail');
+  const text = 'img(src=plugin)';
+  const filters = {
+    generate: generate('p Outer'),
+    fail: {
+      type: 'text',
+      filter() {
+        plugin(child, {generate: generate(text)}, {sources});
+        throw Error('outer failure');
+      },
+    },
+  };
+  assert.throws(() => apply(parent, filters, {sources}), {
+    code: 'PUGNEUM:FILTER_ERROR',
+  });
+  assert.equal(images(child, [text]), '<img src="plugin">');
+  assert.equal(apply.sources(parent), undefined);
+  assert.deepEqual(Reflect.ownKeys(sources), []);
+});

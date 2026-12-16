@@ -1076,10 +1076,13 @@ function buildTocItems(headings, start, end, tocNode) {
       j++;
     }
 
-    // Build the <a> link
+    // Keep literal percent signs and text-fragment delimiters in the ID.
+    const fragment = heading.id
+      .replaceAll('%', '%25')
+      .replace(/:~(?=:)/g, ':%7E');
     const link = nodes.tag(tocNode, {
       name: 'a',
-      attrs: [nodes.attribute(tocNode, 'href', '#' + heading.id)],
+      attrs: [nodes.attribute(tocNode, 'href', '#' + fragment)],
       nodes: [nodes.text(tocNode, heading.text)],
     });
 

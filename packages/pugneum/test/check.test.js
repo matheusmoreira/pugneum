@@ -95,6 +95,18 @@ describe('check mode', () => {
       assert.ok(result.diagnostics[index].message.includes(filename));
   });
 
+  test('generated TOC links target literal IDs containing URL syntax', (t) => {
+    const p = project(t);
+    const source =
+      'toc\nh2(id="café%20x") Heading\nh2(id="a:~:~:b") Overlap\nh2(id="章") Chapter';
+    const html = pg.render(source);
+    assert.ok(html.includes('href="#café%2520x"'));
+    assert.ok(html.includes('href="#a:%7E:%7E:b"'));
+    assert.ok(html.includes('href="#章"'));
+    p.write('src/index.pg', source);
+    assert.deepEqual(p.build().diagnostics, []);
+  });
+
   test('matches literal fragment IDs and names before decoded fallback', (t) => {
     const p = project(t, {assets: [{from: 'static', to: '.'}]});
     p.write(

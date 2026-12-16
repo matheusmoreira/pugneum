@@ -1,34 +1,5 @@
-// HTML output context escaping.
-//
-// Pugneum templates are trusted source — the template author IS the HTML
-// author. Text content passes through raw so authors can embed inline HTML.
-// Escaping is applied only at syntactic boundaries where unescaped characters
-// produce structurally invalid HTML.
-//
-// Attribute values: & and " must be escaped to prevent entity corruption
-// and attribute breakout. < and > are legal in quoted attribute values
-// per the HTML spec and are preserved so authors can store markup in
-// data attributes.
-//
-// Comments: the HTML spec (§13.1.6) forbids the sequence -- inside
-// comments, starting with > or ->, and ending with -. Consecutive
-// hyphens are separated, and leading/trailing padding is applied.
-//
-// Static tag names are validated by the lexer, and direct/generated AST names
-// are revalidated by the renderer. Attribute names are validated by the lexer.
-//
-// HTML voidness is namespace-sensitive and rejects substantive content. SVG
-// elements are never void: selected childless shapes may use compact `/>`
-// syntax while non-empty shapes retain their children and explicit end tags.
-// A selfClosing flag on a non-void HTML node is normalized to an ordinary empty
-// element with an end tag because HTML has no self-closing custom elements.
-//
-// Value contract: the renderer expects attribute values (attr.val) to be
-// either a string or the boolean true (a valueless/boolean attribute), and
-// mixin variable values to be a string or null (null = omit). These are the
-// only shapes the lexer/parser produce. Any other value (false, a number,
-// an object) is not part of the contract; it would be String()-coerced and
-// emitted literally rather than treated as an omit/boolean.
+// Templates may contain raw HTML. Escape attribute values and keep comments
+// well formed. The walker validates tag names and attribute shapes before render.
 
 function escapeAttrValue(str) {
   return str.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
@@ -47,26 +18,78 @@ function asciiLowerCase(value) {
   });
 }
 
-function nameSet(names) {
-  return names.split(', ').reduce(function (set, element) {
-    set[element] = true;
-    return set;
-  }, Object.create(null));
+const htmlVoid = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'source',
+  'track',
+  'wbr',
+]);
+
+// These SVG shapes use compact syntax only when empty.
+const compactSvg = new Set([
+  'circle',
+  'ellipse',
+  'line',
+  'path',
+  'polygon',
+  'polyline',
+  'rect',
+  'stop',
+  'animate',
+  'animatemotion',
+  'animatetransform',
+  'set',
+]);
+
+function childNamespaceMode(parent) {
+  if (
+    parent.namespace === 'svg' &&
+    ['foreignobject', 'desc', 'title'].includes(parent.name)
+  )
+    return 'html';
+  if (parent.namespace === 'math') {
+    if (['mi', 'mo', 'mn', 'ms', 'mtext'].includes(parent.name))
+      return 'math-text';
+    if (parent.name === 'annotation-xml') {
+      for (const attr of parent.attrs || []) {
+        if (asciiLowerCase(attr.name) !== 'encoding') continue;
+        const encoding = attr.val;
+        if (encoding === null) continue;
+        if (
+          typeof encoding === 'string' &&
+          ['text/html', 'application/xhtml+xml'].includes(
+            asciiLowerCase(encoding),
+          )
+        )
+          return 'html';
+        break;
+      }
+    }
+  }
+  return parent.namespace;
 }
 
-// HTML void elements render with a bare '>'.
-const htmlVoid = nameSet(
-  'area, base, br, col, embed, hr, img, input, link, meta, source, track, wbr',
-);
-
-// Empty forms of these common SVG elements retain the compact spelling used by
-// Pugneum historically. This is only a serialization preference inside SVG;
-// it never makes the element void or forbids children.
-const compactSvg = nameSet(
-  'circle, ellipse, line, path, polygon, polyline, rect, stop, ' +
-    'animate, animatemotion, animatetransform, set',
-);
-const svgHtmlIntegrationPoint = nameSet('foreignobject, desc, title');
+// Link-time HTML decisions and final serialization must agree. Avoid reading
+// a deferred annotation encoding when it cannot affect the child namespace.
+function elementNamespace(parent, name) {
+  const root = name === 'svg' || name === 'math';
+  if (root && parent.namespace === 'math' && parent.name === 'annotation-xml')
+    return name;
+  const mode = childNamespaceMode(parent);
+  if (mode === 'svg' || mode === 'math') return mode;
+  if (mode === 'math-text' && (name === 'mglyph' || name === 'malignmark'))
+    return 'math';
+  return root ? name : 'html';
+}
 
 function isFootnoteSeparator(node, type) {
   return type === 'Text' && node.isFootnoteSeparator === true;
@@ -107,11 +130,12 @@ function emitAttributes(attrs, write) {
 
 module.exports = {
   asciiLowerCase,
+  childNamespaceMode,
   compactSvg,
+  elementNamespace,
   emitAttributes,
   hasFootnoteContent,
   htmlVoid,
   isFootnoteSeparator,
   sanitizeCommentContent,
-  svgHtmlIntegrationPoint,
 };

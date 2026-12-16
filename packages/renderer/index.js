@@ -1,12 +1,12 @@
 const {
   asciiLowerCase,
   compactSvg,
+  elementNamespace,
   emitAttributes,
   hasFootnoteContent,
   htmlVoid,
   isFootnoteSeparator,
   sanitizeCommentContent,
-  svgHtmlIntegrationPoint,
 } = require('./markup');
 const makeError = require('pugneum-error');
 const walk = require('pugneum-walker');
@@ -50,7 +50,7 @@ class Compiler {
     this.options = options = options || {};
     this.node = node;
     this.compilation = makeError.getCompilationContext(options);
-    this.namespace = 'html';
+    this.parentTag = {namespace: 'html'};
     try {
       walk.validate(node, {
         compilationContext: this.compilation,
@@ -266,22 +266,9 @@ class Compiler {
       );
     }
     const normalizedName = asciiLowerCase(name);
-    let namespace = this.namespace;
     const parent = this.parentTag;
-    if (namespace === 'svg' && parent && svgHtmlIntegrationPoint[parent.name])
-      namespace = 'html';
-    if (namespace === 'math' && parent) {
-      if (
-        (['mi', 'mo', 'mn', 'ms', 'mtext'].includes(parent.name) &&
-          !['mglyph', 'malignmark'].includes(normalizedName)) ||
-        (parent.name === 'annotation-xml' &&
-          (normalizedName === 'svg' || parent.htmlEncoding))
-      )
-        namespace = 'html';
-    }
-    if (namespace === 'html' && ['svg', 'math'].includes(normalizedName))
-      namespace = normalizedName;
-    const isHtmlVoid = namespace === 'html' && htmlVoid[normalizedName];
+    const namespace = elementNamespace(parent, normalizedName);
+    const isHtmlVoid = namespace === 'html' && htmlVoid.has(normalizedName);
     const block = tag.block;
     const attrs = tag.attrs;
     const empty = block.type === 'Block' && block.nodes.length === 0;
@@ -310,32 +297,16 @@ class Compiler {
     if (
       namespace === 'svg' &&
       empty &&
-      (tag.selfClosing || compactSvg[normalizedName])
+      (tag.selfClosing || compactSvg.has(normalizedName))
     ) {
       this.buffer(' />');
       return;
     }
 
     this.buffer('>');
-    const parentNamespace = this.namespace;
-    this.namespace = namespace;
-    let htmlEncoding = false;
-    if (namespace === 'math' && normalizedName === 'annotation-xml') {
-      const encoding = attrs.find(
-        (attr) => asciiLowerCase(attr.name) === 'encoding',
-      );
-      if (typeof encoding?.val === 'string')
-        htmlEncoding = ['text/html', 'application/xhtml+xml'].includes(
-          asciiLowerCase(encoding.val),
-        );
-    }
-    this.parentTag = {name: normalizedName, htmlEncoding};
-    try {
-      this.visit(block, tag);
-    } finally {
-      this.namespace = parentNamespace;
-      this.parentTag = parent;
-    }
+    this.parentTag = {name: normalizedName, namespace, attrs};
+    this.visit(block, tag);
+    this.parentTag = parent;
     this.buffer('</');
     this.buffer(name);
     this.buffer('>');

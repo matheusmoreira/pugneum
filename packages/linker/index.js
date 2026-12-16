@@ -1,6 +1,7 @@
 const {Tokenizer, TokenizerMode} = require('parse5');
 const {
   asciiLowerCase,
+  childNamespaceMode,
   compactSvg,
   emitAttributes,
   hasFootnoteContent,
@@ -971,7 +972,7 @@ function headingText(markup, inheritedContext) {
     if (contexts.at(-1).childrenLive) text += token.chars;
   }
   function updateNamespace() {
-    const mode = nodes.childNamespaceMode(contexts.at(-1));
+    const mode = childNamespaceMode(contexts.at(-1));
     tokenizer.inForeignNode = mode !== 'html' && mode !== 'math-text';
   }
   const tokenizer = new Tokenizer(
@@ -998,7 +999,7 @@ function headingText(markup, inheritedContext) {
             if (name === 'img')
               text += attrs.find((a) => a.name === 'alt')?.value || '';
           }
-          if (htmlVoid[name]) return;
+          if (htmlVoid.has(name)) return;
           if (name === 'title' || name === 'textarea')
             tokenizer.state = TokenizerMode.RCDATA;
           else if (name === 'script')
@@ -1073,13 +1074,13 @@ function headingMarkup(body, inheritedContext, hasFootnotes) {
       const context = elementContext(node, parent);
       write('<' + node.name);
       emitAttributes(node.attrs || [], write);
-      if (context.namespace === 'html' && htmlVoid[name]) {
+      if (context.namespace === 'html' && htmlVoid.has(name)) {
         write('>');
         continue;
       }
       if (
         context.namespace === 'svg' &&
-        (node.selfClosing || compactSvg[name]) &&
+        (node.selfClosing || compactSvg.has(name)) &&
         (!node.block ||
           (node.block.type === 'Block' &&
             node.block.nodes.every(

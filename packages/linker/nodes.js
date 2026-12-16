@@ -1,7 +1,4 @@
-const {
-  asciiLowerCase,
-  svgHtmlIntegrationPoint,
-} = require('pugneum-renderer/markup');
+const {asciiLowerCase, elementNamespace} = require('pugneum-renderer/markup');
 
 function staticElementName(node) {
   return node.type === 'Tag' ? asciiLowerCase(node.name) : null;
@@ -21,49 +18,11 @@ const storedHtmlElements = new Set([
   'title',
 ]);
 
-function childNamespaceMode(parent) {
-  if (parent.namespace === 'svg' && svgHtmlIntegrationPoint[parent.name])
-    return 'html';
-  if (parent.namespace === 'math') {
-    if (['mi', 'mo', 'mn', 'ms', 'mtext'].includes(parent.name))
-      return 'math-text';
-    if (parent.name === 'annotation-xml') {
-      for (const attr of parent.attrs || []) {
-        if (asciiLowerCase(attr.name) !== 'encoding') continue;
-        const encoding = attr.val;
-        if (encoding === null) continue;
-        if (
-          typeof encoding === 'string' &&
-          ['text/html', 'application/xhtml+xml'].includes(
-            asciiLowerCase(encoding),
-          )
-        )
-          return 'html';
-        break;
-      }
-      return 'math-annotation';
-    }
-  }
-  return parent.namespace;
-}
-
 function elementContext(node, parent) {
   const name = staticElementName(node);
   const live = parent.childrenLive;
   if (name === null) return parent.live === live ? parent : {...parent, live};
-  // These child roots have the same final namespace on either side of the
-  // annotation integration boundary, so its encoding cannot affect them.
-  let namespace =
-    parent.namespace === 'math' &&
-    parent.name === 'annotation-xml' &&
-    ['svg', 'math'].includes(name)
-      ? name
-      : childNamespaceMode(parent);
-  if (namespace === 'math-text')
-    namespace = ['mglyph', 'malignmark'].includes(name) ? 'math' : 'html';
-  else if (namespace === 'math-annotation')
-    namespace = name === 'svg' ? 'html' : 'math';
-  if (namespace === 'html' && ['svg', 'math'].includes(name)) namespace = name;
+  const namespace = elementNamespace(parent, name);
   return {
     namespace,
     name,
@@ -235,7 +194,6 @@ module.exports = {
   copySyntax,
   slotChildField,
   appendItems,
-  childNamespaceMode,
   elementContext,
   htmlContext,
   isHtmlImage,

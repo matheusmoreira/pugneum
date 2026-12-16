@@ -24,6 +24,9 @@ The returned frozen object exposes:
 - `ensureDirectory(relative)`, which creates checked descendant directories;
 - `assertWritableFile(relative)`, which validates a destination without
   publishing;
+- `writeFileExclusive(relative, data, options)`, which creates a new file directly.
+  Use this in disposable staging directories. Existing files fail with `EEXIST`.
+  Failed writes can leave an incomplete file for the caller to discard.
 - `writeFileAtomic(relative, data, options)`, which publishes one regular file
   from a string, byte view, or synchronous iterable of chunks;
   and

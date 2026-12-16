@@ -1008,3 +1008,29 @@ describe('rooted output paths', () => {
     assert.deepEqual(fs.readdirSync(root), ['feed']);
   });
 });
+
+test('exclusive staging writes create a file once and refuse occupied paths', (t) => {
+  const root = temporaryRoot(t);
+  const files = createRootedFilesystem(root);
+  files.ensureDirectory('dir');
+  files.writeFileExclusive('dir/file', ['hello', Buffer.from(' world')]);
+  assert.throws(() => files.writeFileExclusive('dir/file', 'changed'), {
+    code: 'EEXIST',
+  });
+  assert.equal(files.readFile('dir/file', 'utf8'), 'hello world');
+  assertPathEscape(() => files.writeFileExclusive('../outside', 'bad'));
+});
+
+test('exclusive staging writes refuse redirected parents and leaves', (t) => {
+  const root = temporaryRoot(t);
+  const other = temporaryRoot(t);
+  const files = createRootedFilesystem(root);
+  if (!makeSymlinkOrSkip(t, other, path.join(root, 'dir'), 'dir')) return;
+  assertPathEscape(() => files.writeFileExclusive('dir/file', 'bad'));
+  assert.deepEqual(fs.readdirSync(other), []);
+  const leaf = path.join(other, 'target');
+  fs.writeFileSync(leaf, 'keep');
+  if (!makeSymlinkOrSkip(t, leaf, path.join(root, 'leaf'), 'file')) return;
+  assert.throws(() => files.writeFileExclusive('leaf', 'bad'));
+  assert.equal(fs.readFileSync(leaf, 'utf8'), 'keep');
+});

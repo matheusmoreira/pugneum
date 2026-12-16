@@ -615,7 +615,7 @@ module.exports = function createRootedFilesystem(root) {
     }
   }
 
-  function assertWritableFile(requestedPath) {
+  function withWriteTarget(requestedPath, operation) {
     const resolved = resolveRequest(requestedPath);
     let rootHandle;
     let handle;
@@ -623,7 +623,7 @@ module.exports = function createRootedFilesystem(root) {
       rootHandle = openRoot(requestedPath);
       const parent = prepareParent(resolved, rootHandle);
       handle = openParent(resolved, parent, rootHandle);
-      destinationStat(
+      operation(
         resolved,
         path.join(handle.basePath, path.basename(resolved.relative)),
       );
@@ -634,6 +634,28 @@ module.exports = function createRootedFilesystem(root) {
       if (handle) closeParent(handle);
       closeRoot(rootHandle);
     }
+  }
+
+  function assertWritableFile(requestedPath) {
+    withWriteTarget(requestedPath, destinationStat);
+  }
+
+  function writeData(fd, data, options) {
+    if (typeof data === 'string' || ArrayBuffer.isView(data))
+      fs.writeFileSync(fd, data, options);
+    else for (const chunk of data) fs.writeFileSync(fd, chunk, options);
+  }
+
+  // The private staging tree owns any incomplete file after a failed write.
+  function writeFileExclusive(requestedPath, data, options) {
+    withWriteTarget(requestedPath, (_, target) => {
+      const fd = fs.openSync(target, 'wx');
+      try {
+        writeData(fd, data, options);
+      } finally {
+        fs.closeSync(fd);
+      }
+    });
   }
 
   function writeFileAtomic(requestedPath, data, options) {
@@ -669,11 +691,7 @@ module.exports = function createRootedFilesystem(root) {
       if (!fs.fstatSync(tempFd).isFile()) {
         throw notRegularFile(requestedPath);
       }
-      if (typeof data === 'string' || ArrayBuffer.isView(data)) {
-        fs.writeFileSync(tempFd, data, options);
-      } else {
-        for (const chunk of data) fs.writeFileSync(tempFd, chunk, options);
-      }
+      writeData(tempFd, data, options);
       fs.fsyncSync(tempFd);
       fs.closeSync(tempFd);
       tempFd = undefined;
@@ -1047,6 +1065,7 @@ module.exports = function createRootedFilesystem(root) {
     ensureDirectory,
     assertWritableFile,
     writeFileAtomic,
+    writeFileExclusive,
     prepareDirectoryReplacement,
   });
 };

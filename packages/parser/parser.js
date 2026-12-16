@@ -10,14 +10,6 @@ const attributeInterpolationValue = Symbol.for(
 );
 
 const MAX_PARSE_DEPTH = 256;
-const footnoteDefinitionStartTokens = new Set([
-  'start-footnote-def',
-  'footnote-def-start',
-]);
-const footnoteDefinitionEndTokens = new Set([
-  'end-footnote-def',
-  'footnote-def-end',
-]);
 
 function asciiLowerCase(value) {
   return value.replace(/[A-Z]/g, function (character) {
@@ -537,7 +529,7 @@ class Parser {
     const tok = this.expect('footnotes');
     const definitions = [];
 
-    while (footnoteDefinitionStartTokens.has(this.peek().type)) {
+    while (this.peek().type === 'start-footnote-def') {
       const defTok = this.advance();
       const name = defTok.val;
       const block = this.emptyBlock(defTok.loc.start.line);
@@ -555,7 +547,7 @@ class Parser {
       };
 
       while (
-        !footnoteDefinitionEndTokens.has(this.peek().type) &&
+        this.peek().type !== 'end-footnote-def' &&
         this.peek().type !== 'eos'
       ) {
         const next = this.peek();
@@ -580,11 +572,7 @@ class Parser {
           );
         }
       }
-      if (footnoteDefinitionEndTokens.has(this.peek().type)) {
-        this.advance();
-      } else {
-        this.expect('end-footnote-def');
-      }
+      this.expect('end-footnote-def');
 
       definitions.push(
         this.withLocation(defTok, {

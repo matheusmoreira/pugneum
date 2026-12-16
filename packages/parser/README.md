@@ -98,10 +98,8 @@ malformed or mixed-filename hand-built stream throws a stable, indexed
 throws the coded diagnostic documented below. Use the lexer contract when
 another producer needs to construct compatible tokens.
 
-Current lexer streams delimit footnote definitions with `start-footnote-def`
-and `end-footnote-def`. For compatibility with older hand-built streams, the
-parser also accepts the former `footnote-def-start` and `footnote-def-end`
-spellings.
+Footnote definitions begin with `start-footnote-def` and end with
+`end-footnote-def`.
 
 ### Inline grammar
 

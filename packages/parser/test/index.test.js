@@ -424,9 +424,9 @@ describe('error paths', () => {
     expectMsg(
       [
         {type: 'footnotes', loc},
-        {type: 'footnote-def-start', val: 'n', loc},
+        {type: 'start-footnote-def', val: 'n', loc},
         {type: 'toc', loc},
-        {type: 'footnote-def-end', loc},
+        {type: 'end-footnote-def', loc},
         {type: 'eos', loc},
       ],
       /Unexpected token in footnote definition: toc/,
@@ -789,24 +789,20 @@ describe('fragment mixin context', () => {
 });
 
 describe('parser structure and boundary regressions', () => {
-  test('legacy footnote-definition delimiters remain accepted', () => {
+  test('footnote definitions require the lexer delimiter names', () => {
     const loc = {start: {line: 1, column: 1}};
-    const ast = parse(
-      [
+    for (const [start, end] of [
+      ['footnote-def-start', 'end-footnote-def'],
+      ['start-footnote-def', 'footnote-def-end'],
+    ]) {
+      const tokens = [
         {type: 'footnotes', loc},
-        {type: 'footnote-def-start', val: 'note', loc},
-        {type: 'text', val: 'Legacy content', loc},
-        {type: 'footnote-def-end', loc},
+        {type: start, val: 'note', loc},
+        {type: end, loc},
         {type: 'eos', loc},
-      ],
-      {filename: 'legacy-footnote-tokens.pg'},
-    );
-
-    assert.strictEqual(ast.nodes[0].definitions[0].name, 'note');
-    assert.strictEqual(
-      ast.nodes[0].definitions[0].block.nodes[0].val,
-      'Legacy content',
-    );
+      ];
+      assert.throws(() => parse(tokens), {code: 'PUGNEUM:INVALID_TOKEN'});
+    }
   });
 
   test('tag names retain their authored case', () => {

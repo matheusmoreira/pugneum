@@ -418,9 +418,12 @@ function inheritGeneratedLocations(records, fallback, context) {
 // source. Move only compiler-owned bindings and their coordinates. An
 // independently published child Block keeps its own input scope.
 function rootSourceProjection(state) {
-  const {root, retained, options} = state;
-  if (!retained) return;
+  const {root, options} = state;
   const locations = options[filterLocations];
+  // A later loader read can supersede an entry in the first output copy.
+  // Use the same name allocation and binding updates as a subsequent pass.
+  if (!state.retained && !locations.outputNeedsOverlay()) return;
+  const retained = state.retained || options.sources;
   const occurrences = [];
 
   function remap(node, key, value, context) {

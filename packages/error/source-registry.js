@@ -1297,8 +1297,15 @@ function trackLocations(
     }
     return entry?.table;
   }
+  // A private copy contains the physical files available when generation
+  // began. A lazy include can publish another one later in this pass.
+  let copiedPublication;
   function outputSources(registry) {
+    copiedPublication = publications.get(overlay);
     return copyRegistry([registry], readOrigins);
+  }
+  function outputNeedsOverlay() {
+    return generated.size && publications.get(overlay) !== copiedPublication;
   }
   const carriers = trackCarriers(read, {refresh, readOrigins, observe});
   const initialSources = options.sources;
@@ -1572,7 +1579,8 @@ function trackLocations(
     // A saved scalar input can use a generated name in another document.
     if (
       !carriers.registries.size &&
-      !(generated.size && carrier === independentInput)
+      !(generated.size && carrier === independentInput) &&
+      !outputNeedsOverlay()
     )
       return {sources: options.sources};
     reserveAuthoredNames();
@@ -1674,6 +1682,7 @@ function trackLocations(
     refreshEntries,
     readOrigins,
     outputSources,
+    outputNeedsOverlay,
     dependsOnPublisher(record) {
       return deferred.has(record);
     },
@@ -1686,7 +1695,17 @@ function trackLocations(
       carriers.roots.set(record, registry);
       exposed.add(registry);
     },
-    rootFor: carriers.rootFor,
+    rootFor(record, role) {
+      // A declaration from this pass already has its binding, even before
+      // the document publishes its first registry on the root Block.
+      if (
+        role === 'Mixin' &&
+        generated.size &&
+        carriers.roots.get(record) === options.sources
+      )
+        return options.sources;
+      return carriers.rootFor(record, role);
+    },
     pathFor: carriers.pathFor,
     atFailure(frame, fields) {
       refreshEntries();

@@ -121,3 +121,43 @@ test('a later pass preserves the previous source map and both warning excerpts',
   assert.deepEqual(Reflect.ownKeys(previous), keys);
   assert.equal(images(root, [first, second]), '<img src="one"><img src="two">');
 });
+
+test('private sources include lazy files read before or after generated output', () => {
+  const load = require('pugneum-loader');
+  const file = '/virtual/data.txt';
+  const contents = 'img(src=late)\r\n';
+  const generated = 'img(src=generated)';
+  for (const first of [true, false]) {
+    const source = first
+      ? ':make\ninclude:text data.txt'
+      : 'include:text data.txt\n:make';
+    const options = {
+      lex: require('pugneum-lexer'),
+      parse: require('pugneum-parser'),
+      source,
+      filename: '/virtual/main.pg',
+      sources: {},
+      resolve: () => file,
+      read: () => contents,
+    };
+    const root = link.assemble(
+      load(parseSource(source, options), options),
+      options,
+    );
+    assert.equal(Object.hasOwn(options.sources, file), false);
+    apply(root, {make: generate(generated)}, options);
+    const key = root.nodes[first ? 0 : 1].filename;
+    assert.equal(options.sources[file], contents);
+    assert.equal(Object.hasOwn(options.sources, key), false);
+    assert.equal(apply.sources(root)[key], generated);
+    assert.equal(apply.sources(root)[file], contents);
+    // A later stage can also use the loaded file as template source.
+    root.nodes.push(...parseSource(contents, {filename: file}).nodes);
+    const literal = 'img(src=late)\n';
+    const image = '<img src="generated">';
+    assert.equal(
+      images(root, [generated, contents]),
+      (first ? image + literal : literal + image) + '<img src="late">',
+    );
+  }
+});

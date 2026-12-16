@@ -15,6 +15,18 @@ var link = require('../');
 // containment allows that as long as it stays within this root.
 var basedir = __dirname;
 
+test('a filename supplied at link time identifies unused entry mixins', () => {
+  const source = 'mixin spare\n  p Hello';
+  for (const resolve of [link, link.resolve]) {
+    const warnings = [];
+    resolve(parse(lex(source)), {filename: 'entry.pg', source, warnings});
+    assert.deepStrictEqual(
+      warnings.map((w) => [w.code, w.filename, w.line, w.column]),
+      [['PUGNEUM:UNUSED_MIXIN', 'entry.pg', 1, 1]],
+    );
+  }
+});
+
 test('lint warnings are formatted only on the final tree', (t) => {
   const warning = makeError.warning;
   let formatted = 0;

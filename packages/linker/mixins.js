@@ -54,8 +54,8 @@ function expandMixinInstances(ast, options, isolateCommentBlock) {
     reachableFootnotes,
     unusedMixins: [...expander.mixinDeclarations].filter(
       (mixin) =>
-        mixin.filename === options.filename &&
-        !expander.usedMixinDeclarations.has(mixin),
+        !expander.usedMixinDeclarations.has(mixin) &&
+        diagnostics.context(mixin, options).filename === options.filename,
     ),
   };
 }

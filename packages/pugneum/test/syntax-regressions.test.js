@@ -931,6 +931,24 @@ test('directive padding advances physical EOF without widening meaningful tokens
     }
 });
 
+test('a whitespace-only final line never opens a block', () => {
+  for (const ending of ['\n ', '\n  ', '\r\n\t ', '\n \t\n']) {
+    const source = 'include page.txt' + ending;
+    assert.deepEqual(lex(source).at(-1).loc.end, eof(source));
+    assert.equal(
+      pg.render(source, {filename: '/virtual/page.pg', read: () => 'ok'}),
+      'ok',
+    );
+    assert.equal(
+      pg.render('div\n  p Hello' + ending),
+      '<div><p>Hello</p></div>',
+    );
+    assert.throws(() => pg.render('mixin empty' + ending), {
+      code: 'PUGNEUM:MIXIN_WITHOUT_BODY',
+    });
+  }
+});
+
 test('footnote continuations count all stripped spaces and tabs in source columns', () => {
   const tokens = lex('p ^[a]\nfootnotes\n\ta\n\t\t  *(note)');
   const body = tokens.find((token) => token.val === '*(note)');

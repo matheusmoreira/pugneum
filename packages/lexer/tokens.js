@@ -723,12 +723,13 @@ class Lexer {
    */
 
   blank() {
-    let captures;
-    if ((captures = /^\n[ \t]*\n/.exec(this.input))) {
-      this.consume(captures[0].length - 1);
-      this.incrementLine(1);
-      return true;
-    }
+    // A lone final newline still terminates the preceding statement.
+    if (this.input === '\n') return;
+    const match = /^\n[ \t]*(?=\n|$)/.exec(this.input);
+    if (!match) return;
+    this.advanceLocation(match[0]);
+    this.consume(match[0].length);
+    return true;
   }
 
   /**
@@ -1675,12 +1676,6 @@ class Lexer {
           'INVALID_INDENTATION',
           'Invalid indentation, you can use tabs or spaces but not both',
         );
-      }
-
-      // blank line
-      if ('\n' === this.input[0]) {
-        this.interpolationAllowed = true;
-        return this.tokEnd(this.tok('newline'));
       }
 
       // outdent

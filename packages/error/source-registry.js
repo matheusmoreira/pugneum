@@ -1352,6 +1352,11 @@ function trackLocations(
   }
 
   function* authoredNames() {
+    // A nested loader can claim the filename a callback just received.
+    // It supplied a new physical input during this pass. Keep it separate
+    // from the generated text even if it has no occurrence in this AST.
+    for (const filename of generated)
+      if (hasPhysicalSource(overlay, filename)) yield filename;
     for (const filename of ownersByName.keys())
       if (hasAuthoredOwner(filename)) yield filename;
   }

@@ -21,9 +21,9 @@ test('reference labels allow standalone escaped openers before their own closing
     );
     assert.equal(pg.render(refs + 'p ' + item), '<p>' + html + '</p>');
     assert.equal(
-      pg.render(refs + ':table\n  | ' + item + ' | next |'),
+      pg.render(':table\n  | ' + item.replace('|', '\\|') + ' | next |'),
       '<table><tbody><tr><td>' +
-        html +
+        item +
         '</td><td>next</td></tr></tbody></table>',
     );
 

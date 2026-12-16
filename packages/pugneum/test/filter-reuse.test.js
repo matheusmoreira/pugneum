@@ -204,6 +204,8 @@ test('spreading a rewritten invocation skips retired inputs', () => {
   });
   filter(doc, {reuse: {type: 'syntax', filter: () => [{...input}]}});
   assert.equal(render(doc), 'AA');
+  for (const key of ['name', 'attrs', 'block'])
+    assert.equal(Object.hasOwn(doc.nodes[1].nodes[0], key), false, key);
 });
 
 test('a reused attribute can supply the same name as its old invocation', () => {
@@ -426,6 +428,7 @@ test('the last rewrite controls cleanup when a consumed invocation returns', () 
       ['host.pg', 2, 1],
     );
     assert.equal(Object.hasOwn(inner, 'val'), last === 'text');
+    assert.equal(Object.keys(inner).includes('val'), last === 'text');
     walk.validate(doc, {allowAliases: false});
     assert.equal(
       render(doc),

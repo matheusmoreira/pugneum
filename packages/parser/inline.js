@@ -87,7 +87,7 @@ class InlineReader extends Lexer {
     this.depth = childContext.depth || 0;
   }
 
-  addText(type, value) {
+  addText(value) {
     // Readers share boundaries only within this logical span. Every child
     // reads a slice at its parent's current offset. Diagnostic coordinates
     // can repeat, even across two lines folded into the same expression.
@@ -122,7 +122,7 @@ class InlineReader extends Lexer {
 
         if (!earliest) {
           value = prefix + value.substring(scanPos);
-          this.emitInlineText(type, value, escaped, !sawInlineConstruct);
+          this.emitInlineText(value, escaped, !sawInlineConstruct);
           return;
         }
 
@@ -133,17 +133,8 @@ class InlineReader extends Lexer {
           break;
         }
 
-        // Sigil-specific escapes like \*( produce literals containing brackets
-        // that the end-of-interpolation scanner would count for depth. Track them.
-        // Standalone delimiter escapes (\(, \), \\, \', \") produce single-char
-        // literals that are text content, not bracket structure.
-        if (earliest.literal.length > 1) {
-          for (let ci = 0; ci < earliest.literal.length; ci++) {
-            if (earliest.literal[ci] === '(') parenDepth++;
-            else if (earliest.literal[ci] === ')' && parenDepth > 0)
-              parenDepth--;
-          }
-        }
+        // An escaped shorthand opener still contributes a literal parenthesis.
+        if (earliest.literal[1] === '(') parenDepth++;
 
         prefix += earliest.literal;
         scanPos = earliest.pos + 1 + earliest.literal.length;
@@ -152,7 +143,7 @@ class InlineReader extends Lexer {
 
       // Each handler starts at its opening sigil. Account for preceding
       // text and escapes once, including their original source width.
-      this.emitInlineText(type, prefix, escaped);
+      this.emitInlineText(prefix, escaped);
       if (earliest.kind === 'end') {
         this.ended = true;
         this.input = value.slice(1) + this.input;
@@ -190,10 +181,9 @@ class InlineReader extends Lexer {
     }
   }
 
-  emitInlineText(type, value, escaped, preserveEmpty) {
-    const tok = value || preserveEmpty ? this.tok(type, value) : null;
-    this.incrementColumn(value.length + escaped);
-    if (tok) this.tokens.push(this.tokEnd(tok));
+  emitInlineText(value, escaped, preserveEmpty) {
+    if (value || preserveEmpty)
+      this.emitToken('text', value.length + escaped, value);
   }
 
   findEarliestCandidate(value, startPos, parenDepth) {
@@ -287,14 +277,13 @@ class InlineReader extends Lexer {
   }
 
   createChildReader(input, locationMap, options) {
-    options = options || {};
-    if (options.nested && this.depth >= MAX_INLINE_ELEMENT_DEPTH) {
+    if (options.interpolated && this.depth >= MAX_INLINE_ELEMENT_DEPTH) {
       this.error(
         'NESTING_TOO_DEEP',
         `Template nesting exceeds maximum depth of ${MAX_PARSE_DEPTH}`,
       );
     }
-    const child = new InlineReader(
+    return new InlineReader(
       input,
       {
         filename: this.filename,
@@ -303,72 +292,36 @@ class InlineReader extends Lexer {
         compilationContext: this.compilationContext,
       },
       {
-        interpolated: options.interpolated,
-        boundedText: options.boundedText,
-        literalBindings: options.literalBindings,
+        ...options,
+        tokens: this.tokens,
         inlineOffset: this.inlineOffset + this.colno - 1,
         committed: this.committed,
-        referenceText:
-          options.referenceText === undefined
-            ? this.referenceText
-            : options.referenceText,
+        referenceText: options.referenceText ?? this.referenceText,
         interpolationAllowed: this.interpolationAllowed,
-        depth: this.depth + (options.nested ? 1 : 0),
+        depth: this.depth + (options.interpolated ? 1 : 0),
         originalInput: this.originalInput,
         locationMap,
       },
     );
-    return child;
-  }
-
-  spawnChildReader(input, locationMap, boundedText) {
-    const child = this.createChildReader(input, locationMap, {
-      interpolated: true,
-      boundedText,
-      nested: true,
-    });
-    child.getTokens();
-    return child;
   }
 
   addMappedText(value, locationMap, options) {
-    options = options || {};
-    // Invoke the inline scanner directly: running the normal dispatch loop
-    // would reinterpret an authored leading word as a tag. The child retains
-    // the original nesting/escaping behavior but exposes only mapped tokens.
+    // Read prose directly so a leading word can't become a tag.
     const child = this.createChildReader(value, locationMap, {
       ...options,
       boundedText: true,
     });
     child.input = '';
-    child.addText('text', value);
-    const trailing = child.tokens[child.tokens.length - 1];
-    // Synthetic shorthand children used to stop at an invented closing `)`
-    // before addText could emit its final empty text token. Preserve that token
-    // only for direct pipeless/reference text, where it was already observable.
-    if (
-      options.trimTrailingEmpty &&
-      value &&
-      trailing &&
-      trailing.type === 'text' &&
-      trailing.val === ''
-    ) {
-      child.tokens.pop();
-    }
-    for (let ti = 0; ti < child.tokens.length; ti++) {
-      this.tokens.push(child.tokens[ti]);
-    }
+    child.addText(value);
   }
 
   addSourceText(value) {
     if (value) {
       this.addMappedText(value, this.sourceLocationMap(value), {
         interpolated: true,
-        nested: true,
-        trimTrailingEmpty: true,
       });
+      this.advanceLocation(value);
     }
-    this.advanceLocation(value);
   }
 
   addLiteralSourceText(value, rawSource) {
@@ -385,24 +338,11 @@ class InlineReader extends Lexer {
     this.tokens.push(this.tokEnd(tok));
   }
 
-  addReferenceText(value) {
-    // Keep authored bytes intact. The child disables reference recognition in
-    // active text only, so literal code, resources and attributes are untouched.
-    this.addMappedText(value, this.sourceLocationMap(value), {
-      referenceText: true,
-    });
-    this.advanceLocation(value);
-  }
-
   startDesugaredElement(tag) {
-    let tok = this.tok('start-interpolation');
-    this.incrementColumn(2);
-    this.tokens.push(this.tokEnd(tok));
-
+    this.emitToken('start-interpolation', 2);
     // The tag spelling is generated, so it is zero-width at the first authored
     // payload boundary. User-authored child text receives its own mapped span.
-    tok = this.tok('tag', tag);
-    this.tokens.push(this.tokEnd(tok));
+    this.emitToken('tag', 0, tag);
   }
 
   generatedAttribute(name, value, interpolationSource) {
@@ -416,10 +356,7 @@ class InlineReader extends Lexer {
   }
 
   handleInterpolation(value) {
-    let tok;
-    tok = this.tok('start-interpolation');
-    this.incrementColumn(2);
-    this.tokens.push(this.tokEnd(tok));
+    this.emitToken('start-interpolation', 2);
     const remainder = value.slice(2);
     const end = findInterpolationEnd(
       remainder,
@@ -431,19 +368,18 @@ class InlineReader extends Lexer {
     // turning linear source into quadratic work. An unclosed interpolation is
     // left intact so the child retains its established diagnostic path.
     const childInput = end === -1 ? remainder : remainder.slice(0, end + 1);
-    const child = this.spawnChildReader(
+    const child = this.createChildReader(
       childInput,
       this.sourceLocationMap(childInput),
-      end !== -1,
+      {
+        interpolated: true,
+        boundedText: end !== -1,
+      },
     );
+    child.getTokens();
     const consumed = childInput.length - child.input.length - 1;
     this.advanceLocation(childInput.slice(0, consumed));
-    for (let ti = 0; ti < child.tokens.length; ti++) {
-      this.tokens.push(child.tokens[ti]);
-    }
-    tok = this.tok('end-interpolation');
-    this.incrementColumn(1);
-    this.tokens.push(this.tokEnd(tok));
+    this.emitToken('end-interpolation', 1);
     return child.input + remainder.slice(childInput.length);
   }
 
@@ -517,19 +453,15 @@ class InlineReader extends Lexer {
   }
 
   handleLinkShorthand(value) {
-    let tok;
-
     const parsed = this.parseShorthandContent(value, 'INVALID_LINK');
     if (!parsed.url) {
       this.error('INVALID_LINK', '@() link requires a non-empty URL.');
     }
     this.startDesugaredElement('a');
 
-    tok = this.tok('start-attributes');
-    this.tokens.push(this.tokEnd(tok));
+    this.emitToken('start-attributes', 0);
     this.generatedAttribute('href', parsed.url, parsed.urlInterpolationSource);
-    tok = this.tok('end-attributes');
-    this.tokens.push(this.tokEnd(tok));
+    this.emitToken('end-attributes', 0);
 
     const linkText = parsed.text !== null ? parsed.text : parsed.rawUrl;
     const textStart = parsed.text !== null ? parsed.textStart : parsed.urlStart;
@@ -543,23 +475,16 @@ class InlineReader extends Lexer {
     }
     this.advanceLocation(parsed.content.slice(textStart + linkText.length));
 
-    tok = this.tok('end-interpolation');
-    this.incrementColumn(1);
-    this.tokens.push(this.tokEnd(tok));
+    this.emitToken('end-interpolation', 1);
     return parsed.after;
   }
 
   handleImageShorthand(value) {
-    let tok;
-
     const parsed = this.parseShorthandContent(value, 'INVALID_IMAGE');
     if (!parsed.url) {
       this.error('INVALID_IMAGE', '!() image requires a non-empty source.');
     }
-    const decodedAlt =
-      parsed.text !== null
-        ? decodeResource(parsed.text)
-        : {value: '', interpolationSource: ''};
+    const decodedAlt = decodeResource(parsed.text ?? '');
     let afterImage = parsed.after;
     const attrEnd = afterImage.startsWith('(')
       ? findAttributeEnd(afterImage, 1)
@@ -572,8 +497,7 @@ class InlineReader extends Lexer {
     }
 
     this.startDesugaredElement('img');
-    tok = this.tok('start-attributes');
-    this.tokens.push(this.tokEnd(tok));
+    this.emitToken('start-attributes', 0);
     this.generatedAttribute('src', parsed.url, parsed.urlInterpolationSource);
     this.generatedAttribute(
       'alt',
@@ -585,51 +509,38 @@ class InlineReader extends Lexer {
     if (attrEnd !== null) {
       this.incrementColumn(1); // primary shorthand close
       this.incrementColumn(1); // appended attribute block open
-      let attrs = afterImage.slice(1, attrEnd);
-      this.assertNestingCorrect(attrs);
-      while (attrs) attrs = this.attribute(attrs);
+      this.readAttributes(afterImage.slice(1, attrEnd));
       this.incrementColumn(1); // appended attribute block close
       afterImage = afterImage.slice(attrEnd + 1);
     }
-    this.tokens.push(this.tokEnd(this.tok('end-attributes')));
-    tok = this.tok('end-interpolation');
-    if (attrEnd === null) this.incrementColumn(1);
-    this.tokens.push(this.tokEnd(tok));
+    this.emitToken('end-attributes', 0);
+    this.emitToken('end-interpolation', attrEnd === null ? 1 : 0);
     return afterImage;
   }
 
   handleAbbrShorthand(value) {
-    let tok;
-
     const parsed = this.parseShorthandContent(value, 'INVALID_ABBR');
     // parsed.url = first word (the abbreviation), unescaped for attributes
     // parsed.rawUrl = raw abbreviation, for visible text
     // parsed.text = rest (the expansion), or null if no space
-    const decodedExpansion =
-      parsed.text !== null
-        ? decodeResource(parsed.text)
-        : {value: '', interpolationSource: ''};
+    const decodedExpansion = decodeResource(parsed.text ?? '');
 
     this.startDesugaredElement('abbr');
     if (decodedExpansion.value) {
-      tok = this.tok('start-attributes');
-      this.tokens.push(this.tokEnd(tok));
+      this.emitToken('start-attributes', 0);
       this.generatedAttribute(
         'title',
         decodedExpansion.value,
         decodedExpansion.interpolationSource,
       );
-      tok = this.tok('end-attributes');
-      this.tokens.push(this.tokEnd(tok));
+      this.emitToken('end-attributes', 0);
     }
 
     this.advanceLocation(parsed.content.slice(0, parsed.urlStart));
     this.addSourceText(parsed.rawUrl);
     this.advanceLocation(parsed.content.slice(parsed.urlEnd));
 
-    tok = this.tok('end-interpolation');
-    this.incrementColumn(1);
-    this.tokens.push(this.tokEnd(tok));
+    this.emitToken('end-interpolation', 1);
     return parsed.after;
   }
 
@@ -637,15 +548,11 @@ class InlineReader extends Lexer {
     const {content, after} = this.readShorthand(value);
     this.startDesugaredElement(tag);
     if (tag === 'code') {
-      const tok = this.tok('text', unescapeCodeSpan(content));
-      this.incrementColumn(content.length);
-      this.tokens.push(this.tokEnd(tok));
+      this.emitToken('text', content.length, unescapeCodeSpan(content));
     } else {
       this.addSourceText(content);
     }
-    const end = this.tok('end-interpolation');
-    this.incrementColumn(1);
-    this.tokens.push(this.tokEnd(end));
+    this.emitToken('end-interpolation', 1);
     return after;
   }
 
@@ -670,25 +577,17 @@ class InlineReader extends Lexer {
       else this.error('INVALID_REF_LINK', message);
     }
 
-    const start = this.tok('start-ref-' + kind);
-    start.val = name;
-    this.incrementColumn(2);
-    this.tokens.push(this.tokEnd(start));
+    this.emitToken('start-ref-' + kind, 2, name);
     this.incrementColumn(payloadStart);
-    if (payload && image) {
-      // Alternative text admits static bindings but no formatting shorthands.
+    if (payload) {
+      // Alternative text admits bindings but no formatting shorthands.
       this.addMappedText(payload, this.sourceLocationMap(payload), {
         referenceText: true,
-        literalBindings: true,
+        literalBindings: image,
       });
       this.advanceLocation(payload);
-    } else if (payload) {
-      this.addReferenceText(payload);
     }
-
-    const endToken = this.tok('end-ref-' + kind);
-    this.incrementColumn(1);
-    this.tokens.push(this.tokEnd(endToken));
+    this.emitToken('end-ref-' + kind, 1);
 
     const rest = inner.substring(end + 1);
     if (!rest.startsWith('(')) return rest;
@@ -703,8 +602,6 @@ class InlineReader extends Lexer {
   }
 
   handleFootnoteRef(value) {
-    let tok;
-
     const inner = value.slice(2); // after ^[
     const end = findBracketEnd(inner, '^', this.inlineBoundaryCache);
     if (end === -1) {
@@ -727,34 +624,16 @@ class InlineReader extends Lexer {
           'digits, "_", and "-".',
       );
     }
-    const name = rawName;
-
-    tok = this.tok('start-footnote-ref');
-    tok.val = name;
-    this.incrementColumn(2); // ^[
-    this.tokens.push(this.tokEnd(tok));
+    this.emitToken('start-footnote-ref', 2, rawName);
     this.incrementColumn(rawName.length);
-
-    tok = this.tok('end-footnote-ref');
-    this.incrementColumn(1); // ]
-    this.tokens.push(this.tokEnd(tok));
-
+    this.emitToken('end-footnote-ref', 1);
     return inner.substring(end + 1);
   }
 
   handleVariableRef(value, variable) {
-    let tok = this.tok('start-interpolation');
-    this.incrementColumn(2);
-    this.tokens.push(this.tokEnd(tok));
-
-    tok = this.tok('variable', variable.name);
-    this.incrementColumn(variable.name.length);
-    this.tokens.push(this.tokEnd(tok));
-
-    tok = this.tok('end-interpolation');
-    this.incrementColumn(1);
-    this.tokens.push(this.tokEnd(tok));
-
+    this.emitToken('start-interpolation', 2);
+    this.emitToken('variable', variable.name.length, variable.name);
+    this.emitToken('end-interpolation', 1);
     return value.slice(variable.length);
   }
 }
@@ -814,11 +693,10 @@ function expandInline(tokens, options) {
   validateWarnings(options.warnings);
   const output = [];
   function spanReader() {
-    const reader = new InlineReader('', options, {
+    return new InlineReader('', options, {
+      tokens: output,
       originalInput: options.source ?? '',
     });
-    reader.tokens = output;
-    return reader;
   }
   let pipeless = false;
   for (let i = 0; i < tokens.length; i++) {
@@ -833,7 +711,7 @@ function expandInline(tokens, options) {
       const reader = spanReader();
       reader.lineno = token.loc.start.line;
       reader.colno = token.loc.start.column;
-      reader.addText('text', token.val);
+      reader.addText(token.val);
       continue;
     }
     const lines = [token];

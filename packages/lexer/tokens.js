@@ -441,8 +441,7 @@ function validateWarnings(warnings) {
 }
 
 class Lexer {
-  constructor(str, options, childContext) {
-    childContext = childContext || {};
+  constructor(str, options, childContext = {}) {
     this.originalInput =
       childContext.originalInput === undefined
         ? str
@@ -458,16 +457,14 @@ class Lexer {
       childContext.originalInput === undefined
         ? str.slice(this.bomOffset).replace(/\r\n|\r/g, '\n')
         : str;
-    this.generatedInput = this.input;
     // Mapped child lexers scan normalized or generated input while publishing
     // locations and diagnostics in the root source coordinate space. Each
     // entry maps one generated string boundary, including the final boundary.
     this.locationMap = childContext.locationMap || null;
-    this.generatedLineStarts = [0];
     if (this.locationMap) {
-      for (let i = 0; i < this.generatedInput.length; i++) {
-        if (this.generatedInput[i] === '\n')
-          this.generatedLineStarts.push(i + 1);
+      this.lineStarts = [0];
+      for (let i = 0; i < this.input.length; i++) {
+        if (this.input[i] === '\n') this.lineStarts.push(i + 1);
       }
     }
     this.filename = options.filename;
@@ -490,19 +487,18 @@ class Lexer {
         ? true
         : childContext.interpolationAllowed;
 
-    this.tokens = [];
+    this.tokens = childContext.tokens ?? [];
     this.ended = false;
   }
 
   error(code, message) {
     const location = this.sourceLocation(this.lineno, this.colno);
-    const err = error(code, message, {
+    throw error(code, message, {
       line: location.line,
       column: location.column,
       filename: this.filename,
       source: this.originalInput,
     });
-    throw err;
   }
 
   warn(code, message) {
@@ -548,19 +544,10 @@ class Lexer {
     );
   }
 
-  assertNestingCorrect(exp) {
-    if (hasMismatchedBrackets(exp)) {
-      this.error(
-        'INCORRECT_NESTING',
-        'Nesting must match on expression `' + exp + '`',
-      );
-    }
-  }
-
   tok(type, val) {
     const start = this.sourceLocation(this.lineno, this.colno);
     const res = {
-      type: type,
+      type,
       loc: {
         start,
         filename: this.tokenFilename,
@@ -577,11 +564,18 @@ class Lexer {
     return tok;
   }
 
+  // A generated token can have a value but occupy zero source columns.
+  emitToken(type, width, value) {
+    const tok = this.tok(type, value);
+    this.incrementColumn(width);
+    this.tokens.push(this.tokEnd(tok));
+  }
+
   sourceLocation(line, column) {
     if (!this.locationMap)
       return {line, column: column + (line === 1 ? this.bomOffset : 0)};
 
-    const lineStart = this.generatedLineStarts[line - 1];
+    const lineStart = this.lineStarts[line - 1];
     const offset =
       lineStart === undefined
         ? this.locationMap.length - 1
@@ -817,24 +811,12 @@ class Lexer {
     this.error('INVALID_TAG_NAME', 'Tag names must start with an ASCII letter');
   }
 
-  /**
-   * Tag.
-   */
-
   tag() {
-    let captures;
-
-    if ((captures = tagTokenRe.exec(this.input))) {
-      let tok,
-        name = captures[1],
-        len = captures[0].length;
-      this.consume(len);
-      tok = this.tok('tag', name);
-      this.tokens.push(tok);
-      this.incrementColumn(len);
-      this.tokEnd(tok);
-      return true;
-    }
+    const match = tagTokenRe.exec(this.input);
+    if (!match) return;
+    this.emitToken('tag', match[0].length, match[1]);
+    this.consume(match[0].length);
+    return true;
   }
 
   /**
@@ -939,9 +921,9 @@ class Lexer {
   // Inline text is a physical source span. Preserve every possible reading
   // of its delimiters, including escapes. Plain and literal text need no
   // further scanning.
-  addText(type, value) {
+  addText(value) {
     const rich = this.interpolationAllowed && needsInlineParsing(value);
-    const token = this.tok(rich ? 'inline-source' : type, value);
+    const token = this.tok(rich ? 'inline-source' : 'text', value);
     this.advanceLocation(value);
     this.tokens.push(this.tokEnd(token));
   }
@@ -969,7 +951,7 @@ class Lexer {
       value = value.slice(0, -1);
       if (!value) return;
     }
-    this.addText('text', value);
+    this.addText(value);
   }
 
   /**
@@ -1147,11 +1129,8 @@ class Lexer {
     if (!this.input.startsWith('#{')) return;
     const variable = parseVariableAt(this.input, 0);
     if (variable.error) this.raiseVariableError(variable);
-    const tok = this.tok('variable', variable.name);
-    this.tokens.push(tok);
-    this.incrementColumn(variable.length);
+    this.emitToken('variable', variable.length, variable.name);
     this.consume(variable.length);
-    this.tokEnd(tok);
 
     // A bare variable claims its remaining physical line as inline text.
     const newline = this.input.indexOf('\n');
@@ -1590,7 +1569,7 @@ class Lexer {
           const bodyStart = content.substring(spaceIdx).search(/[^ \t]/);
           if (bodyStart !== -1) {
             this.incrementColumn(bodyStart);
-            this.addText('text', content.substring(spaceIdx + bodyStart));
+            this.addText(content.substring(spaceIdx + bodyStart));
           } else {
             this.incrementColumn(content.length - name.length);
           }
@@ -1601,7 +1580,7 @@ class Lexer {
         const continuation = line.raw.slice(defIndent).replace(/^[ \t]+/, '');
         this.tokens.push(this.tokEnd(this.tok('newline')));
         this.incrementColumn(line.indent);
-        this.addText('text', continuation);
+        this.addText(continuation);
       }
     }
     closeDefinition();
@@ -1828,40 +1807,33 @@ class Lexer {
     return str.slice(i);
   }
 
-  /**
-   * Attributes.
-   */
+  readAttributes(str) {
+    if (hasMismatchedBrackets(str)) {
+      this.error(
+        'INCORRECT_NESTING',
+        'Nesting must match on expression `' + str + '`',
+      );
+    }
+    while (str) str = this.attribute(str);
+  }
 
   attrs() {
-    let tok;
-
-    if ('(' === this.input.charAt(0)) {
-      tok = this.tok('start-attributes');
-      const index = findAttributeEnd(this.input, 1);
-      if (index === -1) {
-        this.advanceLocation(this.input);
-        this.unclosedField = true;
-        this.error(
-          'NO_END_BRACKET',
-          'The end of the string reached with no closing bracket ) found.',
-        );
-      }
-      let str = this.input.slice(1, index);
-
-      this.incrementColumn(1);
-      this.tokens.push(this.tokEnd(tok));
-      this.consume(index + 1);
-      this.assertNestingCorrect(str);
-
-      while (str) {
-        str = this.attribute(str);
-      }
-
-      tok = this.tok('end-attributes');
-      this.incrementColumn(1);
-      this.tokens.push(this.tokEnd(tok));
-      return true;
+    if (this.input[0] !== '(') return;
+    const end = findAttributeEnd(this.input, 1);
+    if (end === -1) {
+      this.advanceLocation(this.input);
+      this.unclosedField = true;
+      this.error(
+        'NO_END_BRACKET',
+        'The end of the string reached with no closing bracket ) found.',
+      );
     }
+    const content = this.input.slice(1, end);
+    this.consume(end + 1);
+    this.emitToken('start-attributes', 1);
+    this.readAttributes(content);
+    this.emitToken('end-attributes', 1);
+    return true;
   }
 
   /**
@@ -1960,7 +1932,7 @@ class Lexer {
         const newline = i === 0 ? null : this.tok('newline');
         if (line.indent >= indents) this.incrementColumn(indents);
         if (newline) this.tokens.push(this.tokEnd(newline));
-        this.addText('text', line.raw.slice(indents));
+        this.addText(line.raw.slice(indents));
       }
       this.lineno = consumedEnd.line;
       this.colno = consumedEnd.column;

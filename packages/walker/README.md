@@ -68,10 +68,8 @@ Owned lists include `nodes`, `filters`, `attrs`, `definitions`, and mixin
 definition parameters. A footnote definition's `block` is also an attachment.
 `FileReference.ast` belongs to the walk only with `includeDependencies: true`.
 
-Ordinary values remain directly editable: for example, `Text.val`, `Tag.name`,
-an existing attribute's `val`, and source-location or application metadata.
-The normal schema checks still apply to the resulting values. AST construction
-outside a walk is unaffected.
+Hooks can edit `Text.val`, `Tag.name`, an existing attribute's `val`, source
+locations and application metadata directly. Keep these values valid.
 
 To remove or move siblings, replace their common parent with a new child list.
 The replacement can reuse objects from the outgoing subtree:
@@ -85,27 +83,15 @@ ast = walk(ast, (node, replace) => {
 });
 ```
 
-Build replacement structures before submitting them to a controller; their
-structure must stay unchanged for the rest of that callback. A self-replacement
-does not authorize direct structural edits. Once a controller removes a subtree,
-it can be edited and subsequently transferred back through another controller.
-Nested read-only walks are supported, but a nested walk must not structurally
-change a subtree still attached to an outer walk; use the outer controller.
+Finish building a replacement before requesting it. The walker checks the
+input once before the first hook and checks replacements when requested.
+It does not snapshot the tree or scan the result again. Call `walk.validate`
+if you need to check the final values.
 
-Structural guards check at traversal, hook, replacement, attachment, and final
-validation boundaries. Detected direct changes throw `INVALID_AST` with
-`kind: 'structural-mutation'`. These checks do not intercept assignments or undo
-them; changes through captured references can be diagnosed at a later boundary.
-The discard-only rule for failed in-place walks below applies here too.
-
-A final replacement checks its current node and immediate owner; more distant
-ancestors are checked when their attachments commit or during final validation.
-A revisited replacement checks active ancestor attachments when requested and
-again after the hook returns, before invoking replacement callbacks. This
-includes the current list positions and any enclosing footnote definition's
-body. Each sibling's position is checked against the validated list before
-its hooks run. Skipped positions are checked when their containing list commits.
-Final leaf replacements avoid the additional ancestry scan.
+Direct structural edits through a hook, captured reference or nested walk are
+unsupported and may go undetected. This applies to pending replacements too.
+Once a controller removes a subtree, you can edit it and insert it again
+through a later controller.
 
 Every scalar replacement and every member of an array replacement is
 recursively validated before the current tree is changed. Unknown or malformed
@@ -157,7 +143,7 @@ not schema preflight.
 `options` can contain the following properties:
 
 - `includeDependencies` (boolean): walk the syntax trees of dependencies (includes and extends); default `false`
-- `locate` (function): supply a diagnostic location for validation resource charges before and after traversal, as in `walk.validate` below.
+- `locate` (function): supply a diagnostic location for validation resource charges before traversal, as in `walk.validate` below.
 - `maxDepth` (integer): maximum total structural edge depth across syntax and
   traversed dependencies; defaults to `walk.MAX_AST_DEPTH` (`512`) and may be
   lowered but not raised.
@@ -179,9 +165,8 @@ When supplied, `options` must be a non-null, non-array object.
 When provided, `includeDependencies` must be a boolean and `parents` must be
 an array. `maxDepth` must be an integer from `0` through `512`.
 `compilationContext`, when supplied, must provide the shared
-`charge(resource, amount)` interface from `pugneum-error`; both schema
-preflights then charge `astNodes`, including collection fan-out, so rejecting a
-wide tree is itself bounded.
+`charge(resource, amount)` interface from `pugneum-error`. The input checks
+charge `astNodes` for each node and for collection entries before descent.
 Invalid option shapes throw a `TypeError` before any hook runs or caller-owned
 state changes. The walker never adds properties to or otherwise writes the
 options object itself, so frozen and sealed options are supported.

@@ -80,7 +80,7 @@ describe('compilation budget', function () {
     ]);
   });
 
-  test('walking uses one shared context for both schema preflights', function () {
+  test('walking charges once for input validation', function () {
     var used = 0;
     var context = {
       charge(resource, amount) {
@@ -93,7 +93,7 @@ describe('compilation budget', function () {
       compilationContext: context,
     });
 
-    assert.strictEqual(used, 6);
+    assert.strictEqual(used, 3);
   });
 
   test('README publishes the shared bounded-preflight option', function () {
@@ -788,33 +788,17 @@ describe('child dispatch coverage', function () {
   });
 });
 
-test('direct child replacement is rejected after before-hook mutation', function () {
-  var include = {
+test('a malformed include body fails before the first hook', function () {
+  const include = {
     type: 'Include',
-    block: {type: 'Block', nodes: []},
+    block: {type: 'Text', val: 'not a block'},
     file: {type: 'FileReference', path: 'child.pg'},
   };
-  var callbackHits = 0;
-
-  assert.throws(
-    function () {
-      walk(include, function before(node) {
-        callbackHits++;
-        if (node === include) node.block = {type: 'Text', val: 'not a block'};
-      });
-    },
-    function (err) {
-      return (
-        err.name === 'ASTValidationError' &&
-        err.code === 'INVALID_AST' &&
-        err.kind === 'structural-mutation' &&
-        err.path === '$.block' &&
-        err.message ===
-          'Invalid AST at $.block: structural edits during a walk require replace.final() or replace.revisit()'
-      );
-    },
-  );
-  assert.strictEqual(callbackHits, 1);
+  assert.throws(() => walk(include, () => assert.fail('unexpected visit')), {
+    code: 'INVALID_AST',
+    kind: 'shape',
+    path: '$.block',
+  });
 });
 
 test('parents array is cleaned up when before hook throws', (t) => {

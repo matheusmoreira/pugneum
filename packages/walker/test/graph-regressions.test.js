@@ -73,20 +73,6 @@ test('final leaf replacements do not rescan every active ancestor', () => {
   assert.ok(counts[2] <= counts[1] * 2.1, counts.join(', '));
 });
 
-test('final replacements still diagnose captured distant ancestor edits', () => {
-  const ast = block(block(block(text('old'))));
-  assert.throws(
-    () =>
-      walk(ast, (node, replace) => {
-        if (node.type === 'Text') {
-          ast.nodes.push(text('illegal'));
-          replace.final(text('new'));
-        }
-      }),
-    (err) => err.code === 'INVALID_AST' && err.kind === 'structural-mutation',
-  );
-});
-
 test('private active ancestry preserves duplicate seeds and rejects ancestors after reentry', () => {
   const seed = block();
   const parents = [seed, seed];

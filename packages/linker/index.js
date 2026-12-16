@@ -160,14 +160,6 @@ function isStringIdAttribute(attribute) {
   return isIdAttribute(attribute) && typeof attribute.val === 'string';
 }
 
-function isUsableIdAttribute(attribute) {
-  return (
-    isStringIdAttribute(attribute) &&
-    attribute.val !== '' &&
-    !/[\t\n\f\r ]/.test(attribute.val)
-  );
-}
-
 function lintNode(node, sources, seenIds, context) {
   if (!context.live) return;
   const name = staticElementName(node);
@@ -744,14 +736,15 @@ function resolveToc(ast, sources, reachableFootnotes, pendingLabels) {
     if (headingName !== null) {
       if (!/^h[1-6]$/.test(headingName)) return;
       const idAttr = node.attrs && node.attrs.find(isIdAttribute);
-      // Duplicate-id linting sees every string id, while TOC links need a
-      // nonempty fragment without ASCII whitespace.
-      if (!idAttr || !isUsableIdAttribute(idAttr)) return;
-      // Use the reference alphabet so the ID itself is a literal fragment.
-      if (!/^(?:\p{L}\p{M}*|[-_./+\p{Nd}])+$/u.test(idAttr.val))
+      if (!idAttr) return;
+      // Only generated TOC targets use the reference-name grammar.
+      if (
+        typeof idAttr.val !== 'string' ||
+        !/^(?:\p{L}\p{M}*|[-_./+\p{Nd}])+$/u.test(idAttr.val)
+      )
         error(
           'INVALID_TOC_ID',
-          'TOC heading IDs may contain only letters, decimal digits, "-", "_", ".", "/" and "+".',
+          'TOC heading IDs must be nonempty and contain only letters, decimal digits, "-", "_", ".", "/" and "+".',
           idAttr.line != null ? idAttr : node,
           sources,
         );

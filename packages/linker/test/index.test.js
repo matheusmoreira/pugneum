@@ -1812,26 +1812,26 @@ describe('footnote transitive fixpoint and multi-reference rendering', () => {
 });
 
 describe('toc id-value handling', () => {
-  test('a heading with a valueless (boolean) id is not used as a toc entry', () => {
-    // A valueless id (val === true) must not produce href="#true"; matching
-    // lintDocument's string-id contract, resolveToc skips it. With only such a
-    // heading present, the toc has no usable entries and warns EMPTY_TOC.
-    const w = warningsFor('toc\nh2(id) No usable id\np text');
-    assert.strictEqual(
-      w.filter((x) => x.code === 'PUGNEUM:EMPTY_TOC').length,
-      1,
+  for (const attribute of [
+    'id',
+    'id=""',
+    'id="   "',
+    'id="bad id"',
+    'id="\t"',
+    'id="any:thing"',
+  ]) {
+    test(
+      'a TOC rejects an explicit invalid target ' + JSON.stringify(attribute),
+      () => {
+        const heading = 'h2(' + attribute + ') Heading';
+        assert.deepEqual(warningsFor(heading), []);
+        assert.throws(() => warningsFor('toc\n' + heading), {
+          code: 'PUGNEUM:INVALID_TOC_ID',
+          line: 2,
+          column: 4,
+        });
+      },
     );
-  });
-
-  for (const value of ['', '   ', 'bad id', '\t']) {
-    test(`a heading id ${JSON.stringify(value)} is not a usable target`, () => {
-      const source = `toc\nh2(id=${JSON.stringify(value)}) Invalid`;
-      const w = warningsFor(source);
-      assert.strictEqual(
-        w.filter((x) => x.code === 'PUGNEUM:EMPTY_TOC').length,
-        1,
-      );
-    });
   }
 
   test('a non-ASCII id remains a usable fragment target', () => {

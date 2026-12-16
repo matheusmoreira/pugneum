@@ -813,16 +813,18 @@ h2#design Design
 </nav>
 ```
 
-The TOC appears where you place `toc`. It lists headings with an explicit
-string `id` written using `#id` or `id="..."`. Empty IDs and IDs containing
-ASCII whitespace are skipped.
+The TOC appears where you place `toc`. Headings without an `id` stay
+unlisted. A heading with an explicit `id` must supply a valid target
+when the page has a TOC. Write it as `#id` or `id="..."`.
 
-On pages with a TOC, each listed heading ID must follow the same rule as
-a reference name. Use Unicode letters (including combining accents),
-decimal digits and `-`, `_`, `.`, `/` or `+`. For example, `h2(id="café")`
-links directly to `#café`. A percent-encoded ID such as `caf%C3%A9` raises
-`PUGNEUM:INVALID_TOC_ID`. This rule leaves other elements and pages without
-a TOC unchanged.
+TOC targets use the reference-name alphabet of Unicode letters (including
+combining accents), decimal digits and `-`, `_`, `.`, `/` or `+`. A missing
+value, an empty string or a character outside that alphabet raises
+`PUGNEUM:INVALID_TOC_ID` at the heading.
+
+For example, `h2(id="café")` links to `#café`. The HTML ID `any:thing`
+works on a `div` on any page and on a heading on a page without `toc`.
+With `toc`, use a heading ID such as `any-thing` instead.
 
 Headings inside HTML `template`, `script`, `style`, `title`, and `textarea`
 elements are excluded from the page's heading list. A `toc` inside an HTML

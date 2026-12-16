@@ -154,12 +154,12 @@ The linker also resolves:
   always use the allocated IDs. `DUPLICATE_ID` still reports duplicate author
   IDs; generating a footnote does not create a collision with an existing ID.
 - **Table of contents** — `toc` nodes are replaced with a
-  `<nav role="doc-toc">` containing nested `<ol>` lists. Any structured heading
-  tag with an explicit non-empty string `id` containing no ASCII whitespace can
-  participate. When a `toc` is present, each participating ID must use the
-  reference-name alphabet of Unicode letters with combining marks, decimal
-  digits and `-`, `_`, `.`, `/` or `+`. Other characters produce
-  `PUGNEUM:INVALID_TOC_ID` at the heading. The ID is used directly after `#`.
+  `<nav role="doc-toc">` containing nested `<ol>` lists. Headings without
+  an `id` are omitted. With `toc`, each participating heading's `id` must
+  be a nonempty string using the reference-name alphabet of Unicode letters
+  with combining marks, decimal digits and `-`, `_`, `.`, `/` or `+`.
+  Invalid targets raise `PUGNEUM:INVALID_TOC_ID` at the heading. The rule
+  applies only to generated TOC targets. Other HTML IDs remain unchanged.
   Labels flatten structured and raw HTML content into text, including
   image alternatives and line breaks,
   while omitting stored content and footnote markers. This label projection

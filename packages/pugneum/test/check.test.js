@@ -116,6 +116,7 @@ describe('check mode', () => {
       'caf%C3%A9',
       'a:~:b',
       'api:v2',
+      'any:thing',
       '<literal>',
     ]) {
       const heading = 'h2(id="' + id + '") Heading';

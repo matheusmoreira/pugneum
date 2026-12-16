@@ -68,7 +68,6 @@ class InlineReader extends Lexer {
     super(input, options, childContext);
     this.referenceText = childContext.referenceText || false;
     this.literalBindings = childContext.literalBindings || false;
-    this.inlineOffset = childContext.inlineOffset ?? 0;
     this.committed = childContext.committed ?? new Map();
     this.depth = childContext.depth || 0;
   }
@@ -77,7 +76,7 @@ class InlineReader extends Lexer {
     // Readers share boundaries only within this logical span. Every child
     // reads a slice at its parent's current offset. Diagnostic coordinates
     // can repeat, even across two lines folded into the same expression.
-    const endColumn = this.inlineOffset + this.colno + value.length;
+    const endColumn = this.colno + value.length;
     this.inlineBoundaryCache = {
       childSpan: (distance) => {
         const column = endColumn - distance;
@@ -262,14 +261,14 @@ class InlineReader extends Lexer {
     return null;
   }
 
-  createChildReader(input, locationMap, options) {
+  createChildReader(input, options) {
     if (options.interpolated && this.depth >= MAX_INLINE_ELEMENT_DEPTH) {
       this.error(
         'NESTING_TOO_DEEP',
         `Template nesting exceeds maximum depth of ${MAX_PARSE_DEPTH}`,
       );
     }
-    return new InlineReader(
+    const child = new InlineReader(
       input,
       {
         filename: this.filename,
@@ -280,20 +279,25 @@ class InlineReader extends Lexer {
       {
         ...options,
         tokens: this.tokens,
-        inlineOffset: this.inlineOffset + this.colno - 1,
         committed: this.committed,
         referenceText: options.referenceText ?? this.referenceText,
         interpolationAllowed: this.interpolationAllowed,
         depth: this.depth + (options.interpolated ? 1 : 0),
         originalInput: this.originalInput,
-        locationMap,
       },
     );
+    // Each child starts at the current cursor in the same logical span.
+    // Only folded lines need a map back to the physical source.
+    child.lineno = this.lineno;
+    child.colno = this.colno;
+    child.locationMap = this.locationMap;
+    child.lineStarts = this.lineStarts;
+    return child;
   }
 
-  addMappedText(value, locationMap, options) {
+  addChildText(value, options) {
     // Read prose directly so a leading word can't become a tag.
-    const child = this.createChildReader(value, locationMap, {
+    const child = this.createChildReader(value, {
       ...options,
       boundedText: true,
     });
@@ -303,7 +307,7 @@ class InlineReader extends Lexer {
 
   addSourceText(value) {
     if (value) {
-      this.addMappedText(value, this.sourceLocationMap(value), {
+      this.addChildText(value, {
         interpolated: true,
       });
       this.advanceLocation(value);
@@ -354,14 +358,10 @@ class InlineReader extends Lexer {
     // turning linear source into quadratic work. An unclosed interpolation is
     // left intact so the child retains its established diagnostic path.
     const childInput = end === -1 ? remainder : remainder.slice(0, end + 1);
-    const child = this.createChildReader(
-      childInput,
-      this.sourceLocationMap(childInput),
-      {
-        interpolated: true,
-        boundedText: end !== -1,
-      },
-    );
+    const child = this.createChildReader(childInput, {
+      interpolated: true,
+      boundedText: end !== -1,
+    });
     child.getTokens();
     const consumed = childInput.length - child.input.length - 1;
     this.advanceLocation(childInput.slice(0, consumed));
@@ -567,7 +567,7 @@ class InlineReader extends Lexer {
     this.incrementColumn(content.length - payload.length);
     if (payload) {
       // Alternative text admits bindings but no formatting shorthands.
-      this.addMappedText(payload, this.sourceLocationMap(payload), {
+      this.addChildText(payload, {
         referenceText: true,
         literalBindings: image,
       });
@@ -678,11 +678,15 @@ function expandInline(tokens, options) {
   if (!tokens.some((token) => token.type === 'inline-source')) return tokens;
   validateWarnings(options.warnings);
   const output = [];
-  function spanReader() {
-    return new InlineReader('', options, {
+  function spanReader(value = '', locationMap) {
+    const reader = new InlineReader(value, options, {
       tokens: output,
       originalInput: options.source ?? '',
+      locationMap,
+      boundedText: true,
     });
+    reader.input = '';
+    return reader;
   }
   let pipeless = false;
   for (let i = 0; i < tokens.length; i++) {
@@ -716,7 +720,7 @@ function expandInline(tokens, options) {
         output.push(lines[first]);
       else {
         const {value, locations} = foldLines(lines, first, last);
-        spanReader().addMappedText(value, locations);
+        spanReader(value, locations).addText(value);
       }
     }
   }

@@ -585,24 +585,6 @@ class Lexer {
     return {line: mapped.line, column: mapped.column};
   }
 
-  sourceLocationMap(source) {
-    let line = this.lineno;
-    let column = this.colno;
-    const locations = [this.sourceLocation(line, column)];
-
-    for (let i = 0; i < source.length; i++) {
-      if (source[i] === '\n') {
-        line++;
-        column = 1;
-      } else {
-        column++;
-      }
-      locations.push(this.sourceLocation(line, column));
-    }
-
-    return locations;
-  }
-
   incrementLine(increment) {
     this.lineno += increment;
     if (increment) this.colno = 1;

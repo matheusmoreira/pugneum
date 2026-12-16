@@ -284,7 +284,6 @@ function scanFrames(str, start, outer, children, scan = {}) {
       if (frame.start !== undefined)
         children?.set(frame.start, {
           closeOffset: i - frame.start,
-          length: end - frame.start,
           termEnd: frame.termEnd,
         });
       stack.pop();

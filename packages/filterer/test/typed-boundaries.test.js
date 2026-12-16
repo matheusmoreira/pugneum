@@ -1577,6 +1577,48 @@ for (const copy of ['the outer pass', 'the inner pass', 'both passes']) {
   });
 }
 
+test('rollback keeps an inner registration that reuses a deleted filename', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  for (const copy of [true, false]) {
+    const sources = {};
+    const options = {filename: 'host.pg', sources};
+    const outer = parseSource(':make\n:more\n:fail', options);
+    const inner = parseSource(':make', options);
+    const make = {type: 'pugneum', filter: () => 'img(src=kept)'};
+    const failure = Error('outer failed');
+    let first, key;
+    const filters = {
+      make,
+      more: {
+        type: 'pugneum',
+        filter() {
+          first = sources[origins];
+          if (copy) Object.preventExtensions(first);
+          return 'p More';
+        },
+      },
+      fail: {
+        type: 'text',
+        filter() {
+          key = outer.nodes[0].filename;
+          delete sources[key];
+          delete sources[origins][key];
+          applyFilters(inner, {make}, options);
+          throw failure;
+        },
+      },
+    };
+    assert.throws(() => applyFilters(outer, filters, options), {
+      code: 'PUGNEUM:FILTER_ERROR',
+      cause: failure,
+    });
+    assert.equal(inner.nodes[0].filename, key);
+    assert.deepEqual({...sources}, {[key]: 'img(src=kept)'});
+    assert.deepEqual({...sources[origins]}, {[key]: 'host.pg'});
+    if (copy) assert.deepEqual(Reflect.ownKeys(first), []);
+  }
+});
+
 test('rollback keeps a physical source written over a copied origin', () => {
   const load = require('pugneum-loader');
   const origins = Symbol.for('pugneum.generatedSourceOrigins');

@@ -125,11 +125,6 @@ class Parser {
     return this.withLocation(tok, Object.assign({type: type}, properties));
   }
 
-  appendText(nodes, tok, val) {
-    const text = val !== undefined ? val : tok.val;
-    if (text !== '') nodes.push(this.textNode(tok, text));
-  }
-
   appendParsed(nodes, value) {
     if (!value) return;
     if (value.type === 'Block') {
@@ -373,9 +368,9 @@ class Parser {
     const attrs = this.parseOptionalAttrs(new Set(), filterOptionPolicy);
 
     if (this.peek().type === 'text') {
-      const textToken = this.advance();
-      block = this.emptyBlock(textToken.loc.start.line);
-      this.appendText(block.nodes, textToken);
+      block = this.emptyBlock(this.peek().loc.start.line);
+      const text = this.parseInlineText();
+      if (text) block.nodes.push(text);
     } else if (this.peek().type === 'filter') {
       block = this.initBlock(tok.loc.start.line, [this.parseExpr()]);
     } else {

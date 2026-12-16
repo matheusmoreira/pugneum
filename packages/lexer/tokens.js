@@ -933,16 +933,9 @@ class Lexer {
     this.incrementColumn(padding[0].length);
   }
 
-  bracketExpression(skip) {
-    skip = skip || 0;
-    const start = this.input[skip];
-    const end = bracketPairs[start];
-    if (!end) {
-      throw new Error('The start character should be "(", "{" or "["');
-    }
-    let range;
+  attributeListEnd() {
     try {
-      range = parseExpressionUntil(this.input, end, skip + 1);
+      return parseExpressionUntil(this.input, ')', 1).end;
     } catch (ex) {
       if (ex.index !== undefined) {
         this.advanceLocation(this.input.slice(0, ex.index));
@@ -951,14 +944,11 @@ class Lexer {
         this.unclosedField = true;
         this.error(
           'NO_END_BRACKET',
-          'The end of the string reached with no closing bracket ' +
-            end +
-            ' found.',
+          'The end of the string reached with no closing bracket ) found.',
         );
       }
       throw ex;
     }
-    return range;
   }
 
   scanIndentation() {
@@ -1411,18 +1401,15 @@ class Lexer {
     );
   }
 
-  emitVariable(variable = parseVariableAt(this.input, 0)) {
+  variable() {
+    if (!this.input.startsWith('#{')) return;
+    const variable = parseVariableAt(this.input, 0);
     if (variable.error) this.raiseVariableError(variable);
     const tok = this.tok('variable', variable.name);
     this.tokens.push(tok);
     this.incrementColumn(variable.length);
     this.consume(variable.length);
     this.tokEnd(tok);
-  }
-
-  variable() {
-    if (!this.input.startsWith('#{')) return;
-    this.emitVariable();
 
     // A bare variable claims its remaining physical line as inline text.
     const newline = this.input.indexOf('\n');
@@ -2108,7 +2095,7 @@ class Lexer {
 
     if ('(' === this.input.charAt(0)) {
       tok = this.tok('start-attributes');
-      const index = this.bracketExpression().end;
+      const index = this.attributeListEnd();
       let str = this.input.slice(1, index);
 
       this.incrementColumn(1);

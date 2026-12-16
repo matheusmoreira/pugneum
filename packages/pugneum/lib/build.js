@@ -386,7 +386,8 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     options.warningsAsErrors === undefined
       ? config.warningsAsErrors
       : options.warningsAsErrors;
-  validateWarningPolicy(state.policy);
+  if (options.warningsAsErrors !== undefined)
+    validateWarningPolicy(state.policy);
   const {
     baseDirectory,
     inputDirectory,
@@ -420,16 +421,15 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   // baseDirectory is the include-containment root; default it to the input
   // tree so default-deny is always on even when the config omits it.
   const resolvedInputDir = fs.realpathSync.native(inputDirectory);
-  pgOptions.basedir = canonicalPath(baseDirectory || inputDirectory);
+  pgOptions.basedir = canonicalPath(baseDirectory);
   const inputFiles = createRootedFilesystem(resolvedInputDir);
-  const resolvedOutputDir = outputDirectory;
-  let realOutputDir = resolveOutputDirectory(resolvedOutputDir);
+  let realOutputDir = resolveOutputDirectory(outputDirectory);
   const assertOutside = assertOutsideOutput.bind(
     null,
     realOutputDir,
     options.check,
   );
-  assertOutside(resolvedOutputDir, 'a required output path component', true);
+  assertOutside(outputDirectory, 'a required output path component', true);
   assertOutside(cwd, 'the working directory');
   assertOutside(inputDirectory, 'the input directory');
   assertOutside(baseDirectory, 'the include base directory');
@@ -441,7 +441,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
   // An initial compilation failure may preview a previous publication here,
   // but only after this directory is known to be an eligible output root.
   state.outputDirectory = realOutputDir;
-  state.watchDirectories.push(resolvedInputDir, canonicalPath(baseDirectory));
+  state.watchDirectories.push(resolvedInputDir, pgOptions.basedir);
   if (state.observer)
     state.observer.inputs(
       state.watchDirectories,
@@ -512,24 +512,28 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       }
     }
 
-    for (const asset of copied) {
-      const compilation = pgOptions.compilationContext;
-      const input = createRootedFilesystem(asset.root);
+    const compilation = pgOptions.compilationContext;
+    // Assets from a directory are contiguous. The rooted reader still checks
+    // the directory and the requested file on every read.
+    let assetFiles;
+    for (const {root, relative, destination} of copied) {
+      if (assetFiles?.root !== root) assetFiles = createRootedFilesystem(root);
+      const filename = path.join(root, relative);
       const bytes = readInput(
-        input,
-        asset.relative,
+        assetFiles,
+        relative,
         compilation,
-        path.join(asset.root, asset.relative),
+        filename,
         'copying asset',
       );
       compilation.charge(
         'sourceBytes',
         bytes.length,
-        {filename: path.join(asset.root, asset.relative)},
+        {filename},
         'copying asset',
       );
       compilation.charge('outputBytes', bytes.length, {}, 'copying asset');
-      stage(asset.destination, 'asset', bytes);
+      stage(destination, 'asset', bytes);
     }
 
     for (const {filename, relative, destination} of pages) {
@@ -539,7 +543,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
           source = readInput(
             inputFiles,
             relative,
-            pgOptions.compilationContext,
+            compilation,
             filename,
             'reading the entry source',
           );
@@ -594,7 +598,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
           )
             throw inputError(`Output collision at ${feeds.rss} (RSS feed)`);
           generateFeeds({
-            compilationContext: pgOptions.compilationContext,
+            compilationContext: compilation,
             outputDirectory: stagingDirectory,
             exclusive: true,
             feeds,
@@ -617,7 +621,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
         files: state.files,
         stagingFiles,
         outputDirectory: realOutputDir,
-        compilation: pgOptions.compilationContext,
+        compilation,
         siteUrl,
         extensionless,
         checks,
@@ -704,7 +708,9 @@ module.exports = function build(configuration, options = {}, observer) {
   } finally {
     require('pugneum-error').clearSourceCache();
   }
-  if (!state.published) {
+  // Successful checks and warning-blocked builds already checked their
+  // dependencies. A failed compile might have stopped before that point.
+  if (state.failures.length && !state.published) {
     try {
       validateOutputDependencies(
         state,

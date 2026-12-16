@@ -27,11 +27,14 @@ test('sibling assets and pages prepare their staging parent once per build', (t)
     );
   }
   const calls = new Map();
+  const assetRoot = fs.realpathSync.native(path.join(cwd, 'static'));
+  let assetReaders = 0;
   const factory = t.mock.method(
     require.cache[require.resolve('pugneum-filesystem')],
     'exports',
     (root) => {
       const files = rootedFilesystem(root);
+      if (files.root === assetRoot) assetReaders++;
       return {
         ...files,
         ensureDirectory(name) {
@@ -51,6 +54,7 @@ test('sibling assets and pages prepare their staging parent once per build', (t)
   });
   for (const text of ['First', 'Second']) {
     calls.clear();
+    assetReaders = 0;
     dependencyReads = 0;
     fs.writeFileSync(shared, 'p ' + text);
     const start = performance.now();
@@ -82,6 +86,11 @@ test('sibling assets and pages prepare their staging parent once per build', (t)
       );
     }
     assert.strictEqual(dependencyReads, 1);
+    assert.strictEqual(
+      assetReaders,
+      1,
+      'one rooted reader per asset directory',
+    );
     assert.strictEqual(
       calls.size,
       1,

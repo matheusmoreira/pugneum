@@ -192,43 +192,6 @@ function registrationOrigin(registry, name, identify, readOrigins) {
   return prior ? identify(prior, 'original') : origin;
 }
 
-function localRegistration(registry, scope, key, identify, readOrigins) {
-  const parent = scope.registry;
-  const primary = generatedToken(parent, key, readOrigins);
-  if (!primary || !scope.enclosing.has(key)) return;
-  const tokens =
-    scope.enclosing.get(key) ??
-    registrationsOf(allocationRecords(parent)?.get(key), primary);
-  const source = identify(parent, key);
-  const origin = registrationOrigin(parent, key, identify, readOrigins);
-  let match;
-  for (const token of tokens) {
-    // A detached Block identifies a contributor. Only the live publisher
-    // can confirm its registration at the selected name.
-    if (
-      token !== primary &&
-      !hasGeneratedToken(parent, key, token, readOrigins)
-    )
-      continue;
-    for (const name of registrationNames(registry, token)) {
-      if (match?.name !== name) {
-        if (
-          identify(registry, name) !== source ||
-          !isGeneratedFilename(registry, name, readOrigins) ||
-          registrationOrigin(registry, name, identify, readOrigins) !== origin
-        )
-          continue;
-        if (match) return;
-        match = {name, tokens: new Set()};
-      }
-      // Several registrations may prove the same name. Only their
-      // intersection with this map can carry on to another private scope.
-      match.tokens.add(token);
-    }
-  }
-  return match;
-}
-
 // A whole-map alias may identify the primary publisher of a shared name.
 // A declaration under one contributor must agree with that occurrence.
 function separateDeclaration(
@@ -244,17 +207,27 @@ function separateDeclaration(
     (carrier && (carrier !== parent.registry || carrier === binding))
   )
     return false;
-  const projected = parent.names?.get(key) ?? key;
-  if (parent.enclosing.has(projected))
-    return (
-      localRegistration(binding, parent, projected, identify, readOrigins)
-        ?.name !== key
-    );
-  // A sibling can occupy a declaration's spelling after its parent
-  // moved. That entry is outside the enclosing path.
-  return (
-    !carrier && isGeneratedFilename(parent.registry, projected, readOrigins)
-  );
+  // A sibling can occupy the name of a declaration that moved outside
+  // its generating Block. Only an enclosing registration proves a match.
+  const {registry, enclosing} = parent;
+  if (!enclosing)
+    return !carrier && isGeneratedFilename(registry, key, readOrigins);
+  if (!hasGeneratedToken(registry, key, enclosing, readOrigins)) return true;
+  const source = identify(registry, key);
+  const origin = registrationOrigin(registry, key, identify, readOrigins);
+  let matched = false;
+  for (const name of registrationNames(binding, enclosing)) {
+    if (
+      identify(binding, name) !== source ||
+      !isGeneratedFilename(binding, name, readOrigins) ||
+      registrationOrigin(binding, name, identify, readOrigins) !== origin
+    )
+      continue;
+    // Two live names for the same registration leave the owner ambiguous.
+    if (name !== key) return true;
+    matched = true;
+  }
+  return !matched;
 }
 
 // A compiler-selected map can belong to a Block or identify a declaration
@@ -374,13 +347,7 @@ function lookup(registry, filename) {
   return typeof source === 'string' ? source : undefined;
 }
 
-// Syntax preflight can materialize the edge to the origin table. Plan
-// against the same table the owned graph will carry. Entries within that
-// table remain live, as do later lookups after the candidate is accepted.
-function originsOf(registry, fields, fallback) {
-  const captured = fields?.get(registry);
-  if (captured?.has(originsKey)) return captured.get(originsKey);
-  if (fallback) return fallback(registry);
+function originsOf(registry) {
   return registry && Object.hasOwn(registry, originsKey)
     ? registry[originsKey]
     : undefined;
@@ -904,12 +871,12 @@ function trackCarriers(
     const key = read(record, 'filename', fields);
     // Capture the accepted path even if this key currently has no origin.
     // A later callback can publish or withdraw it without moving the Block.
-    const enclosing = new Map();
+    let enclosing;
     for (let outer = path; outer?.token; outer = outer.parent) {
       if (!Object.hasOwn(outer, 'key'))
         outer.key = read(outer.record, 'filename', outer.fields);
       if (outer.key !== key) continue;
-      enclosing.set(key, [outer.token]);
+      enclosing = outer.token;
       break;
     }
     return {parent: {registry, enclosing, waiting: path.waiting}, key};
@@ -1800,20 +1767,13 @@ function trackLocations(
         lazySourceRevisions.get(initialSources)?.has(filename)
       );
     },
-    reserveOrigins(registry, origins, replacement) {
+    reserveOrigins(registry, origins) {
       const current = revisions.byRegistry.get(registry);
-      if (
-        !replacement &&
-        registry === indexedRegistry &&
-        current === indexedRevision
-      )
-        return;
+      if (registry === indexedRegistry && current === indexedRevision) return;
       // A newly composed registry already contains every surviving terminal
       // origin. Claims held only by a withdrawn publisher expire with it.
       priorOrigins.clear();
       reserveAuthoredOrigins(priorOrigins, registry, origins);
-      if (replacement)
-        reserveAuthoredOrigins(priorOrigins, options.sources, replacement);
       indexedRegistry = registry;
       indexedRevision = current;
     },

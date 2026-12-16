@@ -500,7 +500,11 @@ Link and image reference names accept Unicode letters (including combining
 accents), decimal digits and `-`, `_`, `.`, `/` or `+`. Use the same spelling
 and case in the definition and each reference. Names have no escape syntax.
 
-A space or tab after the name starts the link label or image alternative.
+Spaces and tabs after the name separate it from the link label or image
+alternative. `@[guide   ]` uses the same default as `@[guide]`.
+`![logo   Company  name]` produces `alt="Company  name"`. For leading
+spaces in alternative text, use `img(src="/logo.png" alt="   Company")`.
+
 Put other punctuation in the label. For example, this link displays `List<T>`.
 
 ```pugneum

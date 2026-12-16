@@ -564,7 +564,7 @@ class InlineReader extends Lexer {
     }
 
     this.emitToken('start-ref-' + kind, 2, name);
-    const payload = content.slice(name.length + 1);
+    const payload = trimAsciiWhitespaceStart(content.slice(name.length));
     this.incrementColumn(content.length - payload.length);
     if (payload) {
       // Alternative text admits bindings but no formatting shorthands.

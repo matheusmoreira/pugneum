@@ -886,9 +886,19 @@ test('directive prefixes remain available in complete custom tag identifiers', (
   );
 });
 
-test('reference fields accept tabs and account for empty payload separators', () => {
+test('reference separators consume all padding and preserve label text and positions', () => {
   for (const sigil of ['@', '!'])
-    for (const payload of ['', ' ', '\t', ' label', '\tlabel']) {
+    for (const [payload, label] of [
+      ['', 'Default'],
+      [' ', 'Default'],
+      ['\t', 'Default'],
+      ['      ', 'Default'],
+      [' \t\t ', 'Default'],
+      [' label', 'label'],
+      ['\tlabel', 'label'],
+      ['  \t alt    text  ', 'alt    text  '],
+      [' \u00a0', '\u00a0'],
+    ]) {
       const source = `p ${sigil}[r${payload}](title=“value”) tail`;
       const warnings = [];
       const tokens = expandedTokens(source, {warnings});
@@ -901,6 +911,11 @@ test('reference fields accept tabs and account for empty payload separators', ()
           token.type === (sigil === '@' ? 'end-ref-link' : 'end-ref-image'),
       );
       assert.strictEqual(start.val, 'r');
+      if (label !== 'Default')
+        assert.strictEqual(
+          tokens.find((token) => token.type === 'text').loc.start.column,
+          source.indexOf(label) + 1,
+        );
       assert.strictEqual(end.loc.end.column, source.indexOf(']') + 2);
       assert.strictEqual(
         tokens.find((token) => token.type === 'attribute').loc.start.column,
@@ -919,7 +934,6 @@ test('reference fields accept tabs and account for empty payload separators', ()
           `references\n  r${separator}/target Default\np ${sigil}[r${payload}] tail`,
           {warnings: []},
         );
-      const label = payload.trim() || 'Default';
       const expected =
         sigil === '@'
           ? `<p><a href="/target">${label}</a> tail</p>`

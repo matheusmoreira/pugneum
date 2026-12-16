@@ -2098,7 +2098,7 @@ function applyFilterResult(
         });
         // This binding was installed after preflight. A later callback can
         // still move the registry before the declaration leaves this pass.
-        locations.roots.set(record, options.sources);
+        locations.bindDeclaration(record, options.sources);
         sourceRegistries.rememberFilterInput(
           record,
           generated.authoredOrigin,

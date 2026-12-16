@@ -1553,6 +1553,9 @@ function trackLocations(
     : undefined;
   const rootName = {};
   const priorOrigins = new Set();
+  // A callback can save a registry from a Block or declaration and edit it
+  // even after that node is consumed. Track exposure for the entire pass.
+  const exposed = new WeakSet();
   const generated = new Set();
   const initialPublication = publications.get(overlay);
   let view, registryCount, outputRegistry, revision;
@@ -1685,8 +1688,11 @@ function trackLocations(
     const previous = carriers.owners.get(record);
     carriers.add(record, role, parent, fields);
     const carrier = carriers.owners.get(record);
-    if (role === 'Block' || role === 'Mixin')
-      captureOrigins(carriers.roots.get(record));
+    if (role === 'Block' || role === 'Mixin') {
+      const registry = carriers.roots.get(record);
+      if (registry) exposed.add(registry);
+      captureOrigins(registry);
+    }
     if (role === 'Block' && carrier && carriers.roots.get(record)) {
       if (!publishers.has(carrier)) {
         publishers.set(carrier, new Set());
@@ -1848,7 +1854,9 @@ function trackLocations(
   // Recheck descriptors and rebuild the view without rereading its edge.
   function refreshEntries() {
     view = undefined;
-    if (indexedRegistry === overlay) indexedRegistry = undefined;
+    // Only private output can rely on compiler revisions alone.
+    if (indexedRegistry === overlay || exposed.has(indexedRegistry))
+      indexedRegistry = undefined;
     carriers.synchronize(true);
   }
 
@@ -2334,6 +2342,11 @@ function trackLocations(
       return carriers.owners;
     },
     roots: carriers.roots,
+    // Generated declarations receive their source binding after validation.
+    bindDeclaration(record, registry) {
+      carriers.roots.set(record, registry);
+      exposed.add(registry);
+    },
     rootFor: carriers.rootFor,
     pathFor: carriers.pathFor,
     atFailure(frame, fields) {

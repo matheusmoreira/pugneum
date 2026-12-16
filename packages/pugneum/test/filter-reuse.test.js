@@ -119,6 +119,114 @@ test('syntax inherits the surviving body of a consumed invocation', () => {
   }
 });
 
+function rebuiltTags(input, reverse) {
+  Object.assign(input, parseAt('p B').nodes[0]);
+  const next = Object.assign(Object.create(input), {
+    block: parseAt('| C'),
+    attrs: [],
+    attributeBlocks: [],
+  });
+  return reverse ? [next, input] : [input, next];
+}
+
+test('a rebuilt tag supplies its name in either sibling order', () => {
+  for (const split of [true, false]) {
+    for (const reverse of [false, true]) {
+      const doc = parseAt(':verbatim:text\n  A');
+      const input = doc.nodes[0].block.nodes[0];
+      if (split) filter(doc, {});
+      doc.nodes.push(...parseAt(':reuse').nodes);
+      filter(doc, {
+        reuse: {type: 'syntax', filter: () => rebuiltTags(input, reverse)},
+      });
+      walk.validate(doc, {allowAliases: false});
+      assert.equal(
+        render(doc),
+        reverse ? 'A<p>C</p><p>B</p>' : 'A<p>B</p><p>C</p>',
+      );
+    }
+  }
+});
+
+test('a rebuilt tag shadows a deeper name when syntax is copied', () => {
+  const input = parseAt(':text\n  A').nodes[0];
+  Object.setPrototypeOf(input, {name: 'em'});
+  const filters = {
+    first: {type: 'syntax', filter: () => [input]},
+    reuse: {
+      type: 'syntax',
+      filter() {
+        const nodes = rebuiltTags(input, true);
+        Object.freeze(nodes[0]);
+        return nodes;
+      },
+    },
+  };
+  assert.equal(
+    pg.render(':verbatim:first\n:reuse', {filters}),
+    'A<p>C</p><p>B</p>',
+  );
+});
+
+test('a reused attribute can supply the same name as its old invocation', () => {
+  const doc = parseAt(':verbatim:text\n  A\n:reuse');
+  const input = doc.nodes[0].block.nodes[0];
+  filter(doc, {
+    reuse: {
+      type: 'syntax',
+      filter() {
+        // An attribute has no type discriminator. The name is a new write
+        // even when its spelling matches the old filter name.
+        Object.assign(input, {name: 'text', val: 'One'});
+        const [first, second] = parseAt('p\np').nodes;
+        first.attrs.push(Object.assign(Object.create(input), {val: 'Two'}));
+        second.attrs.push(input);
+        return [first, second];
+      },
+    },
+  });
+  assert.equal(render(doc), 'A<p text="Two"></p><p text="One"></p>');
+  assert.equal(input.name, 'text');
+});
+
+test('a rebuilt name getter runs once per receiver across rollback and retry', () => {
+  const doc = parseAt(':verbatim:text\n  A\n:reuse\n:late');
+  const input = doc.nodes[0].block.nodes[0];
+  const before = Object.getOwnPropertyDescriptors(input);
+  const seen = [];
+  let fail = true;
+  const run = () =>
+    filter(doc, {
+      reuse: {
+        type: 'syntax',
+        filter() {
+          const [next, tag] = rebuiltTags(input, true);
+          Object.defineProperty(tag, 'name', {
+            get() {
+              seen.push(
+                this === next ? 'next' : this === tag ? 'tag' : 'other',
+              );
+              return 'p';
+            },
+          });
+          return [next, tag];
+        },
+      },
+      late: {
+        type: 'text',
+        filter() {
+          if (fail) throw Error('late');
+          return '';
+        },
+      },
+    });
+  assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR', message: /late/});
+  assert.deepEqual(Object.getOwnPropertyDescriptors(input), before);
+  fail = false;
+  assert.equal(render(run()), 'A<p>C</p><p>B</p>');
+  assert.deepEqual(seen, ['next', 'tag', 'next', 'tag']);
+});
+
 test('syntax captures surviving schema getters once on the derived record', () => {
   const doc = parseAt(':verbatim:text\n  hello\n:reuse');
   const [outer, reuse] = doc.nodes;

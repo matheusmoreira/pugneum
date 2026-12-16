@@ -279,12 +279,18 @@ test('physical provenance survives registry copies reused as source overlays', (
     filter.sources(link.assemble(original, {sources})),
   ]) {
     const warnings = [];
-    link.resolve(emit('mixin helper\n  p ignored'), {
+    const unused = 'mixin helper\n  p ignored';
+    link.resolve(emit(unused), {
       filename: 'host.pg',
       sources: overlay,
       warnings,
     });
-    assert.deepEqual(warnings, []);
+    assert.equal(overlay[filename], 'p physical');
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.source]),
+      [['PUGNEUM:UNUSED_MIXIN', unused]],
+    );
+    assert.notEqual(warnings[0].filename, filename);
   }
   for (const frozen of [false, true]) {
     const prior = emit('p old');
@@ -306,7 +312,7 @@ test('physical provenance survives registry copies reused as source overlays', (
   }
 });
 
-test('explicit physical text overrides retained diagnostic frames in every stage', () => {
+test('loaded text stays separate from generated diagnostic frames in every stage', () => {
   const link = require('pugneum-linker');
   const render = require('pugneum-renderer');
   for (const reused of [false, true]) {
@@ -322,13 +328,18 @@ test('explicit physical text overrides retained diagnostic frames in every stage
       const options = {sources, filename: 'host.pg'};
       for (const stage of [link.resolve, render]) {
         const warnings = [];
-        stage(make('mixin helper\n  p unused'), {...options, warnings});
-        assert.deepEqual(warnings, []);
+        const text = 'mixin helper\n  p unused';
+        stage(make(text), {...options, warnings});
+        assert.deepEqual(
+          warnings.map((w) => [w.code, w.source, w.filename]),
+          [['PUGNEUM:UNUSED_MIXIN', text, key + ' [fragment 2]']],
+        );
       }
+      const selected = key + ' [fragment 2]';
       assert.throws(() => render(make('br bad'), options), {
         code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
-        filename: key,
-        source,
+        filename: selected,
+        source: 'br bad',
       });
       const fragment = make('p previous');
       fragment.nodes[0].nodes = parseAt(':inspect', key).nodes;
@@ -350,9 +361,10 @@ test('explicit physical text overrides retained diagnostic frames in every stage
         },
         options,
       );
-      assert.deepEqual(seen, [[key, key, source]]);
+      assert.deepEqual(seen, [[selected, selected, 'p previous']]);
       assert.equal(filter.sources(fragment)[key], source);
-      assert.equal(fragment.nodes[0].filename, key);
+      assert.equal(filter.sources(fragment)[selected], 'p previous');
+      assert.equal(fragment.nodes[0].filename, selected);
     }
   }
 });
@@ -448,8 +460,9 @@ test('an explicit override survives output generated beside or inside an assembl
         if (frozen) Object.freeze(sources);
         const options = {sources};
         filter(root, filters, options);
-        const filename = authored ? key + ' [fragment 2]' : key;
-        const expected = authored ? source : sources[key] ?? source;
+        const reserved = authored || kind === 'physical';
+        const filename = reserved ? key + ' [fragment 2]' : key;
+        const expected = reserved ? source : sources[key] ?? source;
         const probe = [filename, filename, expected];
         assert.deepEqual(
           seen,
@@ -457,7 +470,7 @@ test('an explicit override survives output generated beside or inside an assembl
         );
         for (const downstream of [options, {sources: {[key]: 'later'}}, {}]) {
           const separate =
-            authored || (!downstream.sources && kind !== 'absent');
+            reserved || (!downstream.sources && kind !== 'absent');
           const name = separate ? key + ' [fragment 2]' : key;
           const frame = separate ? source : downstream.sources?.[key] ?? source;
           fragment.nodes[0].nodes.unshift(...parseAt(':probe', key).nodes);

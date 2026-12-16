@@ -891,10 +891,14 @@ test('a suffix override joins equal origins and preserves separate origins', () 
       link.resolve(doc, {warnings});
       assert.deepEqual(
         warnings.map((w) => [w.filename, w.source]),
-        order.map((part) => [
-          physical || origin(part) === origin(order[0]) ? suffix : third,
-          'p Shared',
-        ]),
+        order.map((part, index) =>
+          physical
+            ? [
+                base + ' [fragment ' + (index + 3) + ']',
+                filter.sources(part)[suffix],
+              ]
+            : [origin(part) === origin(order[0]) ? suffix : third, 'p Shared'],
+        ),
       );
     }
   }
@@ -1263,7 +1267,13 @@ for (const [label, copy] of [
 ]) {
   test(`${label} follows the registration that survives composition`, () => {
     const source = 'mixin local\n  p X';
-    for (const mode of ['duplicate', 'overlay', 'inactive', 'physical']) {
+    for (const mode of [
+      'duplicate',
+      'overlay',
+      'inactive',
+      'physical',
+      'file only',
+    ]) {
       const publisher = make(source);
       const declaration = publisher.nodes[0].nodes.pop();
       const key = declaration.filename;
@@ -1276,11 +1286,14 @@ for (const [label, copy] of [
         delete filter.sources(other)[key];
         delete filter.sources(other)[origins][key];
       }
-      if (mode === 'physical') {
+      let physical;
+      if (mode === 'physical' || mode === 'file only') {
         other = filter(parseAt(':extra'), {
           extra: {type: 'pugneum', filter: () => 'p Extra'},
         });
         const filename = other.nodes.pop().filename;
+        physical = filename;
+        if (mode === 'file only') other = block();
         load(parseAt('p File', filename), {
           lex,
           parse,
@@ -1290,8 +1303,9 @@ for (const [label, copy] of [
           canonicalize: (name) => name,
         });
       }
-      // Equal generated entries keep the first registration. An inactive
-      // overlay replaces it, and a physical file masks a generated origin.
+      // An extra output alongside the physical file makes the combined
+      // map distinct from the declaration's original publisher. A file
+      // alone still allows an exact match to that publisher.
       const input =
         mode === 'duplicate'
           ? block(publisher, other)
@@ -1301,10 +1315,17 @@ for (const [label, copy] of [
       const active = walk(result, null, {clone: true});
       const retained = filter.sources(active);
       assert.equal(retained[key], source);
+      if (physical) {
+        assert.equal(retained[physical], 'p File');
+        assert.equal(
+          retained[physical + ' [fragment 2]'],
+          mode === 'physical' ? 'p Extra' : undefined,
+        );
+      }
       for (const [item, text, expected] of [
         [independent, source, ''],
         [declaration, 'p Changed', ''],
-        [declaration, source, source],
+        [declaration, source, mode === 'physical' ? '' : source],
       ]) {
         retained[key] = text;
         item.block = parseAt(':probe', key);
@@ -1942,8 +1963,10 @@ test('a shared override respects physical masks and noncontributors', () => {
       });
     const doc = link.assemble(block(...parts), {sources});
     if (mode === 'physical') {
-      const image = [key, 'p Physical'];
-      checkAllocation(doc, doc.nodes[1].nodes[0], image, [image, image]);
+      assert.equal(filter.sources(doc)[key], 'p Physical');
+      const first = [key + ' [fragment 2]', 'img(src=a)'];
+      const second = [key + ' [fragment 3]', source];
+      checkAllocation(doc, doc.nodes[1].nodes[0], second, [first, second]);
     } else {
       const foreign = parseAt(source, key);
       const input = block(doc, foreign);

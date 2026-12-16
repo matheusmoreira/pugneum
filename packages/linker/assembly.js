@@ -37,7 +37,6 @@ function validateRoot(ast, sources) {
 function createState(options) {
   return {
     compilation: options.compilationContext,
-    declaredBlocks: new WeakMap(),
     slotSummaries: new WeakMap(),
     slotParents: new WeakMap(),
     extendedTrees: new WeakSet(),
@@ -92,11 +91,9 @@ function linkInner(ast, options, state, depth) {
     extend(parent, expectedBlocks, sources, state);
     parent.nodes = declarations.concat(parent.nodes);
     invalidateSlotSummary(parent, state);
-    state.declaredBlocks.set(parent, findDeclaredBlocks(parent, state));
     state.extendedTrees.add(parent);
     return parent;
   }
-  state.declaredBlocks.set(ast, findDeclaredBlocks(ast, state));
   return ast;
 }
 
@@ -170,7 +167,8 @@ function invalidateSlotSummary(node, state) {
 // slots. Only root contributions are operations: nested NamedBlocks in their
 // bodies become live slot declarations at their own inserted occurrences.
 function extend(parent, overrides, sources, state) {
-  let parentBlocks = state.declaredBlocks.get(parent);
+  if (!overrides.length) return;
+  let parentBlocks = findDeclaredBlocks(parent, state);
   overrides.forEach(function (node) {
     const parentBlockList = parentBlocks[node.name] || [];
     if (!parentBlockList.length) {

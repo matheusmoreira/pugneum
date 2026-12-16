@@ -38,6 +38,7 @@ const knownNodeTypes = new Set([
 
 module.exports = walkAST;
 walkAST.validate = validateAST;
+walkAST.validated = walkValidated;
 walkAST.AST_SCHEMA_VERSION = AST_SCHEMA_VERSION;
 walkAST.MAX_AST_DEPTH = MAX_AST_DEPTH;
 
@@ -97,12 +98,18 @@ function walkAST(ast, before, after, options) {
   validateAST(ast, {
     allowAliases: false,
     [collectValidatedObjects]: context.ownedObjects,
-    compilationContext: context.compilationContext,
+    compilationContext: options.compilationContext,
     locate: options.locate,
     maxDepth: context.maxDepth,
     [validateDependencyASTs]: context.includeDependencies,
   });
   return traverse(ast, context);
+}
+
+// Internal linker passes own a tree already checked at the stage boundary.
+// Keep this separate so caller-supplied walk options cannot skip validation.
+function walkValidated(ast, before, after, options = {}) {
+  return traverse(ast, createWalkContext(options, before, after));
 }
 
 function traverse(ast, context) {
@@ -130,14 +137,22 @@ function setParents(target, values) {
 function walkNode(ast, context, attachment) {
   if (context.stopped) return ast;
   const {parents, before, after} = context;
-  const currentDepth = Math.max(0, parents.length - context.parentSeedLength);
+  const currentDepth = parents.length - context.parentSeedLength;
+  // Expansion can nest previously separate fragments.
+  if (currentDepth > context.maxDepth)
+    throw invalidAST(
+      'depth',
+      '$',
+      'structural depth exceeds maximum of ' + context.maxDepth,
+      ast,
+    );
   if (before) {
     const hook = invokeHook(before, ast, attachment, context, currentDepth);
     if (hook.applied) return hook.value;
     if (context.stopped || hook.result === false) return ast;
   }
 
-  if (context.parentsAreNearestFirst) parents.unshift(ast);
+  if (context.callerParents) parents.unshift(ast);
   else parents.push(ast);
   addAncestor(context, ast);
 
@@ -229,7 +244,7 @@ function walkNode(ast, context, attachment) {
     }
   } finally {
     removeAncestor(context, ast);
-    if (context.parentsAreNearestFirst) parents.shift();
+    if (context.callerParents) parents.shift();
     else parents.pop();
   }
 
@@ -318,23 +333,30 @@ function validateReplacement(
       'replacement arrays require a Block or NamedBlock node list, or the IncludeFilter list of a RawInclude',
     );
   }
-  const outgoing = collectASTObjects(ast, context, currentDepth);
-  const incoming = new Set();
-  const forbiddenNodes = {
-    has(value) {
-      return (
-        context.ancestors.has(value) ||
-        (context.ownedObjects.has(value) && !outgoing.has(value))
-      );
-    },
-  };
-  validateAST(replacement, {
+  const owned = context.ownedObjects;
+  const outgoing = owned && new Set();
+  const incoming = owned && new Set();
+  const options = {
     allowAliases: false,
-    allowRootArray: isArray,
-    forbiddenNodes,
     maxDepth: context.maxDepth - currentDepth,
-    [collectValidatedObjects]: incoming,
     [validateDependencyASTs]: context.includeDependencies,
+  };
+  // Public hooks can transfer objects from the subtree they replace, but
+  // cannot take nodes or records that still belong to the surrounding tree.
+  if (owned)
+    validateAST(ast, {...options, [collectValidatedObjects]: outgoing});
+  validateAST(replacement, {
+    ...options,
+    allowRootArray: isArray,
+    [collectValidatedObjects]: incoming,
+    forbiddenNodes: {
+      has(value) {
+        return (
+          context.ancestors.has(value) ||
+          (owned?.has(value) && !outgoing.has(value))
+        );
+      },
+    },
   });
   if (attachment.expectedType !== null) {
     const roots = isArray ? replacement : [replacement];
@@ -349,19 +371,10 @@ function validateReplacement(
       }
     }
   }
-  for (const value of outgoing) context.ownedObjects.delete(value);
-  for (const value of incoming) context.ownedObjects.add(value);
-}
-
-function collectASTObjects(ast, context, currentDepth) {
-  const objects = new Set();
-  validateAST(ast, {
-    allowAliases: false,
-    maxDepth: context.maxDepth - currentDepth,
-    [collectValidatedObjects]: objects,
-    [validateDependencyASTs]: context.includeDependencies,
-  });
-  return objects;
+  if (owned) {
+    for (const value of outgoing) owned.delete(value);
+    for (const value of incoming) owned.add(value);
+  }
 }
 
 function isSelfReplacement(ast, replacement, arrayAllowed) {
@@ -503,12 +516,10 @@ function createWalkContext(options, before, after) {
   const context = {
     before,
     after,
-    compilationContext: options.compilationContext,
     includeDependencies: options.includeDependencies === true,
     maxDepth: options.maxDepth ?? MAX_AST_DEPTH,
     callerParents,
     parents: callerParents || parentSeed.reverse(),
-    parentsAreNearestFirst: !!callerParents,
     parentSeed,
     parentSeedLength: parentSeed.length,
     stopped: false,
@@ -522,7 +533,7 @@ function createWalkContext(options, before, after) {
 
 function rootAttachment(ast, context) {
   const parents = context.parents;
-  const parent = context.parentsAreNearestFirst
+  const parent = context.callerParents
     ? parents[0]
     : parents[parents.length - 1];
   const parentType = parent && parent.type;

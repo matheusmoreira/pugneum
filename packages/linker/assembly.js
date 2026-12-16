@@ -1,4 +1,4 @@
-const walk = require('pugneum-walker');
+const {validated: walk} = require('pugneum-walker');
 const diagnostics = require('./diagnostics');
 const nodes = require('./nodes');
 

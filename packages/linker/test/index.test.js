@@ -729,17 +729,8 @@ function instrumentLinkerWalks(phase) {
   const counts = {walks: 0, nodes: 0};
 
   function countedWalk(ast, before, after, options) {
-    if (
-      after &&
-      typeof after === 'object' &&
-      !Array.isArray(after) &&
-      options === undefined
-    ) {
-      options = after;
-      after = null;
-    }
     counts.walks++;
-    return originalWalk(
+    return originalWalk.validated(
       ast,
       function countedBefore(node, replace, control) {
         counts.nodes++;
@@ -749,11 +740,10 @@ function instrumentLinkerWalks(phase) {
       options,
     );
   }
-  Object.assign(countedWalk, originalWalk);
 
   let instrumentedLinker;
   try {
-    walkerEntry.exports = countedWalk;
+    walkerEntry.exports = {...originalWalk, validated: countedWalk};
     delete require.cache[linkerPath];
     if (phasePath) {
       delete require.cache[phasePath];
@@ -1902,6 +1892,59 @@ describe('public boundary, depth, and ownership contracts', () => {
       filename: 'entry.pg',
     };
   }
+
+  test('each public linker entry checks its input once', () => {
+    for (const stage of [link, link.assemble, link.resolve]) {
+      let reads = 0;
+      const leaf = {
+        type: 'Text',
+        get val() {
+          reads++;
+          return 'hello';
+        },
+      };
+      stage(block([leaf]), {warnings: []});
+      assert.equal(reads, 1);
+    }
+  });
+
+  test('expanding individually valid mixins still enforces the depth limit', () => {
+    const depth = walk.MAX_AST_DEPTH / 4;
+    const wrappers = Array.from(
+      {length: depth},
+      (_, i) => '  '.repeat(i + 1) + 'div',
+    );
+    const indent = '  '.repeat(depth + 1);
+    const source = [
+      'mixin inner',
+      ...wrappers,
+      indent + '| Body',
+      'mixin outer',
+      ...wrappers,
+      indent + '+inner',
+      '+outer',
+    ].join('\n');
+    const options = {filename: 'depth.pg', source, warnings: []};
+    const ast = parse(lex(source, options), options);
+    walk.validate(ast, {maxDepth: walk.MAX_AST_DEPTH});
+    assert.throws(() => link.resolve(ast, options), {
+      code: 'INVALID_AST',
+      kind: 'depth',
+      filename: options.filename,
+      line: depth + 2,
+    });
+  });
+
+  test('linker stages reject shared nodes even when a prior stage checked the tree', () => {
+    const leaf = {type: 'Text', val: 'hello'};
+    const ast = link.assemble(block([leaf]), {warnings: []});
+    ast.nodes.push(leaf);
+    for (const stage of [link, link.assemble, link.resolve]) {
+      assert.throws(() => stage(ast, {warnings: []}), {
+        code: 'PUGNEUM:INVALID_AST',
+      });
+    }
+  });
 
   test('malformed roots consistently raise located INVALID_AST diagnostics', () => {
     for (const [label, ast] of [

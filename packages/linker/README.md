@@ -71,7 +71,8 @@ AST instances. Expansion records references to footnotes in first-use order.
 Each reached note can add more references to that same list.
 The linker checks IDs and missing image alternatives once on the resolved tree.
 
-Each stage consumes its input. Repeated yields, inheritance
+Each public linker call checks its input tree once, including dependencies.
+Internal passes work on that tree in place. Repeated yields, inheritance
 slots, and mixin calls get independent syntax. Keep application data outside
 the AST.
 

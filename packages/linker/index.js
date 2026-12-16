@@ -8,7 +8,7 @@ const {
   isFootnoteSeparator,
   sanitizeCommentContent,
 } = require('pugneum-renderer/markup');
-const walk = require('pugneum-walker');
+const {validated: walk, validate, MAX_AST_DEPTH} = require('pugneum-walker');
 const makeError = require('pugneum-error');
 const assemble = require('./assembly');
 const diagnostics = require('./diagnostics');
@@ -279,11 +279,11 @@ function prepareLink(ast, options) {
   delete normalized.compilationLimits;
   assemble.validateRoot(ast, normalized);
   try {
-    walk.validate(ast, {
+    validate(ast, {
       allowAliases: false,
       compilationContext,
       locate: (_, coordinates) => makeError.location(coordinates, normalized),
-      maxDepth: walk.MAX_AST_DEPTH,
+      maxDepth: MAX_AST_DEPTH,
     });
   } catch (failure) {
     if (failure?.code !== 'INVALID_AST') throw failure;

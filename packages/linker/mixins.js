@@ -276,7 +276,11 @@ class MixinExpander {
     for (const attr of attrs) {
       if (selected && asciiLowerCase(attr.name) !== selected) continue;
       if (attr.val !== true) {
-        const value = this.resolveInterpolatedValue(String(attr.val), attr);
+        const value = resolveRetainedInterpolation(
+          String(attr.val),
+          attr,
+          (name) => this.resolveVariable(name, attr),
+        );
         Reflect.deleteProperty(attr, attributeInterpolationSource);
         Reflect.deleteProperty(attr, attributeInterpolationValue);
         if (value === null) continue;
@@ -286,15 +290,6 @@ class MixinExpander {
       if (selected) break;
     }
     return resolved;
-  }
-
-  resolveInterpolatedValue(value, record, source) {
-    return resolveRetainedInterpolation(
-      value,
-      record,
-      (name) => this.resolveVariable(name, record),
-      source,
-    );
   }
 
   resolveVariable(name, node) {

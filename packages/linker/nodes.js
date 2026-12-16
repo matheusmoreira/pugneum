@@ -27,7 +27,7 @@ const storedHtmlElements = new Set([
   'title',
 ]);
 
-function childNamespaceMode(parent, resolveEncoding) {
+function childNamespaceMode(parent) {
   if (parent.namespace === 'svg' && svgHtmlIntegrationPoint[parent.name])
     return 'html';
   if (parent.namespace === 'math') {
@@ -36,7 +36,7 @@ function childNamespaceMode(parent, resolveEncoding) {
     if (parent.name === 'annotation-xml') {
       for (const attr of parent.attrs || []) {
         if (asciiLowerCase(attr.name) !== 'encoding') continue;
-        const encoding = resolveEncoding ? resolveEncoding(attr) : attr.val;
+        const encoding = attr.val;
         if (encoding === null) continue;
         if (
           typeof encoding === 'string' &&
@@ -53,7 +53,7 @@ function childNamespaceMode(parent, resolveEncoding) {
   return parent.namespace;
 }
 
-function elementContext(node, parent, resolveEncoding) {
+function elementContext(node, parent) {
   const name = staticElementName(node);
   const live = parent.childrenLive;
   if (name === null) return parent.live === live ? parent : {...parent, live};
@@ -64,7 +64,7 @@ function elementContext(node, parent, resolveEncoding) {
     parent.name === 'annotation-xml' &&
     ['svg', 'math'].includes(name)
       ? name
-      : childNamespaceMode(parent, resolveEncoding);
+      : childNamespaceMode(parent);
   if (namespace === 'math-text')
     namespace = ['mglyph', 'malignmark'].includes(name) ? 'math' : 'html';
   else if (namespace === 'math-annotation')
@@ -84,10 +84,10 @@ function isHtmlImage(node, context) {
   return context.namespace === 'html' && staticElementName(node) === 'img';
 }
 
-function at(origin, value, filename = origin.filename) {
+function at(origin, value) {
   value.line = origin.line;
   value.column = origin.column;
-  value.filename = filename;
+  value.filename = origin.filename;
   return value;
 }
 
@@ -178,7 +178,6 @@ const syntaxFields = new Set([
   'selfClosing',
   'isFootnoteBody',
   'isFootnoteSeparator',
-  'mustEscape',
 ]);
 const childFields = new Set([
   'nodes',
@@ -251,7 +250,6 @@ module.exports = {
   htmlContext,
   isHtmlImage,
   staticElementName,
-  at,
   attribute,
   block,
   documentLeaf,

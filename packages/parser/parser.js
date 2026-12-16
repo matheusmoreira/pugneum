@@ -292,7 +292,7 @@ class Parser {
     const path = this.expect('path');
     return this.node('Extends', tok, {
       file: this.node('FileReference', path, {
-        path: path.val.trim(),
+        path: path.val,
       }),
     });
   }
@@ -306,7 +306,7 @@ class Parser {
 
     const node = this.optionalBlock(tok);
     node.type = 'NamedBlock';
-    node.name = tok.val.trim();
+    node.name = tok.val;
     node.mode = tok.mode;
     return this.withLocation(tok, node);
   }
@@ -504,7 +504,7 @@ class Parser {
     }
     const path = this.expect('path');
 
-    file.path = path.val.trim();
+    file.path = path.val;
     this.withLocation(path, file);
 
     if (/\.pg$/.test(node.file.path) && !filters.length) {

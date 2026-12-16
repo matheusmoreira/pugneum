@@ -668,6 +668,36 @@ test('malformed directive guards locate Unicode separators after the keyword', (
   }
 });
 
+test('directive operands reject invisible padding before file or slot lookup', () => {
+  for (const prefix of [
+    'include',
+    'include:text',
+    'extends',
+    'block',
+    'append',
+    'block prepend',
+    'given',
+  ]) {
+    for (const operand of ['\u00a0title.pg', 'title.pg\u200b']) {
+      const source = prefix + '\t  ' + operand + '  ';
+      assert.throws(() => lex(source), {
+        code: 'PUGNEUM:NON_ASCII_WHITESPACE',
+        line: 1,
+        column: source.search(/[\u00a0\u200b]/) + 1,
+      });
+    }
+  }
+  const filename = '/virtual/entry.pg';
+  const read = (name) => {
+    assert.equal(name, '/virtual/my\u00a0page.pg');
+    return 'p Included';
+  };
+  assert.equal(
+    pg.render('include  my\u00a0page.pg  ', {filename, read}),
+    '<p>Included</p>',
+  );
+});
+
 test('horizontal tabs separate directive keywords from their operands', () => {
   for (const source of [
     'include child.pg',

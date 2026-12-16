@@ -906,9 +906,15 @@ class Lexer {
     }
   }
 
-  /**
-   * Block prepend.
-   */
+  directiveOperand(raw, start) {
+    const value = trimAsciiWhitespace(raw);
+    this.rejectNonAsciiStructuralWhitespace(value[0], start);
+    this.rejectNonAsciiStructuralWhitespace(
+      value.at(-1),
+      start + value.length - 1,
+    );
+    return value;
+  }
 
   blockDirective(regexp, mode) {
     let captures;
@@ -916,11 +922,13 @@ class Lexer {
       const commentStart = captures[0].indexOf('//');
       const consumed = commentStart === -1 ? captures[0].length : commentStart;
       const nameStart = captures[0].length - captures[1].length;
-      const name = trimAsciiWhitespace(captures[0].slice(nameStart, consumed));
+      const name = this.directiveOperand(
+        captures[0].slice(nameStart, consumed),
+        nameStart,
+      );
       if (!name) return;
       const tok = this.tok('block', name);
-      let len = consumed;
-      while (whitespaceRe.test(this.input.charAt(len - 1))) len--;
+      const len = nameStart + name.length;
       this.incrementColumn(len);
       tok.mode = mode;
       this.tokens.push(this.tokEnd(tok));
@@ -968,7 +976,7 @@ class Lexer {
     if (!match) return;
     const width = match[0].length;
     const padding = /^[ \t]+/.exec(match[0])[0].length;
-    const path = trimAsciiWhitespace(match[1]);
+    const path = this.directiveOperand(match[1], padding);
     this.consume(width);
     this.incrementColumn(padding);
     if (!path) return;
@@ -1303,19 +1311,16 @@ class Lexer {
   given() {
     let captures;
     if ((captures = /^given[ \t]+([^\n]+)/.exec(this.input))) {
-      let name = trimAsciiWhitespace(captures[1]);
-      if (name.indexOf('//') !== -1) {
-        name = trimAsciiWhitespace(name.split('//')[0]);
-      }
+      const namePos = captures[0].length - captures[1].length;
+      const name = this.directiveOperand(
+        captures[1].split('//', 1)[0],
+        namePos,
+      );
       if (!name) {
         this.error('MALFORMED_GIVEN', 'given requires a block name');
       }
       const tok = this.tok('given', name);
-      // Span "given", any (possibly multiple) spaces, and the name — not a
-      // hard-coded single space — so the token's loc.end.column is accurate
-      // when extra spaces separate the keyword from the name.
-      const namePos = captures[0].length - captures[1].length;
-      let len = namePos + name.length;
+      const len = namePos + name.length;
       this.incrementColumn(len);
       this.tokens.push(this.tokEnd(tok));
       this.consume(captures[0].length);

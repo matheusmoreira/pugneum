@@ -606,7 +606,6 @@ function resolve(filename, source, options) {
     throw new TypeError('filename must be a string');
   }
   options = options || {};
-  filename = filename.trim();
 
   if (filename[0] === '@') {
     return resolveLibrary(filename, source, options);

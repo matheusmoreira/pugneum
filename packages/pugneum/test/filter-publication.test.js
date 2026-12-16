@@ -1326,3 +1326,30 @@ test('a first pass publishes the final registry and origin aliases on every invo
     }
   }
 });
+
+test('a failed first publication undoes earlier aliases and source registrations', () => {
+  const root = parseAt(':a\n:b');
+  const [a, b] = root.nodes;
+  const sources = (root.alias = {});
+  Object.defineProperty(a, 'pinned', {value: sources});
+  const before = Object.getOwnPropertyDescriptors(a);
+  const filters = {
+    a: {type: 'pugneum', filter: () => 'mixin card\n  p Card'},
+    b: {
+      type: 'pugneum',
+      filter() {
+        Object.preventExtensions(sources);
+        return 'p More';
+      },
+    },
+  };
+  assert.throws(() => filter(root, filters, {sources}), {
+    code: 'PUGNEUM:INVALID_AST',
+    message: /Cannot remap a retained source reference in place/,
+  });
+  assert.equal(filter.sources(root), undefined);
+  assert.equal(root.alias, sources);
+  assert.deepEqual(Reflect.ownKeys(sources), []);
+  assert.deepEqual(Object.getOwnPropertyDescriptors(a), before);
+  assert.equal(b.type, 'Filter');
+});

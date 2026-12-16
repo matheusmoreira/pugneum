@@ -97,6 +97,8 @@ object. After a failure discard the tree and the document's source map.
    view is read. Editing an attachment's bytes changes that view. The
    diagnostic frame still comes from the original bytes.
 
+The loader reads and validates its options once at entry, including inherited
+and non-enumerable settings. Extra enumerable settings are available to hooks.
 The normalized `options` object is passed to `resolve`, `read`, and
 `canonicalize` hooks. Hook failures retain their original value as `err.cause`;
 arbitrary thrown values are normalized to located Pugneum diagnostics.

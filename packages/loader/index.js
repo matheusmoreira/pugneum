@@ -106,14 +106,9 @@ function mixinContextAt(options, parents) {
   return context;
 }
 
-function load(ast, options) {
-  validateOptions(options);
-  if (options.sources === undefined) options.sources = Object.create(null);
-  const entryFilename = options.filename || ast?.filename;
-  if (entryFilename && options.source !== undefined)
-    writeOwn(options.sources, entryFilename, options.source);
-  options = getOptions(options, entryFilename);
-  options.filename = entryFilename;
+function load(ast, input) {
+  const options = normalizeOptions(input, ast);
+  const entryFilename = options.filename;
   const state = options[loadState];
   if (entryFilename) {
     try {
@@ -894,25 +889,41 @@ function canonicalIdentity(filename, options) {
   return identity;
 }
 
-function validateOptions(options) {
-  if (
-    options === null ||
-    typeof options !== 'object' ||
-    Array.isArray(options)
-  ) {
+function normalizeOptions(input, ast) {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
     throw new TypeError('options must be an object (non-null and non-array)');
   }
-  if (typeof options.lex !== 'function') {
-    throw new TypeError('options.lex must be a function');
+  // Keep enumerable hook settings and read each supported option once.
+  const options = {...input};
+  for (const key of [
+    'lex',
+    'parse',
+    'resolve',
+    'read',
+    'canonicalize',
+    'dependencyCache',
+    'mixinContext',
+    'maxLoadDepth',
+    'allowUncontainedPathsForTrustedInput',
+    'basedir',
+    'filename',
+    'source',
+    'sources',
+    'warnings',
+    'compilationContext',
+    'compilationLimits',
+    observeDependencyPath,
+  ]) {
+    if (!Object.hasOwn(options, key) && key in input) options[key] = input[key];
   }
-  if (typeof options.parse !== 'function') {
-    throw new TypeError('options.parse must be a function');
-  }
-  if (options.resolve !== undefined && typeof options.resolve !== 'function') {
-    throw new TypeError('options.resolve must be a function');
-  }
-  if (options.read !== undefined && typeof options.read !== 'function') {
-    throw new TypeError('options.read must be a function');
+  if (options.resolve === undefined) options.resolve = resolve;
+  if (options.read === undefined) options.read = read;
+  if (options.mixinContext === undefined) options.mixinContext = [];
+  if (options.maxLoadDepth === undefined)
+    options.maxLoadDepth = DEFAULT_MAX_LOAD_DEPTH;
+  for (const name of ['lex', 'parse', 'resolve', 'read']) {
+    if (typeof options[name] !== 'function')
+      throw new TypeError('options.' + name + ' must be a function');
   }
   if (
     options.dependencyCache !== undefined &&
@@ -921,9 +932,8 @@ function validateOptions(options) {
     throw new TypeError('options.dependencyCache must be a Map');
   }
   if (
-    options.mixinContext !== undefined &&
-    (!Array.isArray(options.mixinContext) ||
-      options.mixinContext.some((kind) => kind !== 'def' && kind !== 'call'))
+    !Array.isArray(options.mixinContext) ||
+    options.mixinContext.some((kind) => kind !== 'def' && kind !== 'call')
   ) {
     throw new TypeError(
       'options.mixinContext must be an array containing only "def" or "call"',
@@ -936,10 +946,9 @@ function validateOptions(options) {
     throw new TypeError('options.canonicalize must be a function');
   }
   if (
-    options.maxLoadDepth !== undefined &&
-    (!Number.isSafeInteger(options.maxLoadDepth) ||
-      options.maxLoadDepth < 0 ||
-      options.maxLoadDepth > DEFAULT_MAX_LOAD_DEPTH)
+    !Number.isSafeInteger(options.maxLoadDepth) ||
+    options.maxLoadDepth < 0 ||
+    options.maxLoadDepth > DEFAULT_MAX_LOAD_DEPTH
   ) {
     throw new TypeError(
       'options.maxLoadDepth must be an integer from 0 through ' +
@@ -978,33 +987,22 @@ function validateOptions(options) {
   if (options.sources !== undefined && !Object.isExtensible(options.sources)) {
     throw new TypeError('options.sources must be extensible');
   }
-  if (options.sources === undefined && !Object.isExtensible(options)) {
-    throw new TypeError('options must permit the sources output property');
-  }
-}
-
-function getOptions(options, entryFilename) {
-  const normalized = Object.assign({}, options);
-  const compilation = makeError.getCompilationContext(normalized);
-  delete normalized.compilationLimits;
-  normalized.compilationContext = compilation;
-  const warnings = normalized.warnings;
-  if (warnings !== undefined && !makeError.isWarningCollector(warnings))
+  if (
+    options.warnings !== undefined &&
+    !makeError.isWarningCollector(options.warnings)
+  )
     throw new TypeError('warnings must be a mutable array');
-  if (normalized.mixinContext === undefined) normalized.mixinContext = [];
-  if (normalized.resolve === undefined) normalized.resolve = resolve;
-  if (normalized.read === undefined) normalized.read = read;
-  if (normalized.maxLoadDepth === undefined) {
-    normalized.maxLoadDepth = DEFAULT_MAX_LOAD_DEPTH;
-  }
-  const containmentRoot = sourceContainmentRoot(entryFilename, normalized);
-  if (normalized.canonicalize === undefined) {
-    normalized.canonicalize =
-      normalized.resolve === resolve || containmentRoot
+  options.compilationContext = makeError.getCompilationContext(options);
+  delete options.compilationLimits;
+  options.filename ||= ast?.filename;
+  const containmentRoot = sourceContainmentRoot(options.filename, options);
+  if (options.canonicalize === undefined) {
+    options.canonicalize =
+      options.resolve === resolve || containmentRoot
         ? canonicalizeFilesystem
         : canonicalizeOpaque;
   }
-  Object.defineProperty(normalized, loadState, {
+  Object.defineProperty(options, loadState, {
     value: {
       containmentRoot,
       realpaths: new Map(),
@@ -1012,5 +1010,12 @@ function getOptions(options, entryFilename) {
       packages: new Map(),
     },
   });
-  return normalized;
+  if (options.sources === undefined) {
+    if (!Object.isExtensible(input))
+      throw new TypeError('options must permit the sources output property');
+    options.sources = input.sources = Object.create(null);
+  }
+  if (options.filename && options.source !== undefined)
+    writeOwn(options.sources, options.filename, options.source);
+  return options;
 }

@@ -236,6 +236,61 @@ describe('option validation', () => {
     });
   }
 
+  test('nested loads keep validated options regardless of property visibility', () => {
+    for (const visibility of ['inherited', 'hidden', 'ordinary']) {
+      const sources = {};
+      const warnings = [];
+      let reads = 0;
+      const settings = {
+        lex,
+        parse,
+        sources,
+        warnings,
+        resolve: (id) => path.resolve(id),
+        read(id, options) {
+          assert.equal(options.extension, 'custom');
+          return id === path.resolve('outer.pg')
+            ? 'include inner.pg'
+            : 'p(title=“test”) ok';
+        },
+      };
+      const options = {extension: 'custom'};
+      if (visibility === 'inherited') Object.setPrototypeOf(options, settings);
+      else
+        for (const [key, value] of Object.entries(settings))
+          Object.defineProperty(options, key, {
+            value,
+            enumerable: visibility === 'ordinary',
+          });
+      Object.defineProperty(options, 'maxLoadDepth', {
+        enumerable: visibility === 'ordinary',
+        get() {
+          reads++;
+          return 2;
+        },
+      });
+      load(parseSource('include outer.pg'), Object.freeze(options));
+      assert.equal(reads, 1);
+      assert.equal(sources[path.resolve('inner.pg')], 'p(title=“test”) ok');
+      assert.deepEqual(
+        warnings.map((w) => w.code),
+        ['PUGNEUM:TYPOGRAPHIC_QUOTE_DELIMITER'],
+      );
+    }
+  });
+
+  test('a non-enumerable zero depth limit stops before resolving a file', () => {
+    const options = {
+      lex,
+      parse,
+      resolve: () => assert.fail('unexpected lookup'),
+    };
+    Object.defineProperty(options, 'maxLoadDepth', {value: 0});
+    assert.throws(() => load(parseSource('include outer.pg'), options), {
+      code: 'PUGNEUM:LOAD_DEPTH_EXCEEDED',
+    });
+  });
+
   test('a frozen options bag works when its output map is supplied', () => {
     const sources = {};
     const options = Object.freeze({lex, parse, sources});

@@ -7927,3 +7927,43 @@ test('syntax annotation failures retain their invocation and allow retry', () =>
     assert.equal(emit.nodes[0].args[0].name, 'x');
   }
 });
+
+test('registration chooses a writable destination after resolving the input origin', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const link = require('pugneum-linker');
+  const text = 'mixin card\n  p Card';
+  for (const timing of ['entry', 'lookup', 'replace', 'remove']) {
+    const sources = {};
+    const replacement = {prior: 'saved.pg'};
+    let reads = 0;
+    const table = {
+      get 'host.pg'() {
+        reads++;
+        if (timing === 'remove') delete sources[origins];
+        if (timing === 'replace')
+          Object.defineProperty(sources, origins, {value: replacement});
+        Object.preventExtensions(sources);
+        return 'entry.pg';
+      },
+    };
+    Object.defineProperty(sources, origins, {configurable: true, value: table});
+    if (timing === 'entry') Object.preventExtensions(sources);
+    const root = make(text, sources);
+    const key = root.nodes[0].filename;
+    const published = filter.sources(root);
+    assert.notEqual(published, sources);
+    assert.equal(reads, 1);
+    assert.equal(published[key], text);
+    assert.equal(published[origins][key], 'entry.pg');
+    if (timing === 'replace')
+      assert.equal(published[origins].prior, 'saved.pg');
+    for (const original of [sources, table, replacement])
+      assert.equal(Object.hasOwn(original, key), false);
+    const warnings = [];
+    link.resolve(root, {filename: 'entry.pg', warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.filename, w.source]),
+      [['PUGNEUM:UNUSED_MIXIN', key, text]],
+    );
+  }
+});

@@ -1925,7 +1925,10 @@ function allocateNames(
   const terminals = new Set();
   if (overlay && !registries.has(overlay))
     reserveAuthoredOrigins(terminals, overlay, overlayOrigins);
-  const reserved = new Set();
+  // A physical input can override a known coordinate. It cannot supply
+  // a free spelling for a new allocation, including a name returned to
+  // a callback and then claimed by a nested loader.
+  const reserved = new Set(physicalNames(overlay) || []);
   const occupied = new Set();
   const carriers = [];
   for (const registry of registries) {

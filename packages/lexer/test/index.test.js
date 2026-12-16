@@ -29,68 +29,11 @@ function nestedInlineSource(depth) {
   return 'p ' + '*('.repeat(depth) + 'end' + ')'.repeat(depth);
 }
 
-describe('expression group boundary helper', () => {
-  test('uses the lexer attribute grammar at arbitrary offsets', () => {
-    const source = 'prefix(title="a)b" nested=(x)) suffix';
-    const start = source.indexOf('(');
-
-    assert.strictEqual(
-      lex.scanExpressionGroup(source, start),
-      source.indexOf(' suffix'),
-    );
-  });
-
-  test('treats backslashes outside quotes as ordinary bytes', () => {
-    const source = '(title=x\\)) suffix';
-
-    assert.strictEqual(
-      lex.scanExpressionGroup(source, 0),
-      source.indexOf(')') + 1,
-    );
-  });
-
-  test('returns -1 for a missing opener or closer', () => {
-    assert.strictEqual(lex.scanExpressionGroup('plain text', 0), -1);
-    assert.strictEqual(lex.scanExpressionGroup('(title="open', 0), -1);
-  });
-});
-
-describe('generated-source interpolation helpers', () => {
-  [
-    {source: 'plain', live: false, escaped: 'plain'},
-    {source: '#{x}', live: true, escaped: '\\#{x}'},
-    {source: '\\#{x}', live: false, escaped: '\\#{x}'},
-    {source: '\\\\#{x}', live: true, escaped: '\\\\\\#{x}'},
-  ].forEach(({source, live, escaped}) => {
-    test(JSON.stringify(source) + ' follows odd/even escape parity', () => {
-      assert.strictEqual(lex.hasLiveInterpolation(source), live);
-      assert.strictEqual(lex.escapeLiveInterpolations(source), escaped);
-      assert.strictEqual(lex.escapeLiveInterpolations(escaped), escaped);
-    });
-  });
-
-  test('neutralized interpolation stays literal inside a code span', () => {
-    const escaped = lex.escapeLiveInterpolations('price #{n}');
-    const tokens = expandedTokens('p `(' + escaped + ')`', {
-      filename: 'generated.pg',
-    });
-    const content = tokens.find(
-      (token) => token.type === 'text' && token.val.includes('price'),
-    );
-
-    assert.strictEqual(content.val, 'price #{n}');
-  });
-
-  test('both helpers require a string', () => {
-    assert.throws(
-      () => lex.hasLiveInterpolation(null),
-      /Expected interpolation source to be a string/,
-    );
-    assert.throws(
-      () => lex.escapeLiveInterpolations({}),
-      /Expected interpolation source to be a string/,
-    );
-  });
+test('escaped interpolation stays literal inside a code span', () => {
+  const tokens = expandedTokens('p `(price \\#{n})`');
+  assert.ok(
+    tokens.some((token) => token.type === 'text' && token.val === 'price #{n}'),
+  );
 });
 
 function comparePoints(left, right) {
@@ -597,12 +540,11 @@ describe('immediate resource targets and link labels', () => {
   });
 });
 
-test('exported attribute-name validation matches lexer boundaries', () => {
+test('attribute names follow HTML character rules', () => {
   const accepted = ['data-value', 'foo.bar', 'data:x', '@x', '_x', '-x'];
   const rejected = ['x/y', 'x>y', 'x\0y', '', 'two words'];
 
   accepted.forEach((name) => {
-    assert.strictEqual(lex.isValidAttributeName(name), true, name);
     const attribute = lex('div(' + name + '=value)').find(
       (token) => token.type === 'attribute',
     );
@@ -612,7 +554,11 @@ test('exported attribute-name validation matches lexer boundaries', () => {
     );
   });
   rejected.forEach((name) => {
-    assert.strictEqual(lex.isValidAttributeName(name), false, name);
+    assert.throws(() => lex('div("' + name + '"=value)'), {
+      code: name
+        ? 'PUGNEUM:INVALID_ATTRIBUTE_NAME'
+        : 'PUGNEUM:EMPTY_ATTRIBUTE_NAME',
+    });
   });
 });
 

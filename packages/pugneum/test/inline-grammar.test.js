@@ -922,8 +922,12 @@ function checkImageWrapperContinuations(rights) {
       for (const right of rights) {
         const input = left + ' ' + right;
         const other = render(right);
-        if (lex.isInlineStart(right, 0))
-          assert.equal(parse.scanInlineGroup(right, 0), right.length, right);
+        const group = right.startsWith('*(') || right.startsWith('#(');
+        assert.equal(
+          parse.scanInlineGroup(right, 0),
+          group ? right.length : -1,
+          right,
+        );
         assert.equal(parse.scanInlineGroup(input, 0), left.length, input);
         const tokens = lex('p ' + input);
         const expanded = parse.expandInline(tokens);

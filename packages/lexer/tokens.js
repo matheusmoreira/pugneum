@@ -52,59 +52,6 @@ function invalidAttributeNameCharacters(name) {
   return String(name).replaceAll(attributeName, '');
 }
 
-function isValidAttributeName(name) {
-  return (
-    typeof name === 'string' &&
-    name.length > 0 &&
-    !nonAsciiWhitespaceRe.test(name) &&
-    invalidAttributeNameCharacters(name).length === 0
-  );
-}
-
-function assertInterpolationSource(source) {
-  if (typeof source !== 'string') {
-    throw new TypeError('Expected interpolation source to be a string');
-  }
-}
-
-function interpolationOpenerIsLive(source, marker) {
-  let slash = marker;
-  while (slash > 0 && source[slash - 1] === '\\') slash--;
-  return (marker - slash) % 2 === 0;
-}
-
-function hasLiveInterpolation(source) {
-  assertInterpolationSource(source);
-  let searchFrom = 0;
-  for (;;) {
-    const marker = source.indexOf('#{', searchFrom);
-    if (marker === -1) return false;
-    if (interpolationOpenerIsLive(source, marker)) return true;
-    searchFrom = marker + 2;
-  }
-}
-
-function escapeLiveInterpolations(source) {
-  assertInterpolationSource(source);
-  const pieces = [];
-  let copiedThrough = 0;
-  let searchFrom = 0;
-
-  for (;;) {
-    const marker = source.indexOf('#{', searchFrom);
-    if (marker === -1) break;
-    if (interpolationOpenerIsLive(source, marker)) {
-      pieces.push(source.slice(copiedThrough, marker), '\\#{');
-      copiedThrough = marker + 2;
-    }
-    searchFrom = marker + 2;
-  }
-
-  if (pieces.length === 0) return source;
-  pieces.push(source.slice(copiedThrough));
-  return pieces.join('');
-}
-
 const whitespaceRe = /[ \t\r\n]/;
 const horizontalWhitespaceRe = /[ \t]/;
 
@@ -389,28 +336,6 @@ function parseExpressionUntil(str, end, start) {
   }
 
   throwUnclosed(end, i, quoteStart);
-}
-
-// Return the index just past a balanced (...) expression group, or -1 when the
-// requested offset is not an opener or the group is incomplete. Generated-
-// source packages use this narrow helper instead of duplicating the lexer's
-// quote and escape boundary rules.
-function scanExpressionGroup(str, start) {
-  if (
-    typeof str !== 'string' ||
-    !Number.isSafeInteger(start) ||
-    start < 0 ||
-    str[start] !== '('
-  ) {
-    return -1;
-  }
-
-  try {
-    return parseExpressionUntil(str, ')', start + 1).end + 1;
-  } catch (ex) {
-    if (ex.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') return -1;
-    throw ex;
-  }
 }
 
 // Quoting cooks every escaped character. Only markers that were live in the
@@ -2357,20 +2282,15 @@ module.exports = {
   bracketShorthandBySigil,
   decodeResource,
   validateWarnings,
-  escapeLiveInterpolations,
   footnoteIdentifierRe,
-  hasLiveInterpolation,
   horizontalWhitespaceRe,
-  isNesting,
   isInlineStart,
-  isValidAttributeName,
   parenShorthandBySigil,
   parseExpressionUntil,
   parseVariableAt,
   findClosingQuote,
   readLeadingField,
   retainAttributeInterpolationSource,
-  scanExpressionGroup,
   throwUnclosed,
   trimAsciiWhitespaceStart,
   validVariableAt,

@@ -176,31 +176,6 @@ ignored as syntax but retained in source coordinates, so the first visible
 character on that line has column 2. Mapped inline tokens use the same authored
 coordinate space.
 
-### Generated-source grammar helpers
-
-The following helpers expose lexical rules to source generators.
-
-- `lex.isInlineStart(source, start)` recognizes a two-character shorthand opener
-  at a zero-based UTF-16 offset. Use `parse.scanInlineGroup` from
-  `pugneum-parser` to find the end of the construct.
-- `lex.isValidAttributeName(name)` reports whether `name` is one complete HTML
-  attribute-name token accepted by the lexer.
-- `lex.isUnquotedAttributeName(name)` additionally checks whether that complete
-  name can be emitted unquoted in a Pugneum attribute group, including its bracket
-  nesting and delimiter rules. Balanced brackets do not themselves require quotes.
-- `lex.scanExpressionGroup(source, start)` scans a `(` at the zero-based
-  `start` offset with the lexer's attribute/expression rules. It returns the
-  offset just past the matching `)`, or `-1` when the offset is not an opener or
-  the group is incomplete. Parentheses nest, quotes protect parentheses, and a
-  backslash escapes the next byte only inside a quoted value.
-- `lex.hasLiveInterpolation(source)` reports whether generated source contains
-  a live `#{` opener. An even-length run of preceding backslashes leaves an
-  opener live; an odd-length run escapes it.
-- `lex.escapeLiveInterpolations(source)` inserts one backslash before each live
-  `#{` opener. It is idempotent and is the supported way for source generators
-  to preserve literal interpolation text through re-lexing, including inside
-  inline code spans.
-
 Use `parse.scanInlineGroup` from `pugneum-parser` to locate a complete inline
 group in authored source.
 

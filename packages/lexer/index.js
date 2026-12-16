@@ -1,15 +1,6 @@
 'use strict';
 
-const {
-  Lexer,
-  validateWarnings,
-  escapeLiveInterpolations,
-  hasLiveInterpolation,
-  isNesting,
-  isInlineStart,
-  isValidAttributeName,
-  scanExpressionGroup,
-} = require('./tokens');
+const {Lexer, validateWarnings} = require('./tokens');
 
 module.exports = lex;
 
@@ -36,20 +27,3 @@ function lex(str, options) {
   });
   return lexer.getTokens();
 }
-
-// Generated-source producers must apply the same HTML-name boundary as the
-// lexer before emitting an attribute token. Keep this predicate on the public
-// lexer function so packages do not maintain subtly different deny lists.
-lex.isValidAttributeName = isValidAttributeName;
-
-lex.isUnquotedAttributeName = function isUnquotedAttributeName(name) {
-  return isValidAttributeName(name) && !isNesting(name);
-};
-
-// Generated-source producers must share the lexer's odd/even backslash rule.
-// The escaping helper is idempotent: it adds one slash only before a live #{.
-lex.hasLiveInterpolation = hasLiveInterpolation;
-lex.escapeLiveInterpolations = escapeLiveInterpolations;
-
-lex.scanExpressionGroup = scanExpressionGroup;
-lex.isInlineStart = isInlineStart;

@@ -377,6 +377,16 @@ test('inline errors and warnings originate in expansion and honor parser options
   }
 });
 
+test('inline group boundaries include the attached image attributes', () => {
+  const prefix = 'prefix!(image alt)';
+  const quoted = prefix + '(title="a)b" nested=(x)) suffix';
+  assert.equal(parse.scanInlineGroup(quoted, 6), quoted.indexOf(' suffix'));
+  const unquoted = prefix + '(title=x\\)) suffix';
+  assert.equal(parse.scanInlineGroup(unquoted, 6), unquoted.indexOf('))') + 1);
+  assert.equal(parse.scanInlineGroup(prefix + '(title="open', 6), -1);
+  assert.equal(parse.scanInlineGroup('plain text', 0), -1);
+});
+
 test('mixin calls accept arguments and reject HTML attributes at parse time', () => {
   for (const [source, line, column] of [
     ['+box.highlight', 1, 5],

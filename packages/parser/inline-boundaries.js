@@ -7,7 +7,7 @@ const {
   parseVariableAt,
   findClosingQuote,
   readLeadingField,
-  scanExpressionGroup,
+  parseExpressionUntil,
   throwUnclosed,
   whitespaceRe,
 } = require('pugneum-lexer/tokens');
@@ -127,9 +127,13 @@ function openingFrame(str, start, parent) {
 
 function afterGroup(str, close, frame) {
   if (close === -1) return -1;
-  return frame.attributes && str[close + 1] === '('
-    ? scanExpressionGroup(str, close + 1)
-    : close + 1;
+  if (!frame.attributes || str[close + 1] !== '(') return close + 1;
+  try {
+    return parseExpressionUntil(str, ')', close + 2).end + 1;
+  } catch (error) {
+    if (error.code === 'CHARACTER_PARSER:END_OF_STRING_REACHED') return -1;
+    throw error;
+  }
 }
 
 function scanInlineGroupAt(str, start, cache) {

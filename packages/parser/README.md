@@ -146,9 +146,7 @@ The title after the term remains data.
   characters and opens no group.
 - `parse.scanInlineGroup(source, start)` returns the zero-based UTF-16 offset
   past one shorthand and any attached attributes. It returns `-1` for an
-  invalid opener or incomplete group. Use `lex.isInlineStart` to distinguish
-  those cases. This helper locates a span. Full parsing still checks the
-  enclosing syntax.
+  invalid opener or incomplete group. Full parsing checks the enclosing syntax.
 
 ### AST contract (v2)
 

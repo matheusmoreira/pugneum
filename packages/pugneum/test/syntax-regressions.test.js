@@ -232,7 +232,7 @@ test('reference labels decode authored escapes once in their own contexts', () =
     render(definitions + 'p @[r *(@[missing ) text]) end]'),
     '<p><a href="/url"><strong>@[missing ) text]</strong> end</a></p>',
   );
-  const neutralized = lex.escapeLiveInterpolations('#{name} \\#{name}');
+  const neutralized = '\\#{name} \\#{name}';
   assert.strictEqual(
     render(definitions + 'p @[r ' + neutralized + ']'),
     render('p @(/url ' + neutralized + ')'),
@@ -717,7 +717,7 @@ test('escaped attribute newlines advance subsequent physical locations', () => {
   }
 });
 
-test('attribute-name validation agrees with quoted lexing for structural whitespace', () => {
+test('quoted attribute names reject non-ASCII structural whitespace', () => {
   for (const character of [
     '\u0085',
     '\u00a0',
@@ -742,17 +742,11 @@ test('attribute-name validation agrees with quoted lexing for structural whitesp
     '\ufeff',
   ]) {
     const name = 'x' + character + 'y';
-    assert.strictEqual(
-      lex.isValidAttributeName(name),
-      false,
-      JSON.stringify(name),
-    );
     assert.throws(() => lex(`p("${name}"=value)`), {
       code: 'PUGNEUM:NON_ASCII_WHITESPACE',
     });
   }
   for (const name of ['data-value', 'xml:lang', 'café', '漢字']) {
-    assert.strictEqual(lex.isValidAttributeName(name), true);
     assert.strictEqual(
       lex(`p("${name}"=value)`).find((token) => token.type === 'attribute')
         .name,

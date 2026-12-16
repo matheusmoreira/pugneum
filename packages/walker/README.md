@@ -233,7 +233,7 @@ options untouched.
 If a hook fails, earlier changes may already be visible. Discard the tree
 and parse the source again before another walk.
 
-In particular, `Tag.name` and `InterpolatedTag.expr` must begin with an ASCII
+The `Tag.name` field must begin with an ASCII
 letter. Internal characters may be ASCII letters, digits, underscores, hyphens,
 or colons, including separator runs such as `custom--card`, `svg::title`, and
 `x:-y`. A multi-character name must end with an ASCII letter, digit, or

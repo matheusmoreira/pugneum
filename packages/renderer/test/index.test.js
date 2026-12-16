@@ -578,91 +578,15 @@ describe('comment sanitization', () => {
   });
 });
 
-describe('interpolated tags', () => {
-  test('renders like a normal tag using expr as name', () => {
-    var node = {
-      type: 'InterpolatedTag',
-      expr: 'em',
-      attrs: [],
-      block: block([text('stressed')]),
-      selfClosing: false,
-      line: 1,
-      column: 1,
-      filename: 'test',
-    };
-    assert.strictEqual(render(block([node])), '<em>stressed</em>');
+test('rendering ignores unrelated tag metadata', () => {
+  const node = tag('em', [], [text('x')]);
+  Object.defineProperty(node, 'extensionMetadata', {
+    enumerable: true,
+    get() {
+      assert.fail('read application metadata');
+    },
   });
-
-  test('void-name interpolated tag is self-closing via the void table', () => {
-    var node = {
-      type: 'InterpolatedTag',
-      expr: 'br',
-      attrs: [],
-      block: block([]),
-      selfClosing: false,
-      line: 1,
-      column: 1,
-      filename: 'test',
-    };
-    assert.strictEqual(render(block([node])), '<br>');
-  });
-
-  test('selfClosing cannot leave an interpolated non-void tag dangling', () => {
-    var node = {
-      type: 'InterpolatedTag',
-      expr: 'foo',
-      attrs: [],
-      block: block([]),
-      selfClosing: true,
-      line: 1,
-      column: 1,
-      filename: 'test',
-    };
-    assert.strictEqual(
-      render(block([node, tag('p', [], [text('sibling')])])),
-      '<foo></foo><p>sibling</p>',
-    );
-  });
-
-  test('does not mutate the input AST node', () => {
-    var node = {
-      type: 'InterpolatedTag',
-      expr: 'em',
-      attrs: [],
-      block: block([text('x')]),
-      selfClosing: false,
-      line: 1,
-      column: 1,
-      filename: 'test',
-    };
-    assert.strictEqual('name' in node, false);
-    render(block([node]));
-    assert.strictEqual('name' in node, false);
-  });
-
-  test('does not read unrelated extension metadata', () => {
-    var reads = 0;
-    var node = {
-      type: 'InterpolatedTag',
-      expr: 'em',
-      attrs: [],
-      block: block([text('x')]),
-      selfClosing: false,
-      line: 1,
-      column: 1,
-      filename: 'test',
-    };
-    Object.defineProperty(node, 'extensionMetadata', {
-      enumerable: true,
-      get() {
-        reads++;
-        return 'unused';
-      },
-    });
-
-    assert.strictEqual(render(block([node])), '<em>x</em>');
-    assert.strictEqual(reads, 0);
-  });
+  assert.equal(render(block([node])), '<em>x</em>');
 });
 
 describe('yield block', () => {
@@ -709,7 +633,6 @@ describe('error handling', () => {
   test('attribute metadata cannot change a structural validation diagnostic', () => {
     for (const metadata of [
       {value: 'Tag'},
-      {value: 'InterpolatedTag'},
       {
         get() {
           assert.fail('attribute type is application metadata');
@@ -738,13 +661,7 @@ describe('error handling', () => {
   test('validation diagnostics follow the failing occurrence of a shared object', () => {
     for (const parameter of [false, true])
       for (const reverse of [false, true]) {
-        const child = {
-          type: 'InterpolatedTag',
-          expr: 'em',
-          attrs: [],
-          block: block([]),
-          val: 'x',
-        };
+        const child = {type: 'Text', val: 'x'};
         const owner = parameter
           ? {
               type: 'Mixin',
@@ -786,12 +703,10 @@ describe('error handling', () => {
   });
 
   test('invalid nodes report their type and diagnostic coordinates', () => {
-    for (const kind of ['tag', 'interpolated', 'block', 'attribute']) {
+    for (const kind of ['tag', 'block', 'attribute']) {
       const node =
         kind === 'block'
           ? namedBlock('content', 'invalid', [])
-          : kind === 'interpolated'
-          ? {type: 'InterpolatedTag', expr: '9bad', attrs: [], block: block([])}
           : tag(
               kind === 'attribute' ? 'div' : '9bad',
               kind === 'attribute' ? [{name: 'title', val: false}] : [],
@@ -896,16 +811,7 @@ describe('error handling', () => {
 
   test('direct AST tag names require an ASCII-letter start', () => {
     var source = 'first\ninvalid tag\nthird';
-    var cases = [
-      tag('1card', [], []),
-      {
-        type: 'InterpolatedTag',
-        expr: '_panel',
-        attrs: [],
-        block: block([]),
-        selfClosing: false,
-      },
-    ];
+    var cases = [tag('1card'), tag('_panel')];
 
     cases.forEach((node) => {
       Object.assign(node, {

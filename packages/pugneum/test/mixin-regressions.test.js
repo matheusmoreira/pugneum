@@ -28,10 +28,6 @@ test('scalar node bodies retain their content through resolution and rendering',
   const cases = [
     [[tag()], '<p>hello</p>'],
     [
-      [{type: 'InterpolatedTag', expr: 'b', attrs: [], block: text('hello')}],
-      '<b>hello</b>',
-    ],
-    [
       [{type: 'BlockComment', val: '', buffer: true, block: text('hello')}],
       '<!--hello-->',
     ],

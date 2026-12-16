@@ -4307,8 +4307,7 @@ exports[`escape-chars.pg 1`] = `
       "attrs": [],
       "line": 1,
       "column": 1,
-      "filename": "escape-chars.pg",
-      "textOnly": true
+      "filename": "escape-chars.pg"
     }
   ],
   "line": 0,
@@ -6955,8 +6954,7 @@ exports[`image-shorthand-multiline.pg 1`] = `
       "attrs": [],
       "line": 1,
       "column": 1,
-      "filename": "image-shorthand-multiline.pg",
-      "textOnly": true
+      "filename": "image-shorthand-multiline.pg"
     },
     {
       "type": "Tag",
@@ -7014,8 +7012,7 @@ exports[`image-shorthand-multiline.pg 1`] = `
       "attrs": [],
       "line": 5,
       "column": 1,
-      "filename": "image-shorthand-multiline.pg",
-      "textOnly": true
+      "filename": "image-shorthand-multiline.pg"
     }
   ],
   "line": 0,
@@ -7554,8 +7551,7 @@ exports[`image-shorthand.pg 1`] = `
       "attrs": [],
       "line": 6,
       "column": 1,
-      "filename": "image-shorthand.pg",
-      "textOnly": true
+      "filename": "image-shorthand.pg"
     },
     {
       "type": "Tag",
@@ -7863,8 +7859,7 @@ exports[`include-with-text-head.pg 1`] = `
             ],
             "line": 2,
             "column": 3,
-            "filename": "include-with-text-head.pg",
-            "textOnly": true
+            "filename": "include-with-text-head.pg"
           },
           {
             "type": "YieldBlock",
@@ -9783,8 +9778,7 @@ exports[`inline-tag.pg 1`] = `
       "attrs": [],
       "line": 3,
       "column": 1,
-      "filename": "inline-tag.pg",
-      "textOnly": true
+      "filename": "inline-tag.pg"
     },
     {
       "type": "Tag",
@@ -9907,8 +9901,7 @@ exports[`inline-tag.pg 1`] = `
       "attrs": [],
       "line": 13,
       "column": 1,
-      "filename": "inline-tag.pg",
-      "textOnly": true
+      "filename": "inline-tag.pg"
     }
   ],
   "line": 0,
@@ -11445,8 +11438,7 @@ exports[`link-shorthand.pg 1`] = `
       "attrs": [],
       "line": 6,
       "column": 1,
-      "filename": "link-shorthand.pg",
-      "textOnly": true
+      "filename": "link-shorthand.pg"
     },
     {
       "type": "Tag",
@@ -12928,8 +12920,7 @@ exports[`mixin-variables.pg 1`] = `
             "attrs": [],
             "line": 10,
             "column": 3,
-            "filename": "mixin-variables.pg",
-            "textOnly": true
+            "filename": "mixin-variables.pg"
           }
         ],
         "line": 10,
@@ -13224,8 +13215,7 @@ exports[`mixin.block-tag-behaviour.pg 1`] = `
                   "call": true,
                   "line": 17,
                   "column": 5,
-                  "filename": "mixin.block-tag-behaviour.pg",
-                  "textOnly": true
+                  "filename": "mixin.block-tag-behaviour.pg"
                 }
               ],
               "line": 16,
@@ -13509,8 +13499,7 @@ exports[`mixin.blocks.pg 1`] = `
       "call": true,
       "line": 20,
       "column": 1,
-      "filename": "mixin.blocks.pg",
-      "textOnly": true
+      "filename": "mixin.blocks.pg"
     }
   ],
   "line": 0,
@@ -13776,8 +13765,7 @@ exports[`multi-line-interpolation.pg 1`] = `
       "attrs": [],
       "line": 1,
       "column": 1,
-      "filename": "multi-line-interpolation.pg",
-      "textOnly": true
+      "filename": "multi-line-interpolation.pg"
     },
     {
       "type": "Tag",
@@ -13843,8 +13831,7 @@ exports[`multi-line-interpolation.pg 1`] = `
       "attrs": [],
       "line": 6,
       "column": 1,
-      "filename": "multi-line-interpolation.pg",
-      "textOnly": true
+      "filename": "multi-line-interpolation.pg"
     },
     {
       "type": "Tag",
@@ -13910,8 +13897,7 @@ exports[`multi-line-interpolation.pg 1`] = `
       "attrs": [],
       "line": 10,
       "column": 1,
-      "filename": "multi-line-interpolation.pg",
-      "textOnly": true
+      "filename": "multi-line-interpolation.pg"
     },
     {
       "type": "Tag",
@@ -13955,8 +13941,7 @@ exports[`multi-line-interpolation.pg 1`] = `
       "attrs": [],
       "line": 14,
       "column": 1,
-      "filename": "multi-line-interpolation.pg",
-      "textOnly": true
+      "filename": "multi-line-interpolation.pg"
     }
   ],
   "line": 0,
@@ -15164,8 +15149,7 @@ exports[`pipeless-tag.pg 1`] = `
       "attrs": [],
       "line": 1,
       "column": 1,
-      "filename": "pipeless-tag.pg",
-      "textOnly": true
+      "filename": "pipeless-tag.pg"
     }
   ],
   "line": 0,
@@ -15232,8 +15216,7 @@ exports[`pre.pg 1`] = `
       "attrs": [],
       "line": 1,
       "column": 1,
-      "filename": "pre.pg",
-      "textOnly": true
+      "filename": "pre.pg"
     },
     {
       "type": "Tag",
@@ -15289,8 +15272,7 @@ exports[`pre.pg 1`] = `
             "attrs": [],
             "line": 7,
             "column": 3,
-            "filename": "pre.pg",
-            "textOnly": true
+            "filename": "pre.pg"
           }
         ],
         "line": 6,
@@ -16368,8 +16350,7 @@ exports[`reference-links-text-block.pg 1`] = `
       "attrs": [],
       "line": 5,
       "column": 1,
-      "filename": "reference-links-text-block.pg",
-      "textOnly": true
+      "filename": "reference-links-text-block.pg"
     },
     {
       "type": "Tag",
@@ -16420,8 +16401,7 @@ exports[`reference-links-text-block.pg 1`] = `
       "attrs": [],
       "line": 9,
       "column": 1,
-      "filename": "reference-links-text-block.pg",
-      "textOnly": true
+      "filename": "reference-links-text-block.pg"
     }
   ],
   "line": 0,
@@ -16717,8 +16697,7 @@ exports[`script.whitespace.pg 1`] = `
       "attrs": [],
       "line": 1,
       "column": 1,
-      "filename": "script.whitespace.pg",
-      "textOnly": true
+      "filename": "script.whitespace.pg"
     }
   ],
   "line": 0,
@@ -16890,8 +16869,7 @@ exports[`scripts.non-js.pg 1`] = `
       ],
       "line": 6,
       "column": 1,
-      "filename": "scripts.non-js.pg",
-      "textOnly": true
+      "filename": "scripts.non-js.pg"
     }
   ],
   "line": 0,
@@ -16951,8 +16929,7 @@ exports[`scripts.pg 1`] = `
       "attrs": [],
       "line": 1,
       "column": 1,
-      "filename": "scripts.pg",
-      "textOnly": true
+      "filename": "scripts.pg"
     },
     {
       "type": "Tag",
@@ -17655,8 +17632,7 @@ exports[`shorthand-multiline-quotes.pg 1`] = `
       "attrs": [],
       "line": 1,
       "column": 1,
-      "filename": "shorthand-multiline-quotes.pg",
-      "textOnly": true
+      "filename": "shorthand-multiline-quotes.pg"
     },
     {
       "type": "Tag",
@@ -17714,8 +17690,7 @@ exports[`shorthand-multiline-quotes.pg 1`] = `
       "attrs": [],
       "line": 5,
       "column": 1,
-      "filename": "shorthand-multiline-quotes.pg",
-      "textOnly": true
+      "filename": "shorthand-multiline-quotes.pg"
     },
     {
       "type": "Tag",
@@ -17780,8 +17755,7 @@ exports[`shorthand-multiline-quotes.pg 1`] = `
       "attrs": [],
       "line": 9,
       "column": 1,
-      "filename": "shorthand-multiline-quotes.pg",
-      "textOnly": true
+      "filename": "shorthand-multiline-quotes.pg"
     }
   ],
   "line": 0,
@@ -19719,8 +19693,7 @@ exports[`template.pg 1`] = `
       ],
       "line": 6,
       "column": 1,
-      "filename": "template.pg",
-      "textOnly": true
+      "filename": "template.pg"
     }
   ],
   "line": 0,
@@ -19900,8 +19873,7 @@ exports[`text.pg 1`] = `
       "attrs": [],
       "line": 5,
       "column": 1,
-      "filename": "text.pg",
-      "textOnly": true
+      "filename": "text.pg"
     },
     {
       "type": "Tag",
@@ -20043,8 +20015,7 @@ exports[`text.pg 1`] = `
       "attrs": [],
       "line": 14,
       "column": 1,
-      "filename": "text.pg",
-      "textOnly": true
+      "filename": "text.pg"
     },
     {
       "type": "Text",
@@ -20235,8 +20206,7 @@ exports[`text.pg 1`] = `
       "attrs": [],
       "line": 36,
       "column": 1,
-      "filename": "text.pg",
-      "textOnly": true
+      "filename": "text.pg"
     },
     {
       "type": "Text",

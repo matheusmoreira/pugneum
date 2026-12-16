@@ -927,7 +927,6 @@ function extractText(body) {
       scheduleBlock(node, context, pending, chunks);
     } else if (
       node.type === 'Tag' ||
-      node.type === 'InterpolatedTag' ||
       node.type === 'ReferenceLink' ||
       node.type === 'ReferenceImage'
     ) {
@@ -1072,8 +1071,7 @@ function headingMarkup(body, inheritedContext, hasFootnotes) {
     const name = staticElementName(node);
     if (name !== null) {
       const context = elementContext(node, parent);
-      const spelling = node.type === 'Tag' ? node.name : node.expr;
-      write('<' + spelling);
+      write('<' + node.name);
       emitAttributes(node.attrs || [], write);
       if (context.namespace === 'html' && htmlVoid[name]) {
         write('>');
@@ -1092,7 +1090,7 @@ function headingMarkup(body, inheritedContext, hasFootnotes) {
         continue;
       }
       write('>');
-      pending.push({close: '</' + spelling + '>'});
+      pending.push({close: '</' + node.name + '>'});
       if (node.block) pending.push({node: node.block, parent: context});
     } else if (
       node.type === 'ReferenceLink' ||

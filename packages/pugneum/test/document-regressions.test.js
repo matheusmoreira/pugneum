@@ -682,7 +682,7 @@ test('TOC line breaks preserve HTML text boundaries without spacing adjacent inl
   }
 });
 
-test('static InterpolatedTag elements share Tag document semantics', () => {
+test('inline images contribute alt text to headings and preserve document IDs', () => {
   const source = [
     'toc',
     'H2#heading Text #(IMG(ALT="<literal> &amp;"))',
@@ -699,24 +699,6 @@ test('static InterpolatedTag elements share Tag document semantics', () => {
   assert.deepEqual(
     expected.warnings.map((w) => w.code),
     ['PUGNEUM:DUPLICATE_ID', 'PUGNEUM:IMG_WITHOUT_ALT'],
-  );
-  const ast = walk(parse(lex(source)), (node, replace) => {
-    if (node.type === 'Tag') {
-      const {name, ...fields} = node;
-      replace.revisit({...fields, type: 'InterpolatedTag', expr: name});
-    }
-  });
-  const warnings = [];
-  const resolved = link.resolve(ast, {warnings});
-  let preserved = 0;
-  walk(resolved, (node) => {
-    if (node.type === 'InterpolatedTag') preserved++;
-  });
-  assert.equal(preserved, 8);
-  assert.equal(render(resolved), expected.html);
-  assert.deepEqual(
-    warnings.map((w) => w.code),
-    expected.warnings.map((w) => w.code),
   );
   assert.deepEqual(tocEntries(expected.document), [
     ['#heading', 'Text <literal> &amp;'],

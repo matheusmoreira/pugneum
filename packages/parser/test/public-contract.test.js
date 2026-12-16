@@ -28,24 +28,14 @@ var nodeShapes = {
   Given: ['block,column,filename,line,name,type'],
   Include: ['block,column,file,filename,line,type'],
   IncludeFilter: ['attrs,column,filename,line,name,type'],
-  InterpolatedTag: [
-    'attrs,block,column,expr,filename,line,type',
-    'attrs,block,column,expr,filename,line,textOnly,type',
-  ],
-  Mixin: [
-    'args,block,call,column,filename,line,name,type',
-    'args,block,call,column,filename,line,name,textOnly,type',
-  ],
+  Mixin: ['args,block,call,column,filename,line,name,type'],
   MixinBlock: ['column,filename,line,type'],
   NamedBlock: ['column,filename,line,mode,name,nodes,type'],
   RawInclude: ['column,file,filename,filters,line,type'],
   ReferenceImage: ['attrs,block,column,filename,line,name,type'],
   ReferenceLink: ['attrs,block,column,filename,line,name,type'],
   References: ['column,definitions,filename,line,type'],
-  Tag: [
-    'attrs,block,column,filename,line,name,type',
-    'attrs,block,column,filename,line,name,textOnly,type',
-  ],
+  Tag: ['attrs,block,column,filename,line,name,type'],
   Text: [
     'column,filename,line,type,val',
     'column,filename,isFootnoteSeparator,line,type,val',
@@ -703,46 +693,14 @@ test('parse reads accessor-backed options without modifying them', () => {
   );
 });
 
-test('direct interpolation tokens preserve semantic fields and body variants', () => {
-  const loc = (line, column) => ({
-    start: {line, column},
-    end: {line, column: column + 1},
-  });
-  for (const textOnly of [false, true]) {
-    const tokens = [
-      {type: 'interpolation', val: 'custom:panel', loc: loc(3, 5)},
-      {type: 'start-attributes', loc: loc(3, 17)},
-      {type: 'attribute', name: 'DaTa-X', val: 'value', loc: loc(3, 18)},
-      {type: 'end-attributes', loc: loc(3, 30)},
-    ];
-    if (textOnly)
-      tokens.push(
-        {type: 'dot', loc: loc(3, 31)},
-        {type: 'start-pipeless-text', loc: loc(4, 1)},
-      );
-    tokens.push({type: 'text', val: 'Body', loc: loc(4, 3)});
-    if (textOnly) tokens.push({type: 'end-pipeless-text', loc: loc(4, 7)});
-    tokens.push({type: 'eos', loc: loc(4, 7)});
-    const tag = parse(tokens, {filename: 'direct.pg'}).nodes[0];
-    assert.strictEqual(tag.type, 'InterpolatedTag');
-    assert.strictEqual(tag.expr, 'custom:panel');
-    assert.deepStrictEqual(
-      {filename: tag.filename, line: tag.line, column: tag.column},
-      {filename: 'direct.pg', line: 3, column: 5},
-    );
-    assert.deepStrictEqual(tag.attrs, [
-      {
-        name: 'DaTa-X',
-        val: 'value',
-        filename: 'direct.pg',
-        line: 3,
-        column: 18,
-      },
-    ]);
-    assert.strictEqual(tag.textOnly === true, textOnly);
-    assert.deepStrictEqual(tag.block.nodes, [
-      {type: 'Text', val: 'Body', filename: 'direct.pg', line: 4, column: 3},
-    ]);
+test('inline tags and pipeless text use the ordinary tag shape', () => {
+  const inline = parse(lex('p #(em Body)')).nodes[0].block.nodes[0];
+  const pipeless = parse(lex('em.\n  Body')).nodes[0];
+  for (const node of [inline, pipeless]) {
+    assert.equal(node.type, 'Tag');
+    assert.equal(node.name, 'em');
+    assert.equal(node.block.nodes[0].val, 'Body');
+    assert.equal(Object.keys(node).sort().join(','), nodeShapes.Tag[0]);
   }
 });
 
@@ -766,14 +724,10 @@ function inspect(value, filename, seen) {
 
     if (Object.hasOwn(value, 'name'))
       assert.strictEqual(typeof value.name, 'string');
-    if (Object.hasOwn(value, 'expr'))
-      assert.strictEqual(typeof value.expr, 'string');
     if (Object.hasOwn(value, 'val'))
       assert.strictEqual(typeof value.val, 'string');
     if (Object.hasOwn(value, 'nodes')) assert.ok(Array.isArray(value.nodes));
     if (Object.hasOwn(value, 'attrs')) assertAttributes(value.attrs, filename);
-    if (Object.hasOwn(value, 'textOnly'))
-      assert.strictEqual(value.textOnly, true);
     if (Object.hasOwn(value, 'buffer')) {
       assert.strictEqual(typeof value.buffer, 'boolean');
     }
@@ -834,18 +788,6 @@ test('README AST contract covers every parser-emitted node and record shape', ()
   filenames.forEach((filename) => {
     var source = fs.readFileSync(path.join(testCasesRoot, filename), 'utf8');
     inspect(parse(lex(source, {filename}), {filename}), filename, seen);
-  });
-
-  var loc = {
-    start: {line: 1, column: 1},
-    end: {line: 1, column: 1},
-  };
-  ['plain', 'textOnly'].forEach((variant) => {
-    var filename = 'direct-' + variant + '.pg';
-    var tokens = [{type: 'interpolation', val: 'elementName', loc}];
-    if (variant === 'textOnly') tokens.push({type: 'dot', loc});
-    tokens.push({type: 'eos', loc});
-    inspect(parse(tokens, {filename}), filename, seen);
   });
 
   assert.deepStrictEqual(

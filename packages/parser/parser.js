@@ -224,7 +224,6 @@ class Parser {
 
     switch (type) {
       case 'tag':
-      case 'interpolation':
         return this.parseTag(this.advance());
       case 'mixin':
         return this.parseMixin();
@@ -753,9 +752,8 @@ class Parser {
   }
 
   parseTag(head, name = head.val) {
-    const interpolated = head.type === 'interpolation';
-    const tag = this.node(interpolated ? 'InterpolatedTag' : 'Tag', head, {
-      [interpolated ? 'expr' : 'name']: name,
+    const tag = this.node('Tag', head, {
+      name,
       block: this.emptyBlock(head.loc.start.line),
       attrs: [],
     });
@@ -802,11 +800,7 @@ class Parser {
 
   // Tags and mixin calls share the same kinds of body.
   tagBody(tag) {
-    // An immediate dot selects pipeless-text body handling.
-    if ('dot' === this.peek().type) {
-      tag.textOnly = true;
-      this.advance();
-    }
+    const pipeless = this.accept('dot');
 
     // Optional immediate inline content, colon expression, or mixin variable.
     if (inlineStartTokens.has(this.peek().type)) {
@@ -846,7 +840,7 @@ class Parser {
     while ('newline' === this.peek().type) this.advance();
 
     // Dot syntax owns a pipeless body; otherwise accept an ordinary block.
-    if (tag.textOnly) {
+    if (pipeless) {
       tag.block = this.parseTextBlock() || this.emptyBlock(tag.line);
     } else if ('indent' === this.peek().type) {
       this.appendParsed(tag.block.nodes, this.block());

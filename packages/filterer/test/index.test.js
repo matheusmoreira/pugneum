@@ -629,17 +629,6 @@ test('filter preflight rejects malformed graphs before mutating the invocation',
       ],
     ],
     [
-      'invalid interpolated tag name',
-      () => [
-        {
-          type: 'InterpolatedTag',
-          expr: '_panel',
-          attrs: [],
-          block: {type: 'Block', nodes: []},
-        },
-      ],
-    ],
-    [
       'malformed required child',
       () => [{type: 'Tag', name: 'p', attrs: [], block: null}],
     ],

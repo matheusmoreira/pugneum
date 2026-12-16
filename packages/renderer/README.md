@@ -55,7 +55,7 @@ consume:
 
 | Required work before render | Parser node types |
 | --- | --- |
-| Direct renderer | `Block`, `BlockComment`, `Comment`, `InterpolatedTag`, `NamedBlock`, `Tag`, `Text`, `YieldBlock` |
+| Direct renderer | `Block`, `BlockComment`, `Comment`, `NamedBlock`, `Tag`, `Text`, `YieldBlock` |
 | Load and assemble files/templates | `Extends`, `Include`, `RawInclude`, `FileReference` |
 | Apply filters | `Filter`, `IncludeFilter`, and a filtered `RawInclude` |
 | Resolve after filtering | `Mixin`, `MixinBlock`, `Given`, `Variable`, `References`, `ReferenceLink`, `ReferenceImage`, `Footnotes`, `FootnoteRef`, `Toc` |
@@ -74,7 +74,7 @@ Malformed, cyclic, over-deep, or unknown-node trees fail with a located
 error. Established specialized diagnostics such as `INVALID_TAG_NAME` and
 `UNKNOWN_BLOCK_MODE` remain specialized.
 
-`Tag.name` and `InterpolatedTag.expr` must use the lexer-supported name syntax:
+`Tag.name` uses the lexer-supported name syntax with
 an ASCII-letter start, followed by ASCII letters, digits, underscores, hyphens,
 or colons. Hyphen and colon runs are allowed internally; names end in a
 letter, digit, or underscore. The renderer

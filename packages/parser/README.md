@@ -152,10 +152,11 @@ The title after the term remains data.
 The parser returns a `Block` root. These tables describe parser output.
 Later stages may extend the nodes.
 
-Version 2 removes `attributeBlocks` from tags and mixin calls, `attrs` from
-mixin calls, `isInline` from tags, and `usesNamedBlocks` and `usesUnnamedBlock`
-from mixin definitions. Tag names keep their authored spelling. The linker
-determines which slots a mixin accepts at each call.
+Version 2 represents all HTML and SVG elements as `Tag` nodes, including
+inline elements such as `#(em text)`. Tag names keep their authored spelling.
+The parser consumes the pipeless dot while reading the body. Mixin calls
+carry arguments and content, and the linker determines which slots each call
+accepts.
 
 Except for `Block`, every node has these location fields:
 
@@ -180,8 +181,7 @@ row says otherwise. A field is always present unless marked optional.
 | --- | --- |
 | `Block` | `nodes: Node[]`, `line: number`, `filename: string \| undefined`; no `column`; optional `isFootnoteBody: true` |
 | `Text` | `val: string`; optional `isFootnoteSeparator: true` |
-| `Tag` | `name: string`, `block: Block`, `attrs: Attribute[]`, optional `textOnly: true` |
-| `InterpolatedTag` | `expr: string`, `block: Block`, `attrs: Attribute[]`, optional `textOnly: true` |
+| `Tag` | `name: string`, `block: Block`, `attrs: Attribute[]` |
 | `Comment` | `val: string`, `buffer: boolean` |
 | `BlockComment` | `val: string`, `buffer: boolean`, `block: Block` |
 | `Filter` | `name: string`, `attrs: Attribute[]`, `block: Block` |
@@ -211,10 +211,6 @@ has `isFootnoteBody: true`; its physical line joins are `Text(" ")` nodes with
 linker resolves nullable mixin variables, so they never become leading or
 terminal output.
 
-The parser retains `InterpolatedTag` support for compatible token producers
-that emit a direct `interpolation` token. The parser expands ordinary
-inline expressions from `inline-source` into paired interpolation tokens.
-
 #### Supporting records
 
 These records do not have a `type` discriminator:
@@ -238,14 +234,9 @@ a separate, case-sensitive namespace.
 
 A `Mixin` definition has `name: string`, `args: MixinParameter[]`,
 `block: Block` and `call: false`. A `Mixin` call has `name: string`,
-`args: string[]`, `block: Block | null`, `call: true` and optional
-`textOnly: true`. The call's `block` is `null` when it has no body or inline
-content. Calls accept arguments and a body. Only an element can receive HTML
-attributes.
-
-`textOnly` is absent unless immediate dot/pipeless syntax sets it to `true`.
-The parser does not emit downstream fields such as `selfClosing`
-or a loaded `FileReference.ast`.
+`args: string[]`, `block: Block | null` and `call: true`. The call's `block`
+is `null` when it has no body or inline content. Only an element can receive
+HTML attributes.
 
 The only parser-emitted `null` values are an empty mixin call's `block` and a
 reference definition without `defaultText`. Optional fields are absent rather

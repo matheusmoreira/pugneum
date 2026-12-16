@@ -486,8 +486,7 @@ exports[`cases from pugneum sources > include-with-text-head.pg 1`] = `
                 "name": "type",
                 "val": "text/javascript"
               }
-            ],
-            "textOnly": true
+            ]
           },
           {
             "type": "YieldBlock"
@@ -536,8 +535,7 @@ exports[`cases from pugneum sources > include-with-text.pg 1`] = `
                           "name": "type",
                           "val": "text/javascript"
                         }
-                      ],
-                      "textOnly": true
+                      ]
                     },
                     {
                       "type": "Block",

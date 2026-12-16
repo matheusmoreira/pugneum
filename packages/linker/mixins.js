@@ -135,18 +135,14 @@ class MixinExpander {
         return this.expandVariable(node);
     }
     if (
-      [
-        'Tag',
-        'InterpolatedTag',
-        'ReferenceLink',
-        'ReferenceImage',
-        'Filter',
-      ].includes(node.type) &&
+      ['Tag', 'ReferenceLink', 'ReferenceImage', 'Filter'].includes(
+        node.type,
+      ) &&
       node.attrs
     ) {
       if (!this.imageAlternative)
         node.attrs = this.resolveAttributes(node.attrs);
-      else if (node.type === 'Tag' || node.type === 'InterpolatedTag') {
+      else if (node.type === 'Tag') {
         const element = elementContext(node, this.imageElement);
         if (isHtmlImage(node, element))
           node.attrs = this.resolveAttributes(node.attrs, 'alt');
@@ -163,7 +159,6 @@ class MixinExpander {
         node.nodes = this.expandNodes(node.nodes);
         break;
       case 'Tag':
-      case 'InterpolatedTag':
         node.block = this.expandTagBody(node);
         break;
       case 'Filter':

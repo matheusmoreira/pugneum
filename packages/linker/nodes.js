@@ -4,13 +4,7 @@ const {
 } = require('pugneum-renderer/markup');
 
 function staticElementName(node) {
-  const name =
-    node.type === 'Tag'
-      ? node.name
-      : node.type === 'InterpolatedTag'
-      ? node.expr
-      : null;
-  return typeof name === 'string' ? asciiLowerCase(name) : null;
+  return node.type === 'Tag' ? asciiLowerCase(node.name) : null;
 }
 
 const htmlContext = {
@@ -130,7 +124,6 @@ function slotChildField(type) {
     case 'NamedBlock':
       return 'nodes';
     case 'Tag':
-    case 'InterpolatedTag':
     case 'BlockComment':
     case 'Filter':
     case 'ReferenceLink':
@@ -165,7 +158,6 @@ const syntaxFields = new Set([
   'column',
   'filename',
   'val',
-  'expr',
   'mode',
   'path',
   'fullPath',

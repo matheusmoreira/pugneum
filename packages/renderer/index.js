@@ -62,8 +62,8 @@ class Compiler {
       const location = makeError.location(failure, options);
       if (
         failure.kind === 'shape' &&
-        ((failure.nodeType === 'Tag' && failure.field === 'name') ||
-          (failure.nodeType === 'InterpolatedTag' && failure.field === 'expr'))
+        failure.nodeType === 'Tag' &&
+        failure.field === 'name'
       ) {
         throw makeError(
           'INVALID_TAG_NAME',
@@ -222,10 +222,6 @@ class Compiler {
     }
   }
 
-  visitInterpolatedTag(interp) {
-    return this.renderTag(interp, interp.expr);
-  }
-
   visitNamedBlock(node) {
     this.renderChildren(node);
   }
@@ -262,10 +258,7 @@ class Compiler {
   }
 
   visitTag(tag) {
-    return this.renderTag(tag, tag.name);
-  }
-
-  renderTag(tag, name) {
+    const name = tag.name;
     if (typeof name !== 'string' || !tagNamePattern.test(name)) {
       this.error(
         'INVALID_TAG_NAME',

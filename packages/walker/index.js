@@ -21,7 +21,6 @@ const knownNodeTypes = new Set([
   'Given',
   'Include',
   'IncludeFilter',
-  'InterpolatedTag',
   'Mixin',
   'MixinBlock',
   'NamedBlock',
@@ -178,7 +177,6 @@ function walkNode(ast, context, attachment) {
         }
         break;
       case 'Tag':
-      case 'InterpolatedTag':
       case 'BlockComment':
         walkRequiredChild(ast, 'block', null, context);
         break;
@@ -864,7 +862,6 @@ function validationArrayWork(node, type) {
     case 'ReferenceLink':
     case 'ReferenceImage':
     case 'Tag':
-    case 'InterpolatedTag':
       entries = node.attrs;
       break;
   }
@@ -916,8 +913,7 @@ function validateNodeShape(node, type, path, state) {
       break;
     }
     case 'Tag':
-    case 'InterpolatedTag':
-      expectTagName(node, type === 'Tag' ? 'name' : 'expr', path, state);
+      expectTagName(node, 'name', path, state);
       validateAttributes(node, 'attrs', path, state);
       expectOptionalBoolean(node, 'selfClosing', path, state);
       addNode(node, 'block', path, children, state);

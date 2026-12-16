@@ -1379,14 +1379,9 @@ describe('malformed known nodes fail before hooks with exact location', function
       '$.attrs',
     ],
     [
-      'InterpolatedTag.expr',
-      {type: 'InterpolatedTag', expr: null, attrs: [], block: block()},
-      '$.expr',
-    ],
-    [
-      'InterpolatedTag.expr syntax',
-      {type: 'InterpolatedTag', expr: '_panel', attrs: [], block: block()},
-      '$.expr',
+      'Tag missing name',
+      {type: 'Tag', name: null, attrs: [], block: block()},
+      '$.name',
     ],
     [
       'Mixin definition block',

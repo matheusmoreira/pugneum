@@ -975,6 +975,24 @@ test('directive padding advances physical EOF without widening meaningful tokens
     }
 });
 
+test('a blank first line leaves extends first and preserves physical locations', () => {
+  for (const start of [' \n', '    \r', '\uFEFF  \r\n']) {
+    const source = start + 'extends layout.pg\nblock title\n  h1 Heading';
+    const directive = lex(source).find((token) => token.type === 'extends');
+    assert.deepEqual(directive.loc.start, {line: 2, column: 1});
+    assert.equal(
+      pg.render(source, {
+        filename: '/virtual/page.pg',
+        read: () => 'main\n  block title',
+      }),
+      '<main><h1>Heading</h1></main>',
+    );
+  }
+  assert.equal(pg.render('  p hello  '), ' p hello  ');
+  assert.equal(pg.render('pre.\n  hi   '), '<pre>hi   </pre>');
+  assert.deepEqual(lex('   ').at(-1).loc.end, {line: 1, column: 4});
+});
+
 test('a whitespace-only final line never opens a block', () => {
   for (const ending of ['\n ', '\n  ', '\r\n\t ', '\n \t\n']) {
     const source = 'include page.txt' + ending;

@@ -25,5 +25,6 @@ function lex(str, options) {
     compilationContext: options.compilationContext,
     warnings,
   });
+  lexer.consumeEndOfLinePadding();
   return lexer.getTokens();
 }

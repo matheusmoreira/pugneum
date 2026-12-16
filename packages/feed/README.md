@@ -92,13 +92,10 @@ own author, the feed-level `<author>` may be absent; this also permits a new,
 empty feed to omit an author. RSS creators are optional and an unavailable
 creator is omitted instead of serialized as an empty element.
 
-Atom and RSS are published as one rollback-protected transaction. Serializer
-setup, including eager format validation, completes before output setup. Each
-document is then generated and staged in header/entry/footer chunks before
-either final name changes, so the two complete XML documents never need to
-coexist in memory. If a later write or rename fails, prior outputs are restored
-(or both fresh outputs are removed), temporary artifacts are cleaned up, and
-generation fails with `PUGNEUM:FEED_WRITE_FAILED` naming the affected output.
+The generator writes Atom and RSS separately, in that order. Each file replaces
+its destination only when complete. A standalone RSS write failure can leave a
+new Atom file alongside an older RSS file. Pugneum site builds write both files
+into staging and publish the site only if the entire build succeeds.
 
 ## HTML conventions
 
@@ -305,8 +302,7 @@ apart from its fragment reuse one read and parse; their public identifiers
 remain distinct. Paths and query strings retain separate content identities.
 Exceeding `sourceBytes`, `feedEntries`, or cumulative
 `outputBytes` throws `PUGNEUM:COMPILATION_LIMIT_EXCEEDED` with `resource`,
-`attempted`, and `limit`; transactional cleanup leaves both feed destinations
-unchanged.
+`attempted`, and `limit`. The incomplete file is discarded.
 
 ## License
 

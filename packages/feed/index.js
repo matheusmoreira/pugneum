@@ -217,36 +217,15 @@ function cachedBoundedReader(inputFiles, compilation, cache) {
   };
 }
 
-function boundedChunks(chunks, format, compilation) {
-  return {
-    *[Symbol.iterator]() {
-      for (const chunk of chunks) {
-        compilation.charge(
-          'outputBytes',
-          Buffer.byteLength(chunk, 'utf8'),
-          {},
-          'serializing the ' + format + ' feed',
-        );
-        yield chunk;
-      }
-    },
-  };
-}
-
-function findCompilationLimit(error, seen) {
-  if (error === null || typeof error !== 'object') return undefined;
-  seen = seen || new Set();
-  if (seen.has(error)) return undefined;
-  seen.add(error);
-  if (error.code === 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED') return error;
-
-  const cause = findCompilationLimit(error.cause, seen);
-  if (cause) return cause;
-  if (Array.isArray(error.errors)) {
-    for (const nested of error.errors) {
-      const found = findCompilationLimit(nested, seen);
-      if (found) return found;
-    }
+function* boundedChunks(chunks, format, compilation) {
+  for (const chunk of chunks) {
+    compilation.charge(
+      'outputBytes',
+      Buffer.byteLength(chunk, 'utf8'),
+      {},
+      'serializing the ' + format + ' feed',
+    );
+    yield chunk;
   }
 }
 
@@ -571,35 +550,38 @@ module.exports = function generateFeeds(options) {
     buildEpoch: buildEpoch,
   };
 
-  // Construct both serializers before filesystem work so their eager
-  // validation still fails before output setup. Their chunks are consumed one
-  // format at a time while the transaction stages its temporary siblings.
-  const atomChunks = boundedChunks(
-    generateAtom.chunks(feed),
-    'Atom',
-    compilation,
-  );
-  const rssChunks = boundedChunks(generateRss.chunks(feed), 'RSS', compilation);
-
+  const atom = generateAtom.chunks(feed);
+  const rss = generateRss.chunks(feed);
+  let destination = writeDir;
   try {
     const outputFiles = openWriteDirectory(writeDir);
     // The cache contains the index and actual article candidates that supplied
     // content. A nested or symlinked write root may name the same entries.
     assertFeedDestinations(outputFiles, feedsConfig, inputs, earlierCandidates);
 
-    // Create each contained parent chain without following symlinks. The batch
-    // writer then preflights both final names, stages and syncs both documents,
-    // and keeps rollback links until every final rename has committed.
-    outputFiles.ensureDirectory(path.dirname(atomPath));
-    outputFiles.ensureDirectory(path.dirname(rssPath));
-    outputFiles.writeFilesTransaction([
-      {path: atomPath, chunks: atomChunks, options: {encoding: 'utf8'}},
-      {path: rssPath, chunks: rssChunks, options: {encoding: 'utf8'}},
-    ]);
+    for (const name of [atomPath, rssPath]) {
+      destination = name;
+      outputFiles.ensureDirectory(path.dirname(name));
+      outputFiles.assertWritableFile(name);
+    }
+    // The site builder publishes the entire staging directory together.
+    for (const [name, format, chunks] of [
+      [atomPath, 'Atom', atom],
+      [rssPath, 'RSS', rss],
+    ]) {
+      destination = name;
+      outputFiles.writeFileAtomic(
+        name,
+        boundedChunks(chunks, format, compilation),
+        'utf8',
+      );
+    }
   } catch (error) {
-    if (error.code === 'PUGNEUM:FEED_INVALID_OPTIONS') throw error;
-    const compilationLimit = findCompilationLimit(error);
-    if (compilationLimit) throw compilationLimit;
+    if (
+      error.code === 'PUGNEUM:FEED_INVALID_OPTIONS' ||
+      error.code === 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED'
+    )
+      throw error;
     if (isFilesystemBoundary(error, true)) {
       rethrowFilesystemBoundary(
         error,
@@ -607,13 +589,9 @@ module.exports = function generateFeeds(options) {
         true,
       );
     }
-    const failedOutput =
-      error.code === filesystemErrors.WRITE_FAILED && error.path
-        ? error.path
-        : writeDir;
     throw feedError(
       'FEED_WRITE_FAILED',
-      'Could not publish feed output: ' + failedOutput,
+      'Could not publish feed output: ' + destination,
     );
   }
 };

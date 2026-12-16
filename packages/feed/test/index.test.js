@@ -609,40 +609,23 @@ describe('end-to-end feed generation', () => {
   });
 });
 
-describe('transactional feed publication', () => {
-  test('a later commit failure removes both fresh outputs', (t) => {
-    var fixture = boundaryFixture(t);
-    var didFail = failPublicationRename(t, 'rss.xml');
-
-    assertFeedWriteFailed(() => fixture.generate(), 'rss.xml');
-
-    assert.ok(didFail());
-    assertNoGeneratedFeeds(fixture);
-    assert.deepStrictEqual(fs.readdirSync(fixture.output), []);
-  });
-
-  test('a later commit failure restores both prior outputs', (t) => {
-    var fixture = boundaryFixture(t);
-    fs.writeFileSync(path.join(fixture.output, 'atom.xml'), 'old atom');
-    fs.writeFileSync(path.join(fixture.output, 'rss.xml'), 'old rss');
-    var didFail = failPublicationRename(t, 'rss.xml');
-
-    assertFeedWriteFailed(() => fixture.generate(), 'rss.xml');
-
-    assert.ok(didFail());
-    assert.strictEqual(
-      fs.readFileSync(path.join(fixture.output, 'atom.xml'), 'utf8'),
-      'old atom',
-    );
-    assert.strictEqual(
-      fs.readFileSync(path.join(fixture.output, 'rss.xml'), 'utf8'),
-      'old rss',
-    );
-    assert.deepStrictEqual(fs.readdirSync(fixture.output).sort(), [
-      'atom.xml',
-      'rss.xml',
-    ]);
-  });
+test('a standalone RSS failure leaves the completed Atom file in place', (t) => {
+  const fixture = boundaryFixture(t);
+  fs.writeFileSync(path.join(fixture.output, 'rss.xml'), 'old rss');
+  const didFail = failPublicationRename(t, 'rss.xml');
+  assertFeedWriteFailed(() => fixture.generate(), 'rss.xml');
+  assert.ok(didFail());
+  assertValidAtom(
+    fs.readFileSync(path.join(fixture.output, 'atom.xml'), 'utf8'),
+  );
+  assert.equal(
+    fs.readFileSync(path.join(fixture.output, 'rss.xml'), 'utf8'),
+    'old rss',
+  );
+  assert.deepEqual(fs.readdirSync(fixture.output).sort(), [
+    'atom.xml',
+    'rss.xml',
+  ]);
 });
 
 describe('feed generation work bounds', () => {
@@ -872,7 +855,7 @@ describe('feed generation work bounds', () => {
     assertNoGeneratedFeeds(fixture);
   });
 
-  test('bounds cumulative serialized bytes transactionally', (t) => {
+  test('bounds cumulative serialized bytes during individual writes', (t) => {
     var fixture = boundaryFixture(t);
 
     assert.throws(

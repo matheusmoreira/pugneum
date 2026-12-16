@@ -267,16 +267,11 @@ function smokeLeaves() {
     files.ensureDirectory('nested');
     files.writeFileAtomic('nested/page.html', '<p>ok</p>', 'utf8');
     assert.strictEqual(files.readFile('nested/page.html', 'utf8'), '<p>ok</p>');
-    fs.writeFileSync(path.join(root, 'stale.html'), 'stale');
-    files.writeFilesTransaction([
-      {path: 'nested/page.html', data: '<p>new</p>', options: 'utf8'},
-      {path: 'stale.html', remove: true},
-    ]);
+    files.writeFileAtomic('nested/page.html', ['<p>', 'new', '</p>'], 'utf8');
     assert.strictEqual(
       files.readFile('nested/page.html', 'utf8'),
       '<p>new</p>',
     );
-    assert.ok(!fs.existsSync(path.join(root, 'stale.html')));
     assertErrorCode(
       () => files.readFile('../outside', 'utf8'),
       createRootedFilesystem.ERROR_CODES.PATH_ESCAPE,

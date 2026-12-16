@@ -36,10 +36,10 @@ describe('feed documentation contract', () => {
     assert.deepStrictEqual(Object.keys(generateFeeds), []);
   });
 
-  test('publishes the shared bounded and transactional generation contract', () => {
+  test('publishes the shared bounds and independent feed writes', () => {
     assert.match(readme, /`compilationLimits`/);
     assert.match(readme, /`compilationContext`/);
     assert.match(readme, /`PUGNEUM:COMPILATION_LIMIT_EXCEEDED`/);
-    assert.match(readme, /transaction/);
+    assert.match(readme, /writes Atom and RSS separately/);
   });
 });

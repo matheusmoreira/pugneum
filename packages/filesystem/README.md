@@ -1,6 +1,6 @@
 # pugneum-filesystem
 
-Rooted file reads and transactional publication for Pugneum packages.
+Rooted file reads and directory publication for Pugneum packages.
 
 ```js
 const rootedFilesystem = require('pugneum-filesystem');
@@ -9,11 +9,6 @@ const files = rootedFilesystem('site');
 const index = files.readFile('index.html', 'utf8');
 files.ensureDirectory('feeds/archive');
 files.writeFileAtomic('atom.xml', xml, 'utf8');
-files.writeFilesTransaction([
-  {path: 'atom.xml', data: atomXml, options: 'utf8'},
-  {path: 'rss.xml', data: rssXml, options: 'utf8'},
-  {path: 'obsolete.xml', remove: true},
-]);
 ```
 
 The returned frozen object exposes:
@@ -28,18 +23,17 @@ The returned frozen object exposes:
   the same metadata size preflight as `readFile`;
 - `ensureDirectory(relative)`, which creates checked descendant directories;
 - `assertWritableFile(relative)`, which validates a destination without
-  publishing; and
-- `writeFileAtomic(relative, data, options)`, which publishes one regular file;
+  publishing;
+- `writeFileAtomic(relative, data, options)`, which publishes one regular file
+  from a string, byte view, or synchronous iterable of chunks;
   and
-- `writeFilesTransaction(files)`, which stages and publishes a set of distinct
-  regular-file writes and removals with rollback on failure; and
 - `prepareDirectoryReplacement(destination)`, which snapshots an existing or
   absent directory destination and returns a one-use publication function.
 
 The module also exports `ERROR_CODES` and `RootedFilesystemError`. Callers
 should route failures by the stable codes `PATH_ESCAPE`, `NOT_REGULAR_FILE`,
 `NOT_DIRECTORY`, `LIMIT_EXCEEDED`, and `WRITE_FAILED`; error-message text and the canonical
-`root` string are not containment APIs. Transaction write/commit failures use
+`root` string are not containment APIs. Directory publication failures use
 `WRITE_FAILED` and expose the affected requested path as `error.path`.
 
 The configured root is a trusted boundary and may itself be a symlink. Its
@@ -74,38 +68,6 @@ Existing symlinks and non-regular destinations are rejected. Replacing an
 existing hard-linked file changes only the destination name; it does not
 truncate the other link's inode. `assertWritableFile` performs the same static
 destination checks without publishing.
-
-`writeFilesTransaction` validates every distinct destination before creating a
-temporary file, then writes and syncs all temporary siblings before changing a
-final name or removing an existing one. Existing destinations are preserved
-with private same-directory rollback links. If a later rename or removal
-fails, already-published fresh files are removed and replaced/removed prior
-files are restored before the error returns. The first successful directory
-sync is the commit point. Cleanup is retried after that point, and a cleanup or
-handle-close error cannot turn a durable publication into a reported failure
-that no longer has a complete prior set to restore. Known temporary and
-rollback names are cleaned up on both success and failure. A write record
-supplies `path`, `options`, and either whole-file `data` or an iterable of
-`chunks`; a removal record supplies `path` and `remove: true`. Removing an
-already absent path is a checked no-op. Chunk iterables are consumed one file
-at a time, allowing large outputs to be staged without retaining every
-complete document in memory.
-
-A batch must have distinct destinations even when every removal is absent.
-On Linux, a single absent removal or a set of unambiguously different absent
-paths needs no staging write. If the names could coincide under case folding
-or Unicode normalization (for example, `Post.html` and `post.html`), preflight
-checks the destination volume. This can require creating a private temporary
-directory under their nearest existing parent. If that parent denies the
-probe, the batch fails
-with `FILESYSTEM_WRITE_FAILED` before consuming any chunks. This can also
-happen on a case-sensitive volume.
-
-DOS short names can depend on the other entries in their directory. When a
-prospective short name could alias another destination, preflight briefly creates
-empty directories at the proposed spellings in the checked parent. It verifies
-their identities and removes them before consuming chunks. Existing regular files
-retain their contents throughout this check.
 
 For a wholly disposable output directory, prepare its replacement before building:
 
@@ -155,14 +117,6 @@ static links and ordinary replacements, but it cannot promise protection from
 an attacker continuously swapping ancestor directories during the operation.
 Callers needing that hostile-concurrent-mutation guarantee must isolate the
 build root with operating-system permissions or a sandbox.
-
-Each final rename is atomic. No portable filesystem primitive swaps multiple
-independent names at the same instant, so a reader racing a successful
-multi-file commit can observe the short transition between renames. The
-transaction guarantee is that a failed call restores the prior complete set
-(or removes every fresh destination); it never returns with a knowingly mixed
-set. An unrecoverable rollback failure is reported as `WRITE_FAILED`, retains
-any surviving rollback link for manual recovery, and names the affected path.
 
 Regular hard links are allowed for reads because a filesystem inode has no
 portable canonical "original pathname." The configured root and permission to

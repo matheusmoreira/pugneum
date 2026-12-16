@@ -989,14 +989,8 @@ class Lexer {
   collectIndentedBlockLines(minIndent) {
     const lines = [];
     let consumed = 0;
-    let termination = 'end-of-source';
 
-    while (consumed < this.input.length) {
-      if (this.input[consumed] !== '\n') {
-        termination = 'same-line-content';
-        break;
-      }
-
+    while (this.input[consumed] === '\n') {
       const start = consumed + 1;
       let end = this.input.indexOf('\n', start);
       if (end === -1) end = this.input.length;
@@ -1005,22 +999,12 @@ class Lexer {
       const captures = this.indentRe.exec('\n' + raw);
       const indent = captures ? captures[1].length : 0;
       const blank = /^[ \t]*$/.test(raw);
-      if (!blank && indent < minIndent) {
-        termination = 'outdent';
-        break;
-      }
-
-      lines.push({
-        raw,
-        indent,
-        blank,
-        indented: indent >= minIndent,
-        span: {start: consumed, contentStart: start, end},
-      });
+      if (!blank && indent < minIndent) break;
+      lines.push({raw, indent, blank});
       consumed = end;
     }
 
-    return {lines, consumed, termination};
+    return {lines, consumed};
   }
 
   /**
@@ -1843,10 +1827,8 @@ class Lexer {
       defOpen = false;
     };
 
-    for (let li = 0; li < block.lines.length; li++) {
-      const line = block.lines[li];
-
-      if (/^[ \t]*$/.test(line.raw)) {
+    for (const line of block.lines) {
+      if (line.blank) {
         this.incrementLine(1);
         continue;
       }
@@ -2211,36 +2193,37 @@ class Lexer {
     }
   }
 
-  pipelessText(indents) {
+  pipelessText() {
     while (this.blank());
 
     const captures = this.scanIndentation();
 
-    indents = indents || (captures && captures[1].length);
+    let indents = captures && captures[1].length;
     if (indents > this.indentStack[0]) {
-      const block = this.collectIndentedBlockLines(this.indentStack[0] + 1);
-      for (const line of block.lines) {
+      const {lines, consumed} = this.collectIndentedBlockLines(
+        this.indentStack[0] + 1,
+      );
+      for (const line of lines) {
         if (!line.blank && line.indent < indents) indents = line.indent;
       }
 
       this.tokens.push(this.tokEnd(this.tok('start-pipeless-text')));
-      const tokens = block.lines.map((line) => line.raw.slice(indents));
-      const tokenIndents = block.lines.map((line) => line.indent >= indents);
-      const consumedEnd = this.locationAfter(
-        this.input.slice(0, block.consumed),
-      );
-      this.consume(block.consumed);
-      while (this.input.length === 0 && tokens[tokens.length - 1] === '')
-        tokens.pop();
+      const consumedEnd = this.locationAfter(this.input.slice(0, consumed));
+      this.consume(consumed);
+      if (!this.input.length) {
+        // Drop trailing lines that are empty after stripping the common indent.
+        while (lines.length && lines.at(-1).raw.length <= indents) lines.pop();
+      }
 
       // Keep physical lines and their indentation offsets intact. The
       // parser folds only separators belonging to a complete inline group.
-      for (let i = 0; i < tokens.length; i++) {
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
         this.incrementLine(1);
         const newline = i === 0 ? null : this.tok('newline');
-        if (tokenIndents[i]) this.incrementColumn(indents);
+        if (line.indent >= indents) this.incrementColumn(indents);
         if (newline) this.tokens.push(this.tokEnd(newline));
-        this.addText('text', tokens[i]);
+        this.addText('text', line.raw.slice(indents));
       }
       this.lineno = consumedEnd.line;
       this.colno = consumedEnd.column;
@@ -2400,7 +2383,6 @@ module.exports = {
   findClosingQuote,
   readLeadingField,
   retainAttributeInterpolationSource,
-  scanChar,
   scanExpressionGroup,
   throwUnclosed,
   trimAsciiWhitespaceStart,

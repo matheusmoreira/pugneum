@@ -10,7 +10,7 @@ var {describe, test} = require('node:test');
 var generateFeeds = require('../');
 var generateAtom = require('../lib/atom');
 var generateRss = require('../lib/rss');
-var {resolveRelativeUrls} = require('../lib/urls');
+var {rewriteRelativeUrls} = require('../lib/urls');
 var {temporaryDirectory} = require('./helpers');
 var {assertValidAtom, assertValidRss} = require('./validate');
 
@@ -139,17 +139,15 @@ function assertFeedWriteFailed(fn, outputName) {
 }
 
 function assertResolution(input, expected, base) {
+  const doc = htmlparser2.parseDocument(input);
+  rewriteRelativeUrls(doc, base || 'https://example.com/');
   assert.strictEqual(
-    resolveRelativeUrls(input, base || 'https://example.com/'),
+    htmlparser2.DomUtils.getOuterHTML(doc.children, {encodeEntities: 'utf8'}),
     expected,
   );
 }
 
-describe('resolveRelativeUrls', () => {
-  test('the test helper is not exposed from the package root', () => {
-    assert.strictEqual(generateFeeds.resolveRelativeUrls, undefined);
-  });
-
+describe('rewriteRelativeUrls', () => {
   test('/path is resolved to absolute URL', () => {
     assertResolution(
       '<a href="/articles/post.html">link</a>',

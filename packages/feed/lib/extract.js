@@ -1,7 +1,7 @@
 const fs = require('fs');
 const htmlparser2 = require('htmlparser2');
 const DomUtils = htmlparser2.DomUtils;
-const {parseAuthoredDate} = require('./date');
+const {parseAuthoredDate} = require('pugneum-filesystem/feed-config');
 const {
   resolveDocumentBase,
   rewriteRelativeUrls,

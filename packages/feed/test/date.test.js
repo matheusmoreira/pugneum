@@ -1,8 +1,15 @@
 var assert = require('node:assert/strict');
 var {describe, test} = require('node:test');
-var {parseDate} = require('../lib/date');
+var {prepareFeed} = require('../lib/model');
+var {makeRssFeed, makeEntry} = require('./helpers');
 
 var fallback = '2000-01-01T00:00:00.000Z';
+
+function publishedDate(published, buildDate = fallback) {
+  const feed = makeRssFeed({buildDate, entries: [makeEntry({published})]});
+  const entry = prepareFeed(feed, 'rss').entries[0];
+  return new Date(entry.publishedEpoch).toISOString();
+}
 
 describe('strict ISO date components', () => {
   [
@@ -19,35 +26,29 @@ describe('strict ISO date components', () => {
     '   ',
   ].forEach((value) => {
     test('falls back for ' + value, () => {
-      assert.strictEqual(parseDate(value, fallback).toISOString(), fallback);
+      assert.strictEqual(publishedDate(value), fallback);
     });
   });
 
   test('accepts a leap day with time, fraction, and offset', () => {
     assert.strictEqual(
-      parseDate('2024-02-29T23:59:59.123-03:30', fallback).toISOString(),
+      publishedDate('2024-02-29T23:59:59.123-03:30'),
       '2024-03-01T03:29:59.123Z',
     );
   });
 
   test('accepts the last second of an ordinary date', () => {
     assert.strictEqual(
-      parseDate('2026-12-31T23:59:59Z', fallback).toISOString(),
+      publishedDate('2026-12-31T23:59:59Z'),
       '2026-12-31T23:59:59.000Z',
     );
   });
 
   test('accepts a pre-parsed Unix epoch value', () => {
-    assert.strictEqual(
-      parseDate(0, fallback).toISOString(),
-      '1970-01-01T00:00:00.000Z',
-    );
+    assert.strictEqual(publishedDate(0), '1970-01-01T00:00:00.000Z');
   });
 
   test('accepts a Unix epoch fallback without replacing it with now', () => {
-    assert.strictEqual(
-      parseDate(null, 0).toISOString(),
-      '1970-01-01T00:00:00.000Z',
-    );
+    assert.strictEqual(publishedDate(null, 0), '1970-01-01T00:00:00.000Z');
   });
 });

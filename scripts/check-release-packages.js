@@ -133,7 +133,6 @@ const packages = Object.freeze([
     'README.md',
     'index.js',
     'lib/atom.js',
-    'lib/date.js',
     'lib/error.js',
     'lib/extract.js',
     'lib/model.js',

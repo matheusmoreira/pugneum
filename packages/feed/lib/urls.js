@@ -1,5 +1,3 @@
-const htmlparser2 = require('htmlparser2');
-const DomUtils = htmlparser2.DomUtils;
 const siteMapping = require('pugneum-filesystem/site-mapping');
 
 const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
@@ -16,21 +14,12 @@ const SRCSET_TAGS = Object.assign(Object.create(null), {
   source: true,
 });
 
-// String-level convenience used by focused tests and callers inside this
-// package. Article extraction uses rewriteRelativeUrls directly so the source
-// document is parsed and serialized only once.
-function resolveRelativeUrls(html, baseUrl) {
-  const dom = htmlparser2.parseDocument(html);
-  rewriteRelativeUrls(dom, baseUrl);
-  return DomUtils.getOuterHTML(dom.children, {encodeEntities: 'utf8'});
-}
-
 // Mutate URL-bearing attributes in one parsed subtree. Moving article markup
 // into a feed removes its document base, so every fetchable relative reference
 // is made absolute while fragment-only, authority-relative, and explicit-scheme
 // references retain their authored semantics.
 function rewriteRelativeUrls(root, baseUrl) {
-  const pending = Array.isArray(root) ? root.slice() : [root];
+  const pending = [root];
   while (pending.length > 0) {
     const node = pending.pop();
     if (node.attribs) rewriteElementUrls(node, baseUrl);
@@ -153,6 +142,5 @@ function isAsciiWhitespace(character) {
 }
 
 exports.resolveDocumentBase = resolveDocumentBase;
-exports.resolveRelativeUrls = resolveRelativeUrls;
 exports.rewriteRelativeUrls = rewriteRelativeUrls;
 exports.trimAsciiWhitespace = trimAsciiWhitespace;

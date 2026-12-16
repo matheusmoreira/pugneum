@@ -93,10 +93,10 @@ function isHtmlImage(node, context) {
   return context.namespace === 'html' && staticElementName(node) === 'img';
 }
 
-function at(origin, value) {
+function at(origin, value, filename = origin.filename) {
   value.line = origin.line;
   value.column = origin.column;
-  value.filename = origin.filename;
+  value.filename = filename;
   inheritGeneratedLocation(origin, value);
   return value;
 }

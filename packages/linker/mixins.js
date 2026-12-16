@@ -21,6 +21,7 @@ const {
 } = require('pugneum-walker/mixin-slots');
 const {
   asciiLowerCase,
+  at,
   block,
   documentLeaf,
   elementContext,
@@ -28,6 +29,7 @@ const {
   isHtmlImage,
   mixinIdentity,
   slotChildField,
+  text,
 } = require('./nodes');
 
 const attributeInterpolationSource = Symbol.for(
@@ -136,9 +138,7 @@ class MixinExpander {
     const original = this.ownership.sharedFilenames?.get(node);
     if (original === undefined) return node;
     const filename = this.names(site)?.get(original) ?? original;
-    return filename === node.filename
-      ? node
-      : {line: node.line, column: node.column, filename};
+    return filename === node.filename ? node : at(node, {}, filename);
   }
 
   project(node, site, role) {
@@ -157,7 +157,7 @@ class MixinExpander {
         occurrence: (entry, role) => {
           if (role === 'MixinParameter') return;
           const parent = entry.parent ? entry.parent.site : site;
-          entry.site = entry.role ? parent : this.childSite(entry.node, parent);
+          entry.site = this.childSite(entry.node, parent);
           this.project(entry.node, entry.site, role);
         },
         add() {},
@@ -269,7 +269,8 @@ class MixinExpander {
       ].includes(node.type) &&
       node.attrs
     ) {
-      for (const attr of node.attrs) this.project(attr, site);
+      for (const attr of node.attrs)
+        this.project(attr, this.childSite(attr, site));
       if (!this.imageAlternative)
         node.attrs = this.resolveAttributes(node.attrs);
       else if (node.type === 'Tag' || node.type === 'InterpolatedTag') {
@@ -345,14 +346,14 @@ class MixinExpander {
         break;
       case 'References':
         for (const definition of node.definitions)
-          this.project(definition, site);
+          this.project(definition, this.childSite(definition, site));
         break;
       case 'Footnotes': {
         // Definition bodies render only when a reachable FootnoteRef selects
         // them. Register now and expand those bodies in first-reference order.
         const scopeCopies = new Map();
         for (const definition of node.definitions) {
-          this.project(definition, site);
+          this.project(definition, this.childSite(definition, site));
           setHidden(
             definition,
             mixinBindingScope,
@@ -464,15 +465,7 @@ class MixinExpander {
         setHidden(this.imageAlternative, referenceImageAltOmitted, true);
       return [];
     }
-    return [
-      {
-        type: 'Text',
-        val: value,
-        line: location.line,
-        column: location.column,
-        filename: location.filename,
-      },
-    ];
+    return [text(location, value)];
   }
 
   declareMixin(mixin, site) {

@@ -1,5 +1,7 @@
 'use strict';
 
+const {inheritGeneratedLocation} = require('pugneum-error/source-registry');
+
 function createMixinScope(parent) {
   return {bindings: Object.create(null), parent};
 }
@@ -79,6 +81,7 @@ function appendCallerContent(nodes, {node, carrier, group}, sites, onWrapper) {
       // Direct rendering uses its captured sites. The linker has an owned
       // snapshot and needs the original location on the emitted wrapper.
       if (!sites) {
+        inheritGeneratedLocation(group.block, block, 'Block');
         for (const key of ['filename', 'line', 'column']) {
           const value = group.block[key];
           if (value !== undefined) block[key] = value;

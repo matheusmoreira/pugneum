@@ -240,8 +240,16 @@ function rememberGeneratedLocation(record, token) {
 
 // Lowering creates a different kind of node at an existing location.
 // Transfer its source identity without copying any publishing role.
-function inheritGeneratedLocation(origin, node) {
-  const token = generatedLocations.get(origin)?.coordinate;
+function coordinateToken(record, role) {
+  if (role === 'Block') {
+    const output = Object.getOwnPropertyDescriptor(record, generatedOutput);
+    if (output?.value) return output.value;
+  }
+  return generatedLocations.get(record)?.coordinate;
+}
+
+function inheritGeneratedLocation(origin, node, role) {
+  const token = coordinateToken(origin, role);
   if (token) rememberGeneratedLocation(node, token);
 }
 
@@ -995,11 +1003,7 @@ function trackCarriers(
   function childPath(record, role, parent, fields, own) {
     const path = scopePath(record, role, parent?.scope || parent, fields, own);
     if (!path?.outer || path.waiting) return path;
-    const token =
-      role === 'Block'
-        ? Object.getOwnPropertyDescriptor(record, generatedOutput)?.value ??
-          generatedLocations.get(record)?.coordinate
-        : generatedLocations.get(record)?.coordinate;
+    const token = coordinateToken(record, role);
     if (!token) return path;
     const key = read(record, 'filename', fields);
     if (hasGeneratedToken(path.registry, key, token, readOrigins)) return path;

@@ -1,19 +1,15 @@
 'use strict';
 
 const makeError = require('pugneum-error');
-const {
-  asciiLowerCase,
-  isFootnoteSeparator,
-} = require('pugneum-renderer/markup');
+const {asciiLowerCase} = require('pugneum-renderer/markup');
 const diagnostics = require('./diagnostics');
 const {
-  MAX_MIXIN_DEPTH,
   validateMixinCall,
   bindMixinParameters,
   resolveRetainedInterpolation,
   inspectMixinSlots,
-  callerBlockOccurrences,
-  appendCallerContent,
+  splitCallerBlock,
+  discardedImageLabelTypes,
   createMixinScope,
   resolveMixinBinding,
   selectedParts,
@@ -36,14 +32,6 @@ const attributeInterpolationValue = Symbol.for(
 );
 const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
-const discardedImageLabelTypes = new Set([
-  'Comment',
-  'BlockComment',
-  'FootnoteRef',
-  'Footnotes',
-  'References',
-  'Toc',
-]);
 const commentLocalTypes = new Set([
   'ReferenceLink',
   'ReferenceImage',
@@ -238,9 +226,7 @@ class MixinExpander {
         const scope = capture(this.mixinScope);
         const stack = this.callStack.map((frame) => ({
           ...frame,
-          namedBlocks:
-            frame.namedBlocks &&
-            Object.assign(Object.create(null), frame.namedBlocks),
+          namedBlocks: Object.assign(Object.create(null), frame.namedBlocks),
           callerScope: capture(frame.callerScope),
           calleeScope: capture(frame.calleeScope),
         }));
@@ -390,96 +376,9 @@ class MixinExpander {
         : null,
     );
 
-    const projection = this.imageAlternative
-      ? 'image'
-      : this.commentDepth
-      ? 'comment'
-      : 'document';
-    const slotKey = this.imageElement || projection;
-    let slots = binding.slots.get(slotKey);
-    if (!slots) {
-      slots = inspectMixinSlots(
-        binding,
-        mixin,
-        projection,
-        this.imageElement || htmlContext,
-        environment,
-        {
-          scope: this.mixinScope,
-          callStack: this.callStack,
-          html: htmlContext,
-          maxDepth: MAX_MIXIN_DEPTH,
-          noteBindings: this.noteBindings,
-          charge: (node) =>
-            this.compilation.charge(
-              'astNodes',
-              1,
-              this.locate(node),
-              'inspecting forwarded mixin slots',
-            ),
-          bind: (declaration, args, outer) =>
-            bindMixinParameters(
-              declaration,
-              args,
-              (name) => outer?.[name] ?? null,
-            ),
-          element: (node, parent, bindings) => {
-            const element = elementContext(node, parent);
-            if (isHtmlImage(node, element)) return null;
-            return annotationContext(element, () =>
-              projectedEncoding(node.attrs, (value, attr) =>
-                resolveRetainedInterpolation(
-                  value,
-                  attr,
-                  (name) => bindings?.[name] ?? null,
-                ),
-              ),
-            );
-          },
-        },
-      );
-      if (slots.cacheable)
-        binding.slots.set(slotKey, {
-          usesNamedBlocks: slots.usesNamedBlocks,
-          usesUnnamedBlock: slots.usesUnnamedBlock,
-          namedBlockNames: slots.namedBlockNames,
-        });
-    }
-    let namedBlocks = null;
-    let unnamedBlock = null;
-    if (slots.usesNamedBlocks) {
-      namedBlocks = Object.create(null);
-      const unnamedNodes = [];
-      if (mixin.block) {
-        for (const part of callerBlockOccurrences(mixin.block)) {
-          const {node} = part;
-          if (this.imageAlternative && discardedImageLabelTypes.has(node.type))
-            continue;
-          if (
-            (node.type === 'Comment' || node.type === 'BlockComment') &&
-            !node.buffer
-          )
-            continue;
-          if (node.type === 'NamedBlock') {
-            (namedBlocks[node.name] ??= []).push(node);
-          } else if (slots.usesUnnamedBlock) {
-            appendCallerContent(unnamedNodes, part);
-          } else if (
-            !(part.group?.lines && isFootnoteSeparator(node, node.type))
-          ) {
-            this.error(
-              'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
-              `Content outside named blocks in call to mixin '${mixin.name}' which uses named blocks`,
-              node,
-            );
-          }
-        }
-      }
-      if (unnamedNodes.length > 0) {
-        unnamedBlock = {type: 'Block', nodes: unnamedNodes};
-      }
-      this.validateNamedBlocks(declared, namedBlocks, slots.namedBlockNames);
-    }
+    const content = splitCallerBlock(mixin.block, this.imageAlternative);
+    if (content.loose || content.suppliedBlockNames.size)
+      this.validateSlots(binding, content, environment);
 
     const callerScope = this.mixinScope;
     const calleeScope = createMixinScope(binding.scope);
@@ -487,10 +386,7 @@ class MixinExpander {
       name: mixin.name,
       declarationIdentity: binding.identity,
       environment,
-      block: mixin.block,
-      namedBlocks,
-      suppliedBlockNames: new Set(Object.keys(namedBlocks || {})),
-      unnamedBlock,
+      ...content,
       callerScope,
       calleeScope,
     });
@@ -521,7 +417,7 @@ class MixinExpander {
         child.type === 'Mixin' ||
         child.type === 'Given' ||
         (child.type === 'NamedBlock' &&
-          this.callStack.at(-1)?.namedBlocks?.[child.name]),
+          this.callStack.at(-1)?.namedBlocks[child.name]),
     );
   }
 
@@ -546,12 +442,10 @@ class MixinExpander {
       );
     }
     return this.withCallerScope((current) => {
-      const target =
-        current.namedBlocks !== null ? current.unnamedBlock : current.block;
-      return target
+      return current.unnamedNodes.length
         ? this.expandNodes(
             this.copySyntax(
-              mixinContents(target),
+              current.unnamedNodes,
               mixinBlock,
               'materializing an unnamed mixin block',
             ),
@@ -588,7 +482,7 @@ class MixinExpander {
     }
 
     const frame = this.callStack.at(-1);
-    const callerBlocks = frame.namedBlocks?.[namedBlock.name];
+    const callerBlocks = frame.namedBlocks[namedBlock.name];
     if (!callerBlocks) return this.expandNodes(namedBlock.nodes);
 
     delete frame.namedBlocks[namedBlock.name];
@@ -614,13 +508,68 @@ class MixinExpander {
     }
   }
 
-  validateNamedBlocks(declared, callerBlocks, declaredNames) {
-    for (const name of Object.keys(callerBlocks)) {
-      if (!declaredNames.has(name)) {
+  validateSlots(binding, content, environment) {
+    const projection = this.imageAlternative
+      ? 'image'
+      : this.commentDepth
+      ? 'comment'
+      : 'document';
+    const slotKey = this.imageElement || projection;
+    let slots = binding.slots.get(slotKey);
+    if (!slots) {
+      slots = inspectMixinSlots(
+        binding,
+        content,
+        projection,
+        this.imageElement || htmlContext,
+        environment,
+        {
+          scope: this.mixinScope,
+          callStack: this.callStack,
+          html: htmlContext,
+          noteBindings: this.noteBindings,
+          charge: (node) =>
+            this.compilation.charge(
+              'astNodes',
+              1,
+              this.locate(node),
+              'inspecting forwarded mixin slots',
+            ),
+          element: (node, parent, bindings) => {
+            const element = elementContext(node, parent);
+            if (isHtmlImage(node, element)) return null;
+            return annotationContext(element, () =>
+              projectedEncoding(node.attrs, (value, attr) =>
+                resolveRetainedInterpolation(
+                  value,
+                  attr,
+                  (name) => bindings?.[name] ?? null,
+                ),
+              ),
+            );
+          },
+        },
+      );
+      if (slots.cacheable) binding.slots.set(slotKey, slots);
+    }
+    const {name: mixinName} = binding.declaration;
+    if (
+      content.loose &&
+      slots.namedBlockNames.size &&
+      !slots.usesUnnamedBlock
+    ) {
+      this.error(
+        'UNEXPECTED_CONTENT_IN_NAMED_BLOCK_CALL',
+        `Content outside named blocks in call to mixin '${mixinName}' which uses named blocks`,
+        content.loose,
+      );
+    }
+    for (const name of content.suppliedBlockNames) {
+      if (!slots.namedBlockNames.has(name)) {
         this.error(
           'UNEXPECTED_NAMED_BLOCK',
-          `Mixin '${declared.name}' does not define named block '${name}'`,
-          callerBlocks[name][0],
+          `Mixin '${mixinName}' does not define named block '${name}'`,
+          content.namedBlocks[name][0],
         );
       }
     }

@@ -2,10 +2,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 test('caller content exposes each new wrapper with its incoming source', () => {
-  const {
-    callerBlockOccurrences,
-    appendCallerContent,
-  } = require('../mixin-slots');
+  const {splitCallerBlock} = require('../mixin-slots');
   const group = {
     type: 'Block',
     filename: 'content.pg',
@@ -16,9 +13,7 @@ test('caller content exposes each new wrapper with its incoming source', () => {
     ],
   };
   const root = {type: 'Block', nodes: [group, group]};
-  const result = [];
-  for (const part of callerBlockOccurrences(root))
-    appendCallerContent(result, part);
+  const {unnamedNodes: result} = splitCallerBlock(root);
   assert.deepEqual(result, [group, group]);
   assert.notEqual(result[0], result[1]);
 });

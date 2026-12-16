@@ -498,12 +498,48 @@ test('named slots forward through caller-owned nested contributions', () => {
   }
 });
 
-test('an unnamed helper yields a directly forwarded named slot to its caller', () => {
+test('named contributions must match the immediate callee', () => {
+  for (const body of ['block', '| Fixed']) {
+    for (const mode of ['block', 'append', 'prepend']) {
+      const source =
+        'mixin relay\n  ' +
+        body +
+        '\n+relay\n  ' +
+        mode +
+        ' title\n    | Wrong';
+      assert.throws(
+        () => pg.render(source, {filename: 'slots.pg', warnings: []}),
+        {
+          code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK',
+          filename: 'slots.pg',
+          line: 4,
+          column: 3,
+          msg: "Mixin 'relay' does not define named block 'title'",
+        },
+      );
+    }
+  }
+  const implicit =
+    'mixin relay\n  block\nmixin outer\n  +relay\n    block title\n      | Default\n+outer';
+  assert.throws(() => pg.render(implicit, {warnings: []}), {
+    code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK',
+    line: 5,
+    column: 5,
+  });
+});
+
+test('a bare block consumes only loose content in either slot order', () => {
+  const call = '+card\n  | Body\n  block title\n    | Title';
+  assertHtml('mixin card\n  block\n  block title\n' + call, 'BodyTitle');
+  assertHtml('mixin card\n  block title\n  block\n' + call, 'TitleBody');
+});
+
+test('a helper forwards a named slot explicitly', () => {
   for (const extra of ['', '  block stable\n']) {
     const declaration =
-      'mixin relay\n  block\nmixin outer\n' +
+      'mixin relay\n  block inside\nmixin outer\n' +
       extra +
-      '  +relay\n    block inside\n      | Default\n';
+      '  +relay\n    block inside\n      block inside\n        | Default\n';
     assertHtml(declaration + '+outer', 'Default');
     assertHtml(
       declaration + '+outer\n  block inside\n    | Supplied',
@@ -697,11 +733,12 @@ test('a declaration in selected caller content is visible to a helper that captu
     '    block def',
     '    +relay',
     '      block payload',
-    '        | Lost',
+    '        block payload',
+    '          | Lost',
     '  +layer',
     '    block def',
     '      mixin relay',
-    '        block',
+    '        block payload',
     '    block payload',
     '      block inside',
     '        | Default',
@@ -730,13 +767,14 @@ test('caller-supplied helpers can yield before their first named site', () => {
 test('discovery isolates deferred declarations across callee and caller scopes', () => {
   const inherited = [
     'mixin relay',
-    '  block',
+    '  block wanted',
     'mixin outer',
     '  footnotes',
     '    n body',
     '  +relay',
     '    block wanted',
-    '      | D',
+    '      block wanted',
+    '        | D',
     '+outer',
     '  block inject',
     '    mixin relay',
@@ -746,7 +784,7 @@ test('discovery isolates deferred declarations across callee and caller scopes',
   ];
   for (const reached of [false, true]) {
     const lines = inherited.slice();
-    if (reached) lines.splice(8, 0, '  p ^[n]');
+    if (reached) lines.splice(lines.indexOf('+outer'), 0, '  p ^[n]');
     const ast = parse(lex(lines.join('\n')));
     const note = ast.nodes[1].block.nodes[0].definitions[0];
     note.block.nodes = [
@@ -763,7 +801,8 @@ test('discovery isolates deferred declarations across callee and caller scopes',
     '    | Old',
     '  mixin layer',
     '    +relay',
-    '      block',
+    '      block inside',
+    '        block inside',
     '  block stable',
     '  p ^[n]',
     '  footnotes',
@@ -773,7 +812,9 @@ test('discovery isolates deferred declarations across callee and caller scopes',
     '    | Supplied',
   ].join('\n');
   const body = parse(
-    lex('mixin relay\n  block\n+layer\n  block inside\n    | Default'),
+    lex(
+      'mixin relay\n  block inside\n+layer\n  block inside\n    block inside\n      | Default',
+    ),
   );
   const ast = parse(lex(local));
   ast.nodes[0].block.nodes.at(-1).definitions[0].block = body;
@@ -782,7 +823,7 @@ test('discovery isolates deferred declarations across callee and caller scopes',
   assert.ok(!html.includes('Default'));
 });
 
-test('repeated caller-block occurrences keep their own slot decisions on replay', () => {
+test('repeated calls check the slots available at each yield', () => {
   const source = [
     'mixin twice',
     '  block',
@@ -790,11 +831,12 @@ test('repeated caller-block occurrences keep their own slot decisions on replay'
     '  block',
     'mixin outer',
     '  mixin relay',
-    '    block',
+    '    block payload',
     '  mixin mixed',
     '    block',
     '    +relay',
-    '      block option',
+    '      block payload',
+    '        block option',
     '  block stable',
     '  +twice',
     '    +mixed',
@@ -802,12 +844,15 @@ test('repeated caller-block occurrences keep their own slot decisions on replay'
     '        | D',
     '    block change',
     '      mixin relay',
-    '        | I',
+    '        given payload',
+    '          | I',
     '+outer',
-    '  block option',
-    '    | X',
   ].join('\n');
-  assertHtml(source, 'DXI');
+  assert.throws(() => pg.render(source, {warnings: []}), {
+    code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK',
+    msg: "Mixin 'mixed' does not define named block 'option'",
+  });
+  assertHtml(source.replace('given payload', 'block payload'), 'DD');
 
   for (const svgFirst of [true, false]) {
     const contexts = svgFirst
@@ -831,26 +876,26 @@ test('repeated caller-block occurrences keep their own slot decisions on replay'
       '| ![pic]',
     ].join('\n');
     const ast = parse(lex(input));
-    ast.nodes.at(-1).block = parse(lex('+outer\n  block option\n    | X'));
-    const html = resolveAndRender(ast);
-    assert.equal(
-      html,
-      svgFirst ? '<img src="/pic" alt="DXI">' : '<img src="/pic" alt="XID">',
-    );
+    ast.nodes.at(-1).block = parse(lex('+outer'));
+    assert.throws(() => resolveAndRender(ast), {
+      code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK',
+      msg: "Mixin 'mixed' does not define named block 'option'",
+    });
   }
 });
 
-test('named contributions keep distinct discovery decisions', () => {
+test('named contributions check slots in the order they execute', () => {
   const source = [
     'mixin twice',
     '  block flush',
     'mixin outer',
     '  mixin relay',
-    '    block',
+    '    block payload',
     '  mixin mixed',
     '    block',
     '    +relay',
-    '      block option',
+    '      block payload',
+    '        block option',
     '  block stable',
     '  +twice',
     '    append flush',
@@ -859,24 +904,24 @@ test('named contributions keep distinct discovery decisions', () => {
     '          | D',
     '    append flush',
     '      mixin relay',
-    '        | I',
+    '        given payload',
+    '          | I',
     '    append flush',
     '      +mixed',
     '        block option',
     '          | D',
     '+outer',
-    '  block option',
-    '    | X',
   ].join('\n');
   for (const mode of ['append', 'prepend']) {
     const ast = parse(lex(source));
     const parts = ast.nodes[1].block.nodes.at(-1).block.nodes;
     for (const part of parts) part.mode = mode;
     assert.equal(require('pugneum-walker').validate(ast), ast);
-    assert.equal(
-      render(link.resolve(ast, {warnings: []}), {warnings: []}),
-      'DXI',
-    );
+    assert.throws(() => resolveAndRender(ast), {
+      code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK',
+      msg: "Mixin 'mixed' does not define named block 'option'",
+      line: mode === 'append' ? 23 : 15,
+    });
   }
 });
 

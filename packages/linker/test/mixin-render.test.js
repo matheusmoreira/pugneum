@@ -1242,7 +1242,9 @@ describe('named mixin blocks', () => {
       [namedBlock('removed', 'replace', [text('ignored')])],
     );
 
-    assert.strictEqual(render(block([decl, call])), 'fixed');
+    assert.throws(() => render(block([decl, call])), {
+      code: 'PUGNEUM:UNEXPECTED_NAMED_BLOCK',
+    });
   });
 
   test('multi-hop nested calls forward an enclosing unnamed slot', () => {

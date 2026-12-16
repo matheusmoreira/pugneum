@@ -1,5 +1,14 @@
 'use strict';
 
+const {isFootnoteSeparator} = require('pugneum-renderer/markup');
+const discardedImageLabelTypes = new Set([
+  'Comment',
+  'BlockComment',
+  'FootnoteRef',
+  'Footnotes',
+  'References',
+  'Toc',
+]);
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
@@ -150,322 +159,253 @@ function resolveRetainedInterpolation(value, record, resolveVariable, source) {
   return hasNull ? null : pieces.join('');
 }
 
-// Includes can put transparent Block wrappers around slot contributions.
-function* callerBlockOccurrences(block, group, nested = false) {
-  if (!block) return;
-  if (block.type !== 'Block') {
-    yield {node: block, group};
-    return;
-  }
-  if (group !== false && (block.isFootnoteBody || nested))
-    group = {parent: group, lines: block.isFootnoteBody, block};
-  for (const child of block.nodes)
-    yield* callerBlockOccurrences(child, group, true);
-}
-
-function appendCallerContent(nodes, {node, group}) {
-  if (group) {
-    // Keep separators local to the wrapper that supplied them.
-    if (!group.nodes) {
-      const block = {type: 'Block', nodes: []};
-      if (group.lines) block.isFootnoteBody = true;
-      for (const key of ['filename', 'line', 'column']) {
-        if (group.block[key] !== undefined) block[key] = group.block[key];
+// Only loose content belongs to a bare block. Includes can wrap either
+// kind of contribution in transparent Blocks with their own source locations.
+function splitCallerBlock(block, image) {
+  const namedBlocks = Object.create(null);
+  const unnamedNodes = [];
+  let loose;
+  function collect(node, nodes, lines) {
+    if (node.type === 'Block') {
+      const wrap = node !== block || node.isFootnoteBody;
+      const children = wrap ? [] : nodes;
+      for (const child of node.nodes)
+        collect(child, children, node.isFootnoteBody);
+      if (wrap && children.length) {
+        const group = {type: 'Block', nodes: children};
+        if (node.isFootnoteBody) group.isFootnoteBody = true;
+        for (const key of ['filename', 'line', 'column'])
+          if (node[key] !== undefined) group[key] = node[key];
+        nodes.push(group);
       }
-      group.nodes = block.nodes;
-      appendCallerContent(nodes, {node: block, group: group.parent});
+      return;
     }
-    nodes = group.nodes;
+    if (node.type === 'NamedBlock') {
+      (namedBlocks[node.name] ??= []).push(node);
+      return;
+    }
+    if (image && discardedImageLabelTypes.has(node.type)) return;
+    if (
+      (node.type === 'Comment' || node.type === 'BlockComment') &&
+      !node.buffer
+    )
+      return;
+    if (!(lines && isFootnoteSeparator(node, node.type))) loose ??= node;
+    nodes.push(node);
   }
-  nodes.push(node);
-}
-
-function* callerBlockNodes(block) {
-  for (const {node} of callerBlockOccurrences(block, false)) yield node;
+  if (block) collect(block, unnamedNodes);
+  return {
+    namedBlocks,
+    unnamedNodes,
+    suppliedBlockNames: new Set(Object.keys(namedBlocks)),
+    loose,
+  };
 }
 
 // Follow selected fragments at their actual yield. Caller declarations can
 // affect a later lookup by a helper that captured that caller's lexical scope.
 function inspectMixinSlots(
   binding,
-  call,
+  content,
   projection,
   element,
   environment,
   options,
 ) {
-  function slotFrame(scope, args, caller, plan, block, named, supplied) {
-    const incoming = named ? undefined : [...callerBlockNodes(block)];
-    if (!named) {
-      named = new Map();
-      for (const part of incoming) {
-        if (part.type !== 'NamedBlock') continue;
-        const name = part.name;
-        if (!named.has(name)) named.set(name, []);
-        named.get(name).push(part);
-      }
-    }
+  function slotFrame(scope, args, caller, content) {
     return {
       scope,
-      block,
       args,
       caller,
-      plan,
-      named,
-      incoming,
-      supplied: supplied || new Set(named.keys()),
+      ...content,
       activeSlots: new Set(),
       namedBlockNames: new Set(),
       usesUnnamedBlock: false,
       cacheable: true,
     };
   }
-  const plan = {};
-  const callers = options.callStack || [];
-  const outsidePlan = {};
-  const callerPlans = callers.map((call) => ({
-    usesNamed: call.namedBlocks !== null,
-  }));
-  let replay = false,
-    repeat,
-    root;
-  do {
-    repeat = false;
-    const active = new Set();
-    const scopeCopies = new Map();
-    let noteWrites;
-    // Existing bindings remain visible. Declarations encountered by discovery
-    // are isolated from the real compiler and from any subsequent pass.
-    function scopeFor(scope) {
-      if (!scope || scopeCopies.has(scope)) return scopeCopies.get(scope);
-      const copy = createMixinScope(scopeFor(scope.parent));
-      copy.bindings = Object.create(
-        options.noteBindings?.get(scope) || scope.bindings,
-      );
-      scopeCopies.set(scope, copy);
-      scopeCopies.set(copy, copy);
-      return copy;
-    }
-    function localScope(parent) {
-      const scope = createMixinScope(scopeFor(parent));
-      scopeCopies.set(scope, scope);
-      return scope;
-    }
-    let outside = slotFrame(
-      scopeFor(callers[0]?.callerScope || options.scope || binding.scope),
-      undefined,
-      undefined,
-      outsidePlan,
+  const active = new Set();
+  const scopeCopies = new Map();
+  let noteWrites;
+  // Isolate local declarations while following the selected caller content.
+  function scopeFor(scope) {
+    if (!scope || scopeCopies.has(scope)) return scopeCopies.get(scope);
+    const copy = createMixinScope(scopeFor(scope.parent));
+    copy.bindings = Object.create(
+      options.noteBindings?.get(scope) || scope.bindings,
     );
-    for (const [index, call] of callers.entries()) {
-      const named = new Map(Object.entries(call.namedBlocks || {}));
-      outside = slotFrame(
-        scopeFor(call.calleeScope),
-        call.environment,
-        outside,
-        callerPlans[index],
-        call.block,
-        named,
-        call.suppliedBlockNames,
-      );
-    }
-    outside.scope = scopeFor(options.scope || binding.scope);
-    root = slotFrame(
-      localScope(binding.scope),
-      environment,
+    scopeCopies.set(scope, copy);
+    scopeCopies.set(copy, copy);
+    return copy;
+  }
+  function localScope(parent) {
+    const scope = createMixinScope(scopeFor(parent));
+    scopeCopies.set(scope, scope);
+    return scope;
+  }
+  const callers = options.callStack;
+  let outside = slotFrame(
+    scopeFor(callers[0]?.callerScope || options.scope),
+    undefined,
+    undefined,
+    splitCallerBlock(),
+  );
+  for (const call of callers)
+    outside = slotFrame(
+      scopeFor(call.calleeScope),
+      call.environment,
       outside,
-      plan,
-      call.block,
+      call,
     );
-    // Persist decisions only for actual call occurrences. A yielded caller
-    // block can execute at multiple sites, with different bindings or namespaces.
-    const route = [];
-    function invocationPlan() {
-      let current = plan;
-      for (const step of route) {
-        const children = (current.children ??= new Map());
-        if (!children.has(step)) children.set(step, {});
-        current = children.get(step);
+  outside.scope = scopeFor(options.scope);
+  const root = slotFrame(
+    localScope(binding.scope),
+    environment,
+    outside,
+    content,
+  );
+  function children(nodes, owner, context, parent) {
+    for (const node of nodes) visit(node, owner, context, parent);
+  }
+  function yieldToCaller(nodes, owner, context, parent) {
+    if (!owner.caller) return;
+    const suspended = active.delete(owner.declaration);
+    try {
+      children(nodes, owner.caller, context, parent);
+    } finally {
+      if (suspended) active.add(owner.declaration);
+    }
+  }
+  function run(binding, owner, context, parent) {
+    owner.declaration = binding.declaration;
+    active.add(binding.declaration);
+    visitBody(binding.declaration, owner, context, parent);
+    active.delete(binding.declaration);
+  }
+  function visitBody(node, owner, context, parent) {
+    visit(node.block, owner, context, parent);
+  }
+  function visit(node, owner, context, parent) {
+    if (owner !== root) options.charge(node);
+    switch (node.type) {
+      case 'MixinBlock': {
+        owner.usesUnnamedBlock = true;
+        yieldToCaller(owner.unnamedNodes, owner, context, parent);
+        break;
       }
-      return current;
-    }
-    function children(occurrences, owner, context, parent, skipNamed) {
-      let index = 0;
-      for (const node of occurrences) {
-        const step = index++;
-        if (skipNamed && node.type === 'NamedBlock') continue;
-        route.push(step);
-        visit(node, owner, context, parent);
-        route.pop();
-      }
-    }
-    function yieldToCaller(nodes, owner, context, parent, skipNamed) {
-      if (!owner.caller) return;
-      const suspended = active.delete(owner.declaration);
-      try {
-        children(nodes, owner.caller, context, parent, skipNamed);
-      } finally {
-        if (suspended) active.add(owner.declaration);
-      }
-    }
-    function run(binding, owner, context, parent) {
-      owner.declaration = binding.declaration;
-      active.add(binding.declaration);
-      visitBody(binding.declaration, owner, context, parent);
-      active.delete(binding.declaration);
-      if (
-        owner.guessedUnnamed &&
-        owner.namedBlockNames.size &&
-        !owner.plan.usesNamed
-      ) {
-        // An unnamed yield appeared before the first named site. Replay that
-        // invocation with its named contributions correctly excluded.
-        owner.plan.usesNamed = true;
-        repeat = true;
-      }
-    }
-    function visitBody(node, owner, context, parent) {
-      visit(node.block, owner, context, parent);
-    }
-    function visit(node, owner, context, parent) {
-      if (owner !== root || replay) options.charge(node);
-      switch (node.type) {
-        case 'MixinBlock': {
-          owner.usesUnnamedBlock = true;
-          const named = owner.plan?.usesNamed || owner.namedBlockNames.size > 0;
-          if (!named && owner.named.size) owner.guessedUnnamed = true;
-          const incoming = (owner.incoming ??= [
-            ...callerBlockNodes(owner.block),
-          ]);
-          yieldToCaller(incoming, owner, context, parent, named);
-          break;
-        }
-        case 'Block':
+      case 'Block':
+        children(node.nodes, owner, context, parent);
+        break;
+      case 'NamedBlock': {
+        const name = node.name;
+        owner.namedBlockNames.add(name);
+        if (node.nodes.length) owner.cacheable = false;
+        const contributions =
+          !owner.activeSlots.has(name) && owner.namedBlocks[name];
+        if (!contributions) {
           children(node.nodes, owner, context, parent);
           break;
-        case 'NamedBlock': {
-          const name = node.name;
-          owner.namedBlockNames.add(name);
-          if (node.nodes.length) owner.cacheable = false;
-          const contributions =
-            !owner.activeSlots.has(name) && owner.named.get(name);
-          if (!contributions) {
-            children(node.nodes, owner, context, parent);
-            break;
-          }
-          owner.activeSlots.add(name);
-          for (const [index, part] of selectedParts(
-            node,
-            contributions,
-          ).entries()) {
-            route.push(index);
-            const selected = part.nodes;
-            if (part === node) children(selected, owner, context, parent);
-            else yieldToCaller(selected, owner, context, parent);
-            route.pop();
-          }
-          owner.activeSlots.delete(name);
-          break;
         }
-        case 'Given': {
-          const name = node.name;
-          owner.namedBlockNames.add(name);
-          owner.cacheable = false;
-          if (owner.supplied.has(name)) visitBody(node, owner, context, parent);
-          break;
+        owner.activeSlots.add(name);
+        for (const part of selectedParts(node, contributions)) {
+          if (part === node) children(part.nodes, owner, context, parent);
+          else yieldToCaller(part.nodes, owner, context, parent);
         }
-        case 'Mixin': {
-          const name = node.name;
-          if (!node.call) {
-            if (noteWrites && !noteWrites.has(owner.scope)) {
-              noteWrites.set(owner.scope, owner.scope.bindings);
-              owner.scope.bindings = Object.create(owner.scope.bindings);
-            }
-            owner.scope.bindings[name] = {
-              declaration: node,
-              scope: owner.scope,
-            };
-            break;
-          }
-          const block = node.block;
-          if (!block) break;
-          owner.cacheable = false;
-          const callee = resolveMixinBinding(owner.scope, name);
-          if (
-            !callee ||
-            active.has(callee.declaration) ||
-            active.size >= options.maxDepth
-          )
-            break;
-          route.push(callee.declaration);
-          const args = options.bind(callee.declaration, node.args, owner.args);
-          run(
-            callee,
-            slotFrame(
-              localScope(callee.scope),
-              args,
-              owner,
-              invocationPlan(),
-              block,
-            ),
-            context,
-            parent,
-          );
-          route.pop();
-          break;
-        }
-        case 'Footnotes':
-          if (context === 'document')
-            for (const definition of node.definitions) {
-              // A deferred note sees the same captured scopes as its helpers
-              // and caller yields. Isolate declarations in each scope it writes.
-              const previous = noteWrites;
-              noteWrites = new Map();
-              route.push(definition);
-              try {
-                visitBody(definition, owner, context, parent);
-              } finally {
-                for (const [scope, bindings] of noteWrites)
-                  scope.bindings = bindings;
-                noteWrites = previous;
-                route.pop();
-              }
-            }
-          break;
-        case 'BlockComment':
-          if (node.buffer && context !== 'image')
-            visitBody(node, owner, 'comment', options.html);
-          break;
-        case 'ReferenceImage':
-          visitBody(
-            node,
-            owner,
-            context === 'comment' ? 'comment' : 'image',
-            context === 'image' ? parent : options.html,
-          );
-          break;
-        case 'Tag':
-        case 'InterpolatedTag':
-          if (context === 'image') {
-            owner.cacheable = false;
-            const child = options.element(node, parent, owner.args);
-            if (child) visitBody(node, owner, context, child);
-          } else visitBody(node, owner, context, parent);
-          break;
-        case 'Filter':
-        case 'ReferenceLink':
-        case 'Include':
-          if (node.block) visitBody(node, owner, context, parent);
-          break;
+        owner.activeSlots.delete(name);
+        break;
       }
+      case 'Given': {
+        const name = node.name;
+        owner.namedBlockNames.add(name);
+        owner.cacheable = false;
+        if (owner.suppliedBlockNames.has(name))
+          visitBody(node, owner, context, parent);
+        break;
+      }
+      case 'Mixin': {
+        const name = node.name;
+        if (!node.call) {
+          if (noteWrites && !noteWrites.has(owner.scope)) {
+            noteWrites.set(owner.scope, owner.scope.bindings);
+            owner.scope.bindings = Object.create(owner.scope.bindings);
+          }
+          owner.scope.bindings[name] = {
+            declaration: node,
+            scope: owner.scope,
+          };
+          break;
+        }
+        const block = node.block;
+        if (!block) break;
+        owner.cacheable = false;
+        const callee = resolveMixinBinding(owner.scope, name);
+        if (
+          !callee ||
+          active.has(callee.declaration) ||
+          active.size >= MAX_MIXIN_DEPTH
+        )
+          break;
+        const args = bindMixinParameters(
+          callee.declaration,
+          node.args,
+          (name) => owner.args?.[name] ?? null,
+        );
+        const content = splitCallerBlock(block, context === 'image');
+        run(
+          callee,
+          slotFrame(localScope(callee.scope), args, owner, content),
+          context,
+          parent,
+        );
+        break;
+      }
+      case 'Footnotes':
+        if (context === 'document')
+          for (const definition of node.definitions) {
+            // A deferred note sees the same captured scopes as its helpers
+            // and caller yields. Isolate declarations in each scope it writes.
+            const previous = noteWrites;
+            noteWrites = new Map();
+            try {
+              visitBody(definition, owner, context, parent);
+            } finally {
+              for (const [scope, bindings] of noteWrites)
+                scope.bindings = bindings;
+              noteWrites = previous;
+            }
+          }
+        break;
+      case 'BlockComment':
+        if (node.buffer && context !== 'image')
+          visitBody(node, owner, 'comment', options.html);
+        break;
+      case 'ReferenceImage':
+        visitBody(
+          node,
+          owner,
+          context === 'comment' ? 'comment' : 'image',
+          context === 'image' ? parent : options.html,
+        );
+        break;
+      case 'Tag':
+      case 'InterpolatedTag':
+        if (context === 'image') {
+          owner.cacheable = false;
+          const child = options.element(node, parent, owner.args);
+          if (child) visitBody(node, owner, context, child);
+        } else visitBody(node, owner, context, parent);
+        break;
+      case 'Filter':
+      case 'ReferenceLink':
+      case 'Include':
+        if (node.block) visitBody(node, owner, context, parent);
+        break;
     }
-    run(binding, root, projection, element);
-    replay = true;
-  } while (repeat);
+  }
+  run(binding, root, projection, element);
   return {
     cacheable: root.cacheable,
     namedBlockNames: root.namedBlockNames,
-    usesNamedBlocks: root.namedBlockNames.size > 0,
     usesUnnamedBlock: root.usesUnnamedBlock,
   };
 }
@@ -488,14 +428,12 @@ function selectedParts(declaration, contributions) {
 }
 
 module.exports = {
-  MAX_MIXIN_DEPTH,
   validateMixinCall,
   bindMixinParameters,
   resolveRetainedInterpolation,
   inspectMixinSlots,
-  callerBlockNodes,
-  callerBlockOccurrences,
-  appendCallerContent,
+  splitCallerBlock,
+  discardedImageLabelTypes,
   createMixinScope,
   resolveMixinBinding,
   selectedParts,

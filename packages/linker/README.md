@@ -180,9 +180,7 @@ matching definition anywhere in the document raises `UNDEFINED_REFERENCE` /
 `UNDEFINED_FOOTNOTE`; because the namespace is document-wide, duplicate names
 collide across files (`DUPLICATE_REFERENCE` / `DUPLICATE_FOOTNOTE`), and only
 one `footnotes` block is allowed per document (`DUPLICATE_FOOTNOTES_BLOCK`).
-Running after the filterer is also what lets references, footnotes, and `toc`
-emitted by a `pugneum`-type filter (e.g. a `:table` cell) resolve against the
-document's blocks.
+Filters return text or HTML. Table cells are literal text.
 
 `textarea` retains ordinary inline processing, including in pipeless text.
 Its generated markup is text in the output control. A footnote reference there
@@ -229,6 +227,29 @@ text, attributes, reachable footnote bodies, and deferred reference URLs.
 Deferred footnote bodies capture the visible mixin declaration environment at
 registration. A helper declared while rendering one reached footnote is local
 to that evaluation, including declarations supplied through caller slots.
+
+A bare `block` receives only unnamed content. The linker reports
+`UNEXPECTED_NAMED_BLOCK` at a contribution that has no matching `block` or
+`given` in the callee. To forward a named slot, make both names explicit.
+
+```pugneum
+mixin card
+  h2
+    block title
+
+mixin article
+  +card
+    block title
+      block heading
+        | Untitled
+
++article
+  block heading
+    | Introduction
+```
+
+Here `article` accepts `heading` and supplies it to `card` as `title`.
+This renders `<h2>Introduction</h2>`.
 
 ## License
 

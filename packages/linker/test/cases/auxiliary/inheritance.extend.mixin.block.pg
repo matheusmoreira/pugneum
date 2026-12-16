@@ -1,6 +1,6 @@
 mixin article()
   article
-    block
+    block content
 
 html
   head

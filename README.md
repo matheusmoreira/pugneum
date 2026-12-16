@@ -1166,7 +1166,11 @@ Omitted slots use their defaults; the `attribution` and `title` slots above
 default to "Anonymous" and "Untitled".
 
 A mixin may use both an unnamed `block` and named blocks.
-Caller content not inside a named block fills the unnamed slot.
+A bare `block` accepts only unnamed caller content, in any slot order.
+Each `block name`, `append name` or `prepend name` must match a `block name`
+or `given name` in the mixin being called. An unknown name is a linker error.
+To forward a slot, nest the outer mixin's `block name` inside the named
+contribution to the inner call.
 
 At the call site, `block name` replaces the slot's default content.
 `append name` adds after it and `prepend name` adds before it,

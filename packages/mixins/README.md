@@ -159,7 +159,9 @@ include @pugneum-mixins/file-system.pg
 
 ### `+skip-link(target=main label='Skip to content')`
 
-Keyboard navigation link to an explicit target ID, without the leading `#`.
+Keyboard navigation link to a URL fragment. Pass the fragment without the
+leading `#`. The helper inserts it as written. For example, use
+`+skip-link(details:%7E:main)` for a target with `id="details:~:main"`.
 A rich `block label` overrides the scalar label. Place it before repeated page
 navigation. Keep it visible, or use CSS that reveals it on keyboard focus.
 The helper supplies `.skip-link`; your page supplies its styling and a

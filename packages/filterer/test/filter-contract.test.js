@@ -260,3 +260,37 @@ test('a plugin with its own filterer keeps its document after an outer failure',
   assert.equal(apply.sources(parent), undefined);
   assert.deepEqual(Reflect.ownKeys(sources), []);
 });
+
+test('filtering a tag fragment retains the generated frame in its containing tree', () => {
+  const source = 'main\n  :make';
+  for (const text of ['img(src=logo)', 'br invalid']) {
+    const root = parse(source);
+    const [tag] = root.nodes;
+    const sources = {[filename]: source};
+    assert.equal(apply(tag, {make: generate(text)}, {sources}), tag);
+    const key = tag.block.nodes[0].filename;
+    assert.equal(apply.sources(tag)[key], text);
+    assert.equal(Object.hasOwn(sources, key), false);
+    if (text === 'br invalid') {
+      assert.throws(() => render(tag), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        filename: key,
+        source: text,
+      });
+    } else {
+      assert.equal(images(root, [text]), '<main><img src="logo"></main>');
+      for (const overlay of [sources, {[key]: 'explicit frame'}]) {
+        const warnings = [];
+        link.resolve(link.assemble(root), {
+          filename,
+          warnings,
+          sources: overlay,
+        });
+        assert.deepEqual(
+          warnings.map((w) => [w.filename, w.source]),
+          [[key, overlay[key] ?? text]],
+        );
+      }
+    }
+  }
+});

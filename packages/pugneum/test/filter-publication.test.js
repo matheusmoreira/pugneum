@@ -308,3 +308,122 @@ test('a generated declaration keeps its source after a sibling is removed', () =
       assert.equal(filter.sources(doc)[a.filename], text);
     }
 });
+
+test('new declarations stay with their document when the generated block is flattened', () => {
+  const filename = 'host.pg';
+  const text = 'mixin card\n  img(src=logo)';
+  const filters = {
+    make: {type: 'pugneum', filter: () => text},
+    outer: {type: 'pugneum', filter: () => ':make'},
+  };
+  for (const prior of [false, true]) {
+    for (const invocation of [':make', ':outer']) {
+      const doc = prior ? generate('p Existing') : parseAt('');
+      doc.nodes.push(...parseAt(invocation).nodes);
+      filter(doc, filters);
+      // Replace only transparent generated wrappers, retaining each child.
+      while (doc.nodes.at(-1).type === 'Block') {
+        const wrapper = doc.nodes.pop();
+        doc.nodes.push(...wrapper.nodes);
+      }
+      const card = doc.nodes.at(-1);
+      assert.equal(filter.sources(doc)[card.filename], text);
+      const warnings = [];
+      link.resolve(doc, {filename, warnings});
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.source]),
+        [['PUGNEUM:UNUSED_MIXIN', text]],
+      );
+      doc.nodes.push(...parseAt('+card').nodes);
+      const called = [];
+      const resolved = link.resolve(doc, {filename, warnings: called});
+      assert.equal(
+        render(resolved),
+        (prior ? '<p>Existing</p>' : '') + '<img src="logo">',
+      );
+      assert.deepEqual(
+        called.map((w) => [w.code, w.source, w.line, w.column]),
+        [['PUGNEUM:IMG_WITHOUT_ALT', text, 2, 3]],
+      );
+    }
+  }
+});
+
+test('linking keeps authored inputs and generated output distinct as metadata keys', () => {
+  for (const sources of [{}, Object.freeze({'host.pg': ':make'})]) {
+    const doc = generate('p Example', sources);
+    const generated = filter.sources(doc);
+    doc.input = sources;
+    doc.output = generated;
+    doc.info = new Map([
+      [sources, 'input'],
+      [generated, 'generated'],
+    ]);
+    for (const stage of [link.assemble, link.resolve]) {
+      const copy = stage(doc, {sources});
+      assert.equal(copy.info.size, 2);
+      assert.equal(copy.info.get(copy.input), 'input');
+      assert.equal(copy.info.get(copy.output), 'generated');
+      assert.notEqual(copy.input, sources);
+      assert.equal(copy.output, filter.sources(copy));
+      assert.equal(Object.hasOwn(copy.input, doc.nodes[0].filename), false);
+    }
+    assert.deepEqual([...doc.info.keys()], [sources, generated]);
+  }
+});
+
+test('a nested render can reuse its callback filename without replacing generated text', () => {
+  const pg = require('../');
+  const filename = 'host.pg';
+  const output =
+    ':piece\n  p Nested\n:probe\nimg(src=x)\nmixin idle\n  p Unused';
+  for (const mode of ['facade', 'fresh', 'retained']) {
+    const sources = {};
+    const warnings = [];
+    let physical, next;
+    const filters = {
+      make: {type: 'pugneum', filter: () => output},
+      piece: {
+        type: 'html',
+        filter(body, attrs) {
+          physical = attrs.filename;
+          return pg.render(body, {filename: physical, sources, warnings: []});
+        },
+      },
+      probe: {
+        type: 'text',
+        filter(_, attrs, {invocation}) {
+          next = [attrs.filename, invocation.source];
+          return '';
+        },
+      },
+    };
+    let html;
+    if (mode === 'facade') {
+      html = pg.render(':make', {filename, sources, warnings, filters});
+    } else {
+      const doc = mode === 'retained' ? generate('p Prior') : parseAt('');
+      doc.nodes.push(...parseAt(':make').nodes);
+      filter(doc, filters, {sources});
+      const key = doc.nodes.at(-1).filename;
+      assert.equal(filter.sources(doc)[key], output);
+      assert.notEqual(key, physical);
+      html = render(link.resolve(doc, {filename, warnings}));
+    }
+    assert.equal(
+      html,
+      (mode === 'retained' ? '<p>Prior</p>' : '') +
+        '<p>Nested</p><img src="x">',
+    );
+    assert.equal(sources[physical], 'p Nested');
+    assert.notEqual(next[0], physical);
+    assert.equal(next[1], output);
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.filename, w.line, w.source]),
+      [
+        ['PUGNEUM:IMG_WITHOUT_ALT', next[0], 4, output],
+        ['PUGNEUM:UNUSED_MIXIN', next[0], 5, output],
+      ],
+    );
+  }
+});

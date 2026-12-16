@@ -114,6 +114,21 @@ describe('check mode', () => {
     assert.match(result.diagnostics[0].message, /#absent/);
   });
 
+  test('locates copied HTML diagnostics across mixed line endings', (t) => {
+    const p = project(t, {assets: [{from: 'static', to: '.'}]});
+    p.write('static/copy.html', '<p>Title</p>\r<img>\r\n <img>\n  <img>');
+    assert.deepEqual(
+      p
+        .build()
+        .diagnostics.map(({location}) => [location.line, location.column]),
+      [
+        [2, 1],
+        [3, 2],
+        [4, 3],
+      ],
+    );
+  });
+
   test('inspects relationships in copied and secondary generated HTML', (t) => {
     const p = project(t, {assets: [{from: 'static', to: '.'}]});
     p.write(

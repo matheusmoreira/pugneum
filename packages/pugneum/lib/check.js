@@ -185,8 +185,8 @@ module.exports = function checkSite({
       url,
     ).url;
     const lines = [0];
-    for (let i = 0; i < html.length; i++)
-      if (html[i] === '\n') lines.push(i + 1);
+    for (const ending of html.matchAll(/\r\n?|\n/g))
+      lines.push(ending.index + ending[0].length);
     const document = {
       name,
       html,

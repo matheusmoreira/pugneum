@@ -238,7 +238,7 @@ function loadWithOwnership(ast, options, ownsAst) {
       );
       ast = copy();
     }
-    return loadAST(ast, options, 0);
+    return loadAST(ast, options, 0, entryFilename);
   } catch (failure) {
     throw wrapInvalidAST(failure, options);
   }
@@ -258,7 +258,9 @@ function wrapInvalidAST(failure, options) {
   );
 }
 
-function loadAST(ast, options, depth) {
+function loadAST(ast, options, depth, filename = options.filename) {
+  const physical =
+    filename && sourceRegistry.hasPhysicalSource(options.sources, filename);
   const parents = [];
   return walk(
     ast,
@@ -513,12 +515,8 @@ function loadAST(ast, options, depth) {
       // including attributes and definitions that the walk does not visit.
       [Symbol.for('pugneum.collectValidatedObjects')]: {
         add(record, role) {
-          if (
-            role !== 'MixinParameter' &&
-            options.filename &&
-            options.source !== undefined
-          )
-            sourceRegistry.rememberPhysicalLocation(record, options.filename);
+          if (role !== 'MixinParameter' && physical)
+            sourceRegistry.rememberPhysicalLocation(record, filename);
         },
       },
       parents,

@@ -1831,13 +1831,18 @@ function applyFilters(ast, filters, options, context) {
           // file content, then b, then a (outermost), matching nested `:` order.
           const invocations = input.filters.map((record) => {
             const invocation = context.inputs.view(record);
-            return {
+            const dispatch = {
               name: invocation.name,
               attrs: invocation.attrs,
               filename: invocation.filename ?? input.filename,
               line: invocation.line ?? input.line,
               column: invocation.column ?? input.column,
             };
+            sourceRegistries.inheritGeneratedLocation(
+              invocation.filename == null ? node : record,
+              dispatch,
+            );
+            return dispatch;
           });
           for (const invocation of invocations)
             options[filterLocations].add(invocation, 'IncludeFilter', node);

@@ -56,7 +56,10 @@ and `verbatim` and installed `pugneum-filter-<name>` packages.
 `options.filterOptions[name]` overrides inline attributes. The compiler
 sets `attrs.filename` to the input file. The read-only `context.invocation`
 points to the filter in the template. `context.body`, when available,
-locates the input to a block filter.
+locates the input to a block filter or the generated text passed along an
+include chain. For changed input, use the generated filename, source and
+coordinates in `context.body`. For unchanged included text, use the
+physical file at `attrs.filename`.
 
 Chained includes such as `include:outer:inner example.txt` run from right
 to left. The innermost filter can declare `binary: true` for a Buffer.

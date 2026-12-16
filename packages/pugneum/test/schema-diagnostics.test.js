@@ -10,6 +10,45 @@ const filter = require('pugneum-filterer');
 const link = require('pugneum-linker');
 const pg = require('../');
 
+test('chained include diagnostics identify the actual filter input', () => {
+  const filename = '/virtual/page.pg';
+  const read = () => 'A & B ||| C';
+  for (const chain of ['table', 'table:verbatim', 'table:text']) {
+    const changed = chain === 'table:text';
+    assert.throws(
+      () => pg.render('include:' + chain + ' rows.txt', {filename, read}),
+      {
+        code: 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT',
+        filename: changed
+          ? '<filter table input from /virtual/page.pg:1:8>'
+          : '/virtual/rows.txt',
+        line: 1,
+        column: changed ? 11 : 7,
+        source: changed ? 'A &amp; B ||| C' : read(),
+      },
+    );
+  }
+  const code = '// region x\nlet a = 2;\n// endregion other';
+  const filters = {
+    prefix: {type: 'html', filter: (text) => 'one\ntwo\n' + text},
+  };
+  assert.throws(
+    () =>
+      pg.render('include:code(region=x):prefix x.js', {
+        filename,
+        read: () => code,
+        filters,
+      }),
+    {
+      code: 'PUGNEUM:INVALID_CODE_REGION',
+      filename: '<filter code input from /virtual/page.pg:1:8>',
+      line: 5,
+      column: 1,
+      source: 'one\ntwo\n' + code,
+    },
+  );
+});
+
 test('excessive depth after assembly or mixin expansion has a located diagnostic', () => {
   const chain = 'div: '.repeat(walk.MAX_AST_DEPTH / 4);
   const body = '  ' + chain + '| Body';

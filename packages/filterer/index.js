@@ -55,6 +55,18 @@ module.exports = function applyFilters(ast, filters, options = {}) {
     };
   }
 
+  function generatedBody(node, source) {
+    const {filename, line, column} = nodeLocation(node, options);
+    return Object.freeze({
+      filename: `<filter ${node.name} input from ${
+        filename || '<anonymous>'
+      }:${line}:${column}>`,
+      line: 1,
+      column: 1,
+      source,
+    });
+  }
+
   function include(node, depth) {
     const {file, filters: chain} = node;
     compilation.assertWithin(
@@ -64,20 +76,16 @@ module.exports = function applyFilters(ast, filters, options = {}) {
       'applying include filter chain',
     );
     const descriptors = chain.map(descriptor);
-    const inner = descriptors.at(-1);
-    let result = {
-      type: null,
-      value: inner.binary ? file.raw : normalizeTextNewlines(file.str),
-    };
+    const original = descriptors.at(-1).binary
+      ? file.raw
+      : normalizeTextNewlines(file.str);
+    let result = {type: null, value: original};
     for (let i = chain.length - 1; i >= 0; i--) {
       const resolved = descriptors[i];
-      result = invoke(
-        chain[i],
-        resolved,
-        valueFor(result, resolved.type),
-        undefined,
-        file.fullPath,
-      );
+      const input = valueFor(result, resolved.type);
+      const body =
+        input === original ? undefined : generatedBody(chain[i], input);
+      result = invoke(chain[i], resolved, input, body, file.fullPath);
     }
     return result;
   }
@@ -112,24 +120,7 @@ module.exports = function applyFilters(ast, filters, options = {}) {
       if (first) body = Object.freeze(nodeLocation(first, options));
     } else if (parts.length === 1 && input === parts[0].value)
       body = parts[0].origin;
-    if (!body && children.length) {
-      const {filename, line, column} = nodeLocation(node, options);
-      body = Object.freeze({
-        filename:
-          '<filter ' +
-          node.name +
-          ' input from ' +
-          (filename || '<anonymous>') +
-          ':' +
-          line +
-          ':' +
-          column +
-          '>',
-        line: 1,
-        column: 1,
-        source: input,
-      });
-    }
+    if (!body && children.length) body = generatedBody(node, input);
     return invoke(node, resolved, input, body);
   }
 

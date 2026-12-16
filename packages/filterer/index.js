@@ -1250,16 +1250,43 @@ function assertCanRetainSources(root, node, options) {
   );
 }
 
-function restoreSourceState(state) {
+// A callback can run another public pass on the same registry. Keep the
+// writer of each live key until its pass finishes, including when a deleted
+// name is reused for an independent registration.
+const pendingSourceWrites = new WeakMap();
+
+function rememberSourceWrite(target, entry) {
+  let writes = pendingSourceWrites.get(target);
+  if (!writes) pendingSourceWrites.set(target, (writes = new Map()));
+  writes.set(entry.identity, entry);
+  entry.targets.push(target);
+}
+
+function finishSourceWrites(state, rollback = false) {
   for (let index = state.entries.length - 1; index >= 0; index--) {
     const entry = state.entries[index];
-    if (!sourceRegistries.hasPhysicalSource(entry.sources, entry.identity))
-      Reflect.deleteProperty(entry.sources, entry.identity);
-    Reflect.deleteProperty(entry.origins, entry.identity);
-    sourceRegistries.forgetScalarInput(entry.sources, entry.identity);
-    sourceRegistries.rememberTerminal(entry.origins, entry.identity);
-    sourceRegistries.markChanged(entry.sources);
+    const {sources, identity} = entry;
+    for (const target of entry.targets) {
+      const writes = pendingSourceWrites.get(target);
+      if (writes?.get(identity) !== entry) continue;
+      writes.delete(identity);
+      if (!writes.size) pendingSourceWrites.delete(target);
+      if (!rollback) continue;
+      if (target === sources) {
+        if (!sourceRegistries.hasPhysicalSource(sources, identity))
+          Reflect.deleteProperty(sources, identity);
+        sourceRegistries.forgetScalarInput(sources, identity);
+      } else {
+        Reflect.deleteProperty(target, identity);
+        sourceRegistries.rememberTerminal(target, identity);
+      }
+    }
+    if (rollback) sourceRegistries.markChanged(sources);
   }
+}
+
+function restoreSourceState(state) {
+  finishSourceWrites(state, true);
   for (let index = state.originDescriptors.length - 1; index >= 0; index--) {
     const record = state.originDescriptors[index];
     // Another public filter pass can commit to this same registry from a
@@ -1542,6 +1569,11 @@ function registerGeneratedSource(result, name, invocation, options, state) {
   if (!descriptor || origins == null || !Object.isExtensible(origins)) {
     const previous = origins;
     origins = sourceRegistries.copyEntries(Object.create(null), previous);
+    // A copied origin still belongs to the pass that registered it, even
+    // when a nested pass made the copy and commits its own keys here.
+    for (const entry of pendingSourceWrites.get(previous)?.values() || [])
+      if (entry.sources === sources && Object.hasOwn(origins, entry.identity))
+        rememberSourceWrite(origins, entry);
     state.originDescriptors.push({
       sources,
       previous,
@@ -1575,7 +1607,10 @@ function registerGeneratedSource(result, name, invocation, options, state) {
     Object.prototype.hasOwnProperty.call(origins, identity) ||
     (retained && Object.hasOwn(retained, identity))
   );
-  state.entries.push({sources, origins, identity});
+  const entry = {sources, origins, identity, targets: []};
+  state.entries.push(entry);
+  rememberSourceWrite(sources, entry);
+  rememberSourceWrite(origins, entry);
   writeFilterField(sources, identity, result);
   // Identity retains the immediate invocation; warning ownership uses the
   // terminal authored source even through several generated filter levels.
@@ -2805,6 +2840,7 @@ function applyFilters(ast, filters, options, context) {
           if (!retain(node, key) && !Reflect.deleteProperty(node, key))
             throw new TypeError(`Cannot delete filter field '${key}'`);
       if (published) sourceRegistries.publishAuthoredInput(ast, published);
+      finishSourceWrites(context.sourceState);
     }
     return ast;
   } catch (failure) {

@@ -4413,3 +4413,80 @@ test('a private mixin body stays scoped when assembly combines its sources', () 
     parent = doc.nodes[0].nodes[0];
   }
 });
+
+test('a forwarding getter starts above the consumed invocation on a super read', () => {
+  for (const split of [true, false]) {
+    const doc = parseAt(':verbatim:text\n  A');
+    const inner = doc.nodes[0].block.nodes[0];
+    const receivers = [];
+    Object.setPrototypeOf(inner, {
+      get name() {
+        receivers.push(this);
+        return this.tagName;
+      },
+    });
+    if (split) filter(doc, {});
+    doc.nodes.push(...parseAt(':reuse').nodes);
+    const defaults = {
+      __proto__: inner,
+      get name() {
+        return super.name;
+      },
+    };
+    const [tag] = parseAt('p B').nodes;
+    delete tag.name;
+    const next = Object.assign(Object.create(defaults), tag, {tagName: 'em'});
+    filter(doc, {reuse: {type: 'syntax', filter: () => [next]}});
+    assert.equal(render(doc), 'A<em>B</em>');
+    assert.equal(receivers.length, 1);
+    assert.equal(receivers[0], next);
+  }
+});
+
+test('assignment to a reused invocation respects its inherited setter', () => {
+  for (const split of [true, false]) {
+    const doc = parseAt(':verbatim:text\n  A');
+    const inner = doc.nodes[0].block.nodes[0];
+    Object.setPrototypeOf(inner, {
+      get name() {
+        return this.tagName;
+      },
+      set name(value) {
+        this.tagName = value === 'p' ? 'strong' : value;
+      },
+    });
+    if (split) filter(doc, {});
+    doc.nodes.push(...parseAt(':reuse').nodes);
+    filter(doc, {
+      reuse: {
+        type: 'syntax',
+        filter: () => [Object.assign(inner, parseAt('p B').nodes[0])],
+      },
+    });
+    assert.equal(render(doc), 'A<strong>B</strong>');
+    assert.equal(inner.tagName, 'strong');
+    assert.equal(Object.hasOwn(inner, 'name'), false);
+  }
+});
+
+test('a missing optional block keeps a rebuilt filter mutable in place', () => {
+  for (const explicit of [true, false]) {
+    const doc = parseAt(':verbatim:text\n  A\n:reuse');
+    const inner = doc.nodes[0].block.nodes[0];
+    filter(doc, {
+      reuse: {
+        type: 'syntax',
+        filter() {
+          const fields = {type: 'Filter', name: 'again', attrs: []};
+          if (explicit) fields.block = undefined;
+          return [Object.assign(inner, fields)];
+        },
+      },
+      again: {type: 'text', filter: () => 'B'},
+    });
+    assert.equal(render(doc), 'AB');
+    assert.equal(doc.nodes[1].nodes[0], inner);
+    inner.val = 'C';
+    assert.equal(render(doc), 'AC');
+  }
+});

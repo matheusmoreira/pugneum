@@ -35,7 +35,7 @@ test('README publishes typed filter edges and cumulative limits', () => {
 
   assert.match(readme, /`options\.compilationLimits`/);
   assert.match(readme, /`options\.compilationContext`/);
-  assert.match(readme, /generated-filter cycle/);
+  assert.match(readme, /filterDepth/);
   assert.match(readme, /`text` result[\s\S]*escaped\s+exactly once/);
   assert.match(readme, /`html` result stays raw/);
 });

@@ -929,10 +929,9 @@ string. Chained include filters such as `include:outer:inner file.txt` run from
 right to left. If the innermost descriptor declares `binary: true`, it receives
 the exact file `Buffer`; every outer filter receives the preceding string
 result. Filter result types are preserved at every edge: `text` is escaped once
-when it crosses into `html`/structured output or reaches the document, while
+when it crosses into `html` output or reaches the document, while
 `html` stays raw unless a later `text` filter promises literal text. Repeated
-`text` stages do not double-escape. Ordinary block filters additionally support
-the `pugneum` output type.
+`text` stages do not double-escape. Block filters follow the same rules.
 
 Paths starting with `/` are resolved from `basedir`.
 Relative paths resolve from the including file's directory. They must remain
@@ -1009,21 +1008,17 @@ npm install pugneum-filter-highlight.js pugneum-filter-prismjs pugneum-filter-ta
 ```
 
 Register custom filters with the `filters` option. Every callback returns a
-string. Choose `text` for literal text, `html` for ready-to-insert markup or
-`pugneum` for template source that the compiler will parse. For example, this
-block filter inserts a heading that participates in document resolution.
+string. Choose `text` for literal text, `html` for trusted markup.
+Filter results are final content. The compiler never parses them as templates.
+For example, this block filter inserts a heading.
 
 ```js
 const pugneum = require('pugneum');
 const filters = {
-  heading: {type: 'pugneum', filter: () => 'h2 Notes'},
+  heading: {type: 'html', filter: () => '<h2>Notes</h2>'},
 };
 pugneum.render(':heading', {filters}); // '<h2>Notes</h2>'
 ```
-
-The former `syntax` type is no longer supported. Replace AST array results
-with `pugneum` strings or transform the document between compiler stages.
-The compiler keeps generated source text with the document for diagnostics.
 
 The [code filter](https://github.com/matheusmoreira/pugneum/tree/master/packages/filter/code) adds complete `pre`/`code` wrappers
 and theme classes, with optional `title`, `caption`, `lines`, `region`,
@@ -1367,7 +1362,7 @@ The following options apply to `render` and `renderFile`:
 | `filename` | | Entry source path, used for diagnostics and required by the default resolver for relative includes and extends; `renderFile` sets it automatically |
 | `basedir` | Entry file directory for relative paths | Explicit confinement root for absolute and relative filesystem includes/extends; required for absolute paths |
 | `allowUncontainedPathsForTrustedInput` | `false` | Explicitly disable the inferred entry-directory boundary for trusted templates and resolver results; cannot be combined with `basedir` |
-| `filters` | | Object mapping filter names to filter objects `{type, filter}`, where `type` is `text`, `html` or `pugneum` and `filter(input, attrs, context)` returns a string |
+| `filters` | | Object mapping filter names to filter objects `{type, filter}`, where `type` is `text` or `html` and `filter(input, attrs, context)` returns a string |
 | `filterOptions` | | Per-filter options object, keyed by filter name |
 | `resolve` | Default filesystem/package resolver | Synchronous hook `(requestedPath, includingFilename, options) => resolvedPath` for dependency resolution |
 | `read` | `fs.readFileSync` | Synchronous hook `(resolvedPath, options) => Buffer \| Uint8Array \| string` for dependency reads |
@@ -1457,10 +1452,6 @@ For a multi-page build, `createWarningCollector()` returns a mutable array that
 keeps only the first occurrence of each warning identity as records are pushed.
 It can be passed as `warnings` and later to `emitWarnings`, avoiding retention
 of duplicate formatted diagnostics while preserving first-seen order.
-
-A filter pass delivers warnings from generated text in order when it ends,
-even on failure. A nested render can deliver its warnings first. The
-compiler charges each warning against the diagnostics limit when it occurs.
 
 Compiler warnings currently use these codes:
 

@@ -352,9 +352,6 @@ function cohortResolutions() {
     localResolution('pugneum-linker', 'pugneum-renderer'),
     localResolution('pugneum-linker', 'pugneum-walker'),
     localResolution('pugneum-filterer', 'pugneum-error'),
-    localResolution('pugneum-filterer', 'pugneum-lexer'),
-    localResolution('pugneum-filterer', 'pugneum-parser'),
-    localResolution('pugneum-filterer', 'pugneum-renderer'),
     localResolution('pugneum-filterer', 'pugneum-walker'),
     localResolution('pugneum-renderer', 'pugneum-error'),
     localResolution('pugneum-renderer', 'pugneum-walker'),
@@ -373,8 +370,6 @@ function cohortResolutions() {
     localResolution('pugneum-filter-prismjs', 'pugneum-filterer'),
     localResolution('pugneum-filter-table', 'pugneum-filterer'),
     localResolution('pugneum-filter-table', 'pugneum-error'),
-    localResolution('pugneum-filter-table', 'pugneum-lexer'),
-    localResolution('pugneum-filter-table', 'pugneum-parser'),
   ];
 }
 
@@ -495,16 +490,10 @@ function scenarios(tarballs) {
       dependencies: {
         'pugneum-error': localSpec(tarballs, 'pugneum-error'),
         'pugneum-filterer': localSpec(tarballs, 'pugneum-filterer'),
-        'pugneum-lexer': localSpec(tarballs, 'pugneum-lexer'),
-        'pugneum-parser': localSpec(tarballs, 'pugneum-parser'),
-        'pugneum-renderer': localSpec(tarballs, 'pugneum-renderer'),
         'pugneum-walker': localSpec(tarballs, 'pugneum-walker'),
       },
       resolutions: [
         localResolution('pugneum-filterer', 'pugneum-error'),
-        localResolution('pugneum-filterer', 'pugneum-lexer'),
-        localResolution('pugneum-filterer', 'pugneum-parser'),
-        localResolution('pugneum-filterer', 'pugneum-renderer'),
         localResolution('pugneum-filterer', 'pugneum-walker'),
       ],
     },
@@ -559,19 +548,11 @@ function scenarios(tarballs) {
       // helper dependencies that could conceal a missing runtime declaration.
       overrides: localDependencies(tarballs, [
         'pugneum-error',
-        'pugneum-lexer',
-        'pugneum-parser',
-        'pugneum-renderer',
         'pugneum-walker',
       ]),
       resolutions: [
         localResolution('pugneum-filter-table', 'pugneum-error'),
-        localResolution('pugneum-filter-table', 'pugneum-lexer'),
-        localResolution('pugneum-filter-table', 'pugneum-parser'),
         localResolution('pugneum-filter-table', 'pugneum-filterer'),
-        localResolution('pugneum-parser', 'pugneum-lexer'),
-        localResolution('pugneum-filterer', 'pugneum-parser'),
-        localResolution('pugneum-filterer', 'pugneum-renderer'),
         localResolution('pugneum-filterer', 'pugneum-walker'),
       ],
     },

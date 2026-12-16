@@ -44,7 +44,7 @@ source string
   → renderer   generates HTML string from final AST
 ```
 
-Orchestrated in `packages/pugneum/lib/compile.js`: the shared entry compiler runs the entire pipeline for strings, files, and directory builds. `packages/pugneum/index.js` exposes the public render functions, `createWarningCollector`, and `emitWarnings`. Warning deduplication uses the private `warningKey` helper. Resolution deliberately happens after filtering so Pugneum-producing filters participate in the document-global reference, footnote, and TOC pass.
+Orchestrated in `packages/pugneum/lib/compile.js`: the shared entry compiler runs the entire pipeline for strings, files, and directory builds. `packages/pugneum/index.js` exposes the public render functions, `createWarningCollector`, and `emitWarnings`. Warning deduplication uses the private `warningKey` helper. Stages consume the input tree once. Only the entry compiler and loader parse source. Discard failed trees and rebuild from input.
 
 Cross-cutting packages:
 - **walker** — depth-first AST traversal with before/after hooks, used by loader, linker, and filterer
@@ -53,9 +53,8 @@ Cross-cutting packages:
 Filter plugins (`packages/filter/`) are dynamically loaded by naming convention (`pugneum-filter-*`). Every filter must declare `exports.type` as one of:
 - `text` — plain text output, HTML-escaped by the filterer
 - `html` — raw HTML output, passed through as-is (used by prismjs, highlight.js, verbatim)
-- `pugneum` — Pugneum source output, re-lexed/re-parsed into AST nodes (used by table filter; enables inline shorthands in filter output)
 
-All callbacks return strings. Filters used with `include:filter` are restricted to `text` and `html` types. Generated source text belongs to the filtered document. Keep caller-provided source maps free of generated writes and use the document’s retained sources for later diagnostics.
+All callbacks return strings. Block and include filters use the same two types. The table filter escapes literal cells and emits HTML.
 
 ## Testing
 

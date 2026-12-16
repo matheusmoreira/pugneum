@@ -305,16 +305,10 @@ test('outer stored element IDs remain live while foreign elements keep their nam
 
 test('TOC labels project raw HTML without duplicating heading markup', () => {
   const markup = '<a id="learn" href="/more">More &amp; less</a>';
-  for (const body of [
-    ':verbatim\n    ' + markup,
-    '| ' + markup,
-    ':html',
-    ':generated',
-  ]) {
+  for (const body of [':verbatim\n    ' + markup, '| ' + markup, ':html']) {
     const result = compile('toc\nh2#topic\n  ' + body, {
       filters: {
         html: {type: 'html', filter: () => markup},
-        generated: {type: 'pugneum', filter: () => '| ' + markup},
       },
     });
     assert.deepEqual(tocEntries(result.document), [['#topic', 'More & less']]);
@@ -331,15 +325,14 @@ test('TOC labels project raw HTML without duplicating heading markup', () => {
 });
 
 test('TOC raw HTML projection preserves split markup, entities and stored content', () => {
-  const result = compile('toc\nh2#topic\n  :split', {
-    filters: {
-      split: {
-        type: 'pugneum',
-        filter: () => '| <a id="learn" href="/more">Mo\nspan re\n|  &am\n:tail',
+  const result = compile(
+    'toc\nh2#topic\n  | <a id="learn" href="/more">Mo\n  span re\n  |  &am\n  :tail',
+    {
+      filters: {
+        tail: {type: 'html', filter: () => 'p; less</a>'},
       },
-      tail: {type: 'html', filter: () => 'p; less</a>'},
     },
-  });
+  );
   assert.deepEqual(tocEntries(result.document), [['#topic', 'More & less']]);
   assert.equal(tags(result.document, 'a').length, 2);
   for (const body of [
@@ -441,17 +434,9 @@ test('reference alternatives join visible footnote lines before TOC extraction',
       }
       const tree = parse(lex(prefix + 'h2#a'));
       tree.nodes.at(-1).block.nodes.push(image());
-      const staged = parseDocument(render(link.resolve(tree)));
-      const filtered = filter(parse(lex(prefix + ':heading')), {
-        heading: {type: 'pugneum', filter: () => 'h2#a ![r]'},
-      });
-      const heading = filtered.nodes.at(-1).nodes[0];
-      heading.block.nodes[0] = image();
-      const generated = parseDocument(render(link.resolve(filtered)));
-      for (const document of [staged, generated]) {
-        assert.equal(tags(document, 'img')[0].attribs.alt, expected);
-        assert.deepEqual(tocEntries(document), [['#a', expected]]);
-      }
+      const document = parseDocument(render(link.resolve(tree)));
+      assert.equal(tags(document, 'img')[0].attribs.alt, expected);
+      assert.deepEqual(tocEntries(document), [['#a', expected]]);
     }
   }
 });
@@ -717,31 +702,24 @@ test('static InterpolatedTag elements share Tag document semantics', () => {
     expected.warnings.map((w) => w.code),
     ['PUGNEUM:DUPLICATE_ID', 'PUGNEUM:IMG_WITHOUT_ALT'],
   );
-  for (const input of [
-    parse(lex(source)),
-    filter(parse(lex(':static')), {
-      static: {type: 'pugneum', filter: () => source},
-    }),
-  ]) {
-    const ast = walk(input, (node, replace) => {
-      if (node.type === 'Tag') {
-        const {name, ...fields} = node;
-        replace.revisit({...fields, type: 'InterpolatedTag', expr: name});
-      }
-    });
-    const warnings = [];
-    const resolved = link.resolve(ast, {warnings});
-    let preserved = 0;
-    walk(resolved, (node) => {
-      if (node.type === 'InterpolatedTag') preserved++;
-    });
-    assert.equal(preserved, 8);
-    assert.equal(render(resolved), expected.html);
-    assert.deepEqual(
-      warnings.map((w) => w.code),
-      expected.warnings.map((w) => w.code),
-    );
-  }
+  const ast = walk(parse(lex(source)), (node, replace) => {
+    if (node.type === 'Tag') {
+      const {name, ...fields} = node;
+      replace.revisit({...fields, type: 'InterpolatedTag', expr: name});
+    }
+  });
+  const warnings = [];
+  const resolved = link.resolve(ast, {warnings});
+  let preserved = 0;
+  walk(resolved, (node) => {
+    if (node.type === 'InterpolatedTag') preserved++;
+  });
+  assert.equal(preserved, 8);
+  assert.equal(render(resolved), expected.html);
+  assert.deepEqual(
+    warnings.map((w) => w.code),
+    expected.warnings.map((w) => w.code),
+  );
   assert.deepEqual(tocEntries(expected.document), [
     ['#heading', 'Text <literal> &amp;'],
   ]);

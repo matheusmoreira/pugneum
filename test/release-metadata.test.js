@@ -93,15 +93,15 @@ const expectedReleaseManifests = Object.freeze({
     files: ['index.js', 'escape-text.js'],
     dependencies: {
       'pugneum-error': '^3.0.0',
-      'pugneum-lexer': '^2.0.0',
-      'pugneum-parser': '^2.0.0',
-      'pugneum-renderer': '^2.0.0',
       'pugneum-walker': '^3.0.0',
     },
     devDependencies: {
       'pugneum-filter-highlight.js': '^2.0.0',
+      'pugneum-lexer': '^2.0.0',
       'pugneum-linker': '^2.0.0',
       'pugneum-loader': '^3.0.0',
+      'pugneum-parser': '^2.0.0',
+      'pugneum-renderer': '^2.0.0',
     },
   },
   'packages/renderer': {

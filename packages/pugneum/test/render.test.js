@@ -993,50 +993,6 @@ describe('filter option validation', () => {
 });
 
 describe('public custom filters', () => {
-  it('runs generated structure before document-wide resolution', () => {
-    var filters = {
-      generated: {
-        type: 'pugneum',
-        filter() {
-          return 'p @[documentation]';
-        },
-      },
-    };
-    var html = pg.render(
-      'references\n  documentation /docs\n\n:generated\n  ignored',
-      {filters, warnings: []},
-    );
-
-    assert.strictEqual(html, '<p><a href="/docs">documentation</a></p>');
-  });
-
-  it('retains entry ownership for warnings from generated structure', () => {
-    var warnings = [];
-    var filters = {
-      generated: {
-        type: 'pugneum',
-        filter() {
-          return 'mixin unused\n  p hidden\np visible';
-        },
-      },
-    };
-
-    assert.strictEqual(
-      pg.render(':generated\n  ignored', {
-        filename: 'generated-warning.pg',
-        filters,
-        warnings,
-      }),
-      '<p>visible</p>',
-    );
-    assert.strictEqual(warnings.length, 1);
-    assert.strictEqual(warnings[0].code, 'PUGNEUM:UNUSED_MIXIN');
-    assert.match(
-      warnings[0].filename,
-      /^<filter generated output #1 from generated-warning\.pg:1:1>$/,
-    );
-  });
-
   it('keeps scalar entry source on filename-less linker diagnostics', () => {
     var source = 'p before\np @[missing-entry]\np after';
 
@@ -1061,7 +1017,6 @@ describe('mixin-scoped fragments', () => {
       fragment: 'p Hello #{name}',
       inline: 'mixin greeting(name)\n  p Hello #{name}\n+greeting(World)',
       include: 'mixin greeting(name)\n  include partial.pg\n+greeting(World)',
-      filter: 'mixin greeting(name)\n  :emit\n+greeting(World)',
       expected: '<p>Hello World</p>',
     },
     {
@@ -1069,7 +1024,6 @@ describe('mixin-scoped fragments', () => {
       fragment: 'block',
       inline: 'mixin wrapper()\n  block\n+wrapper()\n  p Body',
       include: 'mixin wrapper()\n  include partial.pg\n+wrapper()\n  p Body',
-      filter: 'mixin wrapper()\n  :emit\n+wrapper()\n  p Body',
       expected: '<p>Body</p>',
     },
     {
@@ -1079,55 +1033,35 @@ describe('mixin-scoped fragments', () => {
         'mixin card()\n  given header\n    p supplied\n+card()\n  block header\n    p Header',
       include:
         'mixin card()\n  include partial.pg\n+card()\n  block header\n    p Header',
-      filter: 'mixin card()\n  :emit\n+card()\n  block header\n    p Header',
       expected: '<p>supplied</p>',
     },
   ];
 
   for (const example of cases) {
-    it(
-      example.name + ' behaves identically inline, included, and filtered',
-      () => {
-        var includeOptions = {
-          filename: '/virtual/entry.pg',
-          warnings: [],
-          resolve() {
-            return '/virtual/partial.pg';
-          },
-          canonicalize(filename) {
-            return filename;
-          },
-          read() {
-            return Buffer.from(example.fragment);
-          },
-        };
-        var filterOptions = {
-          filename: '/virtual/entry.pg',
-          warnings: [],
-          filters: {
-            emit: {
-              type: 'pugneum',
-              filter() {
-                return example.fragment;
-              },
-            },
-          },
-        };
+    it(example.name + ' behaves identically inline and included', () => {
+      var includeOptions = {
+        filename: '/virtual/entry.pg',
+        warnings: [],
+        resolve() {
+          return '/virtual/partial.pg';
+        },
+        canonicalize(filename) {
+          return filename;
+        },
+        read() {
+          return Buffer.from(example.fragment);
+        },
+      };
 
-        assert.strictEqual(
-          pg.render(example.inline, {warnings: []}),
-          example.expected,
-        );
-        assert.strictEqual(
-          pg.render(example.include, includeOptions),
-          example.expected,
-        );
-        assert.strictEqual(
-          pg.render(example.filter, filterOptions),
-          example.expected,
-        );
-      },
-    );
+      assert.strictEqual(
+        pg.render(example.inline, {warnings: []}),
+        example.expected,
+      );
+      assert.strictEqual(
+        pg.render(example.include, includeOptions),
+        example.expected,
+      );
+    });
   }
 });
 

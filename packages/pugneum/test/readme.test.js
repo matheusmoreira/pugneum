@@ -227,7 +227,7 @@ describe('README examples', () => {
     }
   });
 
-  test('the documented Pugneum filter renders its heading', () => {
+  test('the documented HTML filter renders its heading', () => {
     const example = javascriptExamples.find(
       ({heading}) => heading === 'Filters',
     );

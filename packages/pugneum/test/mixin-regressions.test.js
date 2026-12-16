@@ -550,7 +550,7 @@ test('the shipped figure forwards a wrapper caption in its caller scope', () => 
   );
 });
 
-test('included and filter-generated Blocks preserve named caller contributions', () => {
+test('included Blocks preserve named caller contributions', () => {
   for (const mixed of [false, true]) {
     const declaration =
       'mixin card\n  given title\n    header\n      block title\n        | D\n' +
@@ -599,16 +599,6 @@ test('included and filter-generated Blocks preserve named caller contributions',
         expected,
       );
     }
-    assert.equal(
-      pg.render(declaration + '+card\n  :contributions\n    ignored', {
-        filename: 'filters.pg',
-        warnings: [],
-        filters: {
-          contributions: {type: 'pugneum', filter: () => fragment},
-        },
-      }),
-      expected,
-    );
   }
 });
 

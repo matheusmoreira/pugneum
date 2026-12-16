@@ -1453,6 +1453,173 @@ test('a failed outer pass preserves independently committed source origins', () 
   }
 });
 
+test('a generated parse failure leaves retry warning filenames unchanged', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const sources = {};
+  const doc = parseSource(':a\n:b', {filename: 'host.pg'});
+  const first = '<filter a output #1 from host.pg:1:1>';
+  const second = '<filter b output #2 from host.pg:2:1>';
+  let output = 'p *(oops';
+  const filters = {
+    a: {type: 'pugneum', filter: () => 'img(src=a)'},
+    b: {
+      type: 'pugneum',
+      filter() {
+        Object.preventExtensions(sources[origins]);
+        return output;
+      },
+    },
+  };
+  const run = () => applyFilters(doc, filters, {sources});
+  assert.throws(run, {
+    code: 'PUGNEUM:NO_END_BRACKET',
+    filename: second,
+    source: output,
+  });
+  const remaining = Reflect.ownKeys(sources);
+  output = 'img(src=b)';
+  run();
+  const warnings = [];
+  link.resolve(doc, {warnings});
+  assert.deepEqual(
+    warnings.map(({code, filename, source}) => [code, filename, source]),
+    [
+      ['PUGNEUM:IMG_WITHOUT_ALT', first, 'img(src=a)'],
+      ['PUGNEUM:IMG_WITHOUT_ALT', second, output],
+    ],
+  );
+  assert.deepEqual(remaining, []);
+});
+
+test('failed publication restores a replaced origin table and its aliases', () => {
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const sources = {};
+  const options = {filename: 'host.pg', sources};
+  const generate = {type: 'pugneum', filter: () => 'p Generated'};
+  applyFilters(parseSource(':generate', options), {generate}, options);
+  const table = sources[origins];
+  const prior = Object.getOwnPropertyDescriptors(sources);
+  const priorOrigins = Object.getOwnPropertyDescriptors(table);
+  const doc = parseSource(':a\n:b', options);
+  const [a] = doc.nodes;
+  Object.defineProperty(a, 'pinned', {value: table});
+  const before = Object.getOwnPropertyDescriptors(a);
+  const filters = {
+    a: generate,
+    b: {
+      type: 'pugneum',
+      filter() {
+        Object.preventExtensions(table);
+        return 'p More';
+      },
+    },
+  };
+  const run = () => applyFilters(doc, filters, options);
+  assert.throws(run, {
+    code: 'PUGNEUM:INVALID_AST',
+    message: /Cannot remap a retained source reference in place/,
+  });
+  assert.equal(applyFilters.sources(doc), undefined);
+  assert.deepEqual(Object.getOwnPropertyDescriptors(a), before);
+  assert.equal(sources[origins], table);
+  assert.deepEqual(Object.getOwnPropertyDescriptors(sources), prior);
+  assert.deepEqual(Object.getOwnPropertyDescriptors(table), priorOrigins);
+  doc.nodes[0] = parseSource(':a', options).nodes[0];
+  run();
+  assert.equal(doc.nodes[0].filename, '<filter a output #1 from host.pg:1:1>');
+});
+
+for (const copy of ['the outer pass', 'the inner pass', 'both passes']) {
+  test(`outer rollback removes pending origins copied by ${copy}`, () => {
+    const origins = Symbol.for('pugneum.generatedSourceOrigins');
+    const sources = {};
+    const outer = parseSource(':a\n:b\n:fail', {filename: 'outer.pg'});
+    const inner = parseSource(':keep', {filename: 'inner.pg'});
+    const keep = {type: 'pugneum', filter: () => 'p Kept'};
+    const failure = Error('outer failed');
+    let first, second;
+    const filters = {
+      a: {type: 'pugneum', filter: () => 'p First'},
+      b: {
+        type: 'pugneum',
+        filter() {
+          first = sources[origins];
+          if (copy !== 'the inner pass') Object.preventExtensions(first);
+          return 'p Second';
+        },
+      },
+      fail: {
+        type: 'text',
+        filter() {
+          second = sources[origins];
+          if (copy !== 'the outer pass') Object.preventExtensions(second);
+          applyFilters(inner, {keep}, {sources});
+          throw failure;
+        },
+      },
+    };
+    const run = () => applyFilters(outer, filters, {sources});
+    assert.throws(run, {code: 'PUGNEUM:FILTER_ERROR', cause: failure});
+    const key = inner.nodes[0].filename;
+    assert.equal(applyFilters.sources(inner), sources);
+    assert.deepEqual({...sources}, {[key]: 'p Kept'});
+    assert.deepEqual({...sources[origins]}, {[key]: 'inner.pg'});
+    for (const table of [first, second])
+      if (table !== sources[origins])
+        assert.deepEqual(Reflect.ownKeys(table), []);
+    filters.fail.filter = () => '';
+    run();
+    assert.equal(
+      outer.nodes[0].filename,
+      '<filter a output #1 from outer.pg:1:1>',
+    );
+    assert.equal(sources[origins][key], 'inner.pg');
+  });
+}
+
+test('rollback keeps a physical source written over a copied origin', () => {
+  const load = require('pugneum-loader');
+  const origins = Symbol.for('pugneum.generatedSourceOrigins');
+  const sources = {};
+  const doc = parseSource(':a\n:b\n:fail', {filename: 'host.pg'});
+  const failure = Error('later callback');
+  let filename, copy;
+  const filters = {
+    a: {type: 'pugneum', filter: () => 'p First'},
+    b: {
+      type: 'pugneum',
+      filter() {
+        Object.preventExtensions(sources[origins]);
+        return 'p Second';
+      },
+    },
+    fail: {
+      type: 'text',
+      filter() {
+        filename = doc.nodes[0].filename;
+        copy = sources[origins];
+        const source = 'p Physical';
+        load(parseSource(source, {filename}), {
+          filename,
+          source,
+          sources,
+          lex: require('pugneum-lexer'),
+          parse: require('pugneum-parser'),
+          canonicalize: (name) => name,
+        });
+        throw failure;
+      },
+    },
+  };
+  assert.throws(() => applyFilters(doc, filters, {sources}), {
+    code: 'PUGNEUM:FILTER_ERROR',
+    cause: failure,
+  });
+  assert.equal(sources[filename], 'p Physical');
+  assert.deepEqual(Reflect.ownKeys(copy), []);
+  assert.ok(!Object.hasOwn(sources, origins));
+});
+
 test('a new source registry requires a publishable root carrier before the callback', () => {
   const options = {filename: 'entry.pg', source: 'p entry\n:generated'};
   const ast = parseSource(options.source, options);

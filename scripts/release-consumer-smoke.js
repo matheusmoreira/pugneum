@@ -94,7 +94,6 @@ function tag(name, children, filename) {
     type: 'Tag',
     name,
     attrs: [],
-    attributeBlocks: [],
     block: block(children || [], filename),
     line: 1,
     column: 1,

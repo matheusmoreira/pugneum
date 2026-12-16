@@ -30,7 +30,6 @@ exports[`no unnecessary blocks should be added 1`] = `
         "line": 2
       },
       "attrs": [],
-      "attributeBlocks": [],
       "line": 2,
       "column": 1
     }

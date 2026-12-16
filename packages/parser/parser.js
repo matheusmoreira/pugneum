@@ -639,8 +639,6 @@ class Parser {
       args: args,
       block: this.emptyBlock(tok.loc.start.line),
       call: true,
-      attrs: [],
-      attributeBlocks: [],
     });
 
     // A call expands into a fragment, which has no attribute target.
@@ -760,7 +758,6 @@ class Parser {
       [interpolated ? 'expr' : 'name']: name,
       block: this.emptyBlock(head.loc.start.line),
       attrs: [],
-      attributeBlocks: [],
     });
 
     let seenAttrs = false;

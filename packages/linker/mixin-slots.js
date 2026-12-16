@@ -34,7 +34,7 @@ function resolveMixinBinding(scope, name, noteBindings) {
 }
 
 function validateMixinCall(mixin, declared, callStack, fail) {
-  if (mixin.attrs?.length || mixin.attributeBlocks?.length) {
+  if (mixin.attrs?.length) {
     fail(
       'UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
       `Attributes on a call to mixin '${mixin.name}' are not supported; ` +

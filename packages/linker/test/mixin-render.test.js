@@ -374,40 +374,16 @@ describe('mixin errors', () => {
     );
   });
 
-  test('class shorthand on a mixin call throws UNSUPPORTED_MIXIN_CALL_ATTRIBUTES', () => {
-    // +box.highlight — the .highlight is parsed onto the call's attrs and must
-    // not be silently dropped.
-    var declaration = mixinDef('box', [], [tag('div', [], [])]);
-    var call = mixinCall('box', [], null, {
-      attrs: [attr('class', 'highlight', 2)],
-    });
-    assert.throws(
-      () => render(block([declaration, call])),
-      (err) => err.code === 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
-    );
-  });
-
-  test('id shorthand on a mixin call throws UNSUPPORTED_MIXIN_CALL_ATTRIBUTES', () => {
-    // +box#main
-    var declaration = mixinDef('box', [], [tag('div', [], [])]);
-    var call = mixinCall('box', [], null, {
-      attrs: [attr('id', 'main', 2)],
-    });
-    assert.throws(
-      () => render(block([declaration, call])),
-      (err) => err.code === 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
-    );
-  });
-
-  test('attributeBlocks on a mixin call throws UNSUPPORTED_MIXIN_CALL_ATTRIBUTES', () => {
-    var declaration = mixinDef('box', [], [tag('div', [], [])]);
-    var call = mixinCall('box', [], null, {
-      attributeBlocks: [{}],
-    });
-    assert.throws(
-      () => render(block([declaration, call])),
-      (err) => err.code === 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
-    );
+  test('rejects attributes on hand-built mixin calls', () => {
+    for (const name of ['class', 'id']) {
+      const declaration = mixinDef('box', [], [tag('div', [], [])]);
+      const call = mixinCall('box', [], null, {
+        attrs: [attr(name, 'highlight', 2)],
+      });
+      assert.throws(() => render(block([declaration, call])), {
+        code: 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
+      });
+    }
   });
 
   test('plain mixin call with no shorthand attributes still renders', () => {

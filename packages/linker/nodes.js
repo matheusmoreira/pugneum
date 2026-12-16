@@ -149,7 +149,6 @@ function tag(origin, properties) {
         ? block(origin, properties.nodes || [])
         : properties.block,
     attrs: properties.attrs || [],
-    attributeBlocks: [],
   };
   if (properties.selfClosing !== undefined) {
     result.selfClosing = properties.selfClosing;
@@ -209,7 +208,6 @@ function copySyntax(root, compilation, location, detail, defer) {
       for (const key of Object.keys(value)) {
         if (syntaxFields.has(key)) out[key] = value[key];
         else if (childFields.has(key)) out[key] = copy(value[key], expanding);
-        else if (key === 'attributeBlocks') out[key] = value[key]?.slice();
       }
       if (value.type === 'FileReference') {
         if (value.raw) {

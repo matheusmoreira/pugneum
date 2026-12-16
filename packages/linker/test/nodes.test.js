@@ -44,7 +44,6 @@ test('generated-node builders own the canonical parser-compatible shape', () => 
         filename: 'generated.pg',
       },
     ],
-    attributeBlocks: [],
     line: 7,
     column: 11,
     filename: 'generated.pg',

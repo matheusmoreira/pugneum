@@ -29,8 +29,7 @@ exports[`cases from pugneum sources > include-extends-from-root.pg 1`] = `
                           }
                         ]
                       },
-                      "attrs": [],
-                      "attributeBlocks": []
+                      "attrs": []
                     },
                     {
                       "type": "Block",
@@ -38,8 +37,7 @@ exports[`cases from pugneum sources > include-extends-from-root.pg 1`] = `
                     }
                   ]
                 },
-                "attrs": [],
-                "attributeBlocks": []
+                "attrs": []
               },
               {
                 "type": "Tag",
@@ -65,8 +63,7 @@ exports[`cases from pugneum sources > include-extends-from-root.pg 1`] = `
                                   }
                                 ]
                               },
-                              "attrs": [],
-                              "attributeBlocks": []
+                              "attrs": []
                             }
                           ]
                         }
@@ -74,13 +71,11 @@ exports[`cases from pugneum sources > include-extends-from-root.pg 1`] = `
                     }
                   ]
                 },
-                "attrs": [],
-                "attributeBlocks": []
+                "attrs": []
               }
             ]
           },
-          "attrs": [],
-          "attributeBlocks": []
+          "attrs": []
         }
       ]
     }
@@ -110,8 +105,7 @@ exports[`cases from pugneum sources > include-extends-of-common-template.pg 1`] 
                   }
                 ]
               },
-              "attrs": [],
-              "attributeBlocks": []
+              "attrs": []
             }
           ]
         }
@@ -135,8 +129,7 @@ exports[`cases from pugneum sources > include-extends-of-common-template.pg 1`] 
                   }
                 ]
               },
-              "attrs": [],
-              "attributeBlocks": []
+              "attrs": []
             }
           ]
         }
@@ -177,8 +170,7 @@ exports[`cases from pugneum sources > include-extends-relative.pg 1`] = `
                           }
                         ]
                       },
-                      "attrs": [],
-                      "attributeBlocks": []
+                      "attrs": []
                     },
                     {
                       "type": "Block",
@@ -186,8 +178,7 @@ exports[`cases from pugneum sources > include-extends-relative.pg 1`] = `
                     }
                   ]
                 },
-                "attrs": [],
-                "attributeBlocks": []
+                "attrs": []
               },
               {
                 "type": "Tag",
@@ -213,8 +204,7 @@ exports[`cases from pugneum sources > include-extends-relative.pg 1`] = `
                                   }
                                 ]
                               },
-                              "attrs": [],
-                              "attributeBlocks": []
+                              "attrs": []
                             }
                           ]
                         }
@@ -222,13 +212,11 @@ exports[`cases from pugneum sources > include-extends-relative.pg 1`] = `
                     }
                   ]
                 },
-                "attrs": [],
-                "attributeBlocks": []
+                "attrs": []
               }
             ]
           },
-          "attrs": [],
-          "attributeBlocks": []
+          "attrs": []
         }
       ]
     }
@@ -268,8 +256,7 @@ exports[`cases from pugneum sources > include-filter-stylus.pg 1`] = `
           "name": "type",
           "val": "text/css"
         }
-      ],
-      "attributeBlocks": []
+      ]
     }
   ]
 }
@@ -334,8 +321,7 @@ exports[`cases from pugneum sources > include-filter.pg 1`] = `
                       }
                     ]
                   },
-                  "attrs": [],
-                  "attributeBlocks": []
+                  "attrs": []
                 },
                 {
                   "type": "Tag",
@@ -365,18 +351,15 @@ exports[`cases from pugneum sources > include-filter.pg 1`] = `
                       }
                     ]
                   },
-                  "attrs": [],
-                  "attributeBlocks": []
+                  "attrs": []
                 }
               ]
             },
-            "attrs": [],
-            "attributeBlocks": []
+            "attrs": []
           }
         ]
       },
-      "attrs": [],
-      "attributeBlocks": []
+      "attrs": []
     }
   ]
 }
@@ -448,8 +431,7 @@ exports[`cases from pugneum sources > include-only-text.pg 1`] = `
                                         }
                                       ]
                                     },
-                                    "attrs": [],
-                                    "attributeBlocks": []
+                                    "attrs": []
                                   }
                                 ]
                               }
@@ -463,18 +445,15 @@ exports[`cases from pugneum sources > include-only-text.pg 1`] = `
                       }
                     ]
                   },
-                  "attrs": [],
-                  "attributeBlocks": []
+                  "attrs": []
                 }
               ]
             },
-            "attrs": [],
-            "attributeBlocks": []
+            "attrs": []
           }
         ]
       },
-      "attrs": [],
-      "attributeBlocks": []
+      "attrs": []
     }
   ]
 }
@@ -508,7 +487,6 @@ exports[`cases from pugneum sources > include-with-text-head.pg 1`] = `
                 "val": "text/javascript"
               }
             ],
-            "attributeBlocks": [],
             "textOnly": true
           },
           {
@@ -516,8 +494,7 @@ exports[`cases from pugneum sources > include-with-text-head.pg 1`] = `
           }
         ]
       },
-      "attrs": [],
-      "attributeBlocks": []
+      "attrs": []
     }
   ]
 }
@@ -560,7 +537,6 @@ exports[`cases from pugneum sources > include-with-text.pg 1`] = `
                           "val": "text/javascript"
                         }
                       ],
-                      "attributeBlocks": [],
                       "textOnly": true
                     },
                     {
@@ -581,8 +557,7 @@ exports[`cases from pugneum sources > include-with-text.pg 1`] = `
                                   "name": "src",
                                   "val": "/caustic.js"
                                 }
-                              ],
-                              "attributeBlocks": []
+                              ]
                             },
                             {
                               "type": "Tag",
@@ -596,8 +571,7 @@ exports[`cases from pugneum sources > include-with-text.pg 1`] = `
                                   "name": "src",
                                   "val": "/app.js"
                                 }
-                              ],
-                              "attributeBlocks": []
+                              ]
                             }
                           ]
                         }
@@ -605,15 +579,13 @@ exports[`cases from pugneum sources > include-with-text.pg 1`] = `
                     }
                   ]
                 },
-                "attrs": [],
-                "attributeBlocks": []
+                "attrs": []
               }
             ]
           }
         ]
       },
-      "attrs": [],
-      "attributeBlocks": []
+      "attrs": []
     }
   ]
 }
@@ -650,8 +622,7 @@ exports[`cases from pugneum sources > include.script.pg 1`] = `
                           }
                         ]
                       },
-                      "attrs": [],
-                      "attributeBlocks": []
+                      "attrs": []
                     },
                     {
                       "type": "Tag",
@@ -665,8 +636,7 @@ exports[`cases from pugneum sources > include.script.pg 1`] = `
                           }
                         ]
                       },
-                      "attrs": [],
-                      "attributeBlocks": []
+                      "attrs": []
                     }
                   ]
                 },
@@ -675,8 +645,7 @@ exports[`cases from pugneum sources > include.script.pg 1`] = `
                     "name": "class",
                     "val": "pet"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               }
             ]
           }
@@ -691,8 +660,7 @@ exports[`cases from pugneum sources > include.script.pg 1`] = `
           "name": "type",
           "val": "text/x-template"
         }
-      ],
-      "attributeBlocks": []
+      ]
     }
   ]
 }
@@ -724,13 +692,11 @@ exports[`cases from pugneum sources > include.yield.nested.pg 1`] = `
                         "type": "Block",
                         "nodes": []
                       },
-                      "attrs": [],
-                      "attributeBlocks": []
+                      "attrs": []
                     }
                   ]
                 },
-                "attrs": [],
-                "attributeBlocks": []
+                "attrs": []
               },
               {
                 "type": "Tag",
@@ -750,8 +716,7 @@ exports[`cases from pugneum sources > include.yield.nested.pg 1`] = `
                           }
                         ]
                       },
-                      "attrs": [],
-                      "attributeBlocks": []
+                      "attrs": []
                     },
                     {
                       "type": "Tag",
@@ -783,8 +748,7 @@ exports[`cases from pugneum sources > include.yield.nested.pg 1`] = `
                                               }
                                             ]
                                           },
-                                          "attrs": [],
-                                          "attributeBlocks": []
+                                          "attrs": []
                                         },
                                         {
                                           "type": "Tag",
@@ -798,8 +762,7 @@ exports[`cases from pugneum sources > include.yield.nested.pg 1`] = `
                                               }
                                             ]
                                           },
-                                          "attrs": [],
-                                          "attributeBlocks": []
+                                          "attrs": []
                                         }
                                       ]
                                     }
@@ -812,8 +775,7 @@ exports[`cases from pugneum sources > include.yield.nested.pg 1`] = `
                                 "name": "id",
                                 "val": "content-wrapper"
                               }
-                            ],
-                            "attributeBlocks": []
+                            ]
                           }
                         ]
                       },
@@ -822,8 +784,7 @@ exports[`cases from pugneum sources > include.yield.nested.pg 1`] = `
                           "name": "id",
                           "val": "content"
                         }
-                      ],
-                      "attributeBlocks": []
+                      ]
                     },
                     {
                       "type": "Tag",
@@ -838,8 +799,7 @@ exports[`cases from pugneum sources > include.yield.nested.pg 1`] = `
                               "type": "Block",
                               "nodes": []
                             },
-                            "attrs": [],
-                            "attributeBlocks": []
+                            "attrs": []
                           }
                         ]
                       },
@@ -848,18 +808,15 @@ exports[`cases from pugneum sources > include.yield.nested.pg 1`] = `
                           "name": "id",
                           "val": "footer"
                         }
-                      ],
-                      "attributeBlocks": []
+                      ]
                     }
                   ]
                 },
-                "attrs": [],
-                "attributeBlocks": []
+                "attrs": []
               }
             ]
           },
-          "attrs": [],
-          "attributeBlocks": []
+          "attrs": []
         }
       ]
     }
@@ -889,13 +846,11 @@ exports[`cases from pugneum sources > includes-with-ext-js.pg 1`] = `
                 }
               ]
             },
-            "attrs": [],
-            "attributeBlocks": []
+            "attrs": []
           }
         ]
       },
-      "attrs": [],
-      "attributeBlocks": []
+      "attrs": []
     }
   ]
 }
@@ -921,8 +876,7 @@ exports[`cases from pugneum sources > includes.pg 1`] = `
           }
         ]
       },
-      "attrs": [],
-      "attributeBlocks": []
+      "attrs": []
     },
     {
       "type": "Tag",
@@ -966,13 +920,11 @@ exports[`cases from pugneum sources > includes.pg 1`] = `
                 "name": "type",
                 "val": "text/javascript"
               }
-            ],
-            "attributeBlocks": []
+            ]
           }
         ]
       },
-      "attrs": [],
-      "attributeBlocks": []
+      "attrs": []
     }
   ]
 }
@@ -1003,8 +955,7 @@ exports[`cases from pugneum sources > layout.append.pg 1`] = `
                     "name": "src",
                     "val": "vendor/jquery.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1018,8 +969,7 @@ exports[`cases from pugneum sources > layout.append.pg 1`] = `
                     "name": "src",
                     "val": "vendor/caustic.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1033,8 +983,7 @@ exports[`cases from pugneum sources > layout.append.pg 1`] = `
                     "name": "src",
                     "val": "app.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1048,8 +997,7 @@ exports[`cases from pugneum sources > layout.append.pg 1`] = `
                     "name": "src",
                     "val": "foo.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1063,8 +1011,7 @@ exports[`cases from pugneum sources > layout.append.pg 1`] = `
                     "name": "src",
                     "val": "bar.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               }
             ],
             "name": "head",
@@ -1084,13 +1031,11 @@ exports[`cases from pugneum sources > layout.append.pg 1`] = `
                 }
               ]
             },
-            "attrs": [],
-            "attributeBlocks": []
+            "attrs": []
           }
         ]
       },
-      "attrs": [],
-      "attributeBlocks": []
+      "attrs": []
     }
   ]
 }
@@ -1121,8 +1066,7 @@ exports[`cases from pugneum sources > layout.append.without-block.pg 1`] = `
                     "name": "src",
                     "val": "vendor/jquery.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1136,8 +1080,7 @@ exports[`cases from pugneum sources > layout.append.without-block.pg 1`] = `
                     "name": "src",
                     "val": "vendor/caustic.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1151,8 +1094,7 @@ exports[`cases from pugneum sources > layout.append.without-block.pg 1`] = `
                     "name": "src",
                     "val": "app.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1166,8 +1108,7 @@ exports[`cases from pugneum sources > layout.append.without-block.pg 1`] = `
                     "name": "src",
                     "val": "foo.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1181,8 +1122,7 @@ exports[`cases from pugneum sources > layout.append.without-block.pg 1`] = `
                     "name": "src",
                     "val": "bar.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               }
             ],
             "name": "head",
@@ -1202,13 +1142,11 @@ exports[`cases from pugneum sources > layout.append.without-block.pg 1`] = `
                 }
               ]
             },
-            "attrs": [],
-            "attributeBlocks": []
+            "attrs": []
           }
         ]
       },
-      "attrs": [],
-      "attributeBlocks": []
+      "attrs": []
     }
   ]
 }
@@ -1242,8 +1180,7 @@ exports[`cases from pugneum sources > layout.multi.append.prepend.block.pg 1`] =
               "name": "class",
               "val": "prepend"
             }
-          ],
-          "attributeBlocks": []
+          ]
         },
         {
           "type": "Tag",
@@ -1266,8 +1203,7 @@ exports[`cases from pugneum sources > layout.multi.append.prepend.block.pg 1`] =
               "name": "class",
               "val": "prepend"
             }
-          ],
-          "attributeBlocks": []
+          ]
         },
         {
           "type": "Tag",
@@ -1286,8 +1222,7 @@ exports[`cases from pugneum sources > layout.multi.append.prepend.block.pg 1`] =
               "name": "class",
               "val": "content"
             }
-          ],
-          "attributeBlocks": []
+          ]
         },
         {
           "type": "Tag",
@@ -1310,8 +1245,7 @@ exports[`cases from pugneum sources > layout.multi.append.prepend.block.pg 1`] =
               "name": "class",
               "val": "append"
             }
-          ],
-          "attributeBlocks": []
+          ]
         },
         {
           "type": "Tag",
@@ -1334,8 +1268,7 @@ exports[`cases from pugneum sources > layout.multi.append.prepend.block.pg 1`] =
               "name": "class",
               "val": "append"
             }
-          ],
-          "attributeBlocks": []
+          ]
         }
       ],
       "name": "content",
@@ -1356,8 +1289,7 @@ exports[`cases from pugneum sources > layout.multi.append.prepend.block.pg 1`] =
               "name": "src",
               "val": "foo.js"
             }
-          ],
-          "attributeBlocks": []
+          ]
         },
         {
           "type": "Tag",
@@ -1371,8 +1303,7 @@ exports[`cases from pugneum sources > layout.multi.append.prepend.block.pg 1`] =
               "name": "src",
               "val": "/app.js"
             }
-          ],
-          "attributeBlocks": []
+          ]
         },
         {
           "type": "Tag",
@@ -1386,8 +1317,7 @@ exports[`cases from pugneum sources > layout.multi.append.prepend.block.pg 1`] =
               "name": "src",
               "val": "jquery.js"
             }
-          ],
-          "attributeBlocks": []
+          ]
         }
       ],
       "name": "head",
@@ -1422,8 +1352,7 @@ exports[`cases from pugneum sources > layout.prepend.pg 1`] = `
                     "name": "src",
                     "val": "foo.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1437,8 +1366,7 @@ exports[`cases from pugneum sources > layout.prepend.pg 1`] = `
                     "name": "src",
                     "val": "bar.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1452,8 +1380,7 @@ exports[`cases from pugneum sources > layout.prepend.pg 1`] = `
                     "name": "src",
                     "val": "app.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1467,8 +1394,7 @@ exports[`cases from pugneum sources > layout.prepend.pg 1`] = `
                     "name": "src",
                     "val": "vendor/jquery.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1482,8 +1408,7 @@ exports[`cases from pugneum sources > layout.prepend.pg 1`] = `
                     "name": "src",
                     "val": "vendor/caustic.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               }
             ],
             "name": "head",
@@ -1503,13 +1428,11 @@ exports[`cases from pugneum sources > layout.prepend.pg 1`] = `
                 }
               ]
             },
-            "attrs": [],
-            "attributeBlocks": []
+            "attrs": []
           }
         ]
       },
-      "attrs": [],
-      "attributeBlocks": []
+      "attrs": []
     }
   ]
 }
@@ -1540,8 +1463,7 @@ exports[`cases from pugneum sources > layout.prepend.without-block.pg 1`] = `
                     "name": "src",
                     "val": "foo.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1555,8 +1477,7 @@ exports[`cases from pugneum sources > layout.prepend.without-block.pg 1`] = `
                     "name": "src",
                     "val": "bar.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1570,8 +1491,7 @@ exports[`cases from pugneum sources > layout.prepend.without-block.pg 1`] = `
                     "name": "src",
                     "val": "app.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1585,8 +1505,7 @@ exports[`cases from pugneum sources > layout.prepend.without-block.pg 1`] = `
                     "name": "src",
                     "val": "vendor/jquery.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               },
               {
                 "type": "Tag",
@@ -1600,8 +1519,7 @@ exports[`cases from pugneum sources > layout.prepend.without-block.pg 1`] = `
                     "name": "src",
                     "val": "vendor/caustic.js"
                   }
-                ],
-                "attributeBlocks": []
+                ]
               }
             ],
             "name": "head",
@@ -1621,13 +1539,11 @@ exports[`cases from pugneum sources > layout.prepend.without-block.pg 1`] = `
                 }
               ]
             },
-            "attrs": [],
-            "attributeBlocks": []
+            "attrs": []
           }
         ]
       },
-      "attrs": [],
-      "attributeBlocks": []
+      "attrs": []
     }
   ]
 }

@@ -843,43 +843,32 @@ function validationLocation(node, state) {
 }
 
 function validationArrayWork(node, type) {
-  const fields = [];
+  let entries;
   switch (type) {
     case 'Block':
     case 'NamedBlock':
-      fields.push('nodes');
+      entries = node.nodes;
       break;
     case 'RawInclude':
-      fields.push('filters');
+      entries = node.filters;
       break;
     case 'Footnotes':
     case 'References':
-      fields.push('definitions');
+      entries = node.definitions;
       break;
-  }
-  switch (type) {
+    case 'Mixin':
+      entries = node.args;
+      break;
     case 'Filter':
     case 'IncludeFilter':
     case 'ReferenceLink':
     case 'ReferenceImage':
     case 'Tag':
     case 'InterpolatedTag':
-      fields.push('attrs');
-      break;
-    case 'Mixin':
-      fields.push('args', 'attrs', 'attributeBlocks');
+      entries = node.attrs;
       break;
   }
-  if (type === 'Tag' || type === 'InterpolatedTag') {
-    fields.push('attributeBlocks');
-  }
-
-  let work = 0;
-  for (const field of fields) {
-    const value = node[field];
-    if (Array.isArray(value)) work += value.length;
-  }
-  return work;
+  return Array.isArray(entries) ? entries.length : 0;
 }
 
 function validateNodeShape(node, type, path, state) {
@@ -924,15 +913,12 @@ function validateNodeShape(node, type, path, state) {
       } else {
         addNode(node, 'block', path, children, state);
       }
-      validateOptionalAttributes(node, 'attrs', path, state);
-      expectOptionalArray(node, 'attributeBlocks', path, state);
       break;
     }
     case 'Tag':
     case 'InterpolatedTag':
       expectTagName(node, type === 'Tag' ? 'name' : 'expr', path, state);
       validateAttributes(node, 'attrs', path, state);
-      expectOptionalArray(node, 'attributeBlocks', path, state);
       expectOptionalBoolean(node, 'selfClosing', path, state);
       addNode(node, 'block', path, children, state);
       break;
@@ -1112,10 +1098,6 @@ function validateAttributes(node, field, path, state) {
   }
 }
 
-function validateOptionalAttributes(node, field, path, state) {
-  if (node[field] !== undefined) validateAttributes(node, field, path, state);
-}
-
 function validateMixinArguments(node, call, path, state) {
   const args = expectArray(node, 'args', path, state);
   for (let index = 0, length = args.length; index < length; index++) {
@@ -1284,11 +1266,6 @@ function expectArray(node, field, path, state) {
     throw invalidField(state, node, field, path, 'an array');
   }
   return value;
-}
-
-function expectOptionalArray(node, field, path, state) {
-  if (node[field] === undefined) return;
-  expectArray(node, field, path, state);
 }
 
 function expectString(node, field, path, state) {

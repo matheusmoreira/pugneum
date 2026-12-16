@@ -107,7 +107,6 @@ exports[`pugneum-loader 1`] = `
                       "filename": "bing.pg"
                     }
                   ],
-                  "attributeBlocks": [],
                   "line": 1,
                   "column": 1,
                   "filename": "bing.pg"
@@ -191,7 +190,6 @@ exports[`pugneum-loader 1`] = `
             "filename": "foo.pg"
           },
           "attrs": [],
-          "attributeBlocks": [],
           "line": 5,
           "column": 3,
           "filename": "foo.pg"

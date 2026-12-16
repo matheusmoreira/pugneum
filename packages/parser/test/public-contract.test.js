@@ -29,13 +29,12 @@ var nodeShapes = {
   Include: ['block,column,file,filename,line,type'],
   IncludeFilter: ['attrs,column,filename,line,name,type'],
   InterpolatedTag: [
-    'attributeBlocks,attrs,block,column,expr,filename,line,type',
-    'attributeBlocks,attrs,block,column,expr,filename,line,textOnly,type',
+    'attrs,block,column,expr,filename,line,type',
+    'attrs,block,column,expr,filename,line,textOnly,type',
   ],
   Mixin: [
-    'args,attributeBlocks,attrs,block,call,column,filename,line,name,type',
-    'args,attributeBlocks,attrs,block,call,column,filename,line,name,textOnly,type',
     'args,block,call,column,filename,line,name,type',
+    'args,block,call,column,filename,line,name,textOnly,type',
   ],
   MixinBlock: ['column,filename,line,type'],
   NamedBlock: ['column,filename,line,mode,name,nodes,type'],
@@ -44,8 +43,8 @@ var nodeShapes = {
   ReferenceLink: ['attrs,block,column,filename,line,name,type'],
   References: ['column,definitions,filename,line,type'],
   Tag: [
-    'attributeBlocks,attrs,block,column,filename,line,name,type',
-    'attributeBlocks,attrs,block,column,filename,line,name,textOnly,type',
+    'attrs,block,column,filename,line,name,type',
+    'attrs,block,column,filename,line,name,textOnly,type',
   ],
   Text: [
     'column,filename,line,type,val',
@@ -407,7 +406,7 @@ test('mixin calls accept arguments and reject HTML attributes at parse time', ()
   }
   const call = parse(lex('+box(x=y): p.highlight Hi')).nodes[0];
   assert.deepEqual(call.args, ['x=y']);
-  assert.deepEqual(call.attrs, []);
+  assert.equal(Object.hasOwn(call, 'attrs'), false);
   assert.equal(call.block.nodes[0].attrs[0].val, 'highlight');
 });
 
@@ -773,9 +772,6 @@ function inspect(value, filename, seen) {
       assert.strictEqual(typeof value.val, 'string');
     if (Object.hasOwn(value, 'nodes')) assert.ok(Array.isArray(value.nodes));
     if (Object.hasOwn(value, 'attrs')) assertAttributes(value.attrs, filename);
-    if (Object.hasOwn(value, 'attributeBlocks')) {
-      assert.deepStrictEqual(value.attributeBlocks, []);
-    }
     if (Object.hasOwn(value, 'textOnly'))
       assert.strictEqual(value.textOnly, true);
     if (Object.hasOwn(value, 'buffer')) {

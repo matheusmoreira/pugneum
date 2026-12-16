@@ -1255,3 +1255,68 @@ test('a failed sequence of source replacements restores the prior aliases', () =
     assert.equal(root.stack[c.filename], 'host.pg');
   }
 });
+
+function firstPassSequence(supplied, rotate) {
+  const root = parseAt(':a\n:b\n:c\n+a\n+b\n+c');
+  const [a, b, c] = root.nodes;
+  const sources = supplied ? {} : undefined;
+  const text = ['a', 'b', 'c'].map(
+    (name) => 'mixin ' + name + '\n  img(src=' + name + ')',
+  );
+  const filters = {};
+  for (const [index, name] of ['a', 'b', 'c'].entries()) {
+    filters[name] = {
+      type: 'pugneum',
+      filter() {
+        if (index) {
+          const previous = root.nodes[index - 1];
+          const current = filter.sources(previous.nodes[0]);
+          if (index === 1) {
+            if (supplied) assert.equal(current, sources);
+            root.alias = current;
+          }
+          previous.table = current[origins];
+          if (rotate === 'map') Object.preventExtensions(current);
+          else Object.preventExtensions(current[origins]);
+        }
+        return text[index];
+      },
+    };
+  }
+  filter(root, filters, {sources});
+  return {root, calls: [a, b, c], text};
+}
+
+test('a first pass keeps the source of each moved declaration across registry copies', () => {
+  for (const supplied of [true, false]) {
+    const {root, calls, text} = firstPassSequence(supplied, 'map');
+    const declarations = calls.map((call) => call.nodes.pop());
+    root.nodes.splice(calls.length, 0, ...declarations);
+    const warnings = [];
+    link.resolve(root, {warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.filename, w.source]),
+      calls.map((call, index) => [
+        'PUGNEUM:IMG_WITHOUT_ALT',
+        call.filename,
+        text[index],
+      ]),
+    );
+    for (const declaration of declarations)
+      assert.equal(filter.sources(declaration), filter.sources(root));
+  }
+});
+
+test('a first pass publishes the final registry and origin aliases on every invocation', () => {
+  for (const supplied of [true, false]) {
+    for (const rotate of ['map', 'table']) {
+      const {root, calls} = firstPassSequence(supplied, rotate);
+      const published = filter.sources(root);
+      assert.equal(root.alias, published);
+      for (const call of calls.slice(0, -1)) {
+        assert.equal(call.table, published[origins]);
+        assert.equal(call.table[calls[2].filename], 'host.pg');
+      }
+    }
+  }
+});

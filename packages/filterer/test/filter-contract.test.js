@@ -294,3 +294,65 @@ test('filtering a tag fragment retains the generated frame in its containing tre
     }
   }
 });
+
+test('a filtered tag keeps its source after its generated block is flattened', () => {
+  const walk = require('pugneum-walker');
+  const root = parse('main\n  :make');
+  const [tag] = root.nodes;
+  const source = 'br invalid';
+  apply(tag, {make: generate(source)});
+  const [wrapper] = tag.block.nodes;
+  tag.block.nodes = wrapper.nodes;
+  assert.equal(apply.sources(tag)[wrapper.filename], source);
+  for (const output of [
+    tag,
+    root,
+    walk(root, null, {clone: true}),
+    link.resolve(link.assemble(root)),
+  ]) {
+    assert.throws(() => render(output), {
+      code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+      filename: wrapper.filename,
+      source,
+    });
+  }
+});
+
+test('new declarations survive flattening under an independently filtered child', () => {
+  const walk = require('pugneum-walker');
+  const source = 'mixin card\n  img(src=logo)';
+  for (const outer of ['document', 'tag']) {
+    const doc = parse(outer === 'tag' ? 'main' : '');
+    const target = outer === 'tag' ? doc.nodes[0] : doc;
+    const body = outer === 'tag' ? target.block : doc;
+    body.nodes.push(...parse(':first').nodes);
+    apply(target, {first: generate('p Parent')});
+    const child = apply(parse(':seed'), {seed: generate('p Child')});
+    const previous = apply.sources(child);
+    body.nodes.push(child);
+    child.nodes.push(...parse(':extra').nodes);
+    apply(target, {extra: generate(source)});
+    const wrapper = child.nodes.pop();
+    child.nodes.push(...wrapper.nodes);
+    assert.equal(apply.sources(child), previous);
+    assert.equal(apply.sources(target)[wrapper.filename], source);
+    for (const tree of [
+      doc,
+      walk(doc, null, {clone: true}),
+      link.assemble(doc),
+    ]) {
+      const warnings = [];
+      link.resolve(tree, {filename, warnings});
+      assert.deepEqual(
+        warnings.map((w) => [w.code, w.source]),
+        [['PUGNEUM:UNUSED_MIXIN', source]],
+      );
+    }
+    child.nodes.push(...parse('+card').nodes);
+    const html = '<p>Parent</p><p>Child</p><img src="logo">';
+    assert.equal(
+      images(doc, [source]),
+      outer === 'tag' ? '<main>' + html + '</main>' : html,
+    );
+  }
+});

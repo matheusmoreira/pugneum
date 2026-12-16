@@ -427,3 +427,104 @@ test('a nested render can reuse its callback filename without replacing generate
     );
   }
 });
+
+test('successive nested renders reserve every filename supplied to a callback', () => {
+  const pg = require('../');
+  for (const count of [1, 2, 4]) {
+    const pieces = Array.from({length: count}, (_, i) => 'p Item' + i);
+    const output =
+      pieces.map((text) => ':piece\n  ' + text + '\n').join('') +
+      ':probe\nimg(src=x)\nmixin idle\n  p Unused';
+    const sources = {},
+      warnings = [],
+      names = [];
+    let next;
+    const filters = {
+      make: {type: 'pugneum', filter: () => output},
+      piece: {
+        type: 'html',
+        filter(body, {filename}) {
+          names.push(filename);
+          return pg.render(body, {filename, sources, warnings: []});
+        },
+      },
+      probe: {
+        type: 'text',
+        filter(_, {filename}, {invocation}) {
+          next = {filename, source: invocation.source};
+          return '';
+        },
+      },
+    };
+    assert.equal(
+      pg.render(':make', {filename: 'host.pg', sources, warnings, filters}),
+      pieces.map((_, i) => '<p>Item' + i + '</p>').join('') + '<img src="x">',
+    );
+    assert.deepEqual(
+      names.map((key) => sources[key]),
+      pieces,
+    );
+    assert.equal(names.includes(next.filename), false);
+    assert.equal(next.source, output);
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.filename, w.source, w.line]),
+      [
+        ['PUGNEUM:IMG_WITHOUT_ALT', next.filename, output, 2 * count + 2],
+        ['PUGNEUM:UNUSED_MIXIN', next.filename, output, 2 * count + 3],
+      ],
+    );
+  }
+});
+
+test('filtering a mixin commits the generated names selected inside its body', () => {
+  const pg = require('../');
+  const output = ':piece\n  p Inner\n:probe\nbr invalid';
+  const source = 'mixin card\n  :make\n+card';
+  for (const target of ['document', 'body', 'declaration']) {
+    const opts = {source, filename: 'host.pg', sources: {}, warnings: []};
+    const doc = parseAt(source);
+    const [card] = doc.nodes;
+    const root = {document: doc, body: card.block, declaration: card}[target];
+    let physical, selected;
+    filter(
+      root,
+      {
+        make: {type: 'pugneum', filter: () => output},
+        piece: {
+          type: 'html',
+          filter(body, {filename}) {
+            physical = filename;
+            return pg.render(body, {
+              filename,
+              sources: opts.sources,
+              warnings: [],
+            });
+          },
+        },
+        probe: {
+          type: 'text',
+          filter(_, {filename}, {invocation}) {
+            selected = filename;
+            assert.equal(invocation.source, output);
+            return '';
+          },
+        },
+      },
+      opts,
+    );
+    assert.equal(opts.sources[physical], 'p Inner');
+    assert.notEqual(selected, physical);
+    assert.equal(filter.sources(card), undefined);
+    const [wrapper] = card.block.nodes;
+    assert.equal(wrapper.filename, selected);
+    for (const flatten of [false, true]) {
+      if (flatten) card.block.nodes = wrapper.nodes;
+      assert.throws(() => render(link.resolve(doc, opts), opts), {
+        code: 'PUGNEUM:VOID_ELEMENT_WITH_CONTENT',
+        filename: selected,
+        source: output,
+        line: 4,
+      });
+    }
+  }
+});

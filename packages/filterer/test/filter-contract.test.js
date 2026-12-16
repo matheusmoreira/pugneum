@@ -161,3 +161,26 @@ test('private sources include lazy files read before or after generated output',
     );
   }
 });
+
+test('a generated declaration keeps its document binding through a late file read', () => {
+  const load = require('pugneum-loader');
+  const source = ':make\ninclude:text data.txt\n+logo';
+  const generated = 'mixin logo\n  img(src=logo)';
+  const options = {
+    lex: require('pugneum-lexer'),
+    parse: require('pugneum-parser'),
+    source,
+    filename: '/virtual/main.pg',
+    sources: {},
+    resolve: () => '/virtual/data.txt',
+    read: () => 'intro',
+  };
+  const root = link.assemble(
+    load(parseSource(source, options), options),
+    options,
+  );
+  apply(root, {make: generate(generated)}, options);
+  const [wrapper] = root.nodes;
+  root.nodes.splice(0, 1, ...wrapper.nodes);
+  assert.equal(images(root, [generated]), 'intro<img src="logo">');
+});

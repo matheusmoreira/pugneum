@@ -751,7 +751,7 @@ function validateAST(ast, options) {
       }
 
       if (compilationContext) {
-        const fanout = validationArrayWork(node, type, validationState);
+        const fanout = validationArrayWork(node, type);
         if (fanout > 0) {
           compilationContext.charge(
             'astNodes',
@@ -842,7 +842,7 @@ function validationLocation(node, state) {
   };
 }
 
-function validationArrayWork(node, type, state) {
+function validationArrayWork(node, type) {
   const fields = [];
   switch (type) {
     case 'Block':
@@ -1407,14 +1407,8 @@ class ASTValidationError extends Error {
   }
 }
 
-function invalidAST(kind, path, message, node, locationNode) {
-  return new ASTValidationError(
-    kind,
-    path,
-    message,
-    node,
-    isNode(locationNode) ? locationNode : node,
-  );
+function invalidAST(kind, path, message, node) {
+  return new ASTValidationError(kind, path, message, node, node);
 }
 
 function formatSourceLocation(node) {

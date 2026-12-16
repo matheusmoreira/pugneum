@@ -92,10 +92,10 @@ own author, the feed-level `<author>` may be absent; this also permits a new,
 empty feed to omit an author. RSS creators are optional and an unavailable
 creator is omitted instead of serialized as an empty element.
 
-The generator writes Atom and RSS separately, in that order. Each file replaces
+The generator writes Atom and RSS separately, in that order. By default each file replaces
 its destination only when complete. A standalone RSS write failure can leave a
 new Atom file alongside an older RSS file. Pugneum site builds write both files
-into staging and publish the site only if the entire build succeeds.
+into staging with `exclusive: true` and publish the site only if the entire build succeeds.
 
 ## HTML conventions
 
@@ -249,6 +249,7 @@ The top-level options (siblings of `feeds`) are:
 |--------|---------|-------------|
 | `outputDirectory` | — (required) | Directory of compiled HTML to read from |
 | `writeDirectory` | `outputDirectory` | Directory to write the feed files to |
+| `exclusive` | `false` | Create new files directly in disposable staging. Existing files fail. A failed write may leave partial output. |
 | `siteUrl` | Root `/` at the inferred origin | Public HTTP(S) directory URL corresponding to the output root |
 | `extensionless` | `false` | Allow `.html` lookup after exact-file and directory-index lookup; keep authored entry URLs |
 | `feeds` | `{}` | The `feeds.*` configuration above |

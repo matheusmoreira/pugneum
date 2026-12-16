@@ -139,7 +139,7 @@ use these generous local-build defaults, also exported as the frozen
 | `mixinInvocations` | 100,000 | Mixin calls during linking |
 | `diagnostics` | 10,000 | Attempted warning insertions and output-check diagnostics, including checker errors |
 | `feedEntries` | 10,000 | Discovered feed entries |
-| `outputBytes` | 268,435,456 | Rendered HTML, serialized Atom/RSS, copied assets, and the output manifest |
+| `outputBytes` | 268,435,456 | Rendered HTML, serialized Atom/RSS and copied assets |
 
 ```js
 var pugneumError = require('pugneum-error');

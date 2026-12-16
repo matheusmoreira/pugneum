@@ -159,7 +159,6 @@ describe('directory build API', () => {
   test('feed preflight preserves the same diagnostic for each filename in check and publication', (t) => {
     const p = project(t);
     assert.equal(p.build().published, true);
-    const manifest = p.read('site/.pugneum-manifest.json');
     for (const check of [false, true])
       for (const enabled of [false, true])
         for (const field of ['index', 'atom', 'rss'])
@@ -207,7 +206,6 @@ describe('directory build API', () => {
       assert.equal(result.diagnostics[0].cause.code, code);
     }
     assert.equal(p.read('site/index.html'), '<p>Hello</p>');
-    assert.equal(p.read('site/.pugneum-manifest.json'), manifest);
   });
 
   test('postpublication cleanup warnings cannot retroactively fail a committed build', (t) => {
@@ -440,10 +438,9 @@ describe('directory build API', () => {
     assert.strictEqual(result.ok, true, JSON.stringify(result.diagnostics));
     assert.strictEqual(result.published, true);
     assert.strictEqual(p.read('site/index.html'), '<p>Updated</p>');
-    assert.deepStrictEqual(
-      JSON.parse(p.read('site/.pugneum-manifest.json')).files,
-      ['index.html'],
-    );
+    assert.deepStrictEqual(fs.readdirSync(path.join(p.cwd, 'site')), [
+      'index.html',
+    ]);
     assert.strictEqual(fs.existsSync(path.join(p.cwd, 'site/old')), false);
   });
 
@@ -468,7 +465,6 @@ describe('directory build API', () => {
   test('returns located failure records and recovers without publishing failed output', (t) => {
     const p = project(t);
     assert.strictEqual(p.build().published, true);
-    const manifest = p.read('site/.pugneum-manifest.json');
     p.write('src/index.pg', 'p(');
     const failure = p.build();
     assert.strictEqual(failure.ok, false);
@@ -480,7 +476,6 @@ describe('directory build API', () => {
     );
     assert.strictEqual(failure.diagnostics[0].schemaVersion, 2);
     assert.strictEqual(failure.diagnostics[0].severity, 'error');
-    assert.strictEqual(p.read('site/.pugneum-manifest.json'), manifest);
     assert.strictEqual(p.read('site/index.html'), '<p>Hello</p>');
     p.write('src/index.pg', 'p Recovered');
     assert.strictEqual(p.build().ok, true);
@@ -541,15 +536,14 @@ describe('entry selection and assets', () => {
 
   test('replaces prior output with the complete generated inventory', (t) => {
     const p = project(t);
-    p.write('site/index.html', 'previous page without a manifest');
+    p.write('site/index.html', 'previous page');
     p.write('site/manual.css', 'authored');
     assert.strictEqual(p.build().ok, true);
     assert.strictEqual(p.read('site/index.html'), '<p>Hello</p>');
     assert.equal(fs.existsSync(path.join(p.cwd, 'site/manual.css')), false);
-    assert.deepStrictEqual(
-      JSON.parse(p.read('site/.pugneum-manifest.json')).files,
-      ['index.html'],
-    );
+    assert.deepStrictEqual(fs.readdirSync(path.join(p.cwd, 'site')), [
+      'index.html',
+    ]);
   });
 
   test('rejects file destination aliases without changing published output', (t) => {
@@ -557,15 +551,8 @@ describe('entry selection and assets', () => {
     p.write('static/file', 'replacement');
     assert.strictEqual(p.build().ok, true);
     p.write('site/user.txt', 'authored');
-    const manifest = p.read('site/.pugneum-manifest.json');
     const configurations = [
-      ...[
-        'user.txt/',
-        'index.html/',
-        '.pugneum-manifest.json/',
-        'css/.',
-        'css//.',
-      ].map((to) => ({
+      ...['user.txt/', 'index.html/', 'css/.', 'css//.'].map((to) => ({
         assets: [{from: 'static/file', to}],
       })),
       {
@@ -574,11 +561,9 @@ describe('entry selection and assets', () => {
           {from: 'static/file', to: 'same/'},
         ],
       },
-      ...['index.html/', '.pugneum-manifest.json/', 'user.txt/'].map(
-        (atom) => ({
-          feeds: {url: 'https://example.test/', atom},
-        }),
-      ),
+      ...['index.html/', 'user.txt/'].map((atom) => ({
+        feeds: {url: 'https://example.test/', atom},
+      })),
       {
         assets: [{from: 'static/file', to: 'feed.xml'}],
         feeds: {url: 'https://example.test/', atom: 'feed.xml/'},
@@ -605,10 +590,9 @@ describe('entry selection and assets', () => {
           assert.match(result.diagnostics[0].message, /Invalid .*output path/);
         assert.strictEqual(p.read('site/user.txt'), 'authored');
         assert.strictEqual(p.read('site/index.html'), '<p>Hello</p>');
-        assert.strictEqual(p.read('site/.pugneum-manifest.json'), manifest);
         assert.deepStrictEqual(
           fs.readdirSync(path.join(p.cwd, 'site')).sort(),
-          ['.pugneum-manifest.json', 'index.html', 'user.txt'],
+          ['index.html', 'user.txt'],
         );
       }
     }
@@ -659,7 +643,7 @@ describe('entry selection and assets', () => {
     assert.equal(fs.existsSync(path.join(p.cwd, 'site/unmanaged.txt')), false);
   });
 
-  test('case-sensitive Windows output preserves distinct staged and manifest names', (t) => {
+  test('case-sensitive Windows output preserves distinct staged names', (t) => {
     const p = project(t);
     if (fs.existsSync(path.join(p.cwd, 'SRC')))
       return t.skip('requires distinct native case spellings');
@@ -677,7 +661,7 @@ describe('entry selection and assets', () => {
       Object.defineProperty(process, 'platform', {...platform, value: 'win32'});
       const config = {
         outputDirectory: 'SRC',
-        assets: ['INDEX.HTML', '.PUGNEUM-MANIFEST.JSON'].map((to) => ({
+        assets: ['INDEX.HTML', '.DATA.JSON'].map((to) => ({
           from: 'static/value',
           to,
         })),
@@ -688,9 +672,9 @@ describe('entry selection and assets', () => {
       }
       assert.equal(p.read('SRC/INDEX.HTML'), 'Asset');
       assert.equal(p.read('SRC/index.html'), '<p>Hello</p>');
-      assert.equal(p.read('SRC/.PUGNEUM-MANIFEST.JSON'), 'Asset');
-      assert.deepEqual(JSON.parse(p.read('SRC/.pugneum-manifest.json')).files, [
-        '.PUGNEUM-MANIFEST.JSON',
+      assert.equal(p.read('SRC/.DATA.JSON'), 'Asset');
+      assert.deepEqual(fs.readdirSync(path.join(p.cwd, 'SRC')).sort(), [
+        '.DATA.JSON',
         'INDEX.HTML',
         'index.html',
       ]);
@@ -747,8 +731,6 @@ describe('entry selection and assets', () => {
       {feeds: {...feed, atom: 'ABOUT.HTML'}},
       {assets: [asset('app.css')], feeds: {...feed, rss: 'APP.CSS'}},
       {feeds: {...feed, atom: 'feed.xml', rss: 'FEED.XML'}},
-      {assets: [asset('.PUGNEUM-MANIFEST.JSON')]},
-      {feeds: {...feed, rss: '.PUGNEUM-MANIFEST.JSON'}},
     ];
     p.write('static/probe', '');
     p.write('static/café', '');
@@ -809,14 +791,14 @@ describe('entry selection and assets', () => {
     }
   });
 
-  test('prevents page, asset, reserved, and ancestor output collisions', (t) => {
+  test('prevents page, asset and ancestor output collisions', (t) => {
     const p = project(t);
     p.write('static/file', 'asset');
-    for (const to of ['index.html', '.pugneum-manifest.json']) {
-      const result = p.build({assets: [{from: 'static/file', to}]});
-      assert.strictEqual(result.ok, false);
-      assert.match(result.diagnostics[0].message, /collision|Invalid.*output/);
-    }
+    const collision = p.build({
+      assets: [{from: 'static/file', to: 'index.html'}],
+    });
+    assert.equal(collision.ok, false);
+    assert.match(collision.diagnostics[0].message, /collision/);
     const result = p.build({
       assets: [
         {from: 'static/file', to: 'folder'},
@@ -845,16 +827,14 @@ describe('entry selection and assets', () => {
     }
   });
 
-  test('a later compile failure preserves the previous copied assets and manifest', (t) => {
+  test('a later compile failure preserves the previous copied assets', (t) => {
     const p = project(t);
     p.write('static/style.css', 'old');
     const config = {assets: [{from: 'static', to: '.'}]};
     assert.strictEqual(p.build(config).ok, true);
-    const manifest = p.read('site/.pugneum-manifest.json');
     p.write('static/style.css', 'new');
     p.write('src/index.pg', 'p(');
     assert.strictEqual(p.build(config).ok, false);
     assert.strictEqual(p.read('site/style.css'), 'old');
-    assert.strictEqual(p.read('site/.pugneum-manifest.json'), manifest);
   });
 });

@@ -25,7 +25,6 @@ const {
   warningPolicy,
 } = require('./diagnostics');
 const {
-  OUTPUT_MANIFEST,
   stableDirectoryEntries,
   isExcluded,
   assetInventory,
@@ -37,9 +36,6 @@ const pgExtension = /\.pg$/;
 const CLI_INPUT_ERROR = 'PUGNEUM:CLI_INPUT_ERROR';
 const CLI_OUTPUT_ERROR = 'PUGNEUM:CLI_OUTPUT_ERROR';
 const CLI_FEED_ERROR = 'PUGNEUM:CLI_FEED_ERROR';
-const OUTPUT_MANIFEST_VERSION = 1;
-const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
-const MAX_MANIFEST_FILES = 1000000;
 
 function isPugneum(file) {
   return pgExtension.test(file);
@@ -94,28 +90,6 @@ function processDirectory(
     // separate directory entries can legitimately expose the same identity.
     activeDirectories.delete(inode);
   }
-}
-
-function rethrowOutputBoundary(error, relative) {
-  if (error.code === filesystemErrors.WRITE_FAILED) {
-    throw outputError(
-      `Could not publish output transaction: ${error.path || relative}`,
-      error,
-    );
-  }
-  if (
-    error.code === filesystemErrors.PATH_ESCAPE ||
-    error.code === filesystemErrors.NOT_REGULAR_FILE ||
-    error.code === filesystemErrors.NOT_DIRECTORY
-  ) {
-    const outputError = new Error(
-      `Output path escapes output directory: ${relative}`,
-      {cause: error},
-    );
-    outputError.code = CLI_OUTPUT_ERROR;
-    throw outputError;
-  }
-  throw error;
 }
 
 function outputError(message, cause) {
@@ -272,88 +246,6 @@ function removeStagingDirectory(directory, warnings) {
       )}`,
     });
   }
-}
-
-function collectStagedFiles(root) {
-  const files = [];
-
-  function visit(relativeDirectory) {
-    const directory = path.join(root, relativeDirectory);
-    for (const entry of stableDirectoryEntries(directory)) {
-      const relative = path.join(relativeDirectory, entry.name);
-      if (entry.isDirectory()) {
-        visit(relative);
-      } else if (entry.isFile()) {
-        files.push(relative);
-      } else {
-        throw outputError(
-          `Staged output is not a regular file or directory: ${relative}`,
-        );
-      }
-    }
-  }
-
-  visit('');
-  return files.sort();
-}
-
-function validateManifestFiles(files) {
-  if (!Array.isArray(files) || files.length > MAX_MANIFEST_FILES) {
-    throw outputError(
-      `Invalid Pugneum output manifest '${OUTPUT_MANIFEST}': files must be an array of at most ${MAX_MANIFEST_FILES} paths`,
-    );
-  }
-
-  const destinations = new Set();
-  return files.map((filename, index) => {
-    const normalized =
-      typeof filename === 'string' ? path.normalize(filename) : undefined;
-    if (
-      typeof filename !== 'string' ||
-      filename === '' ||
-      filename.includes('\0') ||
-      path.isAbsolute(filename) ||
-      normalized !== filename ||
-      normalized === '.' ||
-      normalized === '..' ||
-      normalized.startsWith('..' + path.sep) ||
-      normalized === OUTPUT_MANIFEST
-    ) {
-      throw outputError(
-        `Invalid Pugneum output manifest '${OUTPUT_MANIFEST}': files[${index}] is not a canonical descendant path`,
-      );
-    }
-
-    if (destinations.has(normalized)) {
-      throw outputError(
-        `Invalid Pugneum output manifest '${OUTPUT_MANIFEST}': files[${index}] duplicates another destination`,
-      );
-    }
-    destinations.add(normalized);
-    return normalized;
-  });
-}
-
-function serializeOutputManifest(files, compilation) {
-  const source =
-    JSON.stringify(
-      {version: OUTPUT_MANIFEST_VERSION, files: validateManifestFiles(files)},
-      null,
-      2,
-    ) + '\n';
-  const bytes = Buffer.byteLength(source, 'utf8');
-  if (bytes > MAX_MANIFEST_BYTES) {
-    throw outputError(
-      `Pugneum output manifest exceeds ${MAX_MANIFEST_BYTES} bytes`,
-    );
-  }
-  compilation.charge(
-    'outputBytes',
-    bytes,
-    {},
-    'serializing the output manifest',
-  );
-  return source;
 }
 
 function prepareParents(files) {
@@ -682,6 +574,26 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
         throw inputError(`Output collision at ${filename} (${kind})`);
     }
 
+    function stage(filename, kind, data) {
+      try {
+        prepare(filename);
+        requireUnused(filename, kind);
+        stagingFiles.writeFileExclusive(filename, data);
+        state.files.push(filename);
+      } catch (error) {
+        if (error.code === CLI_INPUT_ERROR) throw error;
+        throw outputError(
+          'Could not stage ' +
+            kind +
+            ' ' +
+            filename +
+            ': ' +
+            errorMessage(error),
+          error,
+        );
+      }
+    }
+
     for (const asset of copied) {
       const compilation = pgOptions.compilationContext;
       const input = createRootedFilesystem(asset.root);
@@ -699,9 +611,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
         'copying asset',
       );
       compilation.charge('outputBytes', bytes.length, {}, 'copying asset');
-      prepare(asset.destination);
-      requireUnused(asset.destination, 'asset');
-      stagingFiles.writeFileAtomic(asset.destination, bytes);
+      stage(asset.destination, 'asset', bytes);
     }
 
     for (let i = 0; i < inputs.length; i++) {
@@ -731,13 +641,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
           source,
           Object.assign({}, pgOptions, {filename: input}),
         );
-        try {
-          prepare(outputPath);
-          requireUnused(outputPath, 'page');
-          stagingFiles.writeFileAtomic(outputPath, output, {encoding: 'utf8'});
-        } catch (error) {
-          rethrowOutputBoundary(error, outputPath);
-        }
+        stage(outputPath, 'page', output);
       } catch (error) {
         if (!options.check) throw error;
         state.failures.push(error);
@@ -745,7 +649,6 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       }
     }
 
-    state.files = collectStagedFiles(stagingDirectory);
     if (state.failures.length) return;
 
     if (feeds && feeds.enabled !== false) {
@@ -769,23 +672,13 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       }
 
       if (feedAvailable) {
-        for (const filename of [feeds.atom, feeds.rss]) {
-          if (
-            typeof filename === 'string' &&
-            path.normalize(filename) === OUTPUT_MANIFEST
-          ) {
-            throw outputError(
-              `Invalid feed output '${filename}': expected a canonical descendant path other than the output inventory manifest`,
-            );
-          }
-        }
         try {
           const generateFeeds = require('pugneum-feed');
-          claim(feeds.atom, 'Atom feed');
-          claim(feeds.rss, 'RSS feed');
-          requireUnused(feeds.atom, 'Atom feed');
-          requireUnused(feeds.rss, 'RSS feed');
-          const publicationPaths = [feeds.atom, feeds.rss].map((filename) =>
+          const atom = claim(feeds.atom, 'Atom feed');
+          const rss = claim(feeds.rss, 'RSS feed');
+          requireUnused(atom, 'Atom feed');
+          requireUnused(rss, 'RSS feed');
+          const publicationPaths = [atom, rss].map((filename) =>
             path.join(stagingDirectory, filename),
           );
           if (
@@ -797,37 +690,22 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
           generateFeeds({
             compilationContext: pgOptions.compilationContext,
             outputDirectory: stagingDirectory,
-            writeDirectory: stagingDirectory,
-            feeds: feeds,
+            exclusive: true,
+            feeds,
             siteUrl,
             extensionless,
           });
+          state.files.push(atom, rss);
         } catch (feedError) {
           // Loading a present package can fail on initialization or a transitive
           // dependency just as invocation can. Both are feed failures, while
           // only the resolution probe above represents an absent optional peer.
           rethrowFeedError(feedError);
         }
-        state.files = collectStagedFiles(stagingDirectory);
       }
     }
 
     validateOutputDependencies(state, pgOptions.dependencyCache, options.check);
-    const manifest = serializeOutputManifest(
-      state.files,
-      pgOptions.compilationContext,
-    );
-    try {
-      requireUnused(OUTPUT_MANIFEST, 'output inventory manifest');
-      stagingFiles.writeFileAtomic(OUTPUT_MANIFEST, manifest, {
-        encoding: 'utf8',
-      });
-    } catch (error) {
-      throw outputError(
-        `Could not stage output inventory: ${errorMessage(error)}`,
-        error,
-      );
-    }
     if (options.check && checks !== false) {
       state.extraDiagnostics = require('./check')({
         files: state.files,
@@ -849,8 +727,6 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
     )
       return;
 
-    // Publish one complete inventory. Old contents and their manifest do not
-    // participate in the next site; the prepared operation can restore them.
     let publication;
     try {
       publication = publish(path.basename(stagingDirectory));
@@ -962,7 +838,7 @@ module.exports = function build(configuration, options = {}, observer) {
     ok: status === 0,
     published: state.published,
     exitCode: status,
-    files: state.files,
+    files: state.files.sort(),
     outputDirectory: state.outputDirectory,
     siteUrl: state.siteUrl,
     extensionless: state.extensionless === true,

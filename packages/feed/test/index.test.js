@@ -1690,6 +1690,27 @@ describe('option validation', () => {
     }
   });
 
+  test('exclusive feed writes refuse existing files', (t) => {
+    assertInvalidOptions(
+      {outputDirectory: 'unused', exclusive: 1, feeds: {enabled: false}},
+      'exclusive',
+    );
+    const fixture = boundaryFixture(t);
+    const options = {
+      outputDirectory: fixture.input,
+      writeDirectory: fixture.output,
+      exclusive: true,
+      feeds: {url: 'https://example.test/'},
+    };
+    generateFeeds(options);
+    const atom = path.join(fixture.output, 'atom.xml');
+    fs.writeFileSync(atom, 'prior');
+    assert.throws(() => generateFeeds(options), {
+      code: 'PUGNEUM:FEED_WRITE_FAILED',
+    });
+    assert.equal(fs.readFileSync(atom, 'utf8'), 'prior');
+  });
+
   test('rejects invalid extensionless options even when feeds are disabled', () => {
     for (const extensionless of [null, 0, 1, 'true', 'false', {}, []])
       assertInvalidOptions(

@@ -255,9 +255,6 @@ describe('check mode', () => {
     p.write('src/old.pg', 'h1#old Old');
     assert.strictEqual(p.build({check: false}).ok, true);
     p.write('site/manual.css', 'body{}');
-    const manifest = fs.readFileSync(
-      path.join(p.cwd, 'site/.pugneum-manifest.json'),
-    );
     fs.unlinkSync(path.join(p.cwd, 'src/old.pg'));
     p.write(
       'src/index.pg',
@@ -271,10 +268,6 @@ describe('check mode', () => {
     assert.equal(
       fs.readFileSync(path.join(p.cwd, 'site/manual.css'), 'utf8'),
       'body{}',
-    );
-    assert.deepStrictEqual(
-      fs.readFileSync(path.join(p.cwd, 'site/.pugneum-manifest.json')),
-      manifest,
     );
     assert.ok(fs.existsSync(path.join(p.cwd, 'site/old.html')));
   });

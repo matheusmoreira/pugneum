@@ -146,13 +146,13 @@ describe('README examples', () => {
       /all pages, copied assets, and optional feeds.*staging/s,
     );
     assert.match(readme, /operation uses two renames/);
-    assert.match(readme, /`\.pugneum-manifest\.json`/);
+    assert.match(readme, /backup is deleted after a successful swap/);
     assert.match(
       readme,
       /replaces its complete tree, including hand-added files/,
     );
     assert.match(readme, /restoring the previous tree if publication fails/);
-    assert.match(readme, /Previous manifests are not read or used to select/);
+    assert.match(readme, /Only site files go into the published tree/);
     assert.match(readme, /old or hand-added output files cannot satisfy links/);
   });
 

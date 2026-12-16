@@ -128,6 +128,7 @@ function validateOptions(options) {
 
   const outputDirectory = options.outputDirectory;
   const configuredWriteDirectory = options.writeDirectory;
+  const exclusive = options.exclusive;
   const configuredSiteUrl = options.siteUrl;
   const extensionless = options.extensionless;
   const configuredFeeds = options.feeds;
@@ -135,6 +136,8 @@ function validateOptions(options) {
   const configuredCompilationLimits = options.compilationLimits;
 
   validatePathString(outputDirectory, 'outputDirectory');
+  if (exclusive !== undefined && typeof exclusive !== 'boolean')
+    invalidOptions('exclusive must be a boolean when provided');
   if (extensionless !== undefined && typeof extensionless !== 'boolean')
     invalidOptions('extensionless must be a boolean when provided');
   let site;
@@ -174,6 +177,7 @@ function validateOptions(options) {
     compilationContext,
     outputDirectory,
     writeDirectory,
+    exclusive,
     site,
     extensionless: extensionless === true,
     feeds,
@@ -562,19 +566,17 @@ module.exports = function generateFeeds(options) {
     for (const name of [atomPath, rssPath]) {
       destination = name;
       outputFiles.ensureDirectory(path.dirname(name));
-      outputFiles.assertWritableFile(name);
+      if (!validatedOptions.exclusive) outputFiles.assertWritableFile(name);
     }
-    // The site builder publishes the entire staging directory together.
+    const write = validatedOptions.exclusive
+      ? outputFiles.writeFileExclusive
+      : outputFiles.writeFileAtomic;
     for (const [name, format, chunks] of [
       [atomPath, 'Atom', atom],
       [rssPath, 'RSS', rss],
     ]) {
       destination = name;
-      outputFiles.writeFileAtomic(
-        name,
-        boundedChunks(chunks, format, compilation),
-        'utf8',
-      );
+      write(name, boundedChunks(chunks, format, compilation), 'utf8');
     }
   } catch (error) {
     if (

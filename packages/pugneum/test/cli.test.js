@@ -10,7 +10,7 @@ const DomUtils = htmlparser2.DomUtils;
 
 const CLI = path.join(__dirname, '..', 'cli.js');
 const NO_FEEDS = Symbol('no feeds configuration');
-const OUTPUT_MANIFEST = '.pugneum-manifest.json';
+const LEGACY_MANIFEST = '.pugneum-manifest.json';
 
 function childEnvironment(overrides) {
   return Object.assign({}, process.env, {HOME: os.tmpdir()}, overrides || {});
@@ -63,12 +63,6 @@ function writeConfiguration(directory, overrides) {
   fs.writeFileSync(
     path.join(directory, 'pugneum.json'),
     JSON.stringify(config),
-  );
-}
-
-function readOutputManifest(outputDirectory) {
-  return JSON.parse(
-    fs.readFileSync(path.join(outputDirectory, OUTPUT_MANIFEST), 'utf8'),
   );
 }
 
@@ -809,7 +803,7 @@ describe('CLI', () => {
     assert.equal(fs.readFileSync(fifo, 'utf8'), '<p>replacement</p>');
   });
 
-  test('a later template failure leaves every published page and manifest unchanged', (t) => {
+  test('a later template failure leaves every published page unchanged', (t) => {
     const tmp = makeTemporaryDirectory(t);
     fs.mkdirSync(path.join(tmp, 'src'));
     fs.mkdirSync(path.join(tmp, 'out'));
@@ -820,10 +814,6 @@ describe('CLI', () => {
 
     const oldA = fs.readFileSync(path.join(tmp, 'out', 'a.html'), 'utf8');
     const oldZ = fs.readFileSync(path.join(tmp, 'out', 'z.html'), 'utf8');
-    const oldManifest = fs.readFileSync(
-      path.join(tmp, 'out', OUTPUT_MANIFEST),
-      'utf8',
-    );
     fs.writeFileSync(path.join(tmp, 'src', 'a.pg'), 'p new a');
     fs.writeFileSync(path.join(tmp, 'src', 'z.pg'), 'div(>=broken)');
 
@@ -838,14 +828,10 @@ describe('CLI', () => {
       fs.readFileSync(path.join(tmp, 'out', 'z.html'), 'utf8'),
       oldZ,
     );
-    assert.strictEqual(
-      fs.readFileSync(path.join(tmp, 'out', OUTPUT_MANIFEST), 'utf8'),
-      oldManifest,
-    );
     assertNoStagingDirectory(tmp);
   });
 
-  test('a feed failure leaves prior pages, feeds, and manifest unchanged', (t) => {
+  test('a feed failure leaves prior pages and feeds unchanged', (t) => {
     const project = makeFeedProject(t, {});
     run([], {cwd: project.tmp});
     const names = [
@@ -853,7 +839,6 @@ describe('CLI', () => {
       path.join('articles', 'post.html'),
       'atom.xml',
       'rss.xml',
-      OUTPUT_MANIFEST,
     ];
     const previous = new Map(
       names.map((name) => [
@@ -903,14 +888,14 @@ describe('CLI', () => {
     assert.ok(!fs.existsSync(path.join(project.outputDirectory, 'atom.xml')));
     assert.ok(!fs.existsSync(path.join(project.outputDirectory, 'rss.xml')));
     assert.equal(fs.existsSync(asset), false);
-    assert.deepStrictEqual(readOutputManifest(project.outputDirectory), {
-      version: 1,
-      files: ['about.html', 'index.html'],
-    });
+    assert.deepEqual(fs.readdirSync(project.outputDirectory).sort(), [
+      'about.html',
+      'index.html',
+    ]);
     assertNoStagingDirectory(project.tmp);
   });
 
-  test('an obsolete malformed manifest is replaced with the new inventory', (t) => {
+  test('a legacy manifest is discarded along with the old tree', (t) => {
     const tmp = makeTemporaryDirectory(t);
     fs.mkdirSync(path.join(tmp, 'src'));
     fs.mkdirSync(path.join(tmp, 'out'));
@@ -919,17 +904,14 @@ describe('CLI', () => {
     run([], {cwd: tmp});
     const outputPath = path.join(tmp, 'out', 'page.html');
     const invalidManifest = '{not valid json';
-    fs.writeFileSync(path.join(tmp, 'out', OUTPUT_MANIFEST), invalidManifest);
+    fs.writeFileSync(path.join(tmp, 'out', LEGACY_MANIFEST), invalidManifest);
     fs.writeFileSync(path.join(tmp, 'src', 'page.pg'), 'p new');
 
     const result = spawnCli([], {cwd: tmp});
 
     assert.strictEqual(result.status, 0);
     assert.strictEqual(fs.readFileSync(outputPath, 'utf8'), '<p>new</p>');
-    assert.deepEqual(readOutputManifest(path.join(tmp, 'out')), {
-      version: 1,
-      files: ['page.html'],
-    });
+    assert.deepEqual(fs.readdirSync(path.join(tmp, 'out')), ['page.html']);
     assertNoStagingDirectory(tmp);
   });
 
@@ -942,7 +924,7 @@ describe('CLI', () => {
     writeConfiguration(tmp);
     run([], {cwd: tmp});
     fs.writeFileSync(
-      path.join(tmp, 'out', OUTPUT_MANIFEST),
+      path.join(tmp, 'out', LEGACY_MANIFEST),
       JSON.stringify({version: 1, files: ['../sentinel.txt']}),
     );
     fs.writeFileSync(path.join(tmp, 'src', 'page.pg'), 'p new');
@@ -961,18 +943,21 @@ describe('CLI', () => {
     assertNoStagingDirectory(tmp);
   });
 
-  test('the output inventory manifest name is reserved from feed output', (t) => {
+  test('the old manifest name is available for ordinary feed output', (t) => {
     const project = makeFeedProject(t, {
       url: 'https://example.test/',
-      atom: OUTPUT_MANIFEST,
+      atom: LEGACY_MANIFEST,
       rss: 'rss.xml',
     });
 
-    const result = runExpectFail([], {cwd: project.tmp});
-
-    assert.strictEqual(result.status, 1);
-    assert.match(result.stderr, /canonical descendant path/);
-    assert.deepStrictEqual(fs.readdirSync(project.outputDirectory), []);
+    run([], {cwd: project.tmp});
+    assert.match(
+      fs.readFileSync(
+        path.join(project.outputDirectory, LEGACY_MANIFEST),
+        'utf8',
+      ),
+      /<feed /,
+    );
     assertNoStagingDirectory(project.tmp);
   });
 
@@ -986,7 +971,6 @@ describe('CLI', () => {
     run([], {cwd: tmp});
     const oldPage = fs.readFileSync(path.join(tmp, 'out', 'page.html'));
     const oldStale = fs.readFileSync(path.join(tmp, 'out', 'stale.html'));
-    const oldManifest = fs.readFileSync(path.join(tmp, 'out', OUTPUT_MANIFEST));
 
     fs.writeFileSync(path.join(tmp, 'src', 'page.pg'), 'p new page');
     fs.unlinkSync(path.join(tmp, 'src', 'stale.pg'));
@@ -1006,10 +990,6 @@ describe('CLI', () => {
       oldStale,
     );
     assert.ok(!fs.existsSync(path.join(tmp, 'out', 'fresh.html')));
-    assert.deepStrictEqual(
-      fs.readFileSync(path.join(tmp, 'out', OUTPUT_MANIFEST)),
-      oldManifest,
-    );
     assert.deepStrictEqual(
       fs
         .readdirSync(path.join(tmp, 'out'))

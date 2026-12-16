@@ -847,10 +847,7 @@ describe('watch and preview', () => {
     assert.ok(recovered.revision > failed.revision);
     assert.deepStrictEqual(await nextState(), recovered);
     await reader.cancel();
-    assert.strictEqual(
-      (await fetch(url + '/.pugneum-manifest.json')).status,
-      403,
-    );
+    assert.strictEqual((await fetch(url + '/.hidden')).status, 403);
     assert.strictEqual((await fetch(url + '/%2fetc%2fpasswd')).status, 403);
     assert.strictEqual((await fetch(url, {method: 'POST'})).status, 405);
     assert.strictEqual(await (await fetch(url, {method: 'HEAD'})).text(), '');

@@ -884,11 +884,12 @@ function smokeFacade(feedPresent) {
       assert.ok(
         fs.existsSync(path.join(project.outputDirectory, 'index.html')),
       );
-      const manifest = readJson(
-        path.join(project.outputDirectory, '.pugneum-manifest.json'),
+      assert.ok(
+        !fs.existsSync(
+          path.join(project.outputDirectory, '.pugneum-manifest.json'),
+        ),
       );
-      assert.strictEqual(manifest.version, 1);
-      assert.ok(manifest.files.includes('index.html'));
+      assert.ok(report.files.includes('index.html'));
       const atomPath = path.join(
         project.outputDirectory,
         'feeds/atom/site.xml',
@@ -909,17 +910,13 @@ function smokeFacade(feedPresent) {
           /<lastBuildDate>Sat, 02 May 2026 03:04:05 GMT<\/lastBuildDate>/,
         );
         assert.ok(
-          manifest.files.includes(path.join('feeds', 'atom', 'site.xml')),
+          report.files.includes(path.join('feeds', 'atom', 'site.xml')),
         );
-        assert.ok(
-          manifest.files.includes(path.join('feeds', 'rss', 'site.xml')),
-        );
+        assert.ok(report.files.includes(path.join('feeds', 'rss', 'site.xml')));
       } else {
         assert.ok(!fs.existsSync(atomPath));
         assert.ok(!fs.existsSync(rssPath));
-        assert.ok(
-          !manifest.files.some((filename) => filename.endsWith('.xml')),
-        );
+        assert.ok(!report.files.some((filename) => filename.endsWith('.xml')));
         assert.equal(
           report.diagnostics.some(
             (item) => item.code === 'PUGNEUM:FEED_NOT_INSTALLED',

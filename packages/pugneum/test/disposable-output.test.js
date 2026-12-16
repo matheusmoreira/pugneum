@@ -76,11 +76,7 @@ test('each rebuild matches fresh output across file, subtree and empty inventori
   }
   fs.unlinkSync(path.join(reused.cwd, 'src/index.pg'));
   success(reused.build());
-  assert.deepEqual(fs.readdirSync(reused.site), ['.pugneum-manifest.json']);
-  assert.deepEqual(
-    JSON.parse(reused.read('site/.pugneum-manifest.json')).files,
-    [],
-  );
+  assert.deepEqual(fs.readdirSync(reused.site), []);
 });
 
 test('check uses the complete staged tree across old topology conflicts without publishing', (t) => {
@@ -108,50 +104,68 @@ test('a failed first compilation leaves output absent', (t) => {
   assert.deepEqual(fs.readdirSync(p.cwd).sort(), ['src', 'static']);
 });
 
-test('manifest staging failure retains every prior output entry', (t) => {
+test('a partial staging write leaves the previous site intact', (t) => {
   const p = project(t);
   success(p.build());
   p.write('site/manual', 'previous manual file');
   const before = snapshot(p.site);
-  const rename = fs.renameSync;
-  t.mock.method(fs, 'renameSync', (source, destination) => {
-    if (path.basename(destination) === '.pugneum-manifest.json')
-      throw Object.assign(new Error('inventory write failed'), {code: 'EIO'});
-    return rename(source, destination);
-  });
   p.write('src/index.pg', 'p New');
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', function (target, data) {
+    if (data !== '<p>New</p>') return Reflect.apply(write, this, arguments);
+    write(target, 'partial');
+    throw Object.assign(new Error('staging write failed'), {code: 'EIO'});
+  });
   const result = p.build();
   assert.equal(result.ok, false);
-  assert.equal(result.exitCode, 1);
   assert.equal(result.published, false);
-  assert.match(
-    result.diagnostics[0].message,
-    /Could not stage output inventory/,
-  );
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.diagnostics[0].code, 'PUGNEUM:CLI_OUTPUT_ERROR');
+  assert.match(result.diagnostics[0].message, /staging write failed/);
   assert.deepEqual(snapshot(p.site), before);
+  assert.deepEqual(fs.readdirSync(p.cwd).sort(), ['site', 'src', 'static']);
 });
 
-test('output inventory limits keep their compilation diagnostic in build and check modes', (t) => {
+test('an exact page budget covers all output in build and check modes', (t) => {
   const p = project(t);
-  p.write('site/manual', 'previous site');
-  const before = snapshot(p.site);
-  for (const check of [false, true]) {
+  for (const check of [true, false]) {
     const result = p.build(
       {compilationLimits: {outputBytes: Buffer.byteLength('<p>Hello</p>')}},
       {check},
     );
-    assert.equal(result.ok, false);
-    assert.equal(result.published, false);
-    assert.equal(
-      result.diagnostics[0].code,
-      'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
-    );
-    assert.match(
-      result.diagnostics[0].message,
-      /serializing the output manifest/,
-    );
-    assert.deepEqual(snapshot(p.site), before);
+    success(result);
+    assert.equal(result.published, !check);
+    assert.deepEqual(result.files, ['index.html']);
+    assert.equal(fs.existsSync(p.site), !check);
   }
+  assert.deepEqual(fs.readdirSync(p.site), ['index.html']);
+});
+
+test('a complete site with feeds needs only directory renames', (t) => {
+  const p = project(t);
+  success(p.build());
+  const rename = fs.renameSync;
+  const swaps = [];
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    swaps.push([path.basename(from), path.basename(to)]);
+    return rename(from, to);
+  });
+  const result = p.build({
+    assets: [{from: 'static/value', to: 'value'}],
+    feeds: {url: 'https://example.test/', title: 'Site', description: 'Site'},
+  });
+  success(result);
+  assert.equal(swaps.length, 2, JSON.stringify(swaps));
+  assert.equal(swaps[0][0], 'site');
+  assert.equal(swaps[1][1], 'site');
+  assert.deepEqual(result.files, [
+    'atom.xml',
+    'index.html',
+    'rss.xml',
+    'value',
+  ]);
+  assert.deepEqual(fs.readdirSync(p.site).sort(), result.files);
+  assert.deepEqual(fs.readdirSync(p.cwd).sort(), ['site', 'src', 'static']);
 });
 
 test('directory promotion failure restores the prior root and removes staging', (t) => {

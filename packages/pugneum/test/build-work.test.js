@@ -70,12 +70,7 @@ test('sibling assets and pages prepare their staging parent once per build', (t)
     );
     assert.strictEqual(result.ok, true, JSON.stringify(result.diagnostics));
     assert.deepStrictEqual(result.files, expected.sort());
-    assert.deepStrictEqual(
-      JSON.parse(
-        fs.readFileSync(path.join(cwd, 'site/.pugneum-manifest.json'), 'utf8'),
-      ).files,
-      result.files,
-    );
+    assert.deepEqual(fs.readdirSync(path.join(cwd, 'site')), ['group']);
     for (let i = 0; i < 36; i++) {
       assert.strictEqual(
         fs.readFileSync(path.join(cwd, `site/group/page-${i}.html`), 'utf8'),

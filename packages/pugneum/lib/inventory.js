@@ -5,7 +5,6 @@ const path = require('node:path');
 const {sameIdentity} = require('pugneum-filesystem/path-identity');
 const {inputError, absolutePath} = require('./config');
 
-const OUTPUT_MANIFEST = '.pugneum-manifest.json';
 const MAX_FILES = 1000000;
 
 // Use code unit order so page, asset and output lists are independent of locale.
@@ -133,7 +132,7 @@ function assetInventory(mappings, cwd, outputIdentity) {
 }
 
 function createClaims() {
-  const claims = new Map();
+  const claims = new Set();
   const directories = new Set();
   return function claim(filename, kind) {
     const normalized = path.normalize(filename);
@@ -144,8 +143,7 @@ function createClaims() {
       normalized === '.' ||
       normalized === '..' ||
       normalized.startsWith('..' + path.sep) ||
-      filename.includes('\0') ||
-      normalized === OUTPUT_MANIFEST
+      filename.includes('\0')
     ) {
       throw inputError(`Invalid ${kind} output path: ${filename}`);
     }
@@ -163,13 +161,12 @@ function createClaims() {
         throw inputError(`Invalid ${kind} output path: ${filename}`);
       parent = ancestor;
     }
-    claims.set(normalized, kind);
+    claims.add(normalized);
     return normalized;
   };
 }
 
 module.exports = {
-  OUTPUT_MANIFEST,
   stableDirectoryEntries,
   isExcluded,
   assetInventory,

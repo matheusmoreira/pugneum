@@ -276,19 +276,15 @@ explicit symlinked output root retains the link and replaces its target tree.
 
 Pugneum assembles all pages, copied assets, and optional feeds in a private sibling
 staging directory. The previous site remains untouched until generation succeeds.
-Publication moves the previous directory into a private backup and moves staging
-into its place, restoring the previous tree if publication fails. The portable
-operation uses two renames: there is a brief interval when the output pathname
-is absent. It is not an atomic directory exchange or a crash-recovery protocol;
-an interrupted publication may require restoring its retained backup. An
-unrecoverable rollback error identifies the backup path. Normal build failures
-retain the previous output. When output does not yet exist, a failed build leaves
-it absent.
+Publication moves the previous directory into a temporary backup and moves
+staging into its place, restoring the previous tree if publication fails. The
+backup is deleted after a successful swap. The operation uses two renames,
+so the output path is briefly absent. An interruption between renames may
+require restoring the backup by hand. A failed restoration reports its path.
+If there was no previous output, a failed build leaves it absent.
 
-Successful builds write `.pugneum-manifest.json`, a reserved, versioned inventory
-of the newly generated paths. Previous manifests are not read or used to select
-deletions; even a malformed old manifest is replaced with the fresh inventory.
-The manifest and staged files remain bounded by the shared compilation limits.
+Pages, assets and feeds are written directly into private staging. The build
+returns the sorted paths in `files`. Only site files go into the published tree.
 Private staging and rollback directories are excluded from page and asset scans.
 
 `pugneum --help` (or `-h`) prints usage, and `pugneum --version` (or `-v`)
@@ -332,18 +328,17 @@ Directory mappings preserve their descendant paths; `to: "."` for a file uses
 its basename. Configured directory roots may be symlinks, but nested symlinks are
 skipped. Copied file bytes are preserved, including binary assets.
 
-Copied files participate in the shared compilation limits, publication transaction,
-and output inventory. Deleted source assets disappear from the next successful
-build; failed builds preserve the previous output. Destination collisions between
-current pages, assets, feeds, or the reserved manifest fail the build. Old output
-contents do not block a new inventory, including changes between files and folders.
+Copied files count toward the shared compilation limits. Deleted source assets
+disappear from the next successful build. Destination collisions between current
+pages, assets and feeds fail the build. A new build can replace a file with a
+folder or a folder with a file.
 Asset mappings do not provide ordered overlays or overwrite other current outputs.
 
 ### Checking a site
 
 `pugneum --check` compiles every selected page and configured feed into temporary
-storage, checks the resulting HTML, and leaves the publication directory and
-manifest unchanged. The checker stages beside the output so file lookups follow
+storage, checks the resulting HTML, and leaves the publication directory
+unchanged. The checker stages beside the output so file lookups follow
 the publication volume's case and Unicode normalization rules. If the output
 parent is missing, it stages in the nearest existing ancestor. If that location
 denies writes, the checker uses the system temporary directory and its filename
@@ -1352,8 +1347,8 @@ compilation limits.
 
 Its result contains `schemaVersion: 2`, `ok`, `published`, `exitCode`, `files`,
 and `diagnostics`; successful results also contain the canonical
-`outputDirectory`. `files` lists generated paths relative to that directory,
-excluding the output inventory manifest. `siteUrl` contains the normalized public
+`outputDirectory`. `files` lists generated paths relative to that directory.
+`siteUrl` contains the normalized public
 root when configured, and `extensionless` exposes the boolean lookup setting.
 Diagnostics use the versioned JSON records
 described below. Expected configuration, compilation, and publication failures

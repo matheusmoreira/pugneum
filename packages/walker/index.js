@@ -94,6 +94,8 @@ function walkAST(ast, before, after, options) {
   options = normalizeOptions(options);
   const context = createWalkContext(options, before, after);
   context.ownedObjects = new WeakSet();
+  // Only external parents can be ancestors outside the validated tree.
+  context.seedNodes = new Set(context.parentSeed.filter(isNode));
   validateAST(ast, {
     allowAliases: false,
     [collectValidatedObjects]: context.ownedObjects,
@@ -153,7 +155,6 @@ function walkNode(ast, context, attachment) {
 
   if (context.callerParents) parents.unshift(ast);
   else parents.push(ast);
-  addAncestor(context, ast);
 
   try {
     switch (ast.type) {
@@ -241,7 +242,6 @@ function walkNode(ast, context, attachment) {
         );
     }
   } finally {
-    removeAncestor(context, ast);
     if (context.callerParents) parents.shift();
     else parents.pop();
   }
@@ -251,16 +251,6 @@ function walkNode(ast, context, attachment) {
     if (hook.applied) return hook.value;
   }
   return ast;
-}
-
-function addAncestor(context, node) {
-  context.ancestors.set(node, (context.ancestors.get(node) || 0) + 1);
-}
-
-function removeAncestor(context, node) {
-  const remaining = context.ancestors.get(node) - 1;
-  if (remaining) context.ancestors.set(node, remaining);
-  else context.ancestors.delete(node);
 }
 
 function invokeHook(hook, ast, attachment, context, currentDepth) {
@@ -351,7 +341,7 @@ function validateReplacement(
     forbiddenNodes: {
       has(value) {
         return (
-          context.ancestors.has(value) ||
+          context.seedNodes.has(value) ||
           (owned.has(value) && !outgoing.has(value))
         );
       },
@@ -520,10 +510,7 @@ function createWalkContext(options, before, after) {
     parentSeed,
     parentSeedLength: parentSeed.length,
     stopped: false,
-    ancestors: new Map(),
   };
-  for (const parent of parentSeed)
-    if (isNode(parent)) addAncestor(context, parent);
   context.control = createTraversalControl(context);
   return context;
 }

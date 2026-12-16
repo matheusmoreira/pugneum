@@ -28,46 +28,14 @@ function copyAttributeInterpolationSource(source, target) {
   return target;
 }
 
-// One inline grammar descriptor drives expression/tag admission, pipeless and
-// ordinary text collection, and the narrower reference-label/footnote-body
-// subsets. Handler-specific construction remains in Parser methods.
-const inlineTokenGrammar = Object.freeze({
-  text: Object.freeze({
-    parser: 'parseInlineText',
-    referenceLabel: true,
-    footnoteDefinition: true,
-  }),
-  variable: Object.freeze({parser: 'parseVariable'}),
-  'start-interpolation': Object.freeze({
-    parser: 'parseInlineInterpolation',
-    referenceLabel: true,
-    footnoteDefinition: true,
-  }),
-  'start-ref-link': Object.freeze({
-    parser: 'parseReference',
-    footnoteDefinition: true,
-  }),
-  'start-ref-image': Object.freeze({
-    parser: 'parseReference',
-    footnoteDefinition: true,
-  }),
-  'start-footnote-ref': Object.freeze({
-    parser: 'parseFootnoteRef',
-    footnoteDefinition: true,
-  }),
-});
-
-function inlineTokenTypes(category) {
-  return new Set(
-    Object.keys(inlineTokenGrammar).filter(function (type) {
-      return category === undefined || inlineTokenGrammar[type][category];
-    }),
-  );
-}
-
-const inlineStartTokens = inlineTokenTypes();
-const referenceLabelTokens = inlineTokenTypes('referenceLabel');
-const footnoteDefinitionTokens = inlineTokenTypes('footnoteDefinition');
+const referenceLabelTokens = new Set(['text', 'start-interpolation']);
+const footnoteDefinitionTokens = new Set([
+  ...referenceLabelTokens,
+  'start-ref-link',
+  'start-ref-image',
+  'start-footnote-ref',
+]);
+const inlineStartTokens = new Set([...footnoteDefinitionTokens, 'variable']);
 
 const filterOptionPolicy = {
   allowDuplicateClass: false,
@@ -75,21 +43,15 @@ const filterOptionPolicy = {
 };
 
 class Parser {
-  constructor(tokens, {filename, source, mixinContext = []} = {}) {
+  constructor(tokens, {filename, source, mixinContext}) {
     this.tokens = tokens;
     this.index = 0;
     this.filename = filename;
     this.source = source;
-    this.inMixin = mixinContext.reduce(
-      (count, kind) => count + (kind === 'def' ? 1 : 0),
-      0,
-    );
-    // Stack of the enclosing mixin constructs in lexical nesting order: 'def'
-    // for a mixin definition body, 'call' for a mixin call block. The top of
-    // the stack is the innermost enclosing mixin construct, which is what
-    // decides `given` validity. Cumulative counters cannot express "innermost"
-    // and mis-decide nested definition-inside-call / call-inside-definition.
-    this.mixinCtx = mixinContext.slice();
+    // Variables and anonymous blocks can use an enclosing definition.
+    // Only the innermost mixin construct determines whether given is legal.
+    this.inMixin = mixinContext.includes('def');
+    this.mixinKind = mixinContext.at(-1);
     this.depth = 0;
   }
 
@@ -118,24 +80,20 @@ class Parser {
   }
 
   appendParsed(nodes, value) {
-    if (!value) return;
     if (value.type === 'Block') {
-      for (let i = 0; i < value.nodes.length; i++) {
-        nodes.push(value.nodes[i]);
-      }
+      for (const child of value.nodes) nodes.push(child);
     } else {
       nodes.push(value);
     }
   }
 
   error(code, message, token) {
-    const err = error(code, message, {
+    throw error(code, message, {
       line: token.loc.start.line,
       column: token.loc.start.column,
       filename: this.filename,
       source: this.source,
     });
-    throw err;
   }
 
   duplicateAttribute(name, token) {
@@ -157,7 +115,7 @@ class Parser {
   }
 
   parseBody(line, end) {
-    const block = this.emptyBlock(line);
+    const block = this.createBlock(line);
     while (this.peek().type !== end) {
       if (!this.accept('newline'))
         this.appendParsed(block.nodes, this.parseExpr());
@@ -167,15 +125,15 @@ class Parser {
   }
 
   expect(type) {
-    if (this.peek().type === type) {
-      return this.advance();
-    } else {
+    const tok = this.advance();
+    if (tok.type !== type) {
       this.error(
         'INVALID_TOKEN',
-        'expected "' + type + '", but got "' + this.peek().type + '"',
-        this.peek(),
+        `expected "${type}", but got "${tok.type}"`,
+        tok,
       );
     }
+    return tok;
   }
 
   accept(type) {
@@ -184,22 +142,8 @@ class Parser {
     }
   }
 
-  initBlock(line, nodes) {
-    if (!Number.isSafeInteger(line) || line < 0) {
-      throw new TypeError('`line` must be a non-negative safe integer');
-    }
-    /* istanbul ignore if */
-    if (!Array.isArray(nodes)) throw new Error('`nodes` is not an array');
-    return {
-      type: 'Block',
-      nodes: nodes,
-      line: line,
-      filename: this.filename,
-    };
-  }
-
-  emptyBlock(line) {
-    return this.initBlock(line, []);
+  createBlock(line, nodes = []) {
+    return {type: 'Block', nodes, line, filename: this.filename};
   }
 
   parseExpr(multilineText = true) {
@@ -210,17 +154,14 @@ class Parser {
         this.peek(),
       );
     }
-    try {
-      return this._parseExpr(multilineText);
-    } finally {
-      this.depth--;
-    }
+    const expression = this._parseExpr(multilineText);
+    this.depth--;
+    return expression;
   }
 
   _parseExpr(multilineText) {
     const type = this.peek().type;
-    if (inlineStartTokens.has(type))
-      return this.parseText({block: multilineText});
+    if (inlineStartTokens.has(type)) return this.parseText(multilineText);
 
     switch (type) {
       case 'tag':
@@ -269,80 +210,62 @@ class Parser {
 
   parseDot() {
     const tok = this.advance();
-    return this.parseTextBlock() || this.emptyBlock(tok.loc.start.line);
-  }
-
-  /**
-   * Text
-   */
-
-  parseInlineText() {
-    const tok = this.expect('text');
-    return tok.val === '' ? undefined : this.textNode(tok);
-  }
-
-  parseInlineInterpolation() {
-    this.expect('start-interpolation');
-    const expression = this.parseExpr();
-    this.expect('end-interpolation');
-    return expression;
+    return this.parseTextBlock() || this.createBlock(tok.loc.start.line);
   }
 
   parseInlineNode() {
-    const grammar = inlineTokenGrammar[this.peek().type];
-    return grammar ? this[grammar.parser]() : undefined;
+    switch (this.peek().type) {
+      case 'text': {
+        const tok = this.advance();
+        if (tok.val !== '') return this.textNode(tok);
+        return;
+      }
+      case 'variable':
+        return this.parseVariable();
+      case 'start-interpolation': {
+        this.advance();
+        const expression = this.parseExpr();
+        this.expect('end-interpolation');
+        return expression;
+      }
+      case 'start-ref-link':
+      case 'start-ref-image':
+        return this.parseReference();
+      case 'start-footnote-ref':
+        return this.parseFootnoteRef();
+    }
   }
 
-  collectInlineContent(nodes, options) {
+  parseText(multiline = false) {
+    const line = this.peek().loc.start.line;
+    const nodes = [];
     while (true) {
       if (inlineStartTokens.has(this.peek().type)) {
         const node = this.parseInlineNode();
         if (node) nodes.push(node);
-        continue;
-      }
-      if (this.peek().type !== 'newline' || !options || !options.block) return;
-
-      const tok = this.advance();
-      // Emit the line separator whenever more inline content follows, not only
-      // when the next line begins with literal text. An interpolation or inline
-      // reference/footnote sigil is still inline content.
-      if (inlineStartTokens.has(this.peek().type)) {
-        nodes.push(this.textNode(tok, '\n'));
-      }
+      } else if (multiline && this.peek().type === 'newline') {
+        const newline = this.advance();
+        if (inlineStartTokens.has(this.peek().type))
+          nodes.push(this.textNode(newline, '\n'));
+      } else break;
     }
+    return nodes.length === 1 ? nodes[0] : this.createBlock(line, nodes);
   }
-
-  parseText(options) {
-    const lineno = this.peek().loc.start.line;
-    const tags = [];
-    this.collectInlineContent(tags, options);
-    if (tags.length === 1) return tags[0];
-    else return this.initBlock(lineno, tags);
-  }
-
-  /**
-   * comment
-   */
 
   parseComment() {
-    const tok = this.expect('comment');
-    let block;
-    if ((block = this.parseTextBlock())) {
-      return this.node('BlockComment', tok, {
-        val: tok.val,
-        block: block,
-        buffer: tok.buffer,
-      });
-    } else {
-      return this.node('Comment', tok, {
-        val: tok.val,
-        buffer: tok.buffer,
-      });
-    }
+    const tok = this.advance();
+    const block = this.parseTextBlock();
+    return block
+      ? this.node('BlockComment', tok, {
+          val: tok.val,
+          block,
+          buffer: tok.buffer,
+        })
+      : this.node('Comment', tok, {val: tok.val, buffer: tok.buffer});
   }
 
   parseIncludeFilter() {
-    const tok = this.expect('filter');
+    const tok = this.advance();
     return this.node('IncludeFilter', tok, {
       name: tok.val,
       attrs: this.parseOptionalAttrs(new Set(), filterOptionPolicy),
@@ -354,24 +277,24 @@ class Parser {
    */
 
   parseFilter() {
-    const tok = this.expect('filter');
+    const tok = this.advance();
     let block;
     const attrs = this.parseOptionalAttrs(new Set(), filterOptionPolicy);
 
     if (this.peek().type === 'text') {
-      block = this.emptyBlock(this.peek().loc.start.line);
-      const text = this.parseInlineText();
+      block = this.createBlock(this.peek().loc.start.line);
+      const text = this.parseInlineNode();
       if (text) block.nodes.push(text);
     } else if (this.peek().type === 'filter') {
-      block = this.initBlock(tok.loc.start.line, [this.parseExpr()]);
+      block = this.createBlock(tok.loc.start.line, [this.parseExpr()]);
     } else {
-      block = this.parseTextBlock() || this.emptyBlock(tok.loc.start.line);
+      block = this.parseTextBlock() || this.createBlock(tok.loc.start.line);
     }
 
     return this.node('Filter', tok, {
       name: tok.val,
-      block: block,
-      attrs: attrs,
+      block,
+      attrs,
     });
   }
 
@@ -380,7 +303,7 @@ class Parser {
    */
 
   parseExtends() {
-    const tok = this.expect('extends');
+    const tok = this.advance();
     const path = this.expect('path');
     return this.node('Extends', tok, {
       file: this.node('FileReference', path, {
@@ -394,12 +317,9 @@ class Parser {
    */
 
   parseBlock() {
-    const tok = this.expect('block');
+    const tok = this.advance();
 
-    const node =
-      'indent' === this.peek().type
-        ? this.block()
-        : this.emptyBlock(tok.loc.start.line);
+    const node = this.optionalBlock(tok);
     node.type = 'NamedBlock';
     node.name = tok.val.trim();
     node.mode = tok.mode;
@@ -407,7 +327,7 @@ class Parser {
   }
 
   parseMixinBlock() {
-    const tok = this.expect('mixin-block');
+    const tok = this.advance();
     if (!this.inMixin) {
       this.error(
         'BLOCK_OUTSIDE_MIXIN',
@@ -419,16 +339,15 @@ class Parser {
   }
 
   parseGiven() {
-    const tok = this.expect('given');
-    const ctx = this.mixinCtx[this.mixinCtx.length - 1];
-    if (ctx === undefined) {
+    const tok = this.advance();
+    if (this.mixinKind === undefined) {
       this.error(
         'GIVEN_OUTSIDE_MIXIN',
         'The given keyword can only be used inside a mixin definition.',
         tok,
       );
     }
-    if (ctx !== 'def') {
+    if (this.mixinKind === 'call') {
       this.error(
         'GIVEN_OUTSIDE_MIXIN',
         'The given keyword cannot be used inside a mixin call block.',
@@ -437,15 +356,12 @@ class Parser {
     }
     return this.node('Given', tok, {
       name: tok.val,
-      block:
-        'indent' === this.peek().type
-          ? this.block()
-          : this.emptyBlock(tok.loc.start.line),
+      block: this.optionalBlock(tok),
     });
   }
 
   parseVariable() {
-    const tok = this.expect('variable');
+    const tok = this.advance();
     if (!this.inMixin) {
       this.error(
         'VARIABLE_OUTSIDE_MIXIN',
@@ -459,12 +375,12 @@ class Parser {
   }
 
   parseYield() {
-    const tok = this.expect('yield');
+    const tok = this.advance();
     return this.node('YieldBlock', tok);
   }
 
   parseReferences() {
-    const tok = this.expect('references');
+    const tok = this.advance();
     const definitions = [];
     while (this.peek().type === 'ref-def') {
       const def = this.advance();
@@ -480,7 +396,7 @@ class Parser {
       );
     }
     return this.node('References', tok, {
-      definitions: definitions,
+      definitions,
     });
   }
 
@@ -488,7 +404,7 @@ class Parser {
     const tok = this.advance();
     const image = tok.type === 'start-ref-image';
     const end = image ? 'end-ref-image' : 'end-ref-link';
-    const block = this.emptyBlock(tok.loc.start.line);
+    const block = this.createBlock(tok.loc.start.line);
 
     while (!this.accept(end)) {
       const next = this.peek();
@@ -514,24 +430,24 @@ class Parser {
   }
 
   parseFootnoteRef() {
-    const tok = this.expect('start-footnote-ref');
+    const tok = this.advance();
     this.expect('end-footnote-ref');
     return this.node('FootnoteRef', tok, {name: tok.val});
   }
 
   parseToc() {
-    const tok = this.expect('toc');
+    const tok = this.advance();
     return this.node('Toc', tok);
   }
 
   parseFootnotes() {
-    const tok = this.expect('footnotes');
+    const tok = this.advance();
     const definitions = [];
 
     while (this.peek().type === 'start-footnote-def') {
       const defTok = this.advance();
       const name = defTok.val;
-      const block = this.emptyBlock(defTok.loc.start.line);
+      const block = this.createBlock(defTok.loc.start.line);
       block.isFootnoteBody = true;
       let pendingSeparator;
 
@@ -575,14 +491,14 @@ class Parser {
 
       definitions.push(
         this.withLocation(defTok, {
-          name: name,
-          block: block,
+          name,
+          block,
         }),
       );
     }
 
     return this.node('Footnotes', tok, {
-      definitions: definitions,
+      definitions,
     });
   }
 
@@ -594,7 +510,7 @@ class Parser {
    */
 
   parseInclude() {
-    const tok = this.expect('include');
+    const tok = this.advance();
     const file = {type: 'FileReference', filename: this.filename};
     const node = this.node('Include', tok, {file: file});
     const filters = [];
@@ -607,10 +523,7 @@ class Parser {
     this.withLocation(path, file);
 
     if (/\.pg$/.test(node.file.path) && !filters.length) {
-      node.block =
-        'indent' === this.peek().type
-          ? this.block()
-          : this.emptyBlock(tok.loc.start.line);
+      node.block = this.optionalBlock(tok);
     } else {
       node.type = 'RawInclude';
       node.filters = filters;
@@ -630,13 +543,12 @@ class Parser {
    */
 
   parseCall() {
-    const tok = this.expect('call');
-    const name = tok.val;
-    const args = tok.args;
+    const tok = this.advance();
+    const {val: name, args} = tok;
     const mixin = this.node('Mixin', tok, {
-      name: name,
-      args: args,
-      block: this.emptyBlock(tok.loc.start.line),
+      name,
+      args,
+      block: this.createBlock(tok.loc.start.line),
       call: true,
     });
 
@@ -655,12 +567,10 @@ class Parser {
       );
     }
 
-    this.mixinCtx.push('call');
-    try {
-      this.tagBody(mixin);
-    } finally {
-      this.mixinCtx.pop();
-    }
+    const outer = this.mixinKind;
+    this.mixinKind = 'call';
+    this.tagBody(mixin);
+    this.mixinKind = outer;
     if (mixin.block.nodes.length === 0) mixin.block = null;
     return mixin;
   }
@@ -670,9 +580,8 @@ class Parser {
    */
 
   parseMixin() {
-    const tok = this.expect('mixin');
-    const name = tok.val;
-    const args = tok.args;
+    const tok = this.advance();
+    const {val: name, args} = tok;
     const parameterNames = new Set();
 
     for (const parameter of args) {
@@ -694,36 +603,21 @@ class Parser {
       );
     }
 
-    this.inMixin++;
-    this.mixinCtx.push('def');
-    try {
-      return this.node('Mixin', tok, {
-        name,
-        args,
-        block: this.block(),
-        call: false,
-      });
-    } finally {
-      this.mixinCtx.pop();
-      this.inMixin--;
-    }
+    const outer = this.mixinKind;
+    const inMixin = this.inMixin;
+    this.inMixin = true;
+    this.mixinKind = 'def';
+    const block = this.block();
+    this.mixinKind = outer;
+    this.inMixin = inMixin;
+    return this.node('Mixin', tok, {name, args, block, call: false});
   }
-
-  /**
-   * start-pipeless-text
-   *   (text | newline
-   *     | start-interpolation expr end-interpolation
-   *     | start-ref-link ... end-ref-link
-   *     | start-ref-image ... end-ref-image
-   *     | start-footnote-ref ... end-footnote-ref)*
-   * end-pipeless-text
-   */
 
   parseTextBlock() {
     const tok = this.accept('start-pipeless-text');
     if (!tok) return;
-    const block = this.emptyBlock(tok.loc.start.line);
-    while (this.peek().type !== 'end-pipeless-text') {
+    const block = this.createBlock(tok.loc.start.line);
+    while (!this.accept('end-pipeless-text')) {
       const currentTok = this.peek();
       if (inlineStartTokens.has(currentTok.type)) {
         const node = this.parseInlineNode();
@@ -739,13 +633,14 @@ class Parser {
         );
       }
     }
-    this.expect('end-pipeless-text');
     return block;
   }
 
-  /**
-   * indent expr* outdent
-   */
+  optionalBlock(tok) {
+    return this.peek().type === 'indent'
+      ? this.block()
+      : this.createBlock(tok.loc.start.line);
+  }
 
   block() {
     return this.parseBody(this.expect('indent').loc.start.line, 'outdent');
@@ -754,7 +649,7 @@ class Parser {
   parseTag(head, name = head.val) {
     const tag = this.node('Tag', head, {
       name,
-      block: this.emptyBlock(head.loc.start.line),
+      block: this.createBlock(head.loc.start.line),
       attrs: [],
     });
 
@@ -804,8 +699,6 @@ class Parser {
 
     // Optional immediate inline content, colon expression, or mixin variable.
     if (inlineStartTokens.has(this.peek().type)) {
-      // appendParsed uses bounded in-place pushes rather than argument
-      // spreading, so a line with many inline shorthands remains safe.
       this.appendParsed(tag.block.nodes, this.parseText());
     } else {
       switch (this.peek().type) {
@@ -815,7 +708,7 @@ class Parser {
           // text lines. Only an actual block may join those lines together.
           const expr = this.parseExpr(false);
           tag.block =
-            expr.type === 'Block' ? expr : this.initBlock(tag.line, [expr]);
+            expr.type === 'Block' ? expr : this.createBlock(tag.line, [expr]);
           break;
         }
         case 'newline':
@@ -841,7 +734,7 @@ class Parser {
 
     // Dot syntax owns a pipeless body; otherwise accept an ordinary block.
     if (pipeless) {
-      tag.block = this.parseTextBlock() || this.emptyBlock(tag.line);
+      tag.block = this.parseTextBlock() || this.createBlock(tag.line);
     } else if ('indent' === this.peek().type) {
       this.appendParsed(tag.block.nodes, this.block());
     }

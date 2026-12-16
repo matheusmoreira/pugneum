@@ -3,7 +3,11 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const {storedDirectoryPath, storedEntryName} = require('./path-identity');
+const {
+  sameIdentity,
+  storedDirectoryPath,
+  storedEntryName,
+} = require('./path-identity');
 
 const ERROR_CODES = Object.freeze({
   PATH_ESCAPE: 'PUGNEUM:FILESYSTEM_PATH_ESCAPE',
@@ -82,10 +86,6 @@ function escapesRoot(relative) {
 function isWithinRoot(candidate, root) {
   const relative = path.relative(root, candidate);
   return relative === '' || !escapesRoot(relative);
-}
-
-function sameIdentity(left, right) {
-  return left.dev === right.dev && left.ino === right.ino;
 }
 
 function descriptorPath(fd) {
@@ -685,14 +685,7 @@ module.exports = function createRootedFilesystem(root) {
       fs.renameSync(tempPath, targetPath);
       tempPath = undefined;
 
-      const directoryFd = handle.fd !== undefined ? handle.fd : rootHandle.fd;
-      if (directoryFd !== undefined) {
-        try {
-          fs.fsyncSync(directoryFd);
-        } catch (error) {
-          if (!['EBADF', 'EINVAL', 'ENOTSUP'].includes(error.code)) throw error;
-        }
-      }
+      syncDirectory(handle.fd === undefined ? rootHandle.fd : handle.fd);
     } catch (error) {
       publicationFailure = error;
       throw error;

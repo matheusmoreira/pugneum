@@ -36,7 +36,7 @@ function footnoteBodyContext(context) {
 function resolvedReferenceUrl(definition, use, sources) {
   const environment = use[mixinEnvironment];
   return resolveRetainedInterpolation(
-    String(definition.url),
+    definition.url,
     definition,
     function (name) {
       if (!environment) {
@@ -314,22 +314,6 @@ function normalizeOptions(ast, options = {}) {
   };
 }
 
-// Look up a reference definition by name, throwing the shared UNDEFINED_REFERENCE
-// error if it is missing. Used by both the ReferenceLink and ReferenceImage
-// branches so the error message and code stay in one place.
-function resolveDefOrThrow(node, definitions, sources) {
-  const def = definitions[node.name];
-  if (def === undefined) {
-    error(
-      'UNDEFINED_REFERENCE',
-      "Undefined reference '" + node.name + "'",
-      node,
-      sources,
-    );
-  }
-  return def;
-}
-
 // Endnotes occupy the Footnotes container's document position, in first-use
 // order. Inspect exactly those bodies before materialization so TOC labels do
 // not include generated reference markers and diagnostic order stays stable.
@@ -391,26 +375,27 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
             sources,
           );
         }
-        definitions[def.name] = {
-          url: def.url,
-          defaultText: def.defaultText,
-          node: def,
-        };
+        definitions[def.name] = def;
       }
     }
   });
 
   function resolveReferenceNode(node, replace) {
-    if (node.type === 'References') {
-      replace.final([]);
+    if (node.type === 'References') return replace.final([]);
+    if (node.type !== 'ReferenceLink' && node.type !== 'ReferenceImage') return;
+    const def = definitions[node.name];
+    if (def === undefined) {
+      error(
+        'UNDEFINED_REFERENCE',
+        "Undefined reference '" + node.name + "'",
+        node,
+        sources,
+      );
     }
-    if (node.type === 'ReferenceLink' || node.type === 'ReferenceImage') {
-      used[node.name] = true;
-    }
+    used[node.name] = true;
+    const url = resolvedReferenceUrl(def, node, sources);
+    const attrs = [];
     if (node.type === 'ReferenceLink') {
-      const def = resolveDefOrThrow(node, definitions, sources);
-      const url = resolvedReferenceUrl(def.node, node, sources);
-
       let block = node.block;
       if (!block || !hasLabelContent(block, false, false)) {
         const fallback = nodes.text(node, def.defaultText || node.name);
@@ -420,29 +405,15 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
         else block = nodes.block(node, [fallback]);
       }
 
-      const attrs = [];
-      if (url !== null) {
-        attrs.push(nodes.attribute(node, 'href', url));
-      }
+      if (url !== null) attrs.push(nodes.attribute(node, 'href', url));
       appendReferenceAttributes(
         attrs,
         node.attrs,
         LINK_RESERVED_ATTRIBUTES,
         sources,
       );
-
-      replace.revisit(
-        nodes.tag(node, {
-          name: 'a',
-          attrs,
-          block,
-        }),
-      );
-    }
-    if (node.type === 'ReferenceImage') {
-      const def = resolveDefOrThrow(node, definitions, sources);
-      const url = resolvedReferenceUrl(def.node, node, sources);
-
+      replace.revisit(nodes.tag(node, {name: 'a', attrs, block}));
+    } else {
       let altBlock = node.block;
       if (!altBlock || !hasLabelContent(altBlock)) {
         const fallbackAlt = def.defaultText || '';
@@ -453,10 +424,7 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
       // into a literal attribute. A heading will see only the final text.
       const altText = extractText(altBlock);
 
-      const attrs = [];
-      if (url !== null) {
-        attrs.push(nodes.attribute(node, 'src', url));
-      }
+      if (url !== null) attrs.push(nodes.attribute(node, 'src', url));
       if (!node[referenceImageAltOmitted]) {
         attrs.push(nodes.attribute(node, 'alt', altText));
       }
@@ -467,13 +435,7 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
         sources,
       );
 
-      replace.revisit(
-        nodes.tag(node, {
-          name: 'img',
-          attrs,
-          selfClosing: true,
-        }),
-      );
+      replace.revisit(nodes.tag(node, {name: 'img', attrs, selfClosing: true}));
     }
   }
 
@@ -488,7 +450,7 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
       warn(
         'UNUSED_REFERENCE',
         "Reference '" + name + "' is defined but never used",
-        definitions[name].node,
+        definitions[name],
         sources,
       );
     }

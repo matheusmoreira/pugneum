@@ -450,16 +450,9 @@ class Lexer {
       childContext.originalInput === undefined
         ? str.slice(this.bomOffset).replace(/\r\n|\r/g, '\n')
         : str;
-    // Mapped child lexers scan normalized or generated input while publishing
-    // locations and diagnostics in the root source coordinate space. Each
-    // entry maps one generated string boundary, including the final boundary.
+    // Folded inline spans occupy one logical line. Its UTF-16 boundaries
+    // map directly to physical positions, including the final boundary.
     this.locationMap = childContext.locationMap || null;
-    if (this.locationMap) {
-      this.lineStarts = [0];
-      for (let i = 0; i < this.input.length; i++) {
-        if (this.input[i] === '\n') this.lineStarts.push(i + 1);
-      }
-    }
     this.filename = options.filename;
     // A parser can override the diagnostic filename. New tokens still
     // belong to the same physical stream as the surrounding input.
@@ -572,14 +565,9 @@ class Lexer {
     if (!this.locationMap)
       return {line, column: column + (line === 1 ? this.bomOffset : 0)};
 
-    const lineStart = this.lineStarts[line - 1];
-    const offset =
-      lineStart === undefined
-        ? this.locationMap.length - 1
-        : lineStart + column - 1;
     const boundedOffset = Math.max(
       0,
-      Math.min(offset, this.locationMap.length - 1),
+      Math.min(column - 1, this.locationMap.length - 1),
     );
     const mapped = this.locationMap[boundedOffset];
     return {line: mapped.line, column: mapped.column};

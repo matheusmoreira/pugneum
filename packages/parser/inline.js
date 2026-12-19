@@ -291,7 +291,6 @@ class InlineReader extends Lexer {
     child.lineno = this.lineno;
     child.colno = this.colno;
     child.locationMap = this.locationMap;
-    child.lineStarts = this.lineStarts;
     return child;
   }
 
@@ -310,7 +309,7 @@ class InlineReader extends Lexer {
       this.addChildText(value, {
         interpolated: true,
       });
-      this.advanceLocation(value);
+      this.incrementColumn(value.length);
     }
   }
 
@@ -324,7 +323,7 @@ class InlineReader extends Lexer {
       configurable: true,
       value: {html: literal, text: value},
     });
-    this.advanceLocation(rawSource);
+    this.incrementColumn(rawSource.length);
     this.tokens.push(this.tokEnd(tok));
   }
 
@@ -364,7 +363,7 @@ class InlineReader extends Lexer {
     });
     child.getTokens();
     const consumed = childInput.length - child.input.length - 1;
-    this.advanceLocation(childInput.slice(0, consumed));
+    this.incrementColumn(consumed);
     this.emitToken('end-interpolation', 1);
     return child.input + remainder.slice(childInput.length);
   }
@@ -429,13 +428,13 @@ class InlineReader extends Lexer {
     this.emitToken('end-attributes', 0);
 
     if (text) {
-      this.advanceLocation(content.slice(0, content.length - text.length));
+      this.incrementColumn(content.length - text.length);
       this.addSourceText(text);
     } else {
       // A URL used as its own label is literal text.
-      this.advanceLocation(content.slice(0, field.start));
+      this.incrementColumn(field.start);
       this.addLiteralSourceText(url.literalValue, field.raw);
-      this.advanceLocation(content.slice(field.end));
+      this.incrementColumn(content.length - field.end);
     }
 
     this.emitToken('end-interpolation', 1);
@@ -472,7 +471,7 @@ class InlineReader extends Lexer {
       decodedAlt.interpolationSource,
     );
 
-    this.advanceLocation(content);
+    this.incrementColumn(content.length);
     if (attrEnd !== null) {
       this.incrementColumn(1); // primary shorthand close
       this.incrementColumn(1); // appended attribute block open
@@ -503,9 +502,9 @@ class InlineReader extends Lexer {
       this.emitToken('end-attributes', 0);
     }
 
-    this.advanceLocation(content.slice(0, field.start));
+    this.incrementColumn(field.start);
     this.addSourceText(field.raw);
-    this.advanceLocation(content.slice(field.end));
+    this.incrementColumn(content.length - field.end);
 
     this.emitToken('end-interpolation', 1);
     return after;
@@ -553,7 +552,7 @@ class InlineReader extends Lexer {
         referenceText: true,
         literalBindings: image,
       });
-      this.advanceLocation(payload);
+      this.incrementColumn(payload.length);
     }
     this.emitToken('end-ref-' + kind, 1);
 
@@ -660,15 +659,20 @@ function expandInline(tokens, options) {
   if (!tokens.some((token) => token.type === 'inline-source')) return tokens;
   validateWarnings(options.warnings);
   const output = [];
-  function spanReader(value = '', locationMap) {
-    const reader = new InlineReader(value, options, {
+  function spanReader(locationMap) {
+    return new InlineReader('', options, {
       tokens: output,
       originalInput: options.source ?? '',
       locationMap,
       boundedText: true,
     });
-    reader.input = '';
-    return reader;
+  }
+  function expandLine(token) {
+    if (token.type === 'text') return output.push(token);
+    const reader = spanReader();
+    reader.lineno = token.loc.start.line;
+    reader.colno = token.loc.start.column;
+    reader.addText(token.val);
   }
   let pipeless = false;
   for (let i = 0; i < tokens.length; i++) {
@@ -680,10 +684,7 @@ function expandInline(tokens, options) {
       continue;
     }
     if (!pipeless) {
-      const reader = spanReader();
-      reader.lineno = token.loc.start.line;
-      reader.colno = token.loc.start.column;
-      reader.addText(token.val);
+      expandLine(token);
       continue;
     }
     const lines = [token];
@@ -698,11 +699,10 @@ function expandInline(tokens, options) {
     }
     for (const [first, last] of pipelessGroups(lines)) {
       if (first) output.push(separators[first - 1]);
-      if (first === last && lines[first].type === 'text')
-        output.push(lines[first]);
+      if (first === last) expandLine(lines[first]);
       else {
         const {value, locations} = foldLines(lines, first, last);
-        spanReader(value, locations).addText(value);
+        spanReader(locations).addText(value);
       }
     }
   }

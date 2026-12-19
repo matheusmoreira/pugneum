@@ -392,7 +392,6 @@ class InlineReader extends Lexer {
 
   parseShorthandContent(value, errorCode) {
     const {content, after, termEnd} = this.readShorthand(value, errorCode);
-    let text, textStart;
     // A rich term has already consumed its children, including any quotes
     // they own. Use that boundary instead of scanning it again as a URL.
     const field =
@@ -405,72 +404,55 @@ class InlineReader extends Lexer {
             afterStart: termEnd + 1,
             raw: content.slice(1, termEnd),
           };
-    if (!field.quoted && value[0] !== '?')
-      this.rejectInvalidWhitespace(field.raw, 2);
-    if (field.quoted) {
-      const afterUrl = content.substring(field.afterStart);
-      this.rejectInvalidWhitespace(afterUrl[0], 2 + field.afterStart);
-      const trimmed = trimLeadingSpaces(afterUrl);
-      text = trimmed || null;
-      textStart = text === null ? null : content.length - trimmed.length;
-    } else {
-      if (!trimLeadingSpaces(content.substring(field.afterStart + 1))) {
-        text = null;
-        textStart = null;
-      } else {
-        text = content.substring(field.afterStart + 1);
-        textStart = field.afterStart + 1;
-      }
-    }
-    const decodedUrl = decodeResource(field.raw);
-    return {
-      url: decodedUrl.value,
-      literalUrl: decodedUrl.literalValue,
-      urlInterpolationSource: decodedUrl.interpolationSource,
-      rawUrl: field.raw,
-      text,
-      urlStart: field.start,
-      urlEnd: field.end,
-      textStart,
-      content,
-      after,
-    };
+    const tail = content.slice(field.afterStart);
+    if (field.quoted)
+      this.rejectInvalidWhitespace(tail[0], 2 + field.afterStart);
+    else if (value[0] !== '?') this.rejectInvalidWhitespace(field.raw, 2);
+    const trimmed = trimLeadingSpaces(tail);
+    const text = field.quoted || !trimmed ? trimmed : tail.slice(1);
+    return {field, text, content, after};
   }
 
   handleLinkShorthand(value) {
-    const parsed = this.parseShorthandContent(value, 'INVALID_LINK');
-    if (!parsed.url) {
+    const {field, text, content, after} = this.parseShorthandContent(
+      value,
+      'INVALID_LINK',
+    );
+    const url = decodeResource(field.raw);
+    if (!url.value) {
       this.error('INVALID_LINK', '@() link requires a non-empty URL.');
     }
     this.startDesugaredElement('a');
 
     this.emitToken('start-attributes', 0);
-    this.generatedAttribute('href', parsed.url, parsed.urlInterpolationSource);
+    this.generatedAttribute('href', url.value, url.interpolationSource);
     this.emitToken('end-attributes', 0);
 
-    const linkText = parsed.text !== null ? parsed.text : parsed.rawUrl;
-    const textStart = parsed.text !== null ? parsed.textStart : parsed.urlStart;
-    this.advanceLocation(parsed.content.slice(0, textStart));
-    if (parsed.text !== null) {
-      this.addSourceText(linkText);
+    if (text) {
+      this.advanceLocation(content.slice(0, content.length - text.length));
+      this.addSourceText(text);
     } else {
-      // A URL that doubles as its own label is data, not inline source. Only
-      // an explicitly authored label opts into recursive shorthand parsing.
-      this.addLiteralSourceText(parsed.literalUrl, parsed.rawUrl);
+      // A URL used as its own label is literal text.
+      this.advanceLocation(content.slice(0, field.start));
+      this.addLiteralSourceText(url.literalValue, field.raw);
+      this.advanceLocation(content.slice(field.end));
     }
-    this.advanceLocation(parsed.content.slice(textStart + linkText.length));
 
     this.emitToken('end-interpolation', 1);
-    return parsed.after;
+    return after;
   }
 
   handleImageShorthand(value) {
-    const parsed = this.parseShorthandContent(value, 'INVALID_IMAGE');
-    if (!parsed.url) {
+    const {field, text, content, after} = this.parseShorthandContent(
+      value,
+      'INVALID_IMAGE',
+    );
+    const url = decodeResource(field.raw);
+    if (!url.value) {
       this.error('INVALID_IMAGE', '!() image requires a non-empty source.');
     }
-    const decodedAlt = decodeResource(parsed.text ?? '');
-    let afterImage = parsed.after;
+    const decodedAlt = decodeResource(text);
+    let afterImage = after;
     const attrEnd = afterImage.startsWith('(')
       ? findAttributeEnd(afterImage, 1)
       : null;
@@ -483,14 +465,14 @@ class InlineReader extends Lexer {
 
     this.startDesugaredElement('img');
     this.emitToken('start-attributes', 0);
-    this.generatedAttribute('src', parsed.url, parsed.urlInterpolationSource);
+    this.generatedAttribute('src', url.value, url.interpolationSource);
     this.generatedAttribute(
       'alt',
       decodedAlt.value,
       decodedAlt.interpolationSource,
     );
 
-    this.advanceLocation(parsed.content);
+    this.advanceLocation(content);
     if (attrEnd !== null) {
       this.incrementColumn(1); // primary shorthand close
       this.incrementColumn(1); // appended attribute block open
@@ -504,11 +486,11 @@ class InlineReader extends Lexer {
   }
 
   handleAbbrShorthand(value) {
-    const parsed = this.parseShorthandContent(value, 'INVALID_ABBR');
-    // parsed.url = first word (the abbreviation), unescaped for attributes
-    // parsed.rawUrl = raw abbreviation, for visible text
-    // parsed.text = rest (the expansion), or null if no space
-    const decodedExpansion = decodeResource(parsed.text ?? '');
+    const {field, text, content, after} = this.parseShorthandContent(
+      value,
+      'INVALID_ABBR',
+    );
+    const decodedExpansion = decodeResource(text);
 
     this.startDesugaredElement('abbr');
     if (decodedExpansion.value) {
@@ -521,12 +503,12 @@ class InlineReader extends Lexer {
       this.emitToken('end-attributes', 0);
     }
 
-    this.advanceLocation(parsed.content.slice(0, parsed.urlStart));
-    this.addSourceText(parsed.rawUrl);
-    this.advanceLocation(parsed.content.slice(parsed.urlEnd));
+    this.advanceLocation(content.slice(0, field.start));
+    this.addSourceText(field.raw);
+    this.advanceLocation(content.slice(field.end));
 
     this.emitToken('end-interpolation', 1);
-    return parsed.after;
+    return after;
   }
 
   handleInlineShorthand(value, tag) {

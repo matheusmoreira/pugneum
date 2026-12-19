@@ -12,13 +12,10 @@ const error = require('pugneum-error');
 // caller supplies owned options; raw bytes are charged exactly once, before
 // decoding, so failed entries consume the same budget as failed dependencies.
 module.exports = function compileEntry(input, options, ownsWarnings = false) {
-  options = {...options, sources: Object.create(null)};
+  options.sources = Object.create(null);
   if (ownsWarnings) options.warnings = [];
   try {
-    const compilation = error.getCompilationContext(options);
-    delete options.compilationLimits;
-    options.compilationContext = compilation;
-    compilation.charge(
+    options.compilationContext.charge(
       'sourceBytes',
       typeof input === 'string'
         ? Buffer.byteLength(input, 'utf8')

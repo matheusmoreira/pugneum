@@ -5,7 +5,7 @@ const resolve = path.resolve;
 const error = require('pugneum-error');
 const compileEntry = require('./lib/compile');
 
-function normalizeOptions(options, overrides) {
+function normalizeOptions(options) {
   if (options == null) options = {};
   if (
     typeof options !== 'object' ||
@@ -28,20 +28,12 @@ function normalizeOptions(options, overrides) {
       normalized[key] = options[key];
     }
   }
-  Object.assign(normalized, overrides);
-  // Object.assign intentionally ignores non-enumerable properties. Warning
-  // ownership, however, is defined by an own property, so preserve that sink
-  // explicitly while ignoring a collector inherited from a prototype.
+  // A caller-owned warning collector can be non-enumerable.
   if (hasWarnings) normalized.warnings = warnings;
 
+  normalized.compilationContext = error.getCompilationContext(normalized);
+  delete normalized.compilationLimits;
   return {options: normalized, ownsWarnings: !hasWarnings};
-}
-
-function attachCompilationContext(options) {
-  const context = error.getCompilationContext(options);
-  delete options.compilationLimits;
-  options.compilationContext = context;
-  return context;
 }
 
 function renderPugneum(string, options) {
@@ -183,7 +175,7 @@ function renderPugneumFile(filename, options) {
   const normalized = normalizeOptions(options);
   options = normalized.options;
   try {
-    const compilation = attachCompilationContext(options);
+    const compilation = options.compilationContext;
     filename = resolve(filename);
     const expectedSize = fs.statSync(filename).size;
     if (expectedSize > compilation.remaining('sourceBytes'))

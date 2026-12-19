@@ -831,6 +831,10 @@ For example, `h2(id="café")` links to `#café`. The HTML ID `any:thing`
 works on a `div` on any page and on a heading on a page without `toc`.
 With `toc`, use a heading ID such as `any-thing` instead.
 
+Avoid using the URL-encoded spelling of a heading ID as a separate target
+on the same page. For example, a link to `#café` can land on an element
+with `id="caf%C3%A9"` before the browser tries `id="café"`.
+
 Headings inside HTML `template`, `script`, `style`, `title`, and `textarea`
 elements are excluded from the page's heading list. A `toc` inside an HTML
 `template` still uses that page-wide list; it does not build a separate table

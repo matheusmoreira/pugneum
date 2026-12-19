@@ -377,45 +377,29 @@ function decodeResource(str) {
   let interpolationSource = '';
   let literalValue = '';
 
-  for (let i = 0; i < str.length; ) {
-    const run = backslashRun(str, i);
-    if (run) {
-      if (run.variable) {
-        value += '\\'.repeat(Math.ceil(run.length / 2));
-        interpolationSource += '\\'.repeat(run.length);
-        literalValue += '\\'.repeat(Math.floor(run.length / 2));
-        i += run.length;
-        continue;
-      }
-      const pairLength = run.length - (run.length % 2);
-      if (pairLength !== 0) {
-        const decoded = '\\'.repeat(pairLength / 2);
-        value += decoded;
-        interpolationSource += decoded;
-        literalValue += decoded;
-        i += pairLength;
-        continue;
-      }
-    }
-
-    if (
-      str[i] === '\\' &&
-      i + 1 < str.length &&
-      '()\\\'"'.includes(str[i + 1])
-    ) {
-      value += str[i + 1];
-      interpolationSource += str[i + 1];
-      literalValue += str[i + 1];
-      i += 2;
-      continue;
-    }
-
-    value += str[i];
-    interpolationSource += str[i];
-    literalValue += str[i];
-    i++;
+  function append(text) {
+    value += text;
+    interpolationSource += text;
+    literalValue += text;
   }
 
+  let start = 0;
+  for (let i = str.indexOf('\\'); i !== -1; i = str.indexOf('\\', start)) {
+    append(str.slice(start, i));
+    const {length, variable} = backslashRun(str, i);
+    start = i + length;
+    const pairs = '\\'.repeat(Math.floor(length / 2));
+    if (variable) {
+      value += '\\'.repeat(Math.ceil(length / 2));
+      interpolationSource += str.slice(i, start);
+      literalValue += pairs;
+    } else {
+      append(pairs);
+      if (length % 2)
+        append('()\'"'.includes(str[start]) ? str[start++] : '\\');
+    }
+  }
+  append(str.slice(start));
   return {value, interpolationSource, literalValue};
 }
 

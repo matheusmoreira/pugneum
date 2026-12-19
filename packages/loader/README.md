@@ -22,8 +22,11 @@ decoded and validated immediately.
 
 Each attachment owns its bytes. Editing a filtered include's `raw` before its
 first `str` access changes that attachment's text. Reading `str` requires
-both the original and edited bytes to be valid text. Diagnostics use the
-original file text. For binary input, use `raw` directly.
+both the original and edited bytes to be valid text. The loader's source map
+keeps the original file text. A filter sees the edited input and can report
+its own line numbers under the original filename. To use the same text for
+both, provide the edited bytes through `read`. For binary input, use `raw`
+directly.
 
 For `Include` and `Extends` (pugneum source files, as opposed to `RawInclude`,
 which is verbatim text) it also lexes and parses the file and recursively loads
@@ -45,6 +48,13 @@ var load = require('pugneum-loader');
 Loads dependencies into a fresh mutable AST and returns it. Use the returned
 tree for assembly. Start each new document from source with a fresh options
 object. After a failure discard the tree and the document's source map.
+
+Pass the lexer and parser directly or forward both arguments from each
+wrapper, as in `lex: (source, options) => lex(source, options)` and
+`parse: (tokens, options) => parse(tokens, options)`. The second argument
+carries the dependency filename, source text, mixin context, warning collector
+and shared compilation budget. Dropping it can point diagnostics at the entry
+file instead of the include.
 
 `options` may contain the following properties:
 
@@ -94,8 +104,7 @@ object. After a failure discard the tree and the document's source map.
    and renderer read to attach source context to their own diagnostics. A
    supplied map is preserved, and its entry-file value is refreshed. A
    filtered raw include contributes its original text when its lazy `str`
-   view is read. Editing an attachment's bytes changes that view. The
-   diagnostic frame still comes from the original bytes.
+   view is read, even if the attachment's bytes were edited.
 
 The loader reads and validates its options once at entry, including inherited
 and non-enumerable settings. Extra enumerable settings are available to hooks.

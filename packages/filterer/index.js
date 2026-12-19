@@ -16,9 +16,14 @@ function valueFor(segment, target) {
     : segment.value;
 }
 
-module.exports = function applyFilters(ast, filters, options = {}) {
-  options = {...options, filename: options.filename ?? ast?.filename ?? ''};
-  const compilation = error.getCompilationContext(options);
+module.exports = function applyFilters(ast, filters, input = {}) {
+  const compilation = error.getCompilationContext(input);
+  const options = {
+    filename: input.filename ?? ast?.filename ?? '',
+    source: input.source,
+    sources: input.sources,
+    filterOptions: input.filterOptions,
+  };
 
   function descriptor(node) {
     return resolveFilter(node.name, filters, node, options);

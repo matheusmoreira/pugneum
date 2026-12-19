@@ -117,9 +117,11 @@ literal text.
 Link and image reference names use Unicode letters (including combining
 accents), decimal digits and `-`, `_`, `.`, `/` or `+`. Definitions and uses
 match exactly, including case and Unicode spelling. Names have no escape syntax.
-All ASCII spaces immediately after the name separate it from the label
-or image alternative. A folded line break counts as a space. Separators
-alone leave the label absent. Spacing after the text starts is preserved.
+
+All ASCII spaces after a URL, reference name or abbreviation term separate
+it from the label, image alternative or title. The same rule applies to
+quoted fields. A folded line break counts as a space. Separators alone
+leave the second field absent. Spacing after the text starts is preserved.
 
 In inline prose and reference image alternatives, `\@[`, `\![` and `\^[`
 consume only their own three source characters. Each prints the sigil

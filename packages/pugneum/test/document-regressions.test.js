@@ -76,6 +76,30 @@ test('invariant annotation child namespaces do not resolve unused encoding', () 
   }
 });
 
+test('all ordinary spaces between shorthand fields are separators', () => {
+  for (const first of ['term', '"term"', "'term'"]) {
+    const content = '(' + first + '    one  two  )';
+    assert.equal(
+      pg.render('p @' + content + ' !' + content + ' ?' + content),
+      '<p><a href="term">one  two  </a> <img src="term" alt="one  two  "> <abbr title="one  two  ">term</abbr></p>',
+    );
+  }
+  assert.equal(
+    pg.render('p !(/x   \talt)'),
+    '<p><img src="/x" alt="\talt"></p>',
+  );
+  const source = 'p.\r\n  @(/x    \r\n    *(Label)  ) end';
+  const text = parse.expandInline(lex(source)).filter((t) => t.type === 'text');
+  assert.deepEqual(
+    text.map(({val, loc}) => [val, loc.start.line, loc.start.column]),
+    [
+      ['Label', 3, 7],
+      ['  ', 3, 13],
+      [' end', 3, 16],
+    ],
+  );
+});
+
 test('resource padding alone does not become an explicit link label', () => {
   for (const resource of ['/report', '"/report"', "'/report'"]) {
     for (const padding of ['', ' ', '  ', '   ']) {
@@ -100,7 +124,7 @@ test('resource padding alone does not become an explicit link label', () => {
     );
   }
   const rich = compile('p @(/report  *(Label)  )');
-  assert.equal(DomUtils.textContent(tags(rich.document, 'a')[0]), ' Label  ');
+  assert.equal(DomUtils.textContent(tags(rich.document, 'a')[0]), 'Label  ');
   assert.equal(tags(rich.document, 'strong').length, 1);
   const nonSeparator = compile('p @(/report \u00a0)');
   assert.equal(

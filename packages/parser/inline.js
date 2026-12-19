@@ -407,9 +407,7 @@ class InlineReader extends Lexer {
     if (field.quoted)
       this.rejectInvalidWhitespace(tail[0], 2 + field.afterStart);
     else if (value[0] !== '?') this.rejectInvalidWhitespace(field.raw, 2);
-    const trimmed = trimLeadingSpaces(tail);
-    const text = field.quoted || !trimmed ? trimmed : tail.slice(1);
-    return {field, text, content, after};
+    return {field, text: trimLeadingSpaces(tail), content, after};
   }
 
   handleLinkShorthand(value) {

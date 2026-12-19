@@ -464,6 +464,12 @@ If no text is provided, the URL is used as literal link text: shorthand-looking
 characters inside that fallback label are not parsed as markup. Supplying text
 after the URL explicitly opts that label into ordinary inline parsing. The URL
 must be nonempty.
+
+In `@()`, `!()` and `?()`, all ordinary spaces after the URL or abbreviation
+term separate the two fields. Quoting the first field makes no difference.
+For example, `!(/logo.png   Company  name)` produces `alt="Company  name"`.
+For leading spaces, write `img(src="/logo.png" alt="   Company")`.
+
 Escape with `\@(` to output a literal `@(`.
 
 ## Image shorthand
@@ -508,10 +514,9 @@ Link and image reference names accept Unicode letters (including combining
 accents), decimal digits and `-`, `_`, `.`, `/` or `+`. Use the same spelling
 and case in the definition and each reference. Names have no escape syntax.
 
-ASCII spaces after the name separate it from the link label or image
-alternative. `@[guide   ]` uses the same default as `@[guide]`.
-`![logo   Company  name]` produces `alt="Company  name"`. For leading
-spaces in alternative text, use `img(src="/logo.png" alt="   Company")`.
+Reference names follow the same spacing rule as immediate links and images.
+`@[guide   ]` uses the same default as `@[guide]`. `![logo   Company  name]`
+produces `alt="Company  name"`.
 
 Put other punctuation in the label. For example, this link displays `List<T>`.
 

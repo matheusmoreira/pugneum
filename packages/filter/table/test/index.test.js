@@ -36,6 +36,19 @@ test('only ASCII spaces pad cells, rows and captions', () => {
       );
   }
 });
+
+test('a caption keyword requires an ordinary space', () => {
+  for (const separator of ['\t', '\u00a0']) {
+    const cell = 'caption' + separator + 'Left';
+    assert.equal(
+      render(cell + ' | Right'),
+      '<table><tbody><tr><td>' +
+        cell +
+        '</td><td>Right</td></tr></tbody></table>',
+    );
+  }
+});
+
 test('escapes attributes supplied on the table invocation', () => {
   assert.match(
     render('a|b', {filename: 'a.pg', class: 'a&"b', hidden: true, skip: false}),

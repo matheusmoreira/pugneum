@@ -21,6 +21,11 @@ footnotes, table-of-contents nodes, and structured-AST lints. Pass in a fresh mu
 tree with one node per position. Use the returned root for the next stage.
 Discard the tree after a failure and restart from source.
 
+Use ordinary own enumerable data properties for syntax fields on nodes and
+records. When copying syntax for mixins, yields and inherited blocks, the
+linker skips inherited and non-enumerable fields. Keep application metadata
+separate from syntax fields.
+
 The linker doesn't read the file system to resolve
 and parse included and extended files.
 Thus, the main AST must already have the ASTs

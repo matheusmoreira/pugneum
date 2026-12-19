@@ -203,6 +203,11 @@ Validator options are:
 
 ### Input contract
 
+Construct nodes and records with ordinary own enumerable data properties
+for syntax fields, following the parser's output. The walker checks values
+and structure. It does not check property descriptors. A hidden or inherited
+syntax field can pass validation and disappear when the linker copies a node.
+
 The walker requires well-formed pugneum parser output and checks the complete
 reachable AST graph before the first hook runs:
 

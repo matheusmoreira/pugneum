@@ -1355,6 +1355,11 @@ one mutable tree and a map of filenames to source text for diagnostics.
 To use the same template in another document, start from source. The loader
 can reuse file contents across pages in a build.
 
+When constructing or editing a tree, keep syntax fields on nodes and records
+as ordinary own enumerable data properties, just as the parser creates them.
+This includes attribute values, source coordinates and `selfClosing`.
+Mixin expansion and repeated includes copy these fields.
+
 A fatal error stops the current page. Discard its tree and compile from
 source again. The [linker example](https://github.com/matheusmoreira/pugneum/tree/master/packages/linker)
 shows how to call the stages directly.

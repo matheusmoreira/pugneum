@@ -581,11 +581,11 @@ function sourceContainmentRoot(source, options) {
   if (options && options.allowUncontainedPathsForTrustedInput === true) {
     return undefined;
   }
-  if (typeof source !== 'string' || source.trim().length === 0) {
+  if (typeof source !== 'string' || !source) {
     return undefined;
   }
 
-  const root = path.dirname(path.resolve(source.trim()));
+  const root = path.dirname(path.resolve(source));
   if (state) state.containmentRoot = root;
   return root;
 }
@@ -617,7 +617,7 @@ function resolve(filename, source, options) {
   const isAbsolute = filename[0] === '/';
   const baseDir = isAbsolute
     ? path.resolve(options.basedir)
-    : path.dirname(path.resolve(source.trim()));
+    : path.dirname(path.resolve(source));
   const resolved = isAbsolute
     ? path.resolve(baseDir, '.' + filename)
     : path.resolve(baseDir, filename);
@@ -786,8 +786,8 @@ function validPackageName(pkg) {
 
 function libraryLookupRoots(source, options) {
   const roots = [];
-  if (typeof source === 'string' && source.trim()) {
-    roots.push(path.dirname(path.resolve(source.trim())));
+  if (typeof source === 'string' && source) {
+    roots.push(path.dirname(path.resolve(source)));
   }
   if (typeof options.basedir === 'string' && options.basedir) {
     roots.push(path.resolve(options.basedir));

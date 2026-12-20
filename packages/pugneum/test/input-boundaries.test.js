@@ -51,6 +51,22 @@ test('dependency caching preserves relative resolution through trusted filesyste
     );
 });
 
+test('relative entry filenames keep spaces in directory names', () => {
+  for (const folder of [' notes', '\u00a0notes']) {
+    const entry = path.join(folder, 'guide.pg');
+    for (const filename of [entry, path.resolve(entry)]) {
+      const html = pg.render('include intro.pg', {
+        filename,
+        read(file) {
+          assert.equal(file, path.resolve(folder, 'intro.pg'));
+          return 'p Intro';
+        },
+      });
+      assert.equal(html, '<p>Intro</p>');
+    }
+  }
+});
+
 test('render and renderFile read hidden and inherited settings once', (t) => {
   const source = 'include child.pg';
   const filename = fixture(t, source);

@@ -14,10 +14,8 @@ const SRCSET_TAGS = Object.assign(Object.create(null), {
   source: true,
 });
 
-// Mutate URL-bearing attributes in one parsed subtree. Moving article markup
-// into a feed removes its document base, so every fetchable relative reference
-// is made absolute while fragment-only, authority-relative, and explicit-scheme
-// references retain their authored semantics.
+// Feed readers lose the article's document base. Resolve relative URLs on
+// the elements listed above while leaving fragment-only links alone.
 function rewriteRelativeUrls(root, baseUrl) {
   const pending = [root];
   while (pending.length > 0) {

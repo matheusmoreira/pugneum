@@ -39,7 +39,7 @@ instead of silently falling back to HTML.
 | `description` | From `<meta name="description">` | Feed description (required for RSS) |
 | `buildDate` | Build-start instant | Exact ISO-8601 build date/datetime used by RSS and invalid publication fallbacks |
 | `index` | `index.html` | Index page to parse |
-| `selector` | `article` | Element (tag) name for content extraction — not a CSS selector |
+| `selector` | `article` | Literal tag name for [article content](#article-pages), with the restricted alphabet described below |
 | `atom` | `atom.xml` | Atom output filename |
 | `rss` | `rss.xml` | RSS output filename |
 
@@ -84,13 +84,14 @@ encoded as `%5C`; on Windows, it separates directories. A trailing separator
 does not name a regular output file and is rejected as an invalid option.
 
 The resolved feed title and every resolved entry title must contain non-space
-text. An article's HTML `<head><title>` takes precedence over its index-link text; the link
-text is the fallback when the article has no title. Atom entry authors resolve
+text. The article's HTML `<head><title>` takes precedence. A missing or empty
+title falls back to the index link text. A title containing only whitespace
+fails the nonblank check. Atom entry authors resolve
 from the article first and then the feed-level author. Generation fails with a
 coded diagnostic if an entry has neither. When every Atom entry supplies its
 own author, the feed-level `<author>` may be absent; this also permits a new,
-empty feed to omit an author. RSS creators are optional and an unavailable
-creator is omitted instead of serialized as an empty element.
+empty feed to omit an author. RSS creators are optional in the format.
+Pugneum writes the same resolved author for each entry in both feeds.
 
 The generator writes Atom and RSS separately, in that order. By default each file replaces
 its destination only when complete. A standalone RSS write failure can leave a
@@ -103,6 +104,10 @@ into staging with `exclusive: true` and publish the site only if the entire buil
 
 The index page provides feed metadata via standard HTML elements
 and lists articles via elements with a `data-published-at` attribute.
+For each outermost nonempty date, the generator uses the first `a` with a
+nonempty `href` on or inside that element. It skips entries without a link
+and ignores nested dates. If a card has several links, put the date directly
+on the article link so a byline cannot become the entry.
 
 ```html
 <!DOCTYPE html>
@@ -179,12 +184,15 @@ preview; enable it when the deployed host serves extensionless HTML URLs.
 ### Article pages
 
 Each article page provides per-entry metadata via `<meta>` tags.
-The content of the configured `selector` element (default `<article>`) becomes
-the feed entry content. Despite its historical option name, `selector` accepts
-one element tag name beginning with an ASCII letter. The generator rejects CSS
-selector syntax as an invalid option. Accepted tag names are matched ASCII-case-insensitively.
-A valid tag name that does not occur in an article page
-produces an empty entry body.
+The generator takes the contents of the first element matching `selector`
+(default `article`). A missing match produces an empty entry body.
+
+The selector starts with an ASCII letter. Remaining characters can be ASCII
+letters, digits, hyphens, underscores and colons. Matching ignores ASCII
+case. A colon is literal and CSS operators have no special meaning. To include
+a custom tag such as `x-chart.v2` or `x-café`, wrap it in an `article` and
+select the wrapper.
+
 Metadata `name` values are matched ASCII-case-insensitively, as in HTML; when
 the same name appears more than once, the first element supplies the value.
 `<meta name="keywords">` (a comma-separated list) is emitted as feed
@@ -193,7 +201,9 @@ categories: `<category term="...">` in Atom and `<category>` in RSS.
 The reader uses parse5 to parse pages and serialize the selected HTML.
 This can insert implied elements such as `<tbody>` or change the spelling of
 character references. HTML text in `<textarea>` is escaped once. SVG and
-MathML CDATA sections contribute their text.
+MathML CDATA sections contribute their text. When a reader parses serialized
+`pre` or `textarea` content, it can remove another leading newline. A leading
+blank line in those elements may therefore disappear from the feed.
 
 Extraction ignores ordinary HTML `<template>` contents when selecting metadata,
 dated entries, entry links, and article bodies. SVG titles are not document
@@ -205,6 +215,7 @@ first `<base href>` supplies the base when it supports relative URLs. Otherwise,
 the base is the document URL served by preview. This keeps root-relative,
 document-relative, parent-relative, and query-only `href`/`src`/`poster`/`srcset`
 values on `a`/`img`/`source`/`video`/`audio`/`iframe` meaningful in a feed reader.
+Use absolute URLs for other elements, such as `track` or an SVG `image`.
 Fragment-only, already-absolute, protocol-relative, and explicit-scheme values
 are left unchanged.
 `srcset` candidate tokenization preserves comma-bearing data URLs and paths,
@@ -274,7 +285,7 @@ provided; `extensionless` must be a boolean; `feeds` must be an object;
 `enabled` must be a boolean; and every
 other supported `feeds.*` value must be a string. `index`, `atom`, and `rss`
 must be non-empty relative filenames that stay below their configured roots
-after normalization, and `selector` must be one element tag name. Internal
+after normalization, and `selector` must follow the [article tag rules](#article-pages). Internal
 parent components such as `unused/../index.html` are allowed; terminal
 directory components such as `index.html/.` are rejected. Atom and RSS
 names must also resolve to different destinations after path normalization.
@@ -301,14 +312,17 @@ filename. Resolved metadata failures use `PUGNEUM:FEED_MISSING_TITLE`,
 `PUGNEUM:FEED_MISSING_ENTRY_TITLE`, `PUGNEUM:FEED_MISSING_AUTHOR`, or the
 existing RSS `PUGNEUM:FEED_MISSING_DESCRIPTION` diagnostic before output setup.
 
-Feed generation charges source bytes before allocating verified regular-file
-contents, discovered entries before article reads, and each Atom/RSS UTF-8
-chunk before it is staged. Entries sharing an article path and public URL
+The reader checks a regular file's size against the remaining source budget
+before allocating its contents and charges the bytes read. Generation charges
+discovered entries before article reads and each Atom/RSS UTF-8 chunk before
+writing it. Entries sharing an article path and public URL
 apart from its fragment reuse one read and parse; their public identifiers
 remain distinct. Paths and query strings retain separate content identities.
 Exceeding `sourceBytes`, `feedEntries`, or cumulative
 `outputBytes` throws `PUGNEUM:COMPILATION_LIMIT_EXCEEDED` with `resource`,
-`attempted`, and `limit`. The incomplete file is discarded.
+`attempted`, and `limit`. The default atomic writer discards the incomplete
+file. With `exclusive: true` a partial file may remain. Discard the staging
+tree after a failure.
 
 ## License
 

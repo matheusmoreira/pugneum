@@ -748,7 +748,7 @@ class Lexer {
     if (!inInclude) this.interpolationAllowed = false;
     this.attrs();
     if (!inInclude) {
-      this.consumeEndOfLinePadding();
+      this.scan(/^ +(?=\n|$)/);
       this.pipelessText();
     }
     return true;

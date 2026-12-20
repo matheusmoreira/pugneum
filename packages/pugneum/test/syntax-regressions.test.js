@@ -768,6 +768,8 @@ test('authored text and quoted values keep tabs and Unicode unchanged', () => {
     ['|' + text, text],
     ['pre.\n  ' + text, '<pre>' + text + '</pre>'],
     [':verbatim\n  ' + text, text],
+    [':text \u00a0', '\u00a0'],
+    ['p: :text(x=y) \t\u3000\np Next', '<p>\t\u3000</p><p>Next</p>'],
     ['p(title="' + text + '")', '<p title="' + text + '"></p>'],
     ['mixin show(x)\n  p #{x}\n+show("' + text + '")', '<p>' + text + '</p>'],
     ['mixin show(x="' + text + '")\n  p #{x}\n+show()', '<p>' + text + '</p>'],

@@ -1127,6 +1127,11 @@ Deferred footnote bodies retain the helper bindings visible where their
 definitions are registered, along with any enclosing mixin arguments. A later
 same-name declaration does not change an earlier note's helper calls.
 
+The linker allows up to 256 nested mixin calls and 512 levels of active
+expansion. Calls, blocks, tags and text count while the linker expands them,
+including default blocks that leave no wrapper in the HTML. Siblings reuse
+the same depth.
+
 Mixins can also receive block content from the caller:
 
 ```pugneum

@@ -86,6 +86,26 @@ test('excessive depth after assembly or mixin expansion has a located diagnostic
   }
 });
 
+test('active expansion counts nested slots but releases sibling calls', () => {
+  // 255 calls and their default blocks take 510 levels, leaving two for p and its text.
+  function chain(leaf) {
+    const declarations = Array.from(
+      {length: 255},
+      (_, i) =>
+        'mixin m' + i + '\n  block body\n    ' + (i ? '+m' + (i - 1) : leaf),
+    );
+    return declarations.join('\n') + '\n+m254\n+m254';
+  }
+  assert.equal(pg.render(chain('p Text')), '<p>Text</p><p>Text</p>');
+  const source = chain('div: p Text');
+  assert.throws(() => pg.render(source, {filename: 'deep.pg'}), {
+    code: 'PUGNEUM:NESTING_TOO_DEEP',
+    filename: 'deep.pg',
+    line: 3,
+    source,
+  });
+});
+
 test('each call owns the given body retained by a comment after filtering', () => {
   for (const buffer of [true, false])
     for (const supplied of [false, true])

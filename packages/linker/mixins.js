@@ -1,5 +1,6 @@
 'use strict';
 
+const {MAX_AST_DEPTH} = require('pugneum-walker');
 const {asciiLowerCase} = require('pugneum-renderer/markup');
 const diagnostics = require('./diagnostics');
 const {
@@ -70,6 +71,7 @@ class MixinExpander {
     this.mixinScope = createMixinScope(null);
     this.noteBindings = null;
     this.callStack = [];
+    this.expansionDepth = 0;
     this.features = {references: false, toc: false, footnotes: false};
     this.footnoteDefinitions = new Map();
     this.footnoteNames = new Set();
@@ -94,13 +96,21 @@ class MixinExpander {
 
   expandBody(body) {
     if (body == null) return body;
-    if (body.type === 'Block') return this.expandBlock(body);
-    return block(body, this.expandNode(body));
+    return this.expandBlock(body.type === 'Block' ? body : block(body, [body]));
   }
 
   expandNodes(nodes) {
+    if (!nodes.length) return nodes;
+    // Slots can nest deeply even when they emit no wrapper elements.
+    if (++this.expansionDepth > MAX_AST_DEPTH)
+      this.error(
+        'NESTING_TOO_DEEP',
+        'Template expansion exceeds maximum depth of ' + MAX_AST_DEPTH,
+        nodes[0],
+      );
     const expanded = [];
     for (const node of nodes) appendItems(expanded, this.expandNode(node));
+    this.expansionDepth--;
     return expanded;
   }
 

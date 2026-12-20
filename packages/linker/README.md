@@ -241,6 +241,11 @@ Deferred footnote bodies capture the visible mixin declaration environment at
 registration. A helper declared while rendering one reached footnote is local
 to that evaluation, including declarations supplied through caller slots.
 
+The linker limits nested mixin calls to 256. It also limits active expansion
+to 512 levels, including nested calls, default blocks, tags and text.
+Siblings reuse the same depth. A deeper expansion stops at the offending
+node with `PUGNEUM:NESTING_TOO_DEEP`, even if its final HTML would be shallow.
+
 A bare `block` receives only unnamed content. The linker records the named
 `block` and `given` sites it reaches while expanding each call. It reports
 `UNEXPECTED_NAMED_BLOCK` at any supplied name it never reaches. A slot in

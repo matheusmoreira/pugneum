@@ -55,6 +55,11 @@ test('excessive depth after assembly or mixin expansion has a located diagnostic
   const filename = '/virtual/page.pg';
   for (const [source, line, layout] of [
     ['include layout.pg\n' + body, 2, chain + 'yield'],
+    [
+      'include layout.pg\n  include layout.pg\n    include layout.pg\n      p Body',
+      1,
+      chain + 'yield',
+    ],
     ['extends layout.pg\nblock content\n' + body, 3, chain + 'block content'],
     [
       [

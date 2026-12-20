@@ -1,3 +1,5 @@
+const makeError = require('pugneum-error');
+const {MAX_AST_DEPTH} = require('pugneum-walker');
 const {asciiLowerCase, elementNamespace} = require('pugneum-renderer/markup');
 
 function staticElementName(node) {
@@ -146,19 +148,31 @@ const annotations = [
 ].map(Symbol.for);
 
 function copySyntax(root, compilation, location, detail, defer) {
-  function copy(value, expanding) {
+  function copy(value, expanding, depth) {
     if (value === null || typeof value !== 'object') return value;
     if (expanding && defer(value)) return value;
+    // A previous yield can already be over the limit. Arrays and records
+    // between syntax nodes do not add structural edges.
+    if (value.type) {
+      if (depth > MAX_AST_DEPTH)
+        throw makeError(
+          'INVALID_AST',
+          'Copied tree exceeds maximum structural depth of ' + MAX_AST_DEPTH,
+          location,
+        );
+      depth++;
+    }
     compilation.charge('materializedNodes', 1, location, detail);
     let out;
     if (Array.isArray(value))
-      out = value.map((child) => copy(child, expanding));
+      out = value.map((child) => copy(child, expanding, depth));
     else {
       out = {};
       if (value.type === 'BlockComment' && !value.buffer) expanding = false;
       for (const key of Object.keys(value)) {
         if (syntaxFields.has(key)) out[key] = value[key];
-        else if (childFields.has(key)) out[key] = copy(value[key], expanding);
+        else if (childFields.has(key))
+          out[key] = copy(value[key], expanding, depth);
       }
       if (value.type === 'FileReference') {
         if (value.raw) {
@@ -185,7 +199,7 @@ function copySyntax(root, compilation, location, detail, defer) {
     }
     return out;
   }
-  return copy(root, Boolean(defer));
+  return copy(root, Boolean(defer), 0);
 }
 
 module.exports = {

@@ -1447,12 +1447,11 @@ describe('applyYield clones the passed block per yield site', () => {
       walk(linked, (node) => {
         if (node.type === 'RawInclude') files.push(node.file);
       });
+      assert.equal(files.length, 2);
       files[0].raw[0] = 99;
-      assert.deepEqual(
-        files.map((file) => file.str),
-        ['cook', 'book'],
-      );
+      assert.equal(files[0].str, 'cook');
       assert.equal(options.sources[files[0].fullPath], 'book');
+      assert.equal(files[1].str, 'book');
     }
   });
 

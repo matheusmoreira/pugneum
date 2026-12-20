@@ -1535,48 +1535,43 @@ describe('reference reachability follows rendered footnotes', () => {
     ]);
   });
 
+  function resolveWithNote(paragraph, body, warnings) {
+    const ast = parse(lex(paragraph + '\nfootnotes\n  note placeholder'));
+    ast.nodes[1].definitions[0].block.nodes = parse(lex(body)).nodes;
+    return link.resolve(ast, {warnings});
+  }
+
   test('a reference declaration inside an unreachable footnote is not global', () => {
-    const source = 'p @[hidden]\nfootnotes\n  dead placeholder';
-    const options = {filename: 'hidden.pg', source, warnings: []};
-    const ast = parse(lex(source, options), options);
-    const declarations = parse(lex('references\n  hidden /hidden')).nodes;
-    const definition = ast.nodes[1].definitions[0];
-    definition.block.nodes = declarations;
-    let referenceDeclarations = 0;
-    walk(ast, (node) => {
-      if (node.type === 'References') referenceDeclarations++;
+    const body = 'references\n  hidden /hidden';
+    assert.throws(() => resolveWithNote('p @[hidden]', body, []), {
+      code: 'PUGNEUM:UNDEFINED_REFERENCE',
+      msg: "Undefined reference 'hidden'",
     });
-    assert.equal(
-      referenceDeclarations,
-      1,
-      'fixture contains a real declaration',
-    );
-    assert.equal(definition.block.nodes[0].type, 'References');
-    assert.throws(
-      () => link.resolve(ast, options),
-      (err) =>
-        err.code === 'PUGNEUM:UNDEFINED_REFERENCE' &&
-        err.msg === "Undefined reference 'hidden'",
-    );
-    ast.nodes[0].block.nodes.push({
-      type: 'FootnoteRef',
-      name: 'dead',
-      line: 1,
-      column: 12,
-      filename: 'hidden.pg',
-    });
-    options.warnings = [];
-    const reached = link.resolve(ast, options);
+    const warnings = [];
+    const reached = resolveWithNote('p @[hidden]^[note]', body, warnings);
     const links = [];
     walk(reached, (node) => {
       if (node.type === 'Tag' && node.name === 'a')
         links.push(node.attrs.find((attr) => attr.name === 'href').val);
     });
-    assert.ok(
-      links.includes('/hidden'),
-      'reaching the note exposes its declaration',
+    assert.ok(links.includes('/hidden'));
+    assert.deepStrictEqual(warnings, []);
+  });
+
+  test('only a live nested footnotes block counts as a second block', () => {
+    const body = 'mixin extra\n  footnotes\n    inner Details';
+    const warnings = [];
+    resolveWithNote('p Text', body + '\n+extra', warnings);
+    assert.deepEqual(
+      warnings.map((w) => w.code),
+      ['PUGNEUM:UNUSED_FOOTNOTE'],
     );
-    assert.deepStrictEqual(options.warnings, []);
+    assert.throws(
+      () => resolveWithNote('p Text^[note]', body + '\n+extra', []),
+      {
+        code: 'PUGNEUM:DUPLICATE_FOOTNOTES_BLOCK',
+      },
+    );
   });
 
   test('references in transitively reachable footnotes resolve globally', () => {

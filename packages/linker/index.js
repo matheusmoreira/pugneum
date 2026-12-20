@@ -108,12 +108,7 @@ function isolateCommentBlock(block) {
   });
 }
 
-function walkDocumentContent(
-  ast,
-  before,
-  after,
-  inheritedContext = htmlContext,
-) {
+function walkDocumentContent(ast, before, inheritedContext = htmlContext) {
   const parents = [];
   const contexts = new WeakMap();
   return walk(
@@ -128,7 +123,7 @@ function walkDocumentContent(
       const descend = before(node, replace, control, context);
       return nodes.documentLeaf(node) ? false : descend;
     },
-    after,
+    null,
     {parents},
   );
 }
@@ -330,7 +325,6 @@ function visitProjectedDocument(ast, reachableFootnotes, visit) {
           if (inner.type === 'Footnotes') return false;
           return visit(inner, innerContext);
         },
-        null,
         footnoteBodyContext(context),
       );
     }
@@ -510,62 +504,45 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
     }
   }
 
-  // Preserve validation order across all definitions, but reserve IDs only in
-  // the main document and reached bodies. Dead notes cannot rename live anchors.
-  let inDefinitions = false;
-  walkDocumentContent(
-    ast,
-    function (node, replace, control, context) {
-      if (!inDefinitions) reserveIds(node, context);
-      if (node.type === 'Footnotes') {
-        if (definitionContext) {
-          error(
-            'DUPLICATE_FOOTNOTES_BLOCK',
-            'Only one footnotes block is allowed per document',
-            node,
-            sources,
-          );
-        }
-        definitionContext = footnoteBodyContext(context);
-        inDefinitions = true;
-        for (const def of node.definitions) {
-          if (!/^[a-zA-Z0-9_-]+$/.test(def.name)) {
-            error(
-              'INVALID_FOOTNOTE_NAME',
-              "Footnote name '" +
-                def.name +
-                "' contains invalid characters (only a-z, A-Z, 0-9, -, _ allowed)",
-              def,
-              sources,
-            );
-          }
-          if (def.name in definitions) {
-            error(
-              'DUPLICATE_FOOTNOTE',
-              "Duplicate footnote '" + def.name + "'",
-              def,
-              sources,
-            );
-          }
-          definitions[def.name] = def;
-        }
+  // Check every definition name, but descend only into reached bodies.
+  function collect(node, replace, control, context) {
+    if (node.type !== 'Footnotes') return reserveIds(node, context);
+    if (definitionContext) {
+      error(
+        'DUPLICATE_FOOTNOTES_BLOCK',
+        'Only one footnotes block is allowed per document',
+        node,
+        sources,
+      );
+    }
+    definitionContext = footnoteBodyContext(context);
+    for (const def of node.definitions) {
+      if (!/^[a-zA-Z0-9_-]+$/.test(def.name)) {
+        error(
+          'INVALID_FOOTNOTE_NAME',
+          "Footnote name '" +
+            def.name +
+            "' contains invalid characters (only a-z, A-Z, 0-9, -, _ allowed)",
+          def,
+          sources,
+        );
       }
-    },
-    function (node) {
-      if (node.type === 'Footnotes') inDefinitions = false;
-    },
-  );
-  for (const definition of reachableFootnotes) {
-    walkDocumentContent(
-      definition.block,
-      function (node, replace, control, context) {
-        if (node.type === 'Footnotes') return false;
-        reserveIds(node, context);
-      },
-      null,
-      definitionContext,
-    );
+      if (def.name in definitions) {
+        error(
+          'DUPLICATE_FOOTNOTE',
+          "Duplicate footnote '" + def.name + "'",
+          def,
+          sources,
+        );
+      }
+      definitions[def.name] = def;
+    }
+    return false;
   }
+
+  walkDocumentContent(ast, collect);
+  for (const definition of reachableFootnotes)
+    walkDocumentContent(definition.block, collect, definitionContext);
 
   const numbered = new Map();
 

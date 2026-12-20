@@ -213,18 +213,19 @@ test('adjacent unquoted resources and terms search linear source volume', () => 
         const source =
           'p ' + (wrapper ? '*(' + run + ')' : run) + ' ?("word" title)';
         const raw = lex(source);
-        const search = String.prototype.search;
+        const indexOf = String.prototype.indexOf;
         let searched = 0,
           tokens;
-        String.prototype.search = function () {
-          const at = Reflect.apply(search, this, arguments);
-          searched += at < 0 ? this.length : at + 1;
+        String.prototype.indexOf = function (needle, start = 0) {
+          const at = Reflect.apply(indexOf, this, arguments);
+          if (needle === ' ')
+            searched += (at < 0 ? this.length : at + 1) - start;
           return at;
         };
         try {
           tokens = parse.expandInline(raw);
         } finally {
-          String.prototype.search = search;
+          String.prototype.indexOf = indexOf;
         }
         const tags = tokens.filter((t) => t.type === 'tag' && t.val === kind);
         assert.equal(tags.length, count + Number(kind === 'abbr'));
@@ -235,7 +236,7 @@ test('adjacent unquoted resources and terms search linear source volume', () => 
         );
         assert.equal(tokens.at(-1).loc.start.column, source.length + 1);
         assert.ok(
-          searched <= source.length * 4,
+          searched >= count && searched <= source.length * 4,
           group +
             ' searched ' +
             searched +

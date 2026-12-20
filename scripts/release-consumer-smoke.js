@@ -1077,7 +1077,7 @@ function smokeFeed() {
 
 function smokeMixins() {
   const mixinDirectory = packageDirectory('pugneum-mixins');
-  for (const filename of [
+  const mixinFiles = [
     'breadcrumb.pg',
     'code.pg',
     'details.pg',
@@ -1086,7 +1086,8 @@ function smokeMixins() {
     'form-field.pg',
     'quote.pg',
     'skip-link.pg',
-  ]) {
+  ];
+  for (const filename of mixinFiles) {
     assert.ok(fs.statSync(path.join(mixinDirectory, filename)).isFile());
   }
 
@@ -1139,12 +1140,11 @@ function smokeMixins() {
     fs.writeFileSync(
       allMixins,
       [
-        'include @pugneum-mixins/breadcrumb.pg',
-        'include @pugneum-mixins/code.pg',
-        'include @pugneum-mixins/details.pg',
-        'include @pugneum-mixins/figure.pg',
-        'include @pugneum-mixins/file-system.pg',
-        'include @pugneum-mixins/quote.pg',
+        ...mixinFiles.map((name) => 'include @pugneum-mixins/' + name),
+        '+skip-link',
+        'main#main',
+        '  +form-field(email Email)',
+        '    input#email(type=email)',
         '+breadcrumbs',
         '  +breadcrumb(/) Home',
         '  +breadcrumb-current Here',
@@ -1164,6 +1164,14 @@ function smokeMixins() {
       basedir: root,
       warnings: [],
     });
+    assert.ok(
+      allHtml.includes('<a class="skip-link" href="#main">Skip to content</a>'),
+    );
+    assert.ok(
+      allHtml.includes(
+        '<label for="email">Email</label><input id="email" type="email">',
+      ),
+    );
     assert.match(allHtml, /<nav aria-label="Breadcrumb"><ol>/);
     assert.match(allHtml, /<pre><code>const answer = 42;<\/code><\/pre>/);
     assert.match(allHtml, /<details><summary>Summary<\/summary>/);

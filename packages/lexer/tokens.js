@@ -570,7 +570,7 @@ class Lexer {
     this.colno += increment;
   }
 
-  locationAfter(source) {
+  advanceLocation(source) {
     let newlineCount = 0;
     let lastNewline = -1;
 
@@ -581,20 +581,8 @@ class Lexer {
       }
     }
 
-    if (!newlineCount) {
-      return {line: this.lineno, column: this.colno + source.length};
-    }
-
-    return {
-      line: this.lineno + newlineCount,
-      column: source.length - lastNewline,
-    };
-  }
-
-  advanceLocation(source) {
-    const location = this.locationAfter(source);
-    this.lineno = location.line;
-    this.colno = location.column;
+    this.incrementLine(newlineCount);
+    this.incrementColumn(source.length - lastNewline - 1);
   }
 
   consume(len) {
@@ -634,7 +622,7 @@ class Lexer {
     return /^\n( *)/.exec(this.input);
   }
 
-  collectIndentedBlockLines(minIndent) {
+  consumeIndentedBlock(minIndent) {
     const lines = [];
     let consumed = 0;
 
@@ -651,7 +639,12 @@ class Lexer {
       consumed = end;
     }
 
-    return {lines, consumed};
+    this.consume(consumed);
+    return {
+      lines,
+      endLine: this.lineno + lines.length,
+      endColumn: lines.at(-1).raw.length + 1,
+    };
   }
 
   /**
@@ -1169,76 +1162,69 @@ class Lexer {
     const indents = captures && captures[1].length;
     if (!indents || indents <= this.indentStack[0]) return;
 
-    const block = this.collectIndentedBlockLines(indents);
-    const consumedEnd = this.locationAfter(this.input.slice(0, block.consumed));
-    for (const line of block.lines) {
-      const contentStart = line.raw.length - trimLeadingSpaces(line.raw).length;
-      const content = trimSpaces(line.raw.slice(contentStart));
-      if (content) {
-        this.incrementLine(1);
-        this.incrementColumn(contentStart);
+    const {lines, endLine, endColumn} = this.consumeIndentedBlock(indents);
+    for (const line of lines) {
+      this.incrementLine(1);
+      if (line.blank) continue;
+      this.incrementColumn(line.indent);
+      const content = trimSpaces(line.raw.slice(line.indent));
 
-        // Parse "name url" or "name 'quoted url'" or 'name "quoted url"'
-        const spaceIdx = content.indexOf(' ');
-        const name = spaceIdx === -1 ? content : content.slice(0, spaceIdx);
-        this.rejectInvalidWhitespace(name);
-        if (spaceIdx === -1) {
-          this.error(
-            'INVALID_REF_DEF',
-            'Reference definition requires both a name and a URL: ' + content,
-          );
-        }
-        const rest = trimLeadingSpaces(content.slice(spaceIdx));
-        const restStart = content.length - rest.length;
-        let url;
-        let urlInterpolationSource;
-        const field = readLeadingField(rest);
-
-        // Handle quoted URLs (may be followed by default text)
-        if (field.quoted) {
-          if (field.unclosed) {
-            this.incrementColumn(restStart);
-            this.error(
-              'INVALID_REF_DEF',
-              'Unclosed quote in reference definition URL: ' + content,
-            );
-          }
-          const decodedUrl = decodeResource(field.raw);
-          url = decodedUrl.value;
-          urlInterpolationSource = decodedUrl.interpolationSource;
-          this.rejectInvalidWhitespace(
-            rest[field.afterStart],
-            restStart + field.afterStart,
-          );
-        } else {
-          // Unquoted URL: first word is URL, rest is default text
-          this.rejectInvalidWhitespace(field.raw, restStart);
-          url = field.raw;
-          urlInterpolationSource = url;
-        }
-
-        if (!url) {
-          this.error(
-            'INVALID_REF_DEF',
-            'Reference definition requires a non-empty URL: ' + content,
-          );
-        }
-
-        const tok = this.tok('ref-def');
-        tok.name = name;
-        tok.url = url;
-        tok.defaultText =
-          trimLeadingSpaces(rest.slice(field.afterStart)) || null;
-        retainAttributeInterpolationSource(tok, url, urlInterpolationSource);
-        this.incrementColumn(content.length);
-        this.tokens.push(this.tokEnd(tok));
-      } else {
-        this.incrementLine(1);
+      // Parse "name url" or "name 'quoted url'" or 'name "quoted url"'
+      const spaceIdx = content.indexOf(' ');
+      const name = spaceIdx === -1 ? content : content.slice(0, spaceIdx);
+      this.rejectInvalidWhitespace(name);
+      if (spaceIdx === -1) {
+        this.error(
+          'INVALID_REF_DEF',
+          'Reference definition requires both a name and a URL: ' + content,
+        );
       }
+      const rest = trimLeadingSpaces(content.slice(spaceIdx));
+      const restStart = content.length - rest.length;
+      let url;
+      let urlInterpolationSource;
+      const field = readLeadingField(rest);
+
+      // Handle quoted URLs (may be followed by default text)
+      if (field.quoted) {
+        if (field.unclosed) {
+          this.incrementColumn(restStart);
+          this.error(
+            'INVALID_REF_DEF',
+            'Unclosed quote in reference definition URL: ' + content,
+          );
+        }
+        const decodedUrl = decodeResource(field.raw);
+        url = decodedUrl.value;
+        urlInterpolationSource = decodedUrl.interpolationSource;
+        this.rejectInvalidWhitespace(
+          rest[field.afterStart],
+          restStart + field.afterStart,
+        );
+      } else {
+        // Unquoted URL: first word is URL, rest is default text
+        this.rejectInvalidWhitespace(field.raw, restStart);
+        url = field.raw;
+        urlInterpolationSource = url;
+      }
+
+      if (!url) {
+        this.error(
+          'INVALID_REF_DEF',
+          'Reference definition requires a non-empty URL: ' + content,
+        );
+      }
+
+      const tok = this.tok('ref-def');
+      tok.name = name;
+      tok.url = url;
+      tok.defaultText = trimLeadingSpaces(rest.slice(field.afterStart)) || null;
+      retainAttributeInterpolationSource(tok, url, urlInterpolationSource);
+      this.incrementColumn(content.length);
+      this.tokens.push(this.tokEnd(tok));
     }
-    this.consume(block.consumed);
-    this.lineno = consumedEnd.line;
-    this.colno = consumedEnd.column;
+    this.lineno = endLine;
+    this.colno = endColumn;
   }
 
   doctype() {
@@ -1289,9 +1275,7 @@ class Lexer {
     const defIndent = captures && captures[1].length;
     if (!defIndent || defIndent <= this.indentStack[0]) return;
 
-    const block = this.collectIndentedBlockLines(defIndent);
-    const consumedEnd = this.locationAfter(this.input.slice(0, block.consumed));
-    this.consume(block.consumed);
+    const {lines, endLine, endColumn} = this.consumeIndentedBlock(defIndent);
 
     // Emit each definition on its physical line, before advancing to the next.
     let defOpen = false;
@@ -1302,7 +1286,7 @@ class Lexer {
       defOpen = false;
     };
 
-    for (const line of block.lines) {
+    for (const line of lines) {
       if (line.blank) {
         this.incrementLine(1);
         continue;
@@ -1336,15 +1320,14 @@ class Lexer {
       } else {
         // Continuation line of the current definition.
         this.incrementLine(1);
-        const continuation = trimLeadingSpaces(line.raw);
         this.tokens.push(this.tokEnd(this.tok('newline')));
-        this.incrementColumn(line.raw.length - continuation.length);
-        this.addText(continuation);
+        this.incrementColumn(line.indent);
+        this.addText(line.raw.slice(line.indent));
       }
     }
     closeDefinition();
-    this.lineno = consumedEnd.line;
-    this.colno = consumedEnd.column;
+    this.lineno = endLine;
+    this.colno = endColumn;
   }
 
   skipWhitespace(str, i) {
@@ -1657,7 +1640,7 @@ class Lexer {
 
     let indents = captures && captures[1].length;
     if (indents > this.indentStack[0]) {
-      const {lines, consumed} = this.collectIndentedBlockLines(
+      const {lines, endLine, endColumn} = this.consumeIndentedBlock(
         this.indentStack[0] + 1,
       );
       for (const line of lines) {
@@ -1665,8 +1648,6 @@ class Lexer {
       }
 
       this.tokens.push(this.tokEnd(this.tok('start-pipeless-text')));
-      const consumedEnd = this.locationAfter(this.input.slice(0, consumed));
-      this.consume(consumed);
       if (!this.input.length) {
         // Drop trailing lines that are empty after stripping the common indent.
         while (lines.length && lines.at(-1).raw.length <= indents) lines.pop();
@@ -1682,8 +1663,8 @@ class Lexer {
         if (newline) this.tokens.push(this.tokEnd(newline));
         this.addText(line.raw.slice(indents));
       }
-      this.lineno = consumedEnd.line;
-      this.colno = consumedEnd.column;
+      this.lineno = endLine;
+      this.colno = endColumn;
       this.tokens.push(this.tokEnd(this.tok('end-pipeless-text')));
       return true;
     }

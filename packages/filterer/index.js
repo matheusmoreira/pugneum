@@ -16,7 +16,8 @@ function valueFor(segment, target) {
 }
 
 module.exports = function applyFilters(ast, filters = {}, input = {}) {
-  if (!isRecord(filters)) throw new TypeError('filters must be an object');
+  if (filters === null || typeof filters !== 'object' || Array.isArray(filters))
+    throw new TypeError('filters must be an object');
   const compilation = error.getCompilationContext(input);
   const options = {
     filename: input.filename ?? ast?.filename ?? '',

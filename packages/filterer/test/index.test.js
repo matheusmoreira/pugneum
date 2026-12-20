@@ -12,6 +12,14 @@ var {parseSource} = require('./helpers');
 
 var filename = path.basename(__filename);
 
+test('named module exports can supply a filter registry', async () => {
+  const filters = await import(
+    'data:text/javascript,export const heading = {type:"text",filter: value => value}'
+  );
+  const ast = parseSource(':heading\n  Hello');
+  assert.equal(render(filter(ast, filters)), 'Hello');
+});
+
 test('rejects invalid registries before looking up filters', () => {
   for (const filters of [true, 'text', null, []])
     assert.throws(() => filter(parseSource(':text\n  Hi'), filters), {

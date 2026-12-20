@@ -182,14 +182,8 @@ p Hello
 Put comments on a separate line from `block`, `append`, `prepend` and
 `given` directives. A trailing `//` or `//-` is an error because an
 indented body could belong to either the comment or the block. In an
-extending template, indent the comment inside the override.
-
-```pugneum
-extends base.pg
-block links
-  //- Defaults
-  a Home
-```
+extending template, indent the comment inside the override as shown in
+[Template inheritance](#template-inheritance).
 
 Block comments indent their content:
 
@@ -871,6 +865,7 @@ A page extends it and fills the blocks:
 extends layout.pg
 
 block title
+  //- Replace the layout's default title.
   title My Page
 
 block content

@@ -1,34 +1,20 @@
 const feedError = require('./error');
-const {
-  parseAuthoredDate,
-  captureBuildEpoch,
-} = require('pugneum-filesystem/feed-config');
-
-const hasOwn = Function.call.bind(Object.prototype.hasOwnProperty);
 
 function isNonemptyText(value) {
   return typeof value === 'string' && value.trim() !== '';
 }
 
-function prepareFeed(feed, format) {
+// The generator owns these records. Both formats consume the same validated feed.
+function prepareFeed(feed) {
   if (!isNonemptyText(feed.title)) {
     throw feedError(
       'FEED_MISSING_TITLE',
       'Feed title is required. Add a non-empty <title> to the index page or set feeds.title in pugneum.json.',
     );
   }
-  if (format === 'rss' && !isNonemptyText(feed.description)) {
-    throw feedError(
-      'FEED_MISSING_DESCRIPTION',
-      'RSS requires a channel description. Add a non-empty <meta name="description"> to the index page or set feeds.description in pugneum.json.',
-    );
-  }
-
-  const buildEpoch = resolveBuildEpoch(feed);
-  const feedAuthor = isNonemptyText(feed.author) ? feed.author : null;
-  const sourceEntries = Array.isArray(feed.entries) ? feed.entries : [];
-  let newestAuthoredEpoch = null;
-  const entries = sourceEntries.map((entry) => {
+  if (!isNonemptyText(feed.author)) feed.author = null;
+  let newest = null;
+  for (const entry of feed.entries) {
     if (!isNonemptyText(entry.title)) {
       throw feedError(
         'FEED_MISSING_ENTRY_TITLE',
@@ -38,62 +24,27 @@ function prepareFeed(feed, format) {
       );
     }
 
-    const authoredEpoch = resolveAuthoredEpoch(entry);
-    if (
-      authoredEpoch !== null &&
-      (newestAuthoredEpoch === null || authoredEpoch > newestAuthoredEpoch)
-    ) {
-      newestAuthoredEpoch = authoredEpoch;
-    }
-
-    const entryAuthor = isNonemptyText(entry.author)
-      ? entry.author
-      : feedAuthor;
-    if (format === 'atom' && entryAuthor === null) {
+    if (!isNonemptyText(entry.author)) entry.author = feed.author;
+    if (entry.author === null) {
       throw feedError(
         'FEED_MISSING_AUTHOR',
         'Atom requires an author for every entry. Add a non-empty <meta name="author"> to the article or index page, or set feeds.author in pugneum.json.',
       );
     }
 
-    return Object.assign({}, entry, {
-      author: entryAuthor,
-      publishedEpoch: authoredEpoch === null ? buildEpoch : authoredEpoch,
-    });
-  });
-
-  return Object.assign({}, feed, {
-    author: feedAuthor,
-    buildEpoch,
-    description: isNonemptyText(feed.description) ? feed.description : null,
-    entries,
-    updatedEpoch:
-      newestAuthoredEpoch === null ? buildEpoch : newestAuthoredEpoch,
-  });
-}
-
-function resolveBuildEpoch(feed) {
-  if (hasOwn(feed, 'buildEpoch')) {
-    if (Number.isFinite(feed.buildEpoch)) return feed.buildEpoch;
+    const epoch = entry.publishedEpoch;
+    if (epoch === null) entry.publishedEpoch = feed.buildEpoch;
+    else if (newest === null || epoch > newest) newest = epoch;
+  }
+  if (!isNonemptyText(feed.description)) {
     throw feedError(
-      'FEED_INVALID_BUILD_DATE',
-      'Feed build date must resolve to a finite instant.',
+      'FEED_MISSING_DESCRIPTION',
+      'RSS requires a channel description. Add a non-empty <meta name="description"> to the index page or set feeds.description in pugneum.json.',
     );
   }
-  return captureBuildEpoch(feed.buildDate, feedError);
+
+  feed.updatedEpoch = newest ?? feed.buildEpoch;
+  return feed;
 }
 
-// Extracted entries already carry publishedEpoch, including null for an
-// invalid authored value. Direct serializer callers omit that field, so their
-// string is parsed exactly once while the serializer prepares its model.
-function resolveAuthoredEpoch(entry) {
-  if (hasOwn(entry, 'publishedEpoch')) {
-    return Number.isFinite(entry.publishedEpoch) ? entry.publishedEpoch : null;
-  }
-  const parsed = parseAuthoredDate(entry.published);
-  return parsed ? parsed.getTime() : null;
-}
-
-exports.captureBuildEpoch = (buildDate) =>
-  captureBuildEpoch(buildDate, feedError);
 exports.prepareFeed = prepareFeed;

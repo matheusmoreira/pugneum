@@ -1,12 +1,16 @@
 var assert = require('node:assert/strict');
 var {test} = require('node:test');
-var generateAtom = require('../lib/atom');
-var {makeAtomFeed, makeEntry} = require('./helpers');
+const {chunks: atomChunks} = require('../lib/atom');
+var {makeFeed, makeEntry} = require('./helpers');
 var {assertValidAtom} = require('./validate');
 var {DomUtils, parseDocument} = require('htmlparser2');
 
+function generateAtom(feed) {
+  return Array.from(atomChunks(feed)).join('');
+}
+
 test('generates valid Atom feed', (t) => {
-  var feed = makeAtomFeed({
+  var feed = makeFeed({
     title: 'Test Site',
     description: 'A test site',
     author: 'Test Author',
@@ -37,7 +41,7 @@ test('generates valid Atom feed', (t) => {
 });
 
 test('chunked Atom serialization is byte-identical and entry-bounded', () => {
-  var feed = makeAtomFeed({
+  var feed = makeFeed({
     title: 'Test Site',
     description: 'A test site',
     author: 'Test Author',
@@ -59,7 +63,7 @@ test('chunked Atom serialization is byte-identical and entry-bounded', () => {
     buildDate: '2026-01-03T00:00:00Z',
   });
 
-  var chunks = Array.from(generateAtom.chunks(feed));
+  var chunks = Array.from(atomChunks(feed));
 
   assert.strictEqual(chunks.join(''), generateAtom(feed));
   assert.strictEqual(chunks.length, feed.entries.length + 2);
@@ -70,7 +74,7 @@ test('chunked Atom serialization is byte-identical and entry-bounded', () => {
 });
 
 test('date-only published is pinned to midnight UTC', () => {
-  var feed = makeAtomFeed({
+  var feed = makeFeed({
     entries: [makeEntry({published: '2026-03-15'})],
   });
 
@@ -83,7 +87,7 @@ test('zoneless datetime is interpreted as UTC, not local time', () => {
   // A datetime with no timezone designator must be treated as UTC so the feed
   // is reproducible regardless of the build machine's timezone. With local-time
   // parsing the emitted instant would shift by the host offset.
-  var feed = makeAtomFeed({
+  var feed = makeFeed({
     entries: [makeEntry({published: '2026-03-15T10:30:00'})],
   });
 
@@ -93,7 +97,7 @@ test('zoneless datetime is interpreted as UTC, not local time', () => {
 });
 
 test('invalid date string falls back to buildDate', () => {
-  var feed = makeAtomFeed({
+  var feed = makeFeed({
     entries: [
       makeEntry({url: 'https://example.com/invalid', published: 'not-a-date'}),
       makeEntry({url: 'https://example.com/valid', published: '2025-03-04'}),
@@ -122,7 +126,7 @@ test('invalid date string falls back to buildDate', () => {
 });
 
 test('feed language is emitted as xml:lang on the root', () => {
-  var xml = generateAtom(makeAtomFeed({language: 'en'}));
+  var xml = generateAtom(makeFeed({language: 'en'}));
 
   assert.ok(
     xml.includes('<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en">'),
@@ -130,7 +134,7 @@ test('feed language is emitted as xml:lang on the root', () => {
 });
 
 test('entry keywords are emitted as Atom categories', () => {
-  var feed = makeAtomFeed({
+  var feed = makeFeed({
     entries: [makeEntry({keywords: ['alpha', 'beta']})],
   });
 
@@ -142,7 +146,7 @@ test('entry keywords are emitted as Atom categories', () => {
 
 test('generates valid Atom feed with no entries', (t) => {
   // With no entries the feed-level <updated> comes from buildDate.
-  var feed = makeAtomFeed({
+  var feed = makeFeed({
     title: 'Empty Site',
     description: 'No articles yet',
     author: 'Test Author',
@@ -155,11 +159,9 @@ test('generates valid Atom feed with no entries', (t) => {
 });
 
 test('custom Atom self links remain valid', () => {
-  var feed = makeAtomFeed({
+  var feed = makeFeed({
     title: 'T',
-    description: undefined,
     author: 'A',
-    atomPath: 'ignored.xml',
     atomUrl: 'https://feeds.example.com/custom.atom',
   });
 
@@ -169,14 +171,12 @@ test('custom Atom self links remain valid', () => {
 test('Atom requires non-empty feed and entry titles', () => {
   [null, '   '].forEach((title) => {
     assert.throws(
-      () => generateAtom(makeAtomFeed({title})),
+      () => generateAtom(makeFeed({title})),
       (error) => error.code === 'PUGNEUM:FEED_MISSING_TITLE',
     );
     assert.throws(
       () =>
-        generateAtom(
-          makeAtomFeed({entries: [makeEntry({title, author: 'A'})]}),
-        ),
+        generateAtom(makeFeed({entries: [makeEntry({title, author: 'A'})]})),
       (error) => error.code === 'PUGNEUM:FEED_MISSING_ENTRY_TITLE',
     );
   });
@@ -184,7 +184,7 @@ test('Atom requires non-empty feed and entry titles', () => {
 
 test('Atom entries inherit the feed author', () => {
   var xml = generateAtom(
-    makeAtomFeed({
+    makeFeed({
       author: 'Feed Author',
       entries: [makeEntry({author: null})],
     }),
@@ -196,7 +196,7 @@ test('Atom entries inherit the feed author', () => {
 
 test('Atom permits entry authors without a feed author', () => {
   var xml = generateAtom(
-    makeAtomFeed({
+    makeFeed({
       author: null,
       entries: [makeEntry({author: 'Entry Author'})],
     }),
@@ -212,7 +212,7 @@ test('Atom rejects an entry with no entry or feed author', () => {
   assert.throws(
     () =>
       generateAtom(
-        makeAtomFeed({
+        makeFeed({
           author: null,
           entries: [makeEntry({author: '  '})],
         }),
@@ -222,14 +222,14 @@ test('Atom rejects an entry with no entry or feed author', () => {
 });
 
 test('an empty Atom feed does not require or emit an author', () => {
-  var xml = generateAtom(makeAtomFeed({author: null, entries: []}));
+  var xml = generateAtom(makeFeed({author: null, entries: []}));
 
   assertValidAtom(xml);
   assert.ok(!xml.includes('<author>'));
 });
 
 test('Atom validity oracle rejects missing required structure', () => {
-  var feed = makeAtomFeed({title: 'T', description: undefined, author: 'A'});
+  var feed = makeFeed({title: 'T', author: 'A'});
   var xml = generateAtom(feed);
 
   assert.throws(() =>
@@ -242,7 +242,7 @@ test('Atom validity oracle rejects missing required structure', () => {
 });
 
 test('Atom validity oracle rejects malformed XML independently of feed structure', () => {
-  var xml = generateAtom(makeAtomFeed({title: 'T'}));
+  var xml = generateAtom(makeFeed({title: 'T'}));
   for (var malformed of [
     xml.replace('</feed>', '</stray></feed>'),
     xml.replace('<title>T</title>', '<title>T < U</title>'),
@@ -266,7 +266,7 @@ test('empty feed with no buildDate uses one captured current instant', (t) => {
   });
 
   var xml = generateAtom(
-    makeAtomFeed({
+    makeFeed({
       title: 'Empty Site',
       description: 'No articles yet',
       author: 'Test Author',

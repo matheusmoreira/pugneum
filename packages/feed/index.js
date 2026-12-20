@@ -10,10 +10,11 @@ const {
 } = require('pugneum-filesystem/path-identity');
 const filesystemErrors = createRootedFilesystem.ERROR_CODES;
 const extract = require('./lib/extract');
-const generateAtom = require('./lib/atom');
+const {prepareFeed} = require('./lib/model');
+const atom = require('./lib/atom');
 const feedError = require('./lib/error');
 const validateFeedConfig = require('pugneum-filesystem/feed-config');
-const generateRss = require('./lib/rss');
+const rss = require('./lib/rss');
 const {resolveDocumentBase} = createSiteMapping;
 
 function invalidOptions(message) {
@@ -530,32 +531,28 @@ module.exports = function generateFeeds(options) {
     entries.push({
       url: articleLocation.href,
       title: articleData.title || entry.title,
-      published: entry.published,
       publishedEpoch: entry.publishedEpoch,
       summary: articleData.description,
-      author: articleData.author || author,
+      author: articleData.author,
       content: articleData.content,
       keywords: articleData.keywords,
     });
   }
 
-  // Build feed data
-  const feed = {
-    url: url,
-    title: title,
-    description: description,
-    author: author,
-    language: language,
-    entries: entries,
-    atomPath: atomPath,
-    rssPath: rssPath,
+  const feed = prepareFeed({
+    url,
+    title,
+    description,
+    author,
+    language,
+    entries,
     atomUrl: publicFeedUrl(site, atomPath),
     rssUrl: publicFeedUrl(site, rssPath),
-    buildEpoch: buildEpoch,
-  };
+    buildEpoch,
+  });
 
-  const atom = generateAtom.chunks(feed);
-  const rss = generateRss.chunks(feed);
+  const atomChunks = atom.chunks(feed);
+  const rssChunks = rss.chunks(feed);
   let destination = writeDir;
   try {
     const outputFiles = openWriteDirectory(writeDir);
@@ -572,8 +569,8 @@ module.exports = function generateFeeds(options) {
       ? outputFiles.writeFileExclusive
       : outputFiles.writeFileAtomic;
     for (const [name, format, chunks] of [
-      [atomPath, 'Atom', atom],
-      [rssPath, 'RSS', rss],
+      [atomPath, 'Atom', atomChunks],
+      [rssPath, 'RSS', rssChunks],
     ]) {
       destination = name;
       write(name, boundedChunks(chunks, format, compilation), 'utf8');

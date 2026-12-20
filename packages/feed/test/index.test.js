@@ -776,37 +776,29 @@ describe('feed generation work bounds', () => {
 
   test('creates and stages Atom and RSS chunk iterators sequentially', (t) => {
     var fixture = boundaryFixture(t);
-    var originalAtomChunks = generateAtom.chunks;
-    var originalRssChunks = generateRss.chunks;
-    var events = [];
-
-    function tracedChunks(name, iterable) {
-      return {
-        *[Symbol.iterator]() {
-          events.push(name + ':start');
-          yield* iterable;
-          events.push(name + ':end');
-        },
-      };
+    const events = [];
+    const models = [];
+    for (const [name, format] of [
+      ['atom', generateAtom],
+      ['rss', generateRss],
+    ]) {
+      const original = format.chunks;
+      t.mock.method(format, 'chunks', (feed) => {
+        models.push(feed);
+        events.push(name + ':create');
+        const chunks = original(feed);
+        return {
+          *[Symbol.iterator]() {
+            events.push(name + ':start');
+            yield* chunks;
+            events.push(name + ':end');
+          },
+        };
+      });
     }
-
-    generateAtom.chunks = function (feed) {
-      events.push('atom:create');
-      return tracedChunks('atom', originalAtomChunks(feed));
-    };
-    generateRss.chunks = function (feed) {
-      events.push('rss:create');
-      return tracedChunks('rss', originalRssChunks(feed));
-    };
-    t.after(() => {
-      if (originalAtomChunks === undefined) delete generateAtom.chunks;
-      else generateAtom.chunks = originalAtomChunks;
-      if (originalRssChunks === undefined) delete generateRss.chunks;
-      else generateRss.chunks = originalRssChunks;
-    });
-
     fixture.generate();
-
+    assert.strictEqual(models[0], models[1]);
+    assert.ok(Number.isFinite(models[0].updatedEpoch));
     assert.deepStrictEqual(events, [
       'atom:create',
       'rss:create',
@@ -820,6 +812,7 @@ describe('feed generation work bounds', () => {
   test('rejects oversized input before reading the index body', (t) => {
     var fixture = boundaryFixture(t);
     var indexSize = fs.statSync(path.join(fixture.input, 'index.html')).size;
+    const read = t.mock.method(fs, 'readSync');
 
     assert.throws(
       () =>
@@ -835,12 +828,13 @@ describe('feed generation work bounds', () => {
         failure.attempted === indexSize &&
         failure.limit === indexSize - 1,
     );
+    assert.strictEqual(read.mock.callCount(), 0);
     assertNoGeneratedFeeds(fixture);
   });
 
   test('bounds entry discovery before reading article pages', (t) => {
     var fixture = boundaryFixture(t);
-    const parse = t.mock.method(parse5, 'parse');
+    const open = t.mock.method(fs, 'openSync');
 
     assert.throws(
       () =>
@@ -856,7 +850,11 @@ describe('feed generation work bounds', () => {
         failure.attempted === 1 &&
         failure.limit === 0,
     );
-    assert.strictEqual(parse.mock.callCount(), 1);
+    const opened = open.mock.calls.map((call) =>
+      path.basename(call.arguments[0]),
+    );
+    assert.ok(opened.includes('index.html'));
+    assert.ok(!opened.includes('post.html'));
     assertNoGeneratedFeeds(fixture);
   });
 
@@ -879,6 +877,35 @@ describe('feed generation work bounds', () => {
     );
     assertNoGeneratedFeeds(fixture);
     assert.deepStrictEqual(fs.readdirSync(fixture.output), []);
+  });
+
+  test('counts UTF-8 bytes across the Atom and RSS writes', (t) => {
+    const fixture = boundaryFixture(t);
+    const {input, output, outside} = fixture;
+    fs.writeFileSync(
+      path.join(input, 'articles', 'post.html'),
+      feedArticle('Café 🌱'),
+    );
+    const feeds = {enabled: true, buildDate: '2026-01-02T00:00:00Z'};
+    const generate = (writeDirectory, outputBytes) =>
+      generateFeeds({
+        outputDirectory: input,
+        writeDirectory,
+        feeds,
+        compilationLimits: {outputBytes},
+      });
+    fixture.generate(feeds);
+    const size =
+      fs.statSync(path.join(output, 'atom.xml')).size +
+      fs.statSync(path.join(output, 'rss.xml')).size;
+    generate(output, size);
+    assert.throws(() => generate(outside, size - 1), {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      resource: 'outputBytes',
+      attempted: size,
+      limit: size - 1,
+    });
+    assert.deepStrictEqual(fs.readdirSync(outside), ['atom.xml']);
   });
 
   test('reuses an exact article href without reparsing the document', (t) => {

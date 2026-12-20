@@ -1,11 +1,15 @@
 var assert = require('node:assert/strict');
 var {test} = require('node:test');
-var generateRss = require('../lib/rss');
-var {makeEntry, makeRssFeed} = require('./helpers');
+const {chunks: rssChunks} = require('../lib/rss');
+var {makeEntry, makeFeed} = require('./helpers');
 var {assertValidRss} = require('./validate');
 
+function generateRss(feed) {
+  return Array.from(rssChunks(feed)).join('');
+}
+
 test('generates valid RSS feed', (t) => {
-  var feed = makeRssFeed({
+  var feed = makeFeed({
     title: 'Test Site',
     description: 'A test site',
     author: 'Test Author',
@@ -37,7 +41,7 @@ test('generates valid RSS feed', (t) => {
 });
 
 test('chunked RSS serialization is byte-identical and item-bounded', () => {
-  var feed = makeRssFeed({
+  var feed = makeFeed({
     title: 'Test Site',
     description: 'A test site',
     author: 'Test Author',
@@ -59,7 +63,7 @@ test('chunked RSS serialization is byte-identical and item-bounded', () => {
     buildDate: '2026-01-03T00:00:00Z',
   });
 
-  var chunks = Array.from(generateRss.chunks(feed));
+  var chunks = Array.from(rssChunks(feed));
 
   assert.strictEqual(chunks.join(''), generateRss(feed));
   assert.strictEqual(chunks.length, feed.entries.length + 2);
@@ -78,7 +82,7 @@ test('chunked RSS serialization is byte-identical and item-bounded', () => {
 });
 
 test('entry keywords are emitted as RSS categories', () => {
-  var feed = makeRssFeed({
+  var feed = makeFeed({
     entries: [makeEntry({keywords: ['alpha', 'beta']})],
   });
 
@@ -90,7 +94,7 @@ test('entry keywords are emitted as RSS categories', () => {
 
 test('generates valid RSS feed with no entries', (t) => {
   // With no entries the feed-level <lastBuildDate> comes from buildDate.
-  var feed = makeRssFeed({
+  var feed = makeFeed({
     title: 'Empty Site',
     description: 'No articles yet',
     author: 'Test Author',
@@ -104,11 +108,10 @@ test('generates valid RSS feed with no entries', (t) => {
 });
 
 test('custom RSS self links remain valid', () => {
-  var feed = makeRssFeed({
+  var feed = makeFeed({
     title: 'T',
     description: 'D',
     author: 'A',
-    rssPath: 'ignored.xml',
     rssUrl: 'https://feeds.example.com/custom.rss',
   });
 
@@ -118,30 +121,30 @@ test('custom RSS self links remain valid', () => {
 test('RSS requires non-empty feed and entry titles', () => {
   [null, '   '].forEach((title) => {
     assert.throws(
-      () => generateRss(makeRssFeed({title})),
+      () => generateRss(makeFeed({title})),
       (error) => error.code === 'PUGNEUM:FEED_MISSING_TITLE',
     );
     assert.throws(
-      () => generateRss(makeRssFeed({entries: [makeEntry({title})]})),
+      () => generateRss(makeFeed({entries: [makeEntry({title})]})),
       (error) => error.code === 'PUGNEUM:FEED_MISSING_ENTRY_TITLE',
     );
   });
 });
 
-test('RSS omits an unavailable optional creator', () => {
+test('RSS uses the same fallback author as Atom', () => {
   var rss = generateRss(
-    makeRssFeed({
-      author: null,
+    makeFeed({
+      author: 'Full Name',
       entries: [makeEntry({author: null})],
     }),
   );
 
   assertValidRss(rss);
-  assert.ok(!rss.includes('<dc:creator>'));
+  assert.ok(rss.includes('<dc:creator>Full Name</dc:creator>'));
 });
 
 test('RSS validity oracle rejects missing required structure', () => {
-  var feed = makeRssFeed({title: 'T', description: 'D', author: 'A'});
+  var feed = makeFeed({title: 'T', description: 'D', author: 'A'});
   var xml = generateRss(feed);
 
   assert.throws(() =>
@@ -159,7 +162,7 @@ test('RSS validity oracle rejects missing required structure', () => {
 });
 
 test('RSS validity oracle rejects malformed XML independently of feed structure', () => {
-  var xml = generateRss(makeRssFeed({title: 'T'}));
+  var xml = generateRss(makeFeed({title: 'T'}));
   for (var malformed of [
     xml.replace('</rss>', '</stray></rss>'),
     xml.replace('<title>T</title>', '<title>T < U</title>'),
@@ -183,7 +186,7 @@ test('empty feed with no buildDate uses one captured current instant', (t) => {
   });
 
   var rss = generateRss(
-    makeRssFeed({
+    makeFeed({
       title: 'Empty Site',
       description: 'No articles yet',
       author: 'Test Author',
@@ -203,7 +206,7 @@ test('empty feed with no buildDate uses one captured current instant', (t) => {
 test('RSS description is required', () => {
   [null, '   '].forEach((description) => {
     assert.throws(
-      () => generateRss(makeRssFeed({description})),
+      () => generateRss(makeFeed({description})),
       (error) => {
         assert.strictEqual(error.code, 'PUGNEUM:FEED_MISSING_DESCRIPTION');
         assert.doesNotMatch(error.message, /^0(?:\n|$)/);
@@ -215,7 +218,7 @@ test('RSS description is required', () => {
 
 test('RSS lastBuildDate uses the configured build instant', () => {
   var rss = generateRss(
-    makeRssFeed({
+    makeFeed({
       buildDate: '2026-01-02T03:04:05-03:00',
       entries: [makeEntry({published: '2026-08-01'})],
     }),
@@ -232,7 +235,7 @@ test('RSS lastBuildDate uses the configured build instant', () => {
 test('zoneless datetime is interpreted as UTC, not local time', () => {
   // RFC-822 output of a zoneless datetime must reflect the UTC instant, not the
   // build host's local interpretation.
-  var feed = makeRssFeed({
+  var feed = makeFeed({
     entries: [makeEntry({published: '2026-03-15T10:30:00'})],
   });
 
@@ -242,7 +245,7 @@ test('zoneless datetime is interpreted as UTC, not local time', () => {
 });
 
 test('invalid date string falls back to buildDate', () => {
-  var feed = makeRssFeed({
+  var feed = makeFeed({
     entries: [
       makeEntry({
         url: 'https://example.com/invalid',
@@ -263,7 +266,7 @@ test('invalid date string falls back to buildDate', () => {
 });
 
 test('content with XML control characters produces valid XML without them', () => {
-  var feed = makeRssFeed({
+  var feed = makeFeed({
     entries: [
       makeEntry({
         title: 'Post with\x00control\x08chars',
@@ -286,7 +289,7 @@ test('content with XML control characters produces valid XML without them', () =
 });
 
 test('CDATA content with ]]> is properly escaped', () => {
-  var feed = makeRssFeed({
+  var feed = makeFeed({
     entries: [makeEntry({content: '<pre>xml: ]]></pre>'})],
   });
 

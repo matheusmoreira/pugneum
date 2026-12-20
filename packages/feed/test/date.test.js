@@ -1,13 +1,12 @@
 var assert = require('node:assert/strict');
 var {describe, test} = require('node:test');
-var {prepareFeed} = require('../lib/model');
-var {makeRssFeed, makeEntry} = require('./helpers');
+var {makeFeed, makeEntry} = require('./helpers');
 
 var fallback = '2000-01-01T00:00:00.000Z';
 
 function publishedDate(published, buildDate = fallback) {
-  const feed = makeRssFeed({buildDate, entries: [makeEntry({published})]});
-  const entry = prepareFeed(feed, 'rss').entries[0];
+  const feed = makeFeed({buildDate, entries: [makeEntry({published})]});
+  const entry = feed.entries[0];
   return new Date(entry.publishedEpoch).toISOString();
 }
 

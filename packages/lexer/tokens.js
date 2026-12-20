@@ -860,7 +860,7 @@ class Lexer {
       this.incrementColumn(start + comment);
       this.error(
         'TRAILING_BLOCK_COMMENT',
-        'Put the comment on its own line above the block directive.',
+        'Put the comment on a separate line.',
       );
     }
     const name = trimSpaces(raw);

@@ -179,9 +179,17 @@ p Hello
 <p>Hello</p>
 ```
 
-Put comments on their own line above `block`, `append`, `prepend` and
+Put comments on a separate line from `block`, `append`, `prepend` and
 `given` directives. A trailing `//` or `//-` is an error because an
-indented body could belong to either the comment or the block.
+indented body could belong to either the comment or the block. In an
+extending template, indent the comment inside the override.
+
+```pugneum
+extends base.pg
+block links
+  //- Defaults
+  a Home
+```
 
 Block comments indent their content:
 

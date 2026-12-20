@@ -871,7 +871,13 @@ test('a comment after a block directive cannot swallow its body', () => {
       });
     }
   }
-  assert.equal(pg.render('//- Defaults\nblock links\n  a Home'), '<a>Home</a>');
+  assert.equal(
+    pg.render('extends base.pg\nblock links\n  //- Defaults\n  a Home', {
+      filename: '/virtual/page.pg',
+      read: () => 'main\n  block links',
+    }),
+    '<main><a>Home</a></main>',
+  );
   assert.equal(
     pg.render('// Note\n  body\np Hello'),
     '<!-- Notebody--><p>Hello</p>',

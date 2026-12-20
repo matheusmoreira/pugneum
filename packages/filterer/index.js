@@ -146,7 +146,9 @@ module.exports = function applyFilters(ast, filters, input = {}) {
   }
 
   try {
-    return walk(ast, apply, {
+    walk.validate(ast, {
+      allowAliases: false,
+      maxDepth: walk.MAX_AST_DEPTH,
       compilationContext: compilation,
       locate: (node, coords) => nodeLocation(coords ?? node, options),
     });
@@ -156,6 +158,8 @@ module.exports = function applyFilters(ast, filters, input = {}) {
       throw failure;
     throw error('INVALID_AST', failure.message, nodeLocation(failure, options));
   }
+  // Filters return strings. Only this stage creates the replacement Text nodes.
+  return walk.validated(ast, apply);
 };
 
 function thrownCode(value) {

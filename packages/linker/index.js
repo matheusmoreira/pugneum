@@ -263,12 +263,12 @@ function normalizeOptions(ast, options = {}) {
 
   let warnings = options.warnings;
   if (warnings === undefined) {
-    if (!Object.isExtensible(options)) {
+    warnings = [];
+    if (!Reflect.set(options, 'warnings', warnings)) {
       throw new TypeError(
         'options must permit the warnings output property or supply a warnings array',
       );
     }
-    warnings = options.warnings = [];
   } else if (!makeError.isWarningCollector(warnings)) {
     throw new TypeError('options.warnings must be an extensible array');
   }

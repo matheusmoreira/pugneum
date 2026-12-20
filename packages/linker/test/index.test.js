@@ -2044,10 +2044,18 @@ describe('public boundary, depth, and ownership contracts', () => {
         /options\.warnings must be an extensible array/,
       );
     }
-    assert.throws(
-      () => link(ast, Object.freeze({})),
-      /options must permit the warnings output property/,
-    );
+    for (const options of [
+      Object.freeze({}),
+      Object.defineProperty({}, 'warnings', {value: undefined}),
+    ]) {
+      assert.throws(
+        () => link(ast, options),
+        /options must permit the warnings output property/,
+      );
+    }
+    const sealed = Object.seal({warnings: undefined});
+    link.resolve(parse(lex('img')), sealed);
+    assert.equal(sealed.warnings[0].code, 'PUGNEUM:IMG_WITHOUT_ALT');
     const options = Object.freeze(
       Object.defineProperties(
         {},

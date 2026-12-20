@@ -999,9 +999,9 @@ function normalizeOptions(input, ast) {
     },
   });
   if (options.sources === undefined) {
-    if (!Object.isExtensible(input))
+    options.sources = Object.create(null);
+    if (!Reflect.set(input, 'sources', options.sources))
       throw new TypeError('options must permit the sources output property');
-    options.sources = input.sources = Object.create(null);
   }
   if (options.filename && options.source !== undefined)
     writeOwn(options.sources, options.filename, options.source);

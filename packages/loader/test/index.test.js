@@ -291,6 +291,19 @@ describe('option validation', () => {
     });
   });
 
+  test('creating the source map requires a writable output property', () => {
+    const options = Object.seal({lex, parse, sources: undefined});
+    load(parseSource('p Text'), options);
+    assert.deepEqual(options.sources, Object.create(null));
+    const fixed = Object.defineProperty({lex, parse}, 'sources', {
+      value: undefined,
+    });
+    assert.throws(
+      () => load(parseSource('p Text'), fixed),
+      /options must permit the sources output property/,
+    );
+  });
+
   test('a frozen options bag works when its output map is supplied', () => {
     const sources = {};
     const options = Object.freeze({lex, parse, sources});

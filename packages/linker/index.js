@@ -392,9 +392,9 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
     const attrs = [];
     if (node.type === 'ReferenceLink') {
       let block = node.block;
-      if (!block || !hasLabelContent(block, false, false)) {
+      if (!hasLabelContent(block, false, false)) {
         const fallback = nodes.text(node, def.defaultText || node.name);
-        if (block && hasLabelContent(block))
+        if (hasLabelContent(block))
           // Endnotes and TOCs still need to produce their output or diagnostics.
           pendingLabels.push({block, fallback});
         else block = nodes.block(node, [fallback]);
@@ -409,19 +409,12 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
       );
       replace.revisit(nodes.tag(node, {name: 'a', attrs, block}));
     } else {
-      let altBlock = node.block;
-      if (!altBlock || !hasLabelContent(altBlock)) {
-        const fallbackAlt = def.defaultText || '';
-        altBlock = nodes.block(node, [nodes.text(node, fallbackAlt)]);
-      }
-
-      // Keep the Block's deferred line joins while flattening its content
-      // into a literal attribute. A heading will see only the final text.
-      const altText = extractText(altBlock);
-
       if (url !== null) attrs.push(nodes.attribute(node, 'src', url));
       if (!node[referenceImageAltOmitted]) {
-        attrs.push(nodes.attribute(node, 'alt', altText));
+        const alt = hasLabelContent(node.block)
+          ? extractText(node.block)
+          : def.defaultText ?? '';
+        attrs.push(nodes.attribute(node, 'alt', alt));
       }
       appendReferenceAttributes(
         attrs,
@@ -430,7 +423,7 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
         sources,
       );
 
-      replace.revisit(nodes.tag(node, {name: 'img', attrs, selfClosing: true}));
+      replace.final(nodes.tag(node, {name: 'img', attrs, selfClosing: true}));
     }
   }
 

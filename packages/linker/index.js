@@ -514,7 +514,6 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
   const numbered = new Map();
 
   function resolveRef(node, replace) {
-    if (node.type === 'Footnotes') return false;
     if (node.type !== 'FootnoteRef') return;
     const {name} = node;
     if (!(name in definitions)) {
@@ -561,12 +560,7 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
     );
   }
 
-  ast = walkDocumentContent(ast, resolveRef);
-  // Map iteration follows first use, including any notes discovered while
-  // resolving a body. A cycle adds backlinks without revisiting a body.
-  for (const {definition} of numbered.values()) {
-    definition.block = walkDocumentContent(definition.block, resolveRef);
-  }
+  ast = walkReferenceContent(ast, reachableFootnotes, resolveRef);
 
   for (const name in definitions) {
     if (!numbered.has(name)) {

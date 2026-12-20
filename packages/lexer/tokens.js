@@ -324,8 +324,12 @@ function findClosingQuote(str, quote, start) {
   return -1;
 }
 
-function trimSpaces(str) {
-  return str.replace(/^ +| +$/g, '');
+function trimSpaces(value) {
+  let start = 0;
+  let end = value.length;
+  while (value[start] === ' ') start++;
+  while (end > start && value[end - 1] === ' ') end--;
+  return value.slice(start, end);
 }
 
 function trimLeadingSpaces(str) {

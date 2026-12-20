@@ -6,7 +6,11 @@ const borders = /^(?:┌─+(?:┬─+)*┐|└─+(?:┴─+)*┘|╔═+(?:╦
 const order = {thead: 0, tbody: 1, tfoot: 2};
 
 function trimSpaces(value) {
-  return value.replace(/^ +| +$/g, '');
+  let start = 0;
+  let end = value.length;
+  while (value[start] === ' ') start++;
+  while (end > start && value[end - 1] === ' ') end--;
+  return value.slice(start, end);
 }
 
 // Only table delimiters have special meaning here. Cell prose has no grammar.

@@ -345,6 +345,22 @@ describe('CLI', () => {
     });
   }
 
+  test('rejects invalid preview options before starting a watcher', (t) => {
+    const cwd = makeTemporaryDirectory(t);
+    for (const args of [
+      ['--port=42'],
+      ['--serve', '--port=65536'],
+      ['--serve', '--check'],
+    ]) {
+      const result = spawnCli(['--diagnostics=json', ...args], {cwd});
+      assert.equal(result.status, 1);
+      assert.equal(
+        JSON.parse(result.stdout).diagnostics[0].code,
+        'PUGNEUM:CLI_INPUT_ERROR',
+      );
+    }
+  });
+
   test('exits with error when pugneum.json is missing', (t) => {
     const tmp = makeTemporaryDirectory(t);
     const result = runExpectFail([], {cwd: tmp});

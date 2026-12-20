@@ -2074,6 +2074,27 @@ describe('public boundary, depth, and ownership contracts', () => {
     });
   });
 
+  test('each public linker stage uses the option values it validated', () => {
+    for (const stage of [link, link.assemble, link.resolve]) {
+      const options = {};
+      const reads = [];
+      for (const [name, value] of Object.entries({
+        filename: 'entry.pg',
+        source: 'img',
+        warnings: [],
+      })) {
+        Object.defineProperty(options, name, {
+          get() {
+            reads.push(name);
+            return value;
+          },
+        });
+      }
+      stage(parse(lex('img')), options);
+      assert.deepEqual(reads.sort(), ['filename', 'source', 'warnings']);
+    }
+  });
+
   test('maxLinkDepth is a bounded safe integer and private-looking input is ignored', () => {
     const ast = block([]);
     for (const value of [-1, 257, 1.5, NaN, Infinity, '1']) {

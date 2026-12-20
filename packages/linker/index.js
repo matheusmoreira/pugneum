@@ -271,7 +271,7 @@ function normalizeOptions(ast, options = {}) {
   ) {
     throw new TypeError('options must be an object (non-null and non-array)');
   }
-  const {maxLinkDepth, sources} = options;
+  const {maxLinkDepth, sources, filename, source} = options;
   if (
     maxLinkDepth !== undefined &&
     (!Number.isSafeInteger(maxLinkDepth) ||
@@ -289,27 +289,28 @@ function normalizeOptions(ast, options = {}) {
   ) {
     throw new TypeError('options.sources must be a non-null, non-array object');
   }
-  for (const name of ['filename', 'source']) {
-    if (options[name] !== undefined && typeof options[name] !== 'string') {
-      throw new TypeError('options.' + name + ' must be a string');
+  if (filename !== undefined && typeof filename !== 'string')
+    throw new TypeError('options.filename must be a string');
+  if (source !== undefined && typeof source !== 'string')
+    throw new TypeError('options.source must be a string');
+
+  let warnings = options.warnings;
+  if (warnings === undefined) {
+    if (!Object.isExtensible(options)) {
+      throw new TypeError(
+        'options must permit the warnings output property or supply a warnings array',
+      );
     }
+    warnings = options.warnings = [];
+  } else if (!makeError.isWarningCollector(warnings)) {
+    throw new TypeError('options.warnings must be an extensible array');
   }
-  if (options.warnings !== undefined) {
-    if (!makeError.isWarningCollector(options.warnings)) {
-      throw new TypeError('options.warnings must be an extensible array');
-    }
-  } else if (!Object.isExtensible(options)) {
-    throw new TypeError(
-      'options must permit the warnings output property or supply a warnings array',
-    );
-  }
-  options.warnings ??= [];
   return {
-    filename: options.filename ?? ast?.filename,
-    source: options.source,
+    filename: filename ?? ast?.filename,
+    source,
     sources,
     maxLinkDepth,
-    warnings: options.warnings,
+    warnings,
     compilationContext: makeError.getCompilationContext(options),
   };
 }

@@ -372,15 +372,20 @@ describe('directory build API', () => {
     p.write('src/index.pg', 'p x');
     p.write('static/file', 'abc');
     const assets = [{from: 'static/file', to: 'file'}];
-    const assetFailure = p.build({assets, compilationLimits: {sourceBytes: 0}});
-    assert.strictEqual(
-      assetFailure.diagnostics[0].code,
-      'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
-    );
-    assert.strictEqual(
-      assetFailure.diagnostics[0].location.filename,
-      path.join(p.cwd, 'static/file'),
-    );
+    for (const resource of ['sourceBytes', 'outputBytes']) {
+      const assetFailure = p.build({
+        assets,
+        compilationLimits: {[resource]: 2},
+      });
+      assert.strictEqual(
+        assetFailure.diagnostics[0].code,
+        'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      );
+      assert.strictEqual(
+        assetFailure.diagnostics[0].location.filename,
+        path.join(p.cwd, 'static/file'),
+      );
+    }
     assert.strictEqual(
       p.build({assets, compilationLimits: {sourceBytes: 6}}).ok,
       true,

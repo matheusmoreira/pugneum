@@ -526,13 +526,9 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
         filename,
         'copying asset',
       );
-      compilation.charge(
-        'sourceBytes',
-        bytes.length,
-        {filename},
-        'copying asset',
-      );
-      compilation.charge('outputBytes', bytes.length, {}, 'copying asset');
+      const location = {filename};
+      for (const resource of ['sourceBytes', 'outputBytes'])
+        compilation.charge(resource, bytes.length, location, 'copying asset');
       stage(destination, 'asset', bytes);
     }
 
@@ -658,10 +654,7 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
       });
     }
   } finally {
-    removeStagingDirectory(
-      stagingDirectory,
-      state.published ? state.postPublicationWarnings : warnings,
-    );
+    removeStagingDirectory(stagingDirectory, warnings);
   }
 }
 

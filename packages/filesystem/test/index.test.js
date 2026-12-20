@@ -219,28 +219,14 @@ describe('rooted regular-file reads', () => {
     fs.writeFileSync(target, '1234');
     const files = createRootedFilesystem(root);
     const originalOpenSync = fs.openSync;
-    const originalReadFileSync = fs.readFileSync;
-    let opens = 0;
-    let reads = 0;
-    fs.openSync = function () {
-      opens++;
-      if (opens === 2) {
-        const appendDescriptor = originalOpenSync(target, 'a');
-        try {
-          fs.writeSync(appendDescriptor, '5');
-        } finally {
-          fs.closeSync(appendDescriptor);
-        }
+    const read = t.mock.method(fs, 'readSync');
+    let grew = false;
+    t.mock.method(fs, 'openSync', function (filename) {
+      if (!grew && path.basename(filename) === 'growing.txt') {
+        grew = true;
+        fs.appendFileSync(target, '5');
       }
       return Reflect.apply(originalOpenSync, this, arguments);
-    };
-    fs.readFileSync = function () {
-      reads++;
-      return Reflect.apply(originalReadFileSync, this, arguments);
-    };
-    t.after(() => {
-      fs.openSync = originalOpenSync;
-      fs.readFileSync = originalReadFileSync;
     });
 
     assert.throws(
@@ -252,7 +238,13 @@ describe('rooted regular-file reads', () => {
         return true;
       },
     );
-    assert.strictEqual(reads, 0);
+    assert.strictEqual(grew, true);
+    assert.strictEqual(read.mock.callCount(), 0);
+    assert.strictEqual(
+      files.readFile('growing.txt', {encoding: 'utf8', maxBytes: 5}),
+      '12345',
+    );
+    assert.ok(read.mock.callCount() > 0);
   });
 
   test('validates maxBytes without touching the filesystem', (t) => {

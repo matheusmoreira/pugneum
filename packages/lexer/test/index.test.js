@@ -3197,7 +3197,7 @@ describe('footnote definition source locations', () => {
   // FOLLOWING line and column 1. They must carry the line/column they
   // physically occupy (same discipline as referencesBlock).
   test('footnote-def tokens carry their physical line and column', () => {
-    const src = 'footnotes\n  fn1 first\n  fn2 second';
+    const src = 'footnotes\n  fn1    \tfirst\n  fn2 second';
     const tokens = lex(src, {filename: 't.pg'});
     const defs = tokens.filter((t) => t.type === 'start-footnote-def');
     assert.strictEqual(defs.length, 2);
@@ -3209,6 +3209,9 @@ describe('footnote definition source locations', () => {
     assert.strictEqual(defs[1].val, 'fn2');
     assert.strictEqual(defs[1].loc.start.line, 3);
     assert.strictEqual(defs[1].loc.start.column, 3);
+    const body = tokens.find((token) => token.type === 'text');
+    assert.equal(body.val, '\tfirst');
+    assert.deepEqual(body.loc.start, {line: 2, column: 10});
   });
 });
 

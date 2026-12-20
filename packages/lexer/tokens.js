@@ -1289,11 +1289,7 @@ class Lexer {
     const consumedEnd = this.locationAfter(this.input.slice(0, block.consumed));
     this.consume(block.consumed);
 
-    // Group lines into definitions. Tokens are emitted eagerly, line by line,
-    // so each one is tagged with the line/column it physically occupies (the
-    // same discipline referencesBlock uses). Deferring emission until the next
-    // definition starts — after incrementLine has already advanced — is what
-    // mis-attributed every footnote token to the following line.
+    // Emit each definition on its physical line, before advancing to the next.
     let defOpen = false;
 
     const closeDefinition = () => {
@@ -1315,8 +1311,7 @@ class Lexer {
         this.incrementLine(1);
 
         const content = line.raw.slice(defIndent);
-        const spaceIdx = content.indexOf(' ');
-        const name = spaceIdx === -1 ? content : content.slice(0, spaceIdx);
+        const name = content.split(' ', 1)[0];
 
         this.incrementColumn(defIndent);
         this.rejectInvalidWhitespace(name);
@@ -1327,21 +1322,13 @@ class Lexer {
               'digits, "_", and "-".',
           );
         }
-        const startTok = this.tok('start-footnote-def');
-        startTok.val = name;
-        this.incrementColumn(name.length);
-        this.tokens.push(this.tokEnd(startTok));
+        this.emitToken('start-footnote-def', name.length, name);
         defOpen = true;
 
-        if (spaceIdx !== -1) {
-          const bodyStart = content.substring(spaceIdx).search(/[^ ]/);
-          if (bodyStart !== -1) {
-            this.incrementColumn(bodyStart);
-            this.addText(content.substring(spaceIdx + bodyStart));
-          } else {
-            this.incrementColumn(content.length - name.length);
-          }
-        }
+        const tail = content.slice(name.length);
+        const body = trimLeadingSpaces(tail);
+        this.incrementColumn(tail.length - body.length);
+        if (body) this.addText(body);
       } else {
         // Continuation line of the current definition.
         this.incrementLine(1);

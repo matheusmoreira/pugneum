@@ -51,8 +51,8 @@ function temporary(t) {
 describe('complete code examples', () => {
   test('plain code loads no highlighter and escapes exactly once', () => {
     assert.strictEqual(code.type, 'html');
-    const prism = require.resolve('prism-minmaxed');
-    const hljs = require.resolve('highlight.js');
+    const prism = require.resolve('pugneum-filter-prismjs');
+    const hljs = require.resolve('pugneum-filter-highlight.js');
     assert.strictEqual(require.cache[prism], undefined);
     assert.strictEqual(require.cache[hljs], undefined);
     assert.strictEqual(

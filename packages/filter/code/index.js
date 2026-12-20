@@ -117,14 +117,6 @@ function contains(ranges, number) {
   return false;
 }
 
-function sourceError(message, number, source, options, context) {
-  const body = context && context.body;
-  const location = body
-    ? {...body, line: body.line + number - 1}
-    : {filename: options.filename, source, line: number, column: 1};
-  return error('INVALID_CODE_REGION', message, location);
-}
-
 function regionMarker(line) {
   const comment =
     /^\s*(?:\/\/-?\s*(.*?)|#\s*(.*?)|<!--\s*(.*?)\s*-->|\/\*\s*(.*?)\s*\*\/)\s*$/.exec(
@@ -140,6 +132,14 @@ function regionMarker(line) {
 }
 
 function selectRegion(rows, source, options, context) {
+  function sourceError(message, number) {
+    const body = context && context.body;
+    const location = body
+      ? {...body, line: body.line + number - 1}
+      : {filename: options.filename, source, line: number, column: 1};
+    return error('INVALID_CODE_REGION', message, location);
+  }
+
   const stack = [];
   const selected = [];
   let found = false;
@@ -153,23 +153,11 @@ function selectRegion(rows, source, options, context) {
     const [, kind, name] = marker;
     if (kind === 'region') {
       if (stack.length >= 256) {
-        throw sourceError(
-          'region nesting exceeds 256',
-          row.number,
-          source,
-          options,
-          context,
-        );
+        throw sourceError('region nesting exceeds 256', row.number);
       }
       if (name === options.region) {
         if (found) {
-          throw sourceError(
-            'ambiguous region: ' + name,
-            row.number,
-            source,
-            options,
-            context,
-          );
+          throw sourceError('ambiguous region: ' + name, row.number);
         }
         found = inside = true;
       }
@@ -177,35 +165,17 @@ function selectRegion(rows, source, options, context) {
     } else {
       const opening = stack.pop();
       if (!opening || opening.name !== name) {
-        throw sourceError(
-          'unmatched endregion: ' + name,
-          row.number,
-          source,
-          options,
-          context,
-        );
+        throw sourceError('unmatched endregion: ' + name, row.number);
       }
       if (name === options.region) inside = false;
     }
   }
   if (stack.length) {
     const opening = stack[stack.length - 1];
-    throw sourceError(
-      'unclosed region: ' + opening.name,
-      opening.number,
-      source,
-      options,
-      context,
-    );
+    throw sourceError('unclosed region: ' + opening.name, opening.number);
   }
   if (!found) {
-    throw sourceError(
-      'region not found: ' + options.region,
-      1,
-      source,
-      options,
-      context,
-    );
+    throw sourceError('region not found: ' + options.region, 1);
   }
   return selected;
 }

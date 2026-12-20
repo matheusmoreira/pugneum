@@ -74,12 +74,10 @@ Malformed, cyclic, over-deep, or unknown-node trees fail with a located
 error. Established specialized diagnostics such as `INVALID_TAG_NAME` and
 `UNKNOWN_BLOCK_MODE` remain specialized.
 
-`Tag.name` uses the lexer-supported name syntax with
-an ASCII-letter start, followed by ASCII letters, digits, underscores, hyphens,
-or colons. Hyphen and colon runs are allowed internally; names end in a
-letter, digit, or underscore. The renderer
-checks this again for direct AST callers and throws a located
-`PUGNEUM:INVALID_TAG_NAME` before writing malformed markup.
+`Tag.name` is the decoded name, including any literal dots or Unicode
+characters from quoted names. It must begin with an ASCII letter and cannot
+contain whitespace, NUL, `/` or `>`. The renderer checks direct AST input
+and throws a located `PUGNEUM:INVALID_TAG_NAME` for malformed names.
 
 ```js
 var lex = require('pugneum-lexer');

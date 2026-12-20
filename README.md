@@ -145,13 +145,25 @@ The first word is the tag name and the rest is its content. Attributes are
 supported, as in `#(a(href="/help") click here)`, and a mixin call can be
 inserted with `#(+mixin(args))`. Escape `#(` as `\#(` for literal output.
 
-All block and inline tag names must begin with an ASCII letter. Their remaining
-characters may be ASCII letters, digits, underscores, hyphens, or colons, with
-hyphen and colon runs allowed internally; names end in a letter, digit, or
-underscore. Names such as `x-card` and
-`svg:path` are valid; digit- or underscore-led names fail with
-`PUGNEUM:INVALID_TAG_NAME` instead of producing markup that browsers do not
-parse as the requested element.
+Tag names start with an ASCII letter. In an unquoted name, use ASCII letters,
+digits and underscores, with hyphens and colons allowed internally.
+
+Quote the name with single or double quotes to use a literal dot, Unicode
+characters, a trailing hyphen, or a keyword. Quotes work on block and inline
+tags. Class, ID and attribute syntax still applies after the closing quote.
+
+```pugneum
+x-chart.v2 Sales
+"x-chart.v2".large Sales
+p See #('x-café' Menu).
+```
+
+```html
+<x-chart class="v2">Sales</x-chart><x-chart.v2 class="large">Sales</x-chart.v2><p>See <x-café>Menu</x-café>.</p>
+```
+
+Quoted names cannot contain whitespace, NUL, `/` or `>`. A backslash can
+escape a quote or another backslash inside the name.
 
 ## Comments
 

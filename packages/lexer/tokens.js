@@ -720,6 +720,22 @@ class Lexer {
     return this.scan(tagTokenRe, 'tag');
   }
 
+  quotedTag() {
+    const {raw, afterStart, unclosed} = readLeadingField(this.input);
+    if (unclosed) {
+      this.unclosedField = true;
+      this.error('INVALID_TAG_NAME', 'Unclosed quoted tag name.');
+    }
+    this.rejectInvalidWhitespace(raw, 1);
+    const name = raw.replace(/\\(['"\\])/g, '$1');
+    if (!/^[A-Za-z]/.test(name)) return this.invalidTagName();
+    if (/[\0 \r\n/>]/.test(name))
+      this.error('INVALID_TAG_NAME', 'Invalid character in quoted tag name.');
+    this.consume(afterStart);
+    this.emitToken('tag', afterStart, name);
+    return true;
+  }
+
   invalidTagName() {
     this.error('INVALID_TAG_NAME', 'Tag names must start with an ASCII letter');
   }
@@ -1702,6 +1718,9 @@ class Lexer {
         return this.variable() || this.id() || this.fail();
       case '\\':
         return this.escapedTag() || this.fail();
+      case "'":
+      case '"':
+        return this.quotedTag();
       case '+':
         return this.call() || this.fail();
       case ':':

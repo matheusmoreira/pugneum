@@ -35,10 +35,7 @@ describe('directory build API', () => {
       'src/index.pg',
       'article(data-published-at="2026-01-02")\n  a(href="post.html") Post',
     );
-    p.write(
-      'src/post.pg',
-      ':verbatim\n  <x-article->Selected content</x-article->',
-    );
+    p.write('src/post.pg', '"x-article-" Selected content');
     for (const check of [true, false]) {
       const result = p.build(
         {

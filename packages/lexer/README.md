@@ -164,11 +164,12 @@ Mixin call arguments use the same ASCII separators. After a quoted argument,
 an adjacent argument without a separator raises `PUGNEUM:INVALID_MIXIN_ARGUMENT`
 at the first character of the adjacent argument.
 
-Every `tag` token value begins with an ASCII letter. Later characters may be
-ASCII letters, digits, underscores, hyphens, or colons. Hyphen and colon runs
-are allowed internally; names end in a letter, digit, or underscore. The same rule applies inside `#(...)` and after
-the keyword-escape backslash. A digit- or underscore-led candidate throws the
-located `PUGNEUM:INVALID_TAG_NAME` diagnostic.
+Every `tag` token value begins with an ASCII letter. Bare names use ASCII
+letters, digits and underscores, plus internal hyphens and colons. The
+keyword-escape backslash uses the same rules. Single and double quotes allow
+literal dots, Unicode and trailing hyphens. Whitespace, NUL, `/` and `>`
+are forbidden. The token span includes both quotes, and the value contains
+only the decoded name. These rules also apply inside `#(...)`.
 
 ### Source coordinates
 

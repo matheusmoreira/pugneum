@@ -244,6 +244,18 @@ describe('render()', () => {
     );
   });
 
+  it('uses quoted tag names literally in block and inline positions', () => {
+    assert.equal(
+      pg.render('x-chart.v2 Sales\n"x-chart.v2".large#plot(data-n=1) Sales'),
+      '<x-chart class="v2">Sales</x-chart><x-chart.v2 class="large" id="plot" data-n="1">Sales</x-chart.v2>',
+    );
+    assert.equal(
+      pg.render('"toc": \'x-café\' Hello #("x-test.v2" World)!'),
+      '<toc><x-café>Hello <x-test.v2>World</x-test.v2>!</x-café></toc>',
+    );
+    assert.equal(pg.render('p Say "hello"'), '<p>Say "hello"</p>');
+  });
+
   it('keeps combined named-slot fragments in their lexical scopes', () => {
     var source = [
       'mixin inner(label)',

@@ -813,6 +813,15 @@ describe('error handling', () => {
     });
   });
 
+  test('direct AST names accept literal dots and reject tag delimiters', () => {
+    assert.equal(render(tag('x-café.v2')), '<x-café.v2></x-café.v2>');
+    for (const name of ['x bad', 'x/', 'x>', 'x\0', 'x\u00a0bad']) {
+      assert.throws(() => render(tag(name)), {
+        code: 'PUGNEUM:INVALID_TAG_NAME',
+      });
+    }
+  });
+
   test('direct AST tag names require an ASCII-letter start', () => {
     var source = 'first\ninvalid tag\nthird';
     var cases = [tag('1card'), tag('_panel')];

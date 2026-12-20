@@ -5,7 +5,7 @@ const validateDependencyASTs = Symbol('validateDependencyASTs');
 const locatedDependency = Symbol('located dependency root');
 // Count structural edges, including block containers and text leaves.
 const MAX_AST_DEPTH = 512;
-const tagNamePattern = /^[A-Za-z](?:[-:A-Za-z0-9_]*[A-Za-z0-9_])?$/;
+const tagNamePattern = /^[A-Za-z][^\0\p{White_Space}\u200B\u2060\uFEFF/>]*$/u;
 
 const knownNodeTypes = new Set([
   'Block',

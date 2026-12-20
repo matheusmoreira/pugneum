@@ -916,6 +916,37 @@ describe('given keyword', () => {
 });
 
 describe('tag-name boundary', () => {
+  test('quoted names consume their delimiters and leave suffix locations intact', () => {
+    const [tag, cls] = lex('"x-chart.v2".large');
+    assert.equal(tag.type, 'tag');
+    assert.equal(tag.val, 'x-chart.v2');
+    assert.equal(tag.loc.start.column, 1);
+    assert.equal(tag.loc.end.column, 13);
+    assert.equal(cls.loc.start.column, 13);
+    assert.equal(cls.val, 'large');
+  });
+
+  test('invalid quoted names fail in the source that owns them', () => {
+    for (const name of [
+      '""',
+      '"x-card',
+      "'1card'",
+      '"x bad"',
+      '"x/y"',
+      '"x>"',
+    ]) {
+      assert.throws(() => lex(name), {code: 'PUGNEUM:INVALID_TAG_NAME'});
+      assert.throws(() => expandedTokens('p #(' + name + ')'), {
+        code: 'PUGNEUM:INVALID_TAG_NAME',
+        column: 5,
+      });
+    }
+    assert.throws(() => lex('"x\u00a0card"'), {
+      code: 'PUGNEUM:NON_ASCII_WHITESPACE',
+    });
+    assert.throws(() => lex('"x\tcard"'), {code: 'PUGNEUM:INVALID_TAB'});
+  });
+
   for (const [source, column] of [
     ['1card Hello', 1],
     ['_panel Hello', 1],

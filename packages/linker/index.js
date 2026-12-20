@@ -15,7 +15,7 @@ const assemble = require('./assembly');
 const diagnostics = require('./diagnostics');
 const expandMixinInstances = require('./mixins');
 const nodes = require('./nodes');
-const {resolveRetainedInterpolation} = require('./mixin-slots');
+const {resolveRetainedInterpolation, variableFrom} = require('./mixin-slots');
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
 const literalText = Symbol.for('pugneum.literalText');
@@ -31,34 +31,6 @@ function footnoteBodyContext(context) {
   for (const name of ['section', 'ol', 'li'])
     context = elementContext({type: 'Tag', name}, context);
   return context;
-}
-
-function resolvedReferenceUrl(definition, use, sources) {
-  const environment = use[mixinEnvironment];
-  return resolveRetainedInterpolation(
-    definition.url,
-    definition,
-    function (name) {
-      if (!environment) {
-        error(
-          'VARIABLE_OUTSIDE_MIXIN',
-          `Variable '${name}' used outside mixin`,
-          use,
-          sources,
-        );
-      }
-      const value = environment[name];
-      if (value === undefined) {
-        error(
-          'UNDEFINED_VARIABLE',
-          `Variable '${name}' is undefined`,
-          use,
-          sources,
-        );
-      }
-      return value;
-    },
-  );
 }
 
 function hasLabelContent(node, footnotes = true, toc = true) {
@@ -388,7 +360,9 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
       );
     }
     used[node.name] = true;
-    const url = resolvedReferenceUrl(def, node, sources);
+    const url = resolveRetainedInterpolation(def.url, def, (name) =>
+      variableFrom(node[mixinEnvironment], name, node, sources),
+    );
     const attrs = [];
     if (node.type === 'ReferenceLink') {
       let block = node.block;

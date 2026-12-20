@@ -1,11 +1,11 @@
 'use strict';
 
-const makeError = require('pugneum-error');
 const {asciiLowerCase} = require('pugneum-renderer/markup');
 const diagnostics = require('./diagnostics');
 const {
   validateMixinCall,
   bindMixinParameters,
+  variableFrom,
   resolveRetainedInterpolation,
   splitCallerBlock,
   discardedImageLabelTypes,
@@ -63,7 +63,7 @@ function expandMixinInstances(ast, options, isolateCommentBlock) {
 class MixinExpander {
   constructor(options, isolateCommentBlock) {
     this.options = options;
-    this.compilation = makeError.getCompilationContext(options);
+    this.compilation = options.compilationContext;
     this.isolateCommentBlock = isolateCommentBlock;
     this.mixinDeclarations = new Set();
     this.usedMixinDeclarations = new Set();
@@ -84,7 +84,7 @@ class MixinExpander {
   }
 
   error(code, message, node) {
-    throw makeError(code, message, this.locate(node));
+    diagnostics.error(code, message, node, this.options);
   }
 
   expandBlock(block) {
@@ -254,7 +254,7 @@ class MixinExpander {
     this.imageElement = annotationContext(context, () => {
       node.attrs = projectedEncoding(node.attrs, (value, attr) =>
         resolveRetainedInterpolation(value, attr, (name) =>
-          this.variableFrom(environment, name, attr),
+          variableFrom(environment, name, attr, this.options),
         ),
       );
       return node.attrs;
@@ -288,21 +288,12 @@ class MixinExpander {
   }
 
   resolveVariable(name, node) {
-    return this.variableFrom(this.callStack.at(-1)?.environment, name, node);
-  }
-
-  variableFrom(environment, name, node) {
-    if (!environment) {
-      this.error(
-        'VARIABLE_OUTSIDE_MIXIN',
-        `Variable '${name}' used outside mixin`,
-        node,
-      );
-    }
-    if (!Object.prototype.hasOwnProperty.call(environment, name)) {
-      this.error('UNDEFINED_VARIABLE', `Variable '${name}' is undefined`, node);
-    }
-    return environment[name];
+    return variableFrom(
+      this.callStack.at(-1)?.environment,
+      name,
+      node,
+      this.options,
+    );
   }
 
   expandVariable(variable) {

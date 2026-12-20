@@ -1,5 +1,6 @@
 'use strict';
 
+const {error} = require('./diagnostics');
 const {isFootnoteSeparator} = require('pugneum-renderer/markup');
 const discardedImageLabelTypes = new Set([
   'Comment',
@@ -91,6 +92,26 @@ function bindMixinParameters(declared, args, resolveVariable) {
     );
   }
   return environment;
+}
+
+function variableFrom(environment, name, node, options) {
+  if (!environment) {
+    error(
+      'VARIABLE_OUTSIDE_MIXIN',
+      `Variable '${name}' used outside mixin`,
+      node,
+      options,
+    );
+  }
+  if (!Object.hasOwn(environment, name)) {
+    error(
+      'UNDEFINED_VARIABLE',
+      `Variable '${name}' is undefined`,
+      node,
+      options,
+    );
+  }
+  return environment[name];
 }
 
 function attributeVariableAt(str, start) {
@@ -218,6 +239,7 @@ function selectedParts(declaration, contributions) {
 module.exports = {
   validateMixinCall,
   bindMixinParameters,
+  variableFrom,
   resolveRetainedInterpolation,
   splitCallerBlock,
   discardedImageLabelTypes,

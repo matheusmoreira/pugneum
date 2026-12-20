@@ -10,8 +10,7 @@ const diagnostics = require('./diagnostics');
 const expandMixinInstances = require('./mixins');
 const nodes = require('./nodes');
 const {resolveRetainedInterpolation, variableFrom} = require('./mixin-slots');
-const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
-const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
+const {mixinEnvironment, referenceImageAltOmitted} = nodes;
 
 const error = diagnostics.error;
 const warn = diagnostics.warn;

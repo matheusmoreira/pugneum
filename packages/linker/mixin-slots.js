@@ -10,15 +10,11 @@ const discardedImageLabelTypes = new Set([
   'References',
   'Toc',
 ]);
-const attributeInterpolationSource = Symbol.for(
-  'pugneum.attributeInterpolationSource',
-);
-const attributeInterpolationValue = Symbol.for(
-  'pugneum.attributeInterpolationValue',
-);
-const mixinArgumentInterpolation = Symbol.for(
-  'pugneum.mixinArgumentInterpolation',
-);
+const {
+  attributeInterpolationSource,
+  attributeInterpolationValue,
+  mixinArgumentInterpolation,
+} = require('./nodes');
 const attributeVariableNameCharacter = /[-a-zA-Z_?]/;
 const MAX_MIXIN_DEPTH = 256;
 

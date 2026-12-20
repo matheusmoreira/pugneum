@@ -15,6 +15,10 @@ const {
   selectedParts,
 } = require('./mixin-slots');
 const {
+  attributeInterpolationSource,
+  attributeInterpolationValue,
+  mixinEnvironment,
+  referenceImageAltOmitted,
   appendItems,
   block,
   elementContext,
@@ -24,14 +28,6 @@ const {
   text,
 } = require('./nodes');
 
-const attributeInterpolationSource = Symbol.for(
-  'pugneum.attributeInterpolationSource',
-);
-const attributeInterpolationValue = Symbol.for(
-  'pugneum.attributeInterpolationValue',
-);
-const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
-const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const commentLocalTypes = new Set([
   'ReferenceLink',
   'ReferenceImage',
@@ -148,7 +144,7 @@ class MixinExpander {
       ['Tag', 'ReferenceLink', 'ReferenceImage', 'Filter'].includes(
         node.type,
       ) &&
-      node.attrs
+      node.attrs?.length
     ) {
       if (!this.imageAlternative)
         node.attrs = this.resolveAttributes(node.attrs);

@@ -140,11 +140,20 @@ const childFields = new Set([
   'file',
   'filters',
 ]);
-const annotations = [
+const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
+);
+const attributeInterpolationValue = Symbol.for(
   'pugneum.attributeInterpolationValue',
+);
+const mixinArgumentInterpolation = Symbol.for(
   'pugneum.mixinArgumentInterpolation',
-].map(Symbol.for);
+);
+const annotations = [
+  attributeInterpolationSource,
+  attributeInterpolationValue,
+  mixinArgumentInterpolation,
+];
 
 function copySyntax(root, compilation, location, detail, defer) {
   function copy(value, expanding, depth) {
@@ -202,6 +211,11 @@ function copySyntax(root, compilation, location, detail, defer) {
 }
 
 module.exports = {
+  attributeInterpolationSource,
+  attributeInterpolationValue,
+  mixinArgumentInterpolation,
+  mixinEnvironment: Symbol('mixinEnvironment'),
+  referenceImageAltOmitted: Symbol('referenceImageAltOmitted'),
   copySyntax,
   slotChildField,
   appendItems,

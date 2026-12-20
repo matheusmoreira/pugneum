@@ -6,7 +6,7 @@ const {MIMEType} = require('node:util');
 const fs = require('node:fs');
 const rootedFilesystem = require('pugneum-filesystem');
 const createSiteMapping = require('pugneum-filesystem/site-mapping');
-const {Parser} = require('htmlparser2');
+const {Tokenizer} = require('parse5');
 
 function isPageRequest(location, headers) {
   if (!location) return false;
@@ -98,26 +98,31 @@ function injectClient(html, script) {
   let offset = 0;
   // Insert in the head when present, or before the first content token. Stop
   // before entering authored raw text or inert content, preserving every byte.
-  const parser = new Parser({
-    onprocessinginstruction(name) {
-      if (name.toLowerCase() === '!doctype') offset = parser.endIndex + 1;
+  const tokenizer = new Tokenizer(
+    {sourceCodeLocationInfo: true},
+    {
+      onDoctype({location}) {
+        offset = location.endOffset;
+      },
+      onStartTag({tagName, location}) {
+        offset =
+          tagName === 'head' || tagName === 'html'
+            ? location.endOffset
+            : location.startOffset;
+        if (tagName !== 'html') tokenizer.pause();
+      },
+      onCharacter({location}) {
+        offset = location.startOffset;
+        tokenizer.pause();
+      },
+      onEndTag() {},
+      onNullCharacter() {},
+      onWhitespaceCharacter() {},
+      onComment() {},
+      onEof() {},
     },
-    onopentag(name) {
-      if (name === 'html') {
-        offset = parser.endIndex + 1;
-        return;
-      }
-      offset = name === 'head' ? parser.endIndex + 1 : parser.startIndex;
-      parser.pause();
-    },
-    ontext(text) {
-      if (text.trim()) {
-        offset = parser.startIndex;
-        parser.pause();
-      }
-    },
-  });
-  parser.end(html);
+  );
+  tokenizer.write(html, true);
   return signature + html.slice(0, offset) + script + html.slice(offset);
 }
 const TYPES = {

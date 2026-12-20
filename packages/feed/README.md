@@ -190,6 +190,11 @@ the same name appears more than once, the first element supplies the value.
 `<meta name="keywords">` (a comma-separated list) is emitted as feed
 categories: `<category term="...">` in Atom and `<category>` in RSS.
 
+The reader uses parse5 to parse pages and serialize the selected HTML.
+This can insert implied elements such as `<tbody>` or change the spelling of
+character references. HTML text in `<textarea>` is escaped once. SVG and
+MathML CDATA sections contribute their text.
+
 Extraction ignores ordinary HTML `<template>` contents when selecting metadata,
 dated entries, entry links, and article bodies. SVG titles are not document
 titles. Template markup inside the selected article remains part of its stored

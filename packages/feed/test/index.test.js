@@ -5,6 +5,7 @@ var crypto = require('crypto');
 var vm = require('node:vm');
 var {createRequire} = require('node:module');
 var htmlparser2 = require('htmlparser2');
+const parse5 = require('parse5');
 var assert = require('node:assert/strict');
 var {describe, test} = require('node:test');
 var generateFeeds = require('../');
@@ -139,12 +140,9 @@ function assertFeedWriteFailed(fn, outputName) {
 }
 
 function assertResolution(input, expected, base) {
-  const doc = htmlparser2.parseDocument(input);
+  const doc = parse5.parseFragment(input);
   rewriteRelativeUrls(doc, base || 'https://example.com/');
-  assert.strictEqual(
-    htmlparser2.DomUtils.getOuterHTML(doc.children, {encodeEntities: 'utf8'}),
-    expected,
-  );
+  assert.strictEqual(parse5.serialize(doc), expected);
 }
 
 describe('rewriteRelativeUrls', () => {
@@ -380,6 +378,31 @@ describe('end-to-end feed generation', () => {
     }
   });
 
+  test('both feeds preserve textarea text, SVG title markup and CDATA text', (t) => {
+    const fixture = boundaryFixture(t);
+    const textarea = '<textarea>&lt;b&gt;x&amp;y&lt;/b&gt;</textarea>';
+    const title = '<title><span id="desc">Chart</span></title>';
+    fs.writeFileSync(
+      path.join(fixture.input, 'articles', 'post.html'),
+      feedArticle(
+        textarea + '<svg>' + title + '<text><![CDATA[1 < 2]]></text></svg>',
+      ),
+    );
+    fixture.generate();
+    for (const [name, tag] of [
+      ['atom.xml', 'content'],
+      ['rss.xml', 'content:encoded'],
+    ]) {
+      const xml = fs.readFileSync(path.join(fixture.output, name), 'utf8');
+      const doc = htmlparser2.parseDocument(xml, {xmlMode: true});
+      const content = htmlparser2.DomUtils.getElementsByTagName(tag, doc)[0];
+      assert.equal(
+        htmlparser2.DomUtils.textContent(content),
+        '<p>' + textarea + '<svg>' + title + '<text>1 &lt; 2</text></svg></p>',
+      );
+    }
+  });
+
   test('ignores template-local metadata and entries while retaining article markup', (t) => {
     var fixture = boundaryFixture(t);
     var inertMetadata =
@@ -402,7 +425,7 @@ describe('end-to-end feed generation', () => {
         inertMetadata +
         '</head><body>' +
         '<template><article>Hidden body</article></template>' +
-        '<article><a href="next.html">Next</a><template><p>Stored markup</p></template></article>' +
+        '<article><a href="next.html">Next</a><template><a href="saved.html">Stored markup</a></template></article>' +
         '</body></html>',
     );
     fixture.generate();
@@ -421,7 +444,7 @@ describe('end-to-end feed generation', () => {
       )[0];
       assert.strictEqual(
         htmlparser2.DomUtils.textContent(content),
-        '<a href="https://example.com/articles/next.html">Next</a><template><p>Stored markup</p></template>',
+        '<a href="https://example.com/articles/next.html">Next</a><template><a href="https://example.com/articles/saved.html">Stored markup</a></template>',
       );
       assert.ok(
         xml.includes(
@@ -662,9 +685,9 @@ describe('feed generation work bounds', () => {
 
   test('shares fragment content while preserving entry IDs and query/base distinctions', (t) => {
     var fixture = boundaryFixture(t);
-    var originalParse = htmlparser2.parseDocument;
+    var originalParse = parse5.parse;
     var parses = 0;
-    t.mock.method(htmlparser2, 'parseDocument', function (...args) {
+    t.mock.method(parse5, 'parse', function (...args) {
       parses++;
       return originalParse(...args);
     });
@@ -715,7 +738,7 @@ describe('feed generation work bounds', () => {
           feed.items.map((item) => item.id),
           hrefs.map((href) => 'https://example.com/' + href),
         );
-        var dom = originalParse(xml, {xmlMode: true});
+        var dom = htmlparser2.parseDocument(xml, {xmlMode: true});
         var contents = htmlparser2.DomUtils.getElementsByTagName(
           format === 'atom' ? 'content' : 'content:encoded',
           dom,
@@ -744,19 +767,11 @@ describe('feed generation work bounds', () => {
 
   test('parses the index and each selected article only once', (t) => {
     var fixture = boundaryFixture(t);
-    var originalParseDocument = htmlparser2.parseDocument;
-    var parseCount = 0;
-    htmlparser2.parseDocument = function () {
-      parseCount++;
-      return Reflect.apply(originalParseDocument, this, arguments);
-    };
-    t.after(() => {
-      htmlparser2.parseDocument = originalParseDocument;
-    });
+    const parse = t.mock.method(parse5, 'parse');
 
     fixture.generate();
 
-    assert.strictEqual(parseCount, 2);
+    assert.strictEqual(parse.mock.callCount(), 2);
   });
 
   test('creates and stages Atom and RSS chunk iterators sequentially', (t) => {
@@ -825,15 +840,7 @@ describe('feed generation work bounds', () => {
 
   test('bounds entry discovery before reading article pages', (t) => {
     var fixture = boundaryFixture(t);
-    var originalParseDocument = htmlparser2.parseDocument;
-    var parseCount = 0;
-    htmlparser2.parseDocument = function () {
-      parseCount++;
-      return Reflect.apply(originalParseDocument, this, arguments);
-    };
-    t.after(() => {
-      htmlparser2.parseDocument = originalParseDocument;
-    });
+    const parse = t.mock.method(parse5, 'parse');
 
     assert.throws(
       () =>
@@ -849,7 +856,7 @@ describe('feed generation work bounds', () => {
         failure.attempted === 1 &&
         failure.limit === 0,
     );
-    assert.strictEqual(parseCount, 1);
+    assert.strictEqual(parse.mock.callCount(), 1);
     assertNoGeneratedFeeds(fixture);
   });
 
@@ -885,19 +892,15 @@ describe('feed generation work bounds', () => {
         '<div data-published-at="2026-01-02"><a href="articles/post.html">Post again</a></div></body>',
       ),
     );
-    var originalParseDocument = htmlparser2.parseDocument;
-    var parseCount = 0;
-    htmlparser2.parseDocument = function () {
-      parseCount++;
-      return Reflect.apply(originalParseDocument, this, arguments);
-    };
-    t.after(() => {
-      htmlparser2.parseDocument = originalParseDocument;
-    });
+    const parse = t.mock.method(parse5, 'parse');
 
     fixture.generate();
 
-    assert.strictEqual(parseCount, 2, 'one index parse and one article parse');
+    assert.strictEqual(
+      parse.mock.callCount(),
+      2,
+      'one index parse and one article parse',
+    );
     var atom = fs.readFileSync(path.join(fixture.output, 'atom.xml'), 'utf8');
     var rss = fs.readFileSync(path.join(fixture.output, 'rss.xml'), 'utf8');
     for (var feed of [assertValidAtom(atom), assertValidRss(rss)]) {

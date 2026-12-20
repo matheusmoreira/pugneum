@@ -366,7 +366,6 @@ function cohortResolutions() {
 function exactExternalDependencies() {
   return {
     'highlight.js': '11.8.0',
-    htmlparser2: '9.0.0',
     parse5: '7.3.0',
     'prism-minmaxed': '1.0.0',
   };
@@ -549,8 +548,9 @@ function scenarios(tarballs) {
     {
       name: 'feed-minimum',
       smoke: 'feed',
+      absent: ['htmlparser2'],
       dependencies: {
-        htmlparser2: '9.0.0',
+        parse5: '7.3.0',
         ...localDependencies(tarballs, [
           'pugneum-error',
           'pugneum-feed',
@@ -558,7 +558,7 @@ function scenarios(tarballs) {
         ]),
       },
       resolutions: [
-        resolution('pugneum-feed', 'htmlparser2', '9.0.0'),
+        resolution('pugneum-feed', 'parse5', '7.3.0'),
         localResolution('pugneum-feed', 'pugneum-error'),
         localResolution('pugneum-feed', 'pugneum-filesystem'),
       ],
@@ -568,7 +568,7 @@ function scenarios(tarballs) {
       smoke: 'facade-absent',
       dependencies: core,
       installOptions: ['--omit=optional'],
-      absent: ['pugneum-feed'],
+      absent: ['pugneum-feed', 'htmlparser2'],
       resolutions: cohortResolutions().filter((entry) =>
         core[entry.from] && core[entry.dependency] ? true : false,
       ),
@@ -591,11 +591,13 @@ function scenarios(tarballs) {
       name: 'coordinated-cohort',
       smoke: 'cohort',
       dependencies: {...cohort, ...exactExternalDependencies()},
+      absent: ['htmlparser2'],
       resolutions: [
         ...cohortResolutions(),
         resolution('pugneum-filter-highlight.js', 'highlight.js', '11.8.0'),
         resolution('pugneum-filter-prismjs', 'prism-minmaxed', '1.0.0'),
-        resolution('pugneum-feed', 'htmlparser2', '9.0.0'),
+        resolution('pugneum', 'parse5', '7.3.0'),
+        resolution('pugneum-feed', 'parse5', '7.3.0'),
         resolution('pugneum-linker', 'parse5', '7.3.0'),
       ],
     },
@@ -603,15 +605,11 @@ function scenarios(tarballs) {
       name: 'latest-compatible',
       smoke: 'cohort',
       dependencies: cohort,
+      absent: ['htmlparser2'],
       resolutions: cohortResolutions(),
       freshCache: true,
       preferOnline: true,
-      reportVersions: [
-        'highlight.js',
-        'htmlparser2',
-        'parse5',
-        'prism-minmaxed',
-      ],
+      reportVersions: ['highlight.js', 'parse5', 'prism-minmaxed'],
     },
   ];
 }

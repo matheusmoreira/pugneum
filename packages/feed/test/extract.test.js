@@ -57,7 +57,7 @@ describe('index page extraction', () => {
       );
       const article = extract.articlePage('virtual', 'article', () => html);
       assert.equal(article.title, 'Doc\uFEFFument');
-      assert.equal(article.content, 'Article&#xfeff; text');
+      assert.equal(article.content, 'Article\uFEFF text');
       assert.equal(
         extract.indexPage('virtual', () => '\uFEFF' + html).title,
         null,

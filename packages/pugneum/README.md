@@ -356,7 +356,9 @@ URLs, HTML fragment targets, explicit form labels, `aria-labelledby`, and
 is checked too. Only the staged pages, feeds, and declared assets are available as
 link targets; old or hand-added output files cannot satisfy links. Directory URLs
 resolve to `index.html`; custom host rewrites are not inferred. Remote URLs are never fetched,
-and CSS/JavaScript contents are not crawled. Inert `template` contents are skipped.
+and CSS/JavaScript contents are not crawled. The checker and feed reader use
+parse5 to interpret the generated HTML, including implied elements and SVG
+and MathML namespaces. Inert HTML `template` contents are skipped.
 
 Set `siteUrl` to the public absolute HTTP(S) directory URL of `outputDirectory`,
 for example `"siteUrl": "https://example.com/blog/"`. This maps

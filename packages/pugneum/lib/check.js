@@ -1,28 +1,35 @@
 'use strict';
 
 const path = require('node:path');
-const {Parser, DomHandler} = require('htmlparser2');
+const {
+  parse,
+  defaultTreeAdapter,
+  html: {NS},
+} = require('parse5');
 const makeError = require('pugneum-error');
 const createSiteMapping = require('pugneum-filesystem/site-mapping');
 const {storedRelativeFile} = require('pugneum-filesystem/path-identity');
 const readInput = require('./read-input');
 
-class BoundedDomHandler extends DomHandler {
-  constructor(compilation, filename) {
-    super(undefined, {withStartIndices: true});
-    this.compilation = compilation;
-    this.filename = filename;
-  }
-
-  addNode(node) {
-    this.compilation.charge(
-      'astNodes',
-      1,
-      {filename: this.filename},
-      'parsing rendered HTML nodes',
-    );
-    super.addNode(node);
-  }
+function parseDocument(html, compilation, filename) {
+  // Charge each source node as it is created, including stored template
+  // children. Implied wrappers have no source location.
+  return parse(html, {
+    sourceCodeLocationInfo: true,
+    treeAdapter: {
+      ...defaultTreeAdapter,
+      setNodeSourceCodeLocation(node, location) {
+        if (location)
+          compilation.charge(
+            'astNodes',
+            1,
+            {filename},
+            'parsing rendered HTML nodes',
+          );
+        defaultTreeAdapter.setNodeSourceCodeLocation(node, location);
+      },
+    },
+  });
 }
 
 function srcsetUrls(value) {
@@ -62,31 +69,6 @@ function hasFragment(document, fragment) {
     document.anchors.has(decoded) ||
     decoded.toLowerCase() === 'top'
   );
-}
-
-function elementNamespace(node, namespaces) {
-  const parent = node.parent;
-  let namespace = namespaces.get(parent) || 'html';
-  if (
-    namespace === 'svg' &&
-    ['foreignobject', 'desc', 'title'].includes(parent.name)
-  )
-    namespace = 'html';
-  if (namespace === 'math') {
-    const textIntegration =
-      ['mi', 'mo', 'mn', 'ms', 'mtext'].includes(parent.name) &&
-      !['mglyph', 'malignmark'].includes(node.name);
-    const annotationIntegration =
-      parent.name === 'annotation-xml' &&
-      (node.name === 'svg' ||
-        ['text/html', 'application/xhtml+xml'].includes(
-          (parent.attribs.encoding || '').toLowerCase(),
-        ));
-    if (textIntegration || annotationIntegration) namespace = 'html';
-  }
-  return namespace === 'html' && ['svg', 'math'].includes(node.name)
-    ? node.name
-    : namespace;
 }
 
 module.exports = function checkSite({
@@ -143,40 +125,39 @@ module.exports = function checkSite({
       {filename},
       'checking rendered HTML',
     );
-    const html = bytes.toString('utf8');
-    const handler = new BoundedDomHandler(compilation, filename);
-    new Parser(handler).end(html);
-    const dom = handler.root;
+    // Ignore the UTF-8 signature without shifting first-line columns.
+    const html = bytes.toString('utf8').replace(/^\uFEFF/, ' ');
+    const dom = parseDocument(html, compilation, filename);
     const elements = [];
-    const namespaces = new WeakMap();
-    const pending = dom.children.slice().reverse();
-    const ids = new Map(),
-      anchors = new Set();
+    const ids = new Map();
+    const anchors = new Set();
+    // HTML template contents live in a separate fragment, outside childNodes.
+    const pending = [dom];
     while (pending.length) {
       const node = pending.pop();
-      if (node.attribs) {
-        namespaces.set(node, elementNamespace(node, namespaces));
-        elements.push(node);
-        if (node.attribs.id !== undefined && !ids.has(node.attribs.id))
-          ids.set(node.attribs.id, node);
-        if (
-          namespaces.get(node) === 'html' &&
-          node.name === 'a' &&
-          node.attribs.name
-        )
-          anchors.add(node.attribs.name);
-      }
-      if (
-        !(namespaces.get(node) === 'html' && node.name === 'template') &&
-        node.children
-      )
-        for (let i = node.children.length - 1; i >= 0; i--)
-          pending.push(node.children[i]);
+      if (node.childNodes)
+        for (let i = node.childNodes.length - 1; i >= 0; i--)
+          pending.push(node.childNodes[i]);
+      if (!node.tagName) continue;
+      const attribs = Object.create(null);
+      for (const {prefix, name, value} of node.attrs)
+        attribs[prefix ? prefix + ':' + name : name] = value;
+      const element = {
+        name: node.tagName,
+        namespace: node.namespaceURI,
+        attribs,
+        location: node.sourceCodeLocation,
+      };
+      elements.push(element);
+      if (attribs.id !== undefined && !ids.has(attribs.id))
+        ids.set(attribs.id, element);
+      if (element.namespace === NS.HTML && element.name === 'a' && attribs.name)
+        anchors.add(attribs.name);
     }
     const url = documentUrl(name);
     const baseElement = elements.find(
       (node) =>
-        namespaces.get(node) === 'html' &&
+        node.namespace === NS.HTML &&
         node.name === 'base' &&
         node.attribs.href !== undefined,
     );
@@ -184,36 +165,16 @@ module.exports = function checkSite({
       baseElement?.attribs.href,
       url,
     ).url;
-    const lines = [0];
-    for (const ending of html.matchAll(/\r\n?|\n/g))
-      lines.push(ending.index + ending[0].length);
-    const document = {
-      name,
-      html,
-      elements,
-      namespaces,
-      ids,
-      anchors,
-      effectiveBase,
-      lines,
-    };
+    const document = {name, elements, ids, anchors, effectiveBase};
     documents.set(name, document);
     return document;
   }
 
   function report(document, node, code, message, severity = 'error') {
-    const start = node.startIndex || 0;
-    let low = 0,
-      high = document.lines.length;
-    while (low + 1 < high) {
-      const mid = (low + high) >> 1;
-      if (document.lines[mid] <= start) low = mid;
-      else high = mid;
-    }
     const location = {
       filename: path.join(outputDirectory, document.name),
-      line: low + 1,
-      column: start - document.lines[low] + 1,
+      line: node.location?.startLine ?? 1,
+      column: node.location?.startCol ?? 1,
     };
     compilation.charge(
       'diagnostics',
@@ -253,7 +214,7 @@ module.exports = function checkSite({
     const seen = new Set();
     for (const node of document.elements) {
       const attrs = node.attribs;
-      const namespace = document.namespaces.get(node);
+      const namespace = node.namespace;
       if (enabled.duplicates && attrs.id !== undefined) {
         if (seen.has(attrs.id))
           report(
@@ -267,7 +228,7 @@ module.exports = function checkSite({
       }
       if (
         enabled.images &&
-        namespace === 'html' &&
+        namespace === NS.HTML &&
         node.name === 'img' &&
         attrs.alt === undefined
       )
@@ -294,14 +255,14 @@ module.exports = function checkSite({
             }
         }
         if (
-          namespace === 'html' &&
+          namespace === NS.HTML &&
           node.name === 'label' &&
           attrs.for !== undefined
         ) {
           const target = document.ids.get(attrs.for);
           const labelable =
             target &&
-            document.namespaces.get(target) === 'html' &&
+            target.namespace === NS.HTML &&
             ([
               'button',
               'meter',
@@ -325,21 +286,21 @@ module.exports = function checkSite({
       if (!enabled.links || node.name === 'base') continue;
       const urls = [];
       if (
-        namespace === 'svg' &&
-        ['a', 'use', 'image', 'feimage', 'script'].includes(node.name)
+        namespace === NS.SVG &&
+        ['a', 'use', 'image', 'feImage', 'script'].includes(node.name)
       ) {
         const href =
           attrs.href === undefined ? attrs['xlink:href'] : attrs.href;
         if (href !== undefined) urls.push(href);
       }
       if (
-        namespace === 'html' &&
+        namespace === NS.HTML &&
         ['a', 'area', 'link'].includes(node.name) &&
         attrs.href !== undefined
       )
         urls.push(attrs.href);
       if (
-        namespace === 'html' &&
+        namespace === NS.HTML &&
         [
           'img',
           'script',
@@ -355,13 +316,13 @@ module.exports = function checkSite({
       )
         urls.push(attrs.src);
       if (
-        namespace === 'html' &&
+        namespace === NS.HTML &&
         node.name === 'video' &&
         attrs.poster !== undefined
       )
         urls.push(attrs.poster);
       if (
-        namespace === 'html' &&
+        namespace === NS.HTML &&
         ['img', 'source'].includes(node.name) &&
         attrs.srcset !== undefined
       )

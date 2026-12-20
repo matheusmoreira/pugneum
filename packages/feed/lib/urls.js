@@ -22,28 +22,20 @@ function rewriteRelativeUrls(root, baseUrl) {
   const pending = [root];
   while (pending.length > 0) {
     const node = pending.pop();
-    if (node.attribs) rewriteElementUrls(node, baseUrl);
-    if (node.children) {
-      for (let i = node.children.length - 1; i >= 0; i--) {
-        pending.push(node.children[i]);
+    const names = URL_ATTRS[node.tagName];
+    if (names) {
+      for (const attr of node.attrs) {
+        if (attr.prefix) continue;
+        if (names.includes(attr.name) && shouldResolve(attr.value))
+          attr.value = resolveAgainst(attr.value, baseUrl);
+        else if (attr.name === 'srcset' && SRCSET_TAGS[node.tagName])
+          attr.value = resolveSrcset(attr.value, baseUrl);
       }
     }
-  }
-}
-
-function rewriteElementUrls(element, baseUrl) {
-  const names = URL_ATTRS[element.name];
-  if (names) {
-    for (let i = 0; i < names.length; i++) {
-      const name = names[i];
-      const value = element.attribs[name];
-      if (shouldResolve(value)) {
-        element.attribs[name] = resolveAgainst(value, baseUrl);
-      }
-    }
-  }
-  if (SRCSET_TAGS[element.name] && element.attribs.srcset) {
-    element.attribs.srcset = resolveSrcset(element.attribs.srcset, baseUrl);
+    // Rebase stored template content as well as live article content.
+    const children = (node.content || node).childNodes;
+    if (children)
+      for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
   }
 }
 

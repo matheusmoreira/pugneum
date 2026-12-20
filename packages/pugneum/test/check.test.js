@@ -29,6 +29,40 @@ function project(t, config = {}) {
 }
 
 describe('check mode', () => {
+  test('a UTF-8 signature preserves the head and first-line columns', (t) => {
+    const p = project(t, {assets: [{from: 'raw.html', to: '.'}]});
+    const html =
+      '\uFEFF<!doctype html><head id="meta"><title>Test</title></head>' +
+      '<body><a href="#meta">Head</a><img></body>';
+    p.write('raw.html', html);
+    assert.deepEqual(
+      p.build().diagnostics.map(({code, location}) => [code, location.column]),
+      [['PUGNEUM:IMG_WITHOUT_ALT', html.indexOf('<img>') + 1]],
+    );
+  });
+
+  test('checks live SVG title children and preserves HTML source locations', (t) => {
+    const p = project(t, {assets: [{from: 'raw.html', to: '.'}]});
+    p.write(
+      'raw.html',
+      '<svg><title><span id="desc">Chart</span>\r\n😃<img src="missing.png"></title></svg>' +
+        '<a href="#desc">Details</a><template><img src="stored.png"></template>',
+    );
+    assert.deepEqual(
+      p
+        .build()
+        .diagnostics.map(({code, location}) => [
+          code,
+          location.line,
+          location.column,
+        ]),
+      [
+        ['PUGNEUM:IMG_WITHOUT_ALT', 2, 3],
+        ['PUGNEUM:BROKEN_LINK', 2, 3],
+      ],
+    );
+  });
+
   test('label targets must be controls in the HTML namespace', (t) => {
     const p = project(t);
     p.write(

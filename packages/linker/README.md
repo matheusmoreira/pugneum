@@ -36,6 +36,10 @@ in the `FileReference` nodes.
 If the tree contains filters, apply them after assembly. This lets resolution
 see the final text of headings and reference labels.
 
+To run the full pipeline example, install each stage it imports.
+
+    npm install pugneum-lexer pugneum-parser pugneum-loader pugneum-linker pugneum-filterer pugneum-renderer
+
 <!-- executable-staged-example -->
 
 ```js
@@ -94,15 +98,14 @@ the AST.
   If omitted, the linker establishes `options.warnings`; therefore a frozen
   options object must supply its own warnings array.
 - `maxLinkDepth` (number): a safe integer from `0` through `256`, defaulting to
-  `256`. It counts followed include and extends edges in one combined chain:
-  `0` allows a plain root but no dependency edge, and a failure is reported at
-  the edge that would exceed the limit. Caller properties that resemble private
-  recursion state are ignored.
+  `256`. Each `extends` or template `include` adds one level to the same chain.
+  A limit of `0` still permits literal and filtered file includes. The linker
+  reports failure at the edge that would exceed the limit.
 - `compilationLimits` (object) or `compilationContext` (created by
   `pugneum-error`): a local budget or a shared build-wide budget. Linking
   charges AST validation, repeated syntax, copied
   binary bytes, and mixin invocations. Every yield receives a separately
-  charged owned copy, so wide acyclic fan-out cannot bypass `maxLinkDepth`.
+  charged copy. Use `materializedNodes` to limit the total work of repeated copies.
 
 ### Inheritance blocks
 

@@ -62,10 +62,12 @@ consume:
 
 Direct rendering of parser output is safe only when the entire tree contains
 nodes from the `Direct renderer` row and satisfies their normal structural
-requirements. The linker’s `link.resolve()` step handles mixins, variables,
-references, footnotes and the TOC. Prefer the `pugneum` facade for general
-source templates. The example below contains only `Block`, `Tag`, and `Text` nodes, so it can be
-rendered directly.
+requirements. Attribute values must also be final. In an attribute, the linker
+turns `\#{name}` into literal `#{name}`. The renderer alone preserves the backslash.
+
+The `link.resolve()` step handles mixins, variables, references, footnotes and
+the TOC. Prefer the `pugneum` facade for general source templates. The example
+below contains only `Block`, `Tag`, and `Text` nodes with final values.
 
 Before emitting bytes, the renderer iteratively validates the complete direct
 AST against `pugneum-walker`'s schema and 512-edge structural-depth ceiling.

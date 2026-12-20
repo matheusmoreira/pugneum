@@ -60,8 +60,8 @@ function normalizeAttributes(attributes, context) {
 }
 
 // Filter attribute values arrive as strings, or the boolean `true` for a bare
-// valueless attribute (e.g. `:highlight(ignoreIllegals)`). Normalize the four
-// documented boolean representations and reject everything else.
+// valueless attribute such as `:highlight.js(language=c ignoreIllegals)`.
+// Normalize the four documented boolean representations.
 // Without this, `ignoreIllegals=false` arrives as the string "false", which is
 // truthy and would enable permissive ignore-illegals mode (disabling strict
 // behavior) — the opposite of the author's intent.

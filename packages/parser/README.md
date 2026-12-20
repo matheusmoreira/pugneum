@@ -149,6 +149,8 @@ The title after the term remains data.
 - `parse.scanInlineGroup(source, start)` returns the zero-based UTF-16 offset
   past one shorthand and any attached attributes. It returns `-1` for an
   invalid opener or incomplete group. Full parsing checks the enclosing syntax.
+  Use `parse.expandInline` for a whole document. Each isolated lookup folds
+  the remaining lines to account for groups that span multiple lines.
 
 ### AST contract (v3)
 

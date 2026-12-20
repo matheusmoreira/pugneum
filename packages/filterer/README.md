@@ -42,6 +42,8 @@ console.log(output.nodes[0].val); // <strong>hello</strong>
 Run this stage once on an assembled document and pass its return value
 to the linker for resolution. The stage can replace nodes in place.
 If any filter fails, discard the tree and start again from source.
+Omit `filters` or pass an object mapping names to descriptors. Supplying a
+value of another type throws `TypeError` at stage entry.
 
 A filter descriptor has a `type` and a synchronous `filter(input, attrs, context)`
 method. Return a string. Use `text` for literal text or `html` for trusted

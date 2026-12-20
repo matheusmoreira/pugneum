@@ -82,9 +82,10 @@ file instead of the include.
    inferred entry-directory boundary. It defaults to `false`, may be `true`
    only when `basedir` is omitted, and is appropriate only when every template
    path and custom resolver result is trusted
- - `maxLoadDepth` (number): maximum include/extends recursion depth
-   (an integer from `0` through `256`, default `256`); a deeper non-cyclic
-   chain throws `LOAD_DEPTH_EXCEEDED` before resolving or reading that edge
+ - `maxLoadDepth` (number): maximum depth of a chain of template includes
+   and `extends` (an integer from `0` through `256`, default `256`). Literal
+   and filtered file includes consume no depth. A deeper non-cyclic chain
+   throws `LOAD_DEPTH_EXCEEDED` before resolving or reading that edge
  - `compilationLimits` (object) or `compilationContext` (created by
    `pugneum-error`): a local budget or a build-wide shared budget. The loader
    charges schema validation, traversed AST nodes, dependency edges, and

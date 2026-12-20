@@ -15,7 +15,8 @@ function valueFor(segment, target) {
     : segment.value;
 }
 
-module.exports = function applyFilters(ast, filters, input = {}) {
+module.exports = function applyFilters(ast, filters = {}, input = {}) {
+  if (!isRecord(filters)) throw new TypeError('filters must be an object');
   const compilation = error.getCompilationContext(input);
   const options = {
     filename: input.filename ?? ast?.filename ?? '',
@@ -310,7 +311,7 @@ const textFilter = {type: 'text', filter: (text) => text};
 function resolveFilter(name, filters, node, options) {
   let supplied, candidate;
   try {
-    supplied = filters && Object.hasOwn(filters, name);
+    supplied = Object.hasOwn(filters, name);
     if (supplied) candidate = filters[name];
   } catch (cause) {
     if (thrownCode(cause)?.startsWith('PUGNEUM:')) throw cause;
@@ -322,8 +323,8 @@ function resolveFilter(name, filters, node, options) {
       cause,
     );
   }
-  if (!supplied && name === 'text') candidate = textFilter;
-  if (!supplied && candidate === undefined) {
+  if (!supplied) {
+    if (name === 'text') return textFilter;
     // Validate filter name before require() — only allow safe package name
     // characters.
     if (!/^[\w][\w\-.]*$/.test(name)) {

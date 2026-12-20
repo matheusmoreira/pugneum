@@ -12,6 +12,14 @@ var {parseSource} = require('./helpers');
 
 var filename = path.basename(__filename);
 
+test('rejects invalid registries before looking up filters', () => {
+  for (const filters of [true, 'text', null, []])
+    assert.throws(() => filter(parseSource(':text\n  Hi'), filters), {
+      name: 'TypeError',
+      message: 'filters must be an object',
+    });
+});
+
 test('walker-preserved filter bodies reach the owning filter as Blocks', () => {
   const source = ':text\n  original';
   const ast = parseSource(source);
@@ -704,7 +712,7 @@ test('INVALID_FILTER_TYPE when include uses pugneum type filter', () => {
   );
 });
 
-test('block filter edges preserve text and html types without double escaping', () => {
+function assertFilterEdges(makeAst) {
   const payload = '<strong>&amp; "quoted"</strong>';
   const escaped = '&lt;strong&gt;&amp;amp; &quot;quoted&quot;&lt;/strong&gt;';
 
@@ -721,7 +729,7 @@ test('block filter edges preserve text and html types without double escaping', 
           },
         },
       };
-      const ast = parseSource(':outer:inner\n  ignored', {filename});
+      const ast = makeAst();
       const output = filter(ast, filters);
       const crossesTextBoundary = innerType === 'text' && outerType !== 'text';
 
@@ -740,6 +748,10 @@ test('block filter edges preserve text and html types without double escaping', 
       );
     }
   }
+}
+
+test('block filter edges preserve text and html types without double escaping', () => {
+  assertFilterEdges(() => parseSource(':outer:inner\n  ignored', {filename}));
 });
 
 test('typed segments escape only the nested text portion at an html edge', () => {
@@ -1102,47 +1114,15 @@ test('include filter chain applies right-to-left (innermost wraps file first)', 
 });
 
 test('include filter edges preserve text and html types without double escaping', () => {
-  const payload = '<strong>&amp; "quoted"</strong>';
-  const escaped = '&lt;strong&gt;&amp;amp; &quot;quoted&quot;&lt;/strong&gt;';
-
-  for (const innerType of ['text', 'html']) {
-    for (const outerType of ['text', 'html']) {
-      let outerInput;
-      const filters = {
-        inner: {type: innerType, filter: () => payload},
-        outer: {
-          type: outerType,
-          filter(input) {
-            outerInput = input;
-            return input;
-          },
-        },
-      };
-      const ast = rawIncludeAst(
-        [
-          {name: 'outer', attrs: []},
-          {name: 'inner', attrs: []},
-        ],
-        'ignored',
-      );
-      const output = filter(ast, filters);
-      const crossesTextBoundary = innerType === 'text' && outerType !== 'text';
-
-      assert.strictEqual(
-        outerInput,
-        crossesTextBoundary ? escaped : payload,
-        `${innerType} -> ${outerType} input`,
-      );
-      assert.equal(output.nodes[0].val, outerInput);
-      assert.strictEqual(
-        render(output),
-        outerType === 'text'
-          ? '&lt;strong&gt;&amp;amp; "quoted"&lt;/strong&gt;'
-          : outerInput,
-        `${innerType} -> ${outerType} output`,
-      );
-    }
-  }
+  assertFilterEdges(() =>
+    rawIncludeAst(
+      [
+        {name: 'outer', attrs: []},
+        {name: 'inner', attrs: []},
+      ],
+      'ignored',
+    ),
+  );
 });
 
 test('include chain output-validation error names the failing (outermost) filter', () => {

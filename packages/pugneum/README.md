@@ -1406,7 +1406,10 @@ also reject `ready`. Compilation failures remain ordinary build results and
 the watcher stays active for recovery. The API does not install process signal
 handlers or print status; the CLI handles those concerns.
 
-The following options apply to `render` and `renderFile`:
+`render` and `renderFile` read each listed option once on entry, including
+inherited and non-enumerable settings. Choose the prototype with care because
+it can supply file hooks, path permissions and the `warnings` array. Hooks
+also receive extra own enumerable settings.
 
 | Option | Default | Description |
 | --- | --- | --- |

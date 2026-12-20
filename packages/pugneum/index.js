@@ -15,38 +15,46 @@ function normalizeOptions(options) {
     throw new TypeError('Expected "options" to be an object-like option bag');
   }
 
-  const hasWarnings = Object.prototype.hasOwnProperty.call(options, 'warnings');
-  const warnings = hasWarnings ? options.warnings : undefined;
-  if (hasWarnings && !error.isWarningCollector(warnings)) {
+  // Keep extra enumerable hook settings and read each named option once.
+  const normalized = {...options};
+  for (const key of [
+    'filename',
+    'basedir',
+    'allowUncontainedPathsForTrustedInput',
+    'filters',
+    'filterOptions',
+    'resolve',
+    'read',
+    'canonicalize',
+    'dependencyCache',
+    'maxLoadDepth',
+    'maxLinkDepth',
+    'compilationLimits',
+    'compilationContext',
+    'warnings',
+  ]) {
+    if (!Object.hasOwn(normalized, key) && key in options)
+      normalized[key] = options[key];
+  }
+  if (
+    normalized.warnings !== undefined &&
+    !error.isWarningCollector(normalized.warnings)
+  ) {
     throw new TypeError('Expected "options.warnings" to be a mutable array');
   }
-
-  const normalized = {};
-  for (const key of Reflect.ownKeys(options)) {
-    const descriptor = Object.getOwnPropertyDescriptor(options, key);
-    if (descriptor && descriptor.enumerable && key !== 'warnings') {
-      normalized[key] = options[key];
-    }
-  }
-  // A caller-owned warning collector can be non-enumerable.
-  if (hasWarnings) normalized.warnings = warnings;
-
   normalized.compilationContext = error.getCompilationContext(normalized);
   delete normalized.compilationLimits;
-  return {options: normalized, ownsWarnings: !hasWarnings};
+  return normalized;
 }
 
 function renderPugneum(string, options) {
-  // If the caller supplies a warnings array we collect into it and let them
-  // surface the diagnostics; otherwise we own them and emit them ourselves so
-  // nothing fails silently.
-  const normalized = normalizeOptions(options);
+  options = normalizeOptions(options);
   if (typeof string !== 'string') {
     throw new TypeError(
       'Expected source code to be a string but got "' + typeof string + '"',
     );
   }
-  return compileEntry(string, normalized.options, normalized.ownsWarnings);
+  return compileEntry(string, options);
 }
 
 function warningKey(warning) {
@@ -172,8 +180,7 @@ function emitWarnings(warnings) {
 }
 
 function renderPugneumFile(filename, options) {
-  const normalized = normalizeOptions(options);
-  options = normalized.options;
+  options = normalizeOptions(options);
   try {
     const compilation = options.compilationContext;
     filename = resolve(filename);
@@ -186,11 +193,7 @@ function renderPugneumFile(filename, options) {
         'reading the entry source',
       );
     options.filename = filename;
-    return compileEntry(
-      fs.readFileSync(filename),
-      options,
-      normalized.ownsWarnings,
-    );
+    return compileEntry(fs.readFileSync(filename), options);
   } finally {
     error.clearSourceCache();
   }

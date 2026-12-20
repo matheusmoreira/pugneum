@@ -51,6 +51,31 @@ test('dependency caching preserves relative resolution through trusted filesyste
     );
 });
 
+test('render and renderFile read hidden and inherited settings once', (t) => {
+  const source = 'include child.pg';
+  const filename = fixture(t, source);
+  for (const render of [
+    (options) => pg.render(source, options),
+    (options) => pg.renderFile(filename, options),
+  ]) {
+    let reads = 0;
+    const options = Object.create({
+      filename,
+      get read() {
+        reads++;
+        return (path, settings) => 'p ' + settings.label;
+      },
+    });
+    options.label = 'Child';
+    assert.equal(render(options), '<p>Child</p>');
+    assert.equal(reads, 1);
+
+    Object.defineProperty(options, 'maxLoadDepth', {value: 0});
+    assert.throws(() => render(options), {code: 'PUGNEUM:LOAD_DEPTH_EXCEEDED'});
+    assert.equal(reads, 2);
+  }
+});
+
 test('nonstring render inputs use the documented TypeError boundary', () => {
   for (const source of [
     undefined,

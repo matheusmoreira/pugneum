@@ -2462,41 +2462,19 @@ describe('warnings', () => {
     assert.strictEqual(warnings[0].code, 'PUGNEUM:TYPOGRAPHIC_QUOTE_DELIMITER');
   });
 
-  it('does not print when the caller provides its own warnings array', () => {
-    var warnings = [];
-    var out = captureStderr(function () {
-      pg.render('a(href=' + LSQUO + '/x' + RSQUO + ') T', {
-        filename: 'p.pg',
-        warnings: warnings,
-      });
-    });
-    assert.strictEqual(out, '');
-  });
-
-  it('preserves a non-enumerable own warning collector', () => {
-    var warnings = [];
-    var options = {filename: 'hidden.pg'};
-    Object.defineProperty(options, 'warnings', {value: warnings});
-
-    var out = captureStderr(function () {
-      pg.render('a(href=' + LSQUO + '/x' + RSQUO + ') T', options);
-    });
-
-    assert.strictEqual(warnings.length, 1);
-    assert.strictEqual(out, '');
-  });
-
-  it('does not treat an inherited warning collector as caller-owned', () => {
-    var inheritedWarnings = [];
-    var options = Object.create({warnings: inheritedWarnings});
-    options.filename = 'inherited.pg';
-
-    var out = captureStderr(function () {
-      pg.render('a(href=' + LSQUO + '/x' + RSQUO + ') T', options);
-    });
-
-    assert.deepStrictEqual(inheritedWarnings, []);
-    assert.match(out, /TYPOGRAPHIC_QUOTE_DELIMITER/);
+  it('collects warnings silently for ordinary, hidden and inherited arrays', () => {
+    for (const options of [
+      {warnings: []},
+      Object.defineProperty({}, 'warnings', {value: []}),
+      Object.create({warnings: []}),
+    ]) {
+      const out = captureStderr(() => pg.render('img', options));
+      assert.deepStrictEqual(
+        options.warnings.map((w) => w.code),
+        ['PUGNEUM:IMG_WITHOUT_ALT'],
+      );
+      assert.strictEqual(out, '');
+    }
   });
 
   it('rejects an explicitly supplied non-array warning collector', () => {

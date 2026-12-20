@@ -11,7 +11,8 @@ const error = require('pugneum-error');
 // Private entry point shared by string, file and directory compilation. Each
 // caller supplies owned options; raw bytes are charged exactly once, before
 // decoding, so failed entries consume the same budget as failed dependencies.
-module.exports = function compileEntry(input, options, ownsWarnings = false) {
+module.exports = function compileEntry(input, options) {
+  const ownsWarnings = options.warnings === undefined;
   options.sources = Object.create(null);
   if (ownsWarnings) options.warnings = [];
   try {

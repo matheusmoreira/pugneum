@@ -12,7 +12,6 @@ var pg = require('../');
 
 var testCasesDir = path.resolve(__dirname, '../../../test-cases');
 var fixtureManifest = require('../../../test-cases/manifest.json');
-var observedDependencies = new Set();
 
 function fixturePath(filename) {
   var absolute = path.resolve(filename);
@@ -49,24 +48,6 @@ function declaredFixtureFiles() {
 
 function assertFixtureInventory(actual, declared) {
   assert.deepStrictEqual(actual.slice().sort(), declared.slice().sort());
-}
-
-function renderAndTraceDependencies(sourcePath, options) {
-  var source = fixturePath(sourcePath);
-  var readFileSync = fs.readFileSync;
-  fs.readFileSync = function (filename) {
-    if (typeof filename === 'string') {
-      var relative = fixturePath(filename);
-      if (relative && relative !== source) observedDependencies.add(relative);
-    }
-    return readFileSync.apply(this, arguments);
-  };
-
-  try {
-    return pg.renderFile(sourcePath, options);
-  } finally {
-    fs.readFileSync = readFileSync;
-  }
 }
 
 function serializeWarning(warning) {
@@ -2358,16 +2339,29 @@ describe('test-cases/', () => {
         basedir: testCasesDir,
         warnings,
       };
-      var actual = renderAndTraceDependencies(fixture.source, options);
+      var actual = pg.renderFile(fixture.source, options);
       assert.strictEqual(actual, expected);
       assert.deepStrictEqual(warnings.map(serializeWarning), expectedWarnings);
     });
   });
 
   it('opens every declared dependency from a render case', () => {
-    fixtureManifest.dependencies.forEach((relativePath) => {
-      assert.ok(observedDependencies.has(relativePath), relativePath);
-    });
+    const dependencyCache = new Map();
+    for (const name of cases) {
+      pg.renderFile(renderFixturePaths(name).source, {
+        basedir: testCasesDir,
+        dependencyCache,
+        warnings: [],
+      });
+    }
+    for (const relativePath of fixtureManifest.dependencies) {
+      assert.ok(
+        dependencyCache.has(
+          fs.realpathSync.native(path.join(testCasesDir, relativePath)),
+        ),
+        relativePath,
+      );
+    }
   });
 });
 

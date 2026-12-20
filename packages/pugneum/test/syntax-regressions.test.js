@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const parse = require('pugneum-parser');
@@ -48,7 +49,6 @@ test('BOM-prefixed entries and dependencies retain physical diagnostic columns',
         const warnings = [];
         const options = {filename: '/virtual/entry.pg', warnings};
         if (included) {
-          options.resolve = () => '/virtual/child.pg';
           options.read = () => Buffer.from(source);
         }
         let diagnostic;
@@ -70,7 +70,7 @@ test('BOM-prefixed entries and dependencies retain physical diagnostic columns',
         assert.equal(diagnostic.source, source);
         assert.equal(
           diagnostic.filename,
-          included ? '/virtual/child.pg' : '/virtual/entry.pg',
+          included ? path.resolve('/virtual/child.pg') : '/virtual/entry.pg',
         );
         assert.equal(diagnostic.line, 1);
         diagnostics.push(diagnostic);
@@ -691,7 +691,7 @@ test('directive operands reject invisible padding before file or slot lookup', (
   }
   const filename = '/virtual/entry.pg';
   const read = (name) => {
-    assert.equal(name, '/virtual/my page.pg');
+    assert.equal(name, path.resolve('/virtual/my page.pg'));
     return 'p Included';
   };
   assert.equal(

@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const parse = require('pugneum-parser');
@@ -70,7 +71,7 @@ test('nested linker calls use retained argument spelling only for an unchanged c
 
 test('malformed dependency records retain their containing source frame', () => {
   const filename = '/virtual/entry.pg',
-    child = '/virtual/child.pg';
+    child = path.resolve('/virtual/child.pg');
   const source = 'include child.pg',
     childSource = 'p child text';
   const entry = parse(lex(source, {filename}), {filename});
@@ -587,7 +588,7 @@ test('image slot discovery uses declarations from selected branches in source or
 
 test('invalid dependency root types retain the rejected file and its coordinates', () => {
   const filename = '/virtual/main.pg',
-    child = '/virtual/child.pg',
+    child = path.resolve('/virtual/child.pg'),
     source = 'include child.pg',
     contents = '\n\n\n x';
   for (const hasFilename of [true, false]) {

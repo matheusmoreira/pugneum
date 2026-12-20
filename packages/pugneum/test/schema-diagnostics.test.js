@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const {test} = require('node:test');
 const walk = require('pugneum-walker');
 const render = require('pugneum-renderer');
@@ -26,7 +27,7 @@ test('chained include diagnostics identify the actual filter input', () => {
         code: 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT',
         filename: changed
           ? '<filter table input from /virtual/page.pg:1:8>'
-          : '/virtual/rows.txt',
+          : path.resolve('/virtual/rows.txt'),
         line: 1,
         column: changed ? 11 : 7,
         source: changed ? 'A &amp; B ||| C' : read(),

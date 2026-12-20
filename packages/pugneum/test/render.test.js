@@ -2484,6 +2484,19 @@ describe('warnings', () => {
     );
   });
 
+  it('treats an undefined warning collector as omitted', () => {
+    let reads = 0;
+    const options = {
+      get warnings() {
+        reads++;
+        return undefined;
+      },
+    };
+    const out = captureStderr(() => pg.render('img', options));
+    assert.equal(reads, 1);
+    assert.equal(out.match(/IMG_WITHOUT_ALT/g)?.length, 1);
+  });
+
   it('prints the warning to stderr when no collector is provided', () => {
     var out = captureStderr(function () {
       pg.render('a(href=' + LSQUO + '/x' + RSQUO + ') T', {filename: 'p.pg'});

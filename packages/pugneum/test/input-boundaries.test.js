@@ -54,6 +54,15 @@ test('dependency caching preserves relative resolution through trusted filesyste
 test('relative entry filenames keep spaces in directory names', () => {
   for (const folder of [' notes', '\u00a0notes']) {
     const entry = path.join(folder, 'guide.pg');
+    const candidates = [];
+    load.resolve('@@pugneum/mock-lib/greeting.pg', entry, {
+      [Symbol.for('pugneum.observeDependencyPath')]: (file) =>
+        candidates.push(file),
+    });
+    assert.equal(
+      candidates[0],
+      path.resolve(folder, 'node_modules/@pugneum/mock-lib'),
+    );
     for (const filename of [entry, path.resolve(entry)]) {
       const html = pg.render('include intro.pg', {
         filename,

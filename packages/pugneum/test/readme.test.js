@@ -190,6 +190,12 @@ describe('README examples', () => {
     const forwardedMixinArgument = pugneumExamples.find((example) =>
       example.source.includes('+label(#{text})'),
     );
+    const namedBlocks = pugneumExamples.find((example) =>
+      example.source.includes('William Shakespeare'),
+    );
+    const conditionalCaption = pugneumExamples.find((example) =>
+      example.source.includes('Example Author,'),
+    );
     const yieldedBlock = pugneumExamples.find((example) =>
       example.source.includes('include wrapper.pg'),
     );
@@ -210,6 +216,16 @@ describe('README examples', () => {
     assert.strictEqual(
       renderExample(forwardedMixinArgument),
       '<button><strong>Save</strong></button>',
+    );
+    assert.ok(
+      renderExample(namedBlocks).includes(
+        '<figcaption>William Shakespeare, <cite>Hamlet</cite></figcaption>',
+      ),
+    );
+    assert.ok(
+      renderExample(conditionalCaption).includes(
+        '<figcaption>Example Author, <cite><a href="https://example.com/work">Example Work</a></cite></figcaption>',
+      ),
     );
     assert.strictEqual(
       renderExample(yieldedBlock),

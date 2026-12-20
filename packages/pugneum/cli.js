@@ -40,6 +40,7 @@ Usage: pugneum [options]
 
 Reads pugneum.json in the current directory to compile .pg templates
 from the configured input directory into HTML in the output directory.
+A successful publishing build replaces the entire output directory.
 
 Options:
   -h, --help     Show this help

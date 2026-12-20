@@ -273,11 +273,10 @@ not separate security boundaries.
 
 Committing this file to version control is recommended.
 
-Once it exists, the pugneum templates can be compiled to HTML
-with a command line tool:
+Run the locally installed compiler from the directory containing `pugneum.json`.
 
 ```shell
-pugneum
+npm exec -- pugneum
 ```
 
 All configured paths are interpreted relative to the directory where the
@@ -353,8 +352,9 @@ An optional `assets` array copies files or directories into the same build:
 "to": "assets/main.css"}]`. Sources resolve from the command's working directory.
 Destinations are relative to `outputDirectory`, use `/`, and cannot escape it.
 File destinations, including feed paths, cannot end in a directory separator.
-Backslashes and colons are literal destination-name characters on POSIX;
-Windows backslashes, colons, and drive-relative destinations are rejected.
+On POSIX, backslashes and colons are literal destination-name characters.
+On Windows, asset destinations reject backslashes, colons and drive-relative
+paths. Feed paths accept native directory separators.
 Directory mappings preserve their descendant paths; `to: "."` for a file uses
 its basename. Configured directory roots may be symlinks, but nested symlinks are
 skipped. Copied file bytes are preserved, including binary assets.
@@ -385,6 +385,15 @@ resolve to `index.html`; custom host rewrites are not inferred. Remote URLs are 
 and CSS/JavaScript contents are not crawled. The checker and feed reader use
 parse5 to interpret the generated HTML, including implied elements and SVG
 and MathML namespaces. Inert HTML `template` contents are skipped.
+SVG link checks cover `href` or its `xlink:href` fallback on `a`, `use`,
+`image`, `feImage` and `script` only.
+Both readers use parse5's default scripting mode. They treat `noscript`
+fallback markup in the body as text. Keep headings intended for a generated
+TOC outside `noscript`.
+
+An HTML `base` element also affects generated fragment links. On a nested
+page, `base(href="/")` sends TOC and footnote links to the site root.
+Keep the document's own URL as the base when using those features.
 
 Set `siteUrl` to the public absolute HTTP(S) directory URL of `outputDirectory`,
 for example `"siteUrl": "https://example.com/blog/"`. This maps
@@ -412,17 +421,21 @@ alt attributes are warnings. Output diagnostics identify the generated `.html`
 file and position; compiler diagnostics retain their template locations.
 `"checks": false` disables output inspection while retaining compilation checks.
 Individual checks can be disabled with boolean `links`, `references`, `images`,
-and `duplicates` fields in a `checks` object.
+and `duplicates` fields in a `checks` object. Disabling an output check
+preserves the corresponding compiler warnings. Compiler checks inspect
+structured tags. Use `--check` to include HTML produced by filters and
+copied files. If a compilation limit stops the output checker, only its
+fatal error may be available.
 
 `--warnings-as-errors` fails on any warning, including in a normal publishing
 build. Use `--warnings-as-errors=IMG_WITHOUT_ALT,DUPLICATE_ID` for selected codes,
 or set `warningsAsErrors` in configuration to a boolean or array of codes. The
 CLI flag overrides configuration. A warning failure prevents publication.
-After publication commits, `STAGING_CLEANUP_FAILED` and `OUTPUT_CLEANUP_FAILED`
-are nonblocking housekeeping warnings, including with `warningsAsErrors`. The
-build remains `ok: true`, `published: true`, with exit status `0`; cleanup warnings
-identify the staging or backup artifact that could not be removed. Prepublication
-warnings still follow the configured warning policy.
+After publication, `OUTPUT_CLEANUP_FAILED` identifies a backup that could
+not be removed. The build remains `ok: true`, `published: true`, with exit
+status `0` even with `warningsAsErrors`. Warnings before publication, including
+`STAGING_CLEANUP_FAILED` when discarding a staging tree, follow the configured
+warning policy.
 
 `--diagnostics=json` writes one version-2 build-result object to stdout, including
 on argument, configuration, or compilation failure. The default `text` format
@@ -468,7 +481,9 @@ A successful rebuild switches the mount and lookup setting
 with the output and moves open preview pages to the corresponding new URL,
 preserving their relative path, query, and fragment. Preview
 pages receive a development-only reload script and an error display; published
-HTML is unchanged. The script uses the `/__pugneum/` endpoints and requires the
+HTML is unchanged. Preview shows the first 100 diagnostics. Check the CLI
+for the full list if warnings fill that display.
+The script uses the `/__pugneum/` endpoints and requires the
 page's content security policy to allow same-origin scripts and connections.
 These reserved endpoints stay at the local origin root across mount changes.
 The server does not list directories or serve dotfiles. Files above 64 MiB are
@@ -1110,6 +1125,13 @@ attribute list on the call itself, as in `+button.primary`, `+button#home`
 or `+button(/home Home)(class="primary")`, is a syntax error even in an
 unused mixin. The first parenthesized list supplies arguments.
 
+Parameter names use ASCII letters, `_`, `-` and `?`. A question mark is
+part of the name. Any trailing argument can be omitted. Write a literal
+default such as `label='Read more'` in the declaration to supply a fallback.
+Without a default, omission produces no text and drops each attribute that
+interpolates that parameter, even one with a literal prefix. Pass `""` to
+keep the attribute and substitute an empty string.
+
 Inside a mixin, variables can be used in both text content and
 attribute values with the `#{name}` syntax; the names refer to the
 mixin's arguments. Outside a mixin there is no variable scope, so
@@ -1194,14 +1216,14 @@ named blocks provide multiple slots
 that callers fill independently:
 
 ```pugneum
-mixin quotation
+mixin quotation(separator=', ')
   figure
     blockquote
       block quote
     figcaption
       block attribution
         | Anonymous
-      | ,&#32;
+      | #{separator}
       cite
         block title
           | Untitled
@@ -1275,9 +1297,7 @@ mixin quote(source?)
 +quote(https://example.com/quotation)
   | Quoted text.
   block caption
-    | Example Author,&#32;
-    cite
-      a(href='https://example.com/work') Example Work
+    | Example Author, #(cite @(https://example.com/work Example Work))
 
 +quote
   | No attribution needed.
@@ -1315,8 +1335,10 @@ Add a `feeds` key to `pugneum.json`:
 ```
 
 The feed generator reads compiled HTML to extract article metadata. Articles
-are discovered from elements with `data-published-at` attributes on the index
-page. Feed title, author, and description are extracted from standard HTML
+come from the first link with a nonempty `href` on or inside each outermost
+element with a nonempty `data-published-at` on the index page. Put the date
+on the article link itself if a card has several links.
+Feed title, author, and description are extracted from standard HTML
 metadata. Feed and entry titles must be non-empty; Atom entries need either an
 article author or the feed-level fallback. Configured `atom` and `rss` names
 control both their output paths and public self links. An optional ISO-8601
@@ -1463,8 +1485,8 @@ also receive extra own enumerable settings.
 | `read` | `fs.readFileSync` | Synchronous hook `(resolvedPath, options) => Buffer \| Uint8Array \| string` for dependency reads |
 | `canonicalize` | Real path or resolved virtual name | Hook `(resolvedPath, options) => identity` that gives aliases a stable identity for cycle detection |
 | `dependencyCache` | | A `Map` of source bytes and decoded text for one immutable build. Each include gets a fresh parse in its own context |
-| `maxLoadDepth` | `256` | Maximum include/extends dependency depth; an integer from `0` through `256` |
-| `maxLinkDepth` | `256` | Maximum linker composition depth; an integer from `0` through `256` |
+| `maxLoadDepth` | `256` | Maximum chain of template includes and `extends` during loading, from `0` through `256`. Literal and filtered files consume no depth |
+| `maxLinkDepth` | `256` | Maximum chain of template includes and `extends` during assembly, from `0` through `256` |
 | `compilationLimits` | Generous local-build defaults | Exact non-negative safe-integer overrides for source/dependency/AST/materialization/filter/mixin/diagnostic/feed/output resources |
 | `compilationContext` | New context per call | Shared cumulative context returned by `createCompilationContext()`; cannot be combined with `compilationLimits` |
 | `warnings` | Automatic stderr emission | Mutable array to collect non-fatal diagnostics. If supplied, the caller owns emission and Pugneum does not write warnings to stderr |
@@ -1558,8 +1580,8 @@ Compiler warnings currently use these codes:
 | Code | Meaning |
 | --- | --- |
 | `PUGNEUM:TYPOGRAPHIC_QUOTE_DELIMITER` | A typographic quote was used literally where an ASCII attribute quote was likely intended |
-| `PUGNEUM:DUPLICATE_ID` | The final document contains the same string ID more than once |
-| `PUGNEUM:IMG_WITHOUT_ALT` | An `img` element has no `alt` attribute |
+| `PUGNEUM:DUPLICATE_ID` | Live structured elements use the same string ID more than once |
+| `PUGNEUM:IMG_WITHOUT_ALT` | A live structured HTML `img` has no `alt` attribute |
 | `PUGNEUM:UNUSED_REFERENCE` | A reference definition is not used |
 | `PUGNEUM:UNUSED_FOOTNOTE` | A footnote definition is not referenced |
 | `PUGNEUM:EMPTY_TOC` | A `toc` has no eligible headings |

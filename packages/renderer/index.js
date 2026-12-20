@@ -3,6 +3,7 @@ const {
   compactSvg,
   elementNamespace,
   emitAttributes,
+  escapeText,
   hasFootnoteContent,
   htmlVoid,
   isFootnoteSeparator,
@@ -117,10 +118,20 @@ function render(ast, options = {}) {
           return renderFootnoteBody(node, parent, write, location);
         for (const child of node.nodes) visit(child, parent, write);
         return;
+      case 'Doctype':
+        if (parent.voidTag) rejectVoidContent(parent.voidTag);
+        return write('<!DOCTYPE html>', location);
+      case 'Html':
       case 'Text':
         if (parent.voidTag) {
           if (/[^ \t\r\n\f]/.test(node.val)) rejectVoidContent(parent.voidTag);
-        } else write(node.val, location);
+        } else
+          write(
+            node.type === 'Html' || parent.rawText
+              ? node.val
+              : escapeText(node.val),
+            location,
+          );
         return;
       case 'Tag':
         if (parent.voidTag) rejectVoidContent(parent.voidTag);
@@ -131,7 +142,9 @@ function render(ast, options = {}) {
         if (parent.voidTag) rejectVoidContent(parent.voidTag);
         const body = [node.val || ''];
         if (node.type === 'BlockComment')
-          visit(node.block, parent, (chunk) => body.push(chunk));
+          visit(node.block, {...parent, rawText: true}, (chunk) =>
+            body.push(chunk),
+          );
         write('<!--', location);
         write(sanitizeCommentContent(body.join('')), location);
         write('-->', location);
@@ -196,7 +209,10 @@ function render(ast, options = {}) {
     }
 
     emit('>');
-    visit(block, {name: normalizedName, namespace, attrs}, write);
+    const rawText =
+      namespace === 'html' &&
+      (normalizedName === 'script' || normalizedName === 'style');
+    visit(block, {name: normalizedName, namespace, attrs, rawText}, write);
     emit('</');
     emit(name);
     emit('>');

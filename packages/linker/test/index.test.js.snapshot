@@ -897,19 +897,8 @@ exports[`cases from pugneum sources > includes.pg 1`] = `
               "type": "Block",
               "nodes": [
                 {
-                  "type": "RawInclude",
-                  "file": {
-                    "type": "FileReference",
-                    "path": "auxiliary/includable.js",
-                    "str": "var STRING_SUBSTITUTIONS = {\\n  // table of character substitutions\\n  '\\\\t': '\\\\\\\\t',\\n  '\\\\r': '\\\\\\\\r',\\n  '\\\\n': '\\\\\\\\n',\\n  '\\"': '\\\\\\\\\\"',\\n  '\\\\\\\\': '\\\\\\\\\\\\\\\\',\\n};\\n"
-                  },
-                  "filters": [
-                    {
-                      "type": "IncludeFilter",
-                      "name": "verbatim",
-                      "attrs": []
-                    }
-                  ]
+                  "type": "Text",
+                  "val": "var STRING_SUBSTITUTIONS = {\\n  // table of character substitutions\\n  '\\\\t': '\\\\\\\\t',\\n  '\\\\r': '\\\\\\\\r',\\n  '\\\\n': '\\\\\\\\n',\\n  '\\"': '\\\\\\\\\\"',\\n  '\\\\\\\\': '\\\\\\\\\\\\\\\\',\\n};\\n"
                 }
               ]
             },

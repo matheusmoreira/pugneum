@@ -5,7 +5,6 @@ const escapeFilterText = require('./escape-text');
 const walk = require('pugneum-walker');
 
 const packagePrefix = 'pugneum-filter-';
-const literalText = Symbol.for('pugneum.literalText');
 
 const nodeLocation = error.location;
 
@@ -135,14 +134,15 @@ module.exports = function applyFilters(ast, filters, input = {}) {
     else if (node.type === 'RawInclude' && node.filters.length)
       result = include(node, 0);
     else return;
-    const {line, column, filename} = node;
-    const val = valueFor(result, 'html');
-    const text = {type: 'Text', line, column, filename, val};
-    if (result.type === 'text')
-      Object.defineProperty(text, literalText, {
-        value: {html: val, text: result.value},
-      });
-    replace.final(text);
+    const {line, column, filename} =
+      node.type === 'RawInclude' ? node.filters[0] : node;
+    replace.final({
+      type: result.type === 'html' ? 'Html' : 'Text',
+      line,
+      column,
+      filename,
+      val: result.value,
+    });
   }
 
   try {
@@ -158,7 +158,6 @@ module.exports = function applyFilters(ast, filters, input = {}) {
       throw failure;
     throw error('INVALID_AST', failure.message, nodeLocation(failure, options));
   }
-  // Filters return strings. Only this stage creates the replacement Text nodes.
   return walk.validated(ast, apply);
 };
 
@@ -306,9 +305,7 @@ function getAttributes(node, options) {
   }
 }
 
-const builtinFilters = Object.create(null);
-builtinFilters.verbatim = {type: 'html', filter: (text) => text};
-builtinFilters.text = {type: 'text', filter: (text) => text};
+const textFilter = {type: 'text', filter: (text) => text};
 
 function resolveFilter(name, filters, node, options) {
   let supplied, candidate;
@@ -325,7 +322,7 @@ function resolveFilter(name, filters, node, options) {
       cause,
     );
   }
-  if (!supplied) candidate = builtinFilters[name];
+  if (!supplied && name === 'text') candidate = textFilter;
   if (!supplied && candidate === undefined) {
     // Validate filter name before require() — only allow safe package name
     // characters.

@@ -253,17 +253,16 @@ test('shared nested empty source emits only a located end token', () => {
   ]);
 });
 
-test('shared nested doctype keeps its canonical text and physical span', () => {
+test('shared nested doctype keeps its own token and physical span', () => {
   var filename = 'auxiliary/blocks-in-blocks-layout.pg';
   var first = lex(readShared(filename), {filename})[0];
   assert.deepStrictEqual(first, {
-    type: 'text',
+    type: 'doctype',
     loc: {
       start: {line: 1, column: 1},
       filename,
       end: {line: 1, column: 13},
     },
-    val: '<!DOCTYPE html>',
   });
 });
 
@@ -321,13 +320,12 @@ describe('doctype end-of-line padding', () => {
   function assertCanonicalDoctype(source) {
     const tokens = lex(source, {filename: 'doctype-padding.pg'});
     assert.deepStrictEqual(tokens[0], {
-      type: 'text',
+      type: 'doctype',
       loc: {
         start: {line: 1, column: 1},
         filename: 'doctype-padding.pg',
         end: {line: 1, column: 13},
       },
-      val: '<!DOCTYPE html>',
     });
     assertPhysicalTokenLocations(source, tokens, source);
     return tokens;
@@ -341,9 +339,9 @@ describe('doctype end-of-line padding', () => {
 
         assert.deepStrictEqual(
           text.map((tok) => tok.val),
-          ['<!DOCTYPE html>', 'x'],
+          ['x'],
         );
-        assert.deepStrictEqual(text[1].loc.start, {line: 2, column: 3});
+        assert.deepStrictEqual(text[0].loc.start, {line: 2, column: 3});
       },
     );
   });
@@ -355,7 +353,7 @@ describe('doctype end-of-line padding', () => {
 
       assert.deepStrictEqual(
         tokens.map((tok) => tok.type),
-        ['text', 'eos'],
+        ['doctype', 'eos'],
       );
       assert.deepStrictEqual(eos.loc.start, {
         line: 1,
@@ -498,7 +496,7 @@ describe('immediate resource targets and link labels', () => {
           .join('');
 
         assert.deepStrictEqual(tags, ['p', 'a']);
-        assert.strictEqual(visible, url.replace('&', '&amp;'));
+        assert.strictEqual(visible, url);
         assertPhysicalTokenLocations(source, tokens, source);
       });
     });
@@ -1270,7 +1268,7 @@ describe('bare dotted filter names', () => {
 
 describe('filter end-of-line padding', () => {
   test('plain filters ignore spaces before a pipeless body', () => {
-    const source = ':verbatim   \n  hello';
+    const source = ':text   \n  hello';
     const tokens = lex(source, {filename: 'filter-padding.pg'});
 
     assert.deepStrictEqual(
@@ -1283,7 +1281,7 @@ describe('filter end-of-line padding', () => {
   });
 
   test('attributed filters ignore trailing spaces', () => {
-    const source = ':verbatim(option="x")  \n body';
+    const source = ':text(option="x")  \n body';
     const tokens = lex(source, {filename: 'filter-padding.pg'});
 
     assert.deepStrictEqual(
@@ -1305,7 +1303,7 @@ describe('filter end-of-line padding', () => {
   });
 
   test('horizontal padding at EOF does not become filter text', () => {
-    const sources = [':verbatim   ', ':verbatim(option="x")  '];
+    const sources = [':text   ', ':text(option="x")  '];
 
     sources.forEach((source) => {
       const tokens = lex(source, {filename: 'filter-padding.pg'});
@@ -1322,10 +1320,7 @@ describe('filter end-of-line padding', () => {
   });
 
   test('genuine same-line filter content remains text', () => {
-    const sources = [
-      ':verbatim inline text',
-      ':verbatim(option="x") inline text',
-    ];
+    const sources = [':text inline text', ':text(option="x") inline text'];
 
     sources.forEach((source) => {
       const tokens = lex(source, {filename: 'filter-padding.pg'});
@@ -1384,7 +1379,7 @@ describe('pipeless text terminal locations', () => {
   }
 
   test('every pipeless caller counts a consumed newline at EOF', () => {
-    ['p.\n  x\n', ':verbatim\n  x\n', '//-\n  x\n'].forEach((source) => {
+    ['p.\n  x\n', ':text\n  x\n', '//-\n  x\n'].forEach((source) => {
       assertTerminalLocation(source, {line: 3, column: 1});
     });
   });
@@ -1479,7 +1474,7 @@ describe('context-aware multiline pipeless text', () => {
   });
 
   test('raw filter bodies preserve shorthand-looking lines through EOF', () => {
-    const source = ':verbatim\n  first *(\n  second line';
+    const source = ':text\n  first *(\n  second line';
     const tokens = lex(source, {filename: 'literal.pg'});
 
     assert.deepStrictEqual(contentLines(tokens), [
@@ -2649,7 +2644,7 @@ describe('variable interpolation validation', () => {
   });
 
   test('literal filter data does not activate variable validation', () => {
-    const source = ':verbatim\n  #{123}\n  \\#{open';
+    const source = ':text\n  #{123}\n  \\#{open';
     const tokens = lex(source, {filename: 'variables.pg'});
     const text = tokens
       .filter((tok) => tok.type === 'text')

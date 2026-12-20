@@ -56,8 +56,6 @@ function scanInlineGroup(source, start) {
   return end === -1 ? -1 : start + offset(end);
 }
 
-const literalText = Symbol.for('pugneum.literalText');
-
 // Code is literal. Only drop a backslash before # when it escapes #{.
 function unescapeCodeSpan(str) {
   return str.replace(/\\([()\\'"])|\\(#)(?=\{)/g, '$1$2');
@@ -313,20 +311,6 @@ class InlineReader extends Lexer {
     }
   }
 
-  addLiteralSourceText(value, rawSource) {
-    const literal = value
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-    const tok = this.tok('text', literal);
-    Object.defineProperty(tok, literalText, {
-      configurable: true,
-      value: {html: literal, text: value},
-    });
-    this.incrementColumn(rawSource.length);
-    this.tokens.push(this.tokEnd(tok));
-  }
-
   startDesugaredElement(tag) {
     this.emitToken('start-interpolation', 2);
     // The tag spelling is generated, so it is zero-width at the first authored
@@ -431,7 +415,7 @@ class InlineReader extends Lexer {
     } else {
       // A URL used as its own label is literal text.
       this.incrementColumn(field.start);
-      this.addLiteralSourceText(url.literalValue, field.raw);
+      this.emitToken('text', field.raw.length, url.literalValue);
       this.incrementColumn(content.length - field.end);
     }
 

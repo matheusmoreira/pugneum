@@ -111,7 +111,7 @@ function tag(origin, properties) {
 }
 
 // Only syntax is repeated. Source coordinates are plain fields. Interpolation
-// spellings and literal-text annotations are immutable parser/filter data.
+// spellings are immutable parser data.
 const syntaxFields = new Set([
   'type',
   'name',
@@ -141,7 +141,6 @@ const childFields = new Set([
   'filters',
 ]);
 const annotations = [
-  'pugneum.literalText',
   'pugneum.attributeInterpolationSource',
   'pugneum.attributeInterpolationValue',
   'pugneum.mixinArgumentInterpolation',

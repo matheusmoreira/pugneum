@@ -713,7 +713,7 @@ test('only ordinary spaces separate syntax, including inside inline groups', () 
       'doctype html ~',
       'toc ~',
       'references~',
-      ':verbatim~',
+      ':text~',
       'p(x=ok~y=b)',
       'input(a=one~two)',
       'input(title="x"~disabled)',
@@ -767,7 +767,7 @@ test('authored text and quoted values keep tabs and Unicode unchanged', () => {
     ['p ' + text, '<p>' + text + '</p>'],
     ['|' + text, text],
     ['pre.\n  ' + text, '<pre>' + text + '</pre>'],
-    [':verbatim\n  ' + text, text],
+    [':text\n  ' + text, text],
     [':text \u00a0', '\u00a0'],
     ['p: :text(x=y) \t\u3000\np Next', '<p>\t\u3000</p><p>Next</p>'],
     ['p(title="' + text + '")', '<p title="' + text + '"></p>'],
@@ -904,7 +904,7 @@ test('directive prefixes remain available in complete custom tag identifiers', (
     ['given', 'MALFORMED_GIVEN'],
   ])
     assert.throws(() => lex(source), {code: 'PUGNEUM:' + code});
-  const include = lex('include:verbatim page.html');
+  const include = lex('include:text page.html');
   assert.deepStrictEqual(
     include
       .filter((token) => ['include', 'filter', 'path'].includes(token.type))
@@ -981,8 +981,8 @@ test('directive padding advances physical EOF without widening meaningful tokens
     ['references', 'references'],
     ['footnotes', 'footnotes'],
     ['.', 'dot'],
-    [':verbatim', 'filter'],
-    ['doctype html', 'text'],
+    [':text', 'filter'],
+    ['doctype html', 'doctype'],
   ])
     for (const padding of [' ', '   ']) {
       const source = directive + padding;

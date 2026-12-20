@@ -85,7 +85,7 @@ function renderExample(example) {
     example.source.includes('extends layout.pg') ||
     example.source.includes('include wrapper.pg') ||
     example.source.includes('include partials/head.pg') ||
-    example.source.includes('include:verbatim styles.css');
+    example.source.includes('include styles.css');
 
   if (virtualDependencies) {
     delete options.basedir;

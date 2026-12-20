@@ -156,7 +156,7 @@ test('large mixed and homogeneous bodies keep exact typed segment order with lin
       const outer = parseSource(':outer').nodes[0];
       const expected = [];
       for (let i = 0; i < count; i++) {
-        const inner = parseSource(mixed && i % 2 ? ':verbatim' : ':text')
+        const inner = parseSource(mixed && i % 2 ? ':markup' : ':text')
           .nodes[0];
         inner.block = {
           type: 'Block',
@@ -187,6 +187,7 @@ test('large mixed and homogeneous bodies keep exact typed segment order with lin
         ast = applyFilters(
           {type: 'Block', nodes: [outer]},
           {
+            markup: {type: 'html', filter: (input) => input},
             outer: {
               type: 'html',
               filter(input) {

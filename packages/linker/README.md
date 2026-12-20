@@ -143,9 +143,8 @@ HTML tag and attribute names used by these lints and by table-of-contents
 discovery have ASCII-case-insensitive identity. Their authored spelling in the
 AST is preserved.
 
-These are structured-AST lints, not an HTML parser or validator. Markup hidden
-inside raw includes, raw HTML, verbatim text, or filter output represented as
-opaque text is not inspected for duplicate IDs or missing image alternatives.
+These checks read the structured tree. HTML filter output is opaque to the
+linker. Use the site checker to inspect final HTML, including filter output.
 
 The linker also resolves:
 
@@ -168,10 +167,11 @@ The linker also resolves:
   with combining marks, decimal digits and `-`, `_`, `.`, `/` or `+`.
   Invalid targets raise `PUGNEUM:INVALID_TOC_ID` at the heading. The rule
   applies only to generated TOC targets. Other HTML IDs remain unchanged.
-  Labels flatten structured and raw HTML content into text, including
-  image alternatives and line breaks,
-  while omitting stored content and footnote markers. This label projection
-  preserves the heading body and does not discover headings or IDs in opaque HTML.
+  The linker reads labels directly from the tree. It includes literal text,
+  image alternatives and a space for each HTML `br`. It skips stored content
+  and footnote markers. An empty label uses the heading ID. An HTML filter
+  contributing to a label raises `PUGNEUM:HTML_FILTER_IN_TOC` at the filter.
+  Other headings can contain HTML filters. No HTML parser is required.
 
 ### Scope of references and footnotes
 

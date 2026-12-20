@@ -71,8 +71,8 @@ test('a completed name stays closed before every following expression head', () 
     'b: +call',
     'b: :text',
     ':text',
-    ':verbatim',
-    'b: :verbatim',
+    ':custom',
+    'b: :custom',
     ':text:text',
     ":'text'",
     ':"text"',
@@ -97,7 +97,7 @@ test('a completed name stays closed before every following expression head', () 
     ':text(k)',
     ': :text',
     '(a A):text(a A)',
-    ':verbatim:verbatim',
+    ':custom:custom',
     '(k=k):text(k=k)',
     '(data[y])',
     '(title="]")',
@@ -150,7 +150,7 @@ test('inline filters choose literal input before scanning the body', () => {
     ['#(b(x=")"): :text @[)', '<b x=")">@[</b>'],
     ['#(:text ]@[)', ']@['],
     ['#(:text (unfinished @[x))', '(unfinished @[x)'],
-    ['#(b: :text:verbatim @[x)', '<b>@[x</b>'],
+    ['#(b: :text:text @[x)', '<b>@[x</b>'],
     ['#(b: :"text" ]@[)', '<b>]@[</b>'],
   ]) {
     assert.equal(parse.scanInlineGroup(item + ' *(more)', 0), item.length);

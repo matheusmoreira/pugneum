@@ -81,15 +81,14 @@ test('shared nested empty source parses as an empty root block', () => {
   assert.strictEqual(ast.filename, filename);
 });
 
-test('shared nested doctype parses as canonical leading text', () => {
+test('shared nested doctype parses as its own node', () => {
   var filename = 'auxiliary/blocks-in-blocks-layout.pg';
   var ast = parseFixture(filename);
   assert.deepStrictEqual(ast.nodes[0], {
-    type: 'Text',
+    type: 'Doctype',
     line: 1,
     column: 1,
     filename,
-    val: '<!DOCTYPE html>',
   });
 });
 
@@ -466,7 +465,7 @@ describe('error paths', () => {
 
   test('RAW_INCLUDE_BLOCK for raw include with block content', () => {
     assert.throws(
-      () => parseSource('include:verbatim file.txt\n  p not allowed'),
+      () => parseSource('include:text file.txt\n  p not allowed'),
       (err) => err.code === 'PUGNEUM:RAW_INCLUDE_BLOCK',
     );
   });

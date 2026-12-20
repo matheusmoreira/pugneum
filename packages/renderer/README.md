@@ -53,9 +53,9 @@ source pipeline used by the `pugneum` facade is:
 Each pre-render stage removes or rewrites node families the renderer does not
 consume:
 
-| Required work before render | Parser node types |
+| Required work before render | Node types |
 | --- | --- |
-| Direct renderer | `Block`, `BlockComment`, `Comment`, `NamedBlock`, `Tag`, `Text`, `YieldBlock` |
+| Direct renderer | `Block`, `BlockComment`, `Comment`, `Doctype`, `Html`, `NamedBlock`, `Tag`, `Text`, `YieldBlock` |
 | Load and assemble files/templates | `Extends`, `Include`, `RawInclude`, `FileReference` |
 | Apply filters | `Filter`, `IncludeFilter`, and a filtered `RawInclude` |
 | Resolve after filtering | `Mixin`, `MixinBlock`, `Given`, `Variable`, `References`, `ReferenceLink`, `ReferenceImage`, `Footnotes`, `FootnoteRef`, `Toc` |
@@ -90,11 +90,12 @@ let html = render(parse(lex('p Hello, world!')));
 
 ### Output and trust model
 
-The renderer is an HTML generator for trusted templates, not an HTML sanitizer.
-`Text` values are emitted verbatim, including preserved
-physical newlines and any authored markup. Do not interpolate untrusted data
-into text without applying an application-appropriate escaping or sanitization
-policy first.
+Use trusted templates and filters. The renderer escapes `&`, `<` and `>` in
+literal `Text` nodes, keeping their physical newlines. Text inside HTML
+`script` and `style` is code and passes through unchanged. In SVG the same
+names follow foreign content rules, so text still receives HTML escaping.
+An `Html` node carries trusted output from an HTML filter. Its `val` goes
+directly into the document. A `Doctype` node emits `<!DOCTYPE html>`.
 
 String attribute values are final, including any literal `#{name}` text. The
 renderer double-quotes them and escapes `&` as `&amp;` and `"` as `&quot;`; `<` and `>` remain
@@ -106,13 +107,7 @@ Buffered `Comment` and `BlockComment` nodes render one HTML comment envelope.
 The renderer makes forbidden comment byte patterns safe by separating repeated
 hyphens and padding disallowed leading or trailing characters. Unbuffered
 comments produce no output, and unbuffered block descendants are not evaluated.
-Source newlines inside buffered content remain source newlines; “verbatim” does
-not mean single-line.
-
-The renderer has no doctype logic of its own. A `<!DOCTYPE html>`
-only appears when the source contains an explicit `doctype html`
-line, which the lexer pre-renders into a text token the renderer
-buffers verbatim.
+Buffered comment text retains literal angle brackets, ampersands and newlines.
 
 HTML void-element identity is ASCII-case-insensitive, while output retains the
 tag name's authored spelling. Only void elements in the HTML namespace reject

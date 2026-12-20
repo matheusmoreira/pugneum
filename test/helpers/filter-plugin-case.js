@@ -22,7 +22,7 @@ function transformedFragments(ast) {
     }
     seen.add(value);
     if (
-      value.type === 'Text' &&
+      value.type === 'Html' &&
       typeof value.val === 'string' &&
       value.val.includes('<span')
     ) {

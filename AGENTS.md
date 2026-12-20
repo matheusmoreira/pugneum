@@ -51,8 +51,8 @@ Cross-cutting packages:
 - **error** — error factory attaching source context (±3 lines) and location info, used throughout
 
 Filter plugins (`packages/filter/`) are dynamically loaded by naming convention (`pugneum-filter-*`). Every filter must declare `exports.type` as one of:
-- `text` — plain text output, HTML-escaped by the filterer
-- `html` — raw HTML output, passed through as-is (used by prismjs, highlight.js, verbatim)
+- `text` — literal `Text`, escaped when passed into an HTML filter or rendered in ordinary HTML text
+- `html` — trusted `Html` output, passed through as-is (used by prismjs, highlight.js, code and table)
 
 All callbacks return strings. Block and include filters use the same two types. The table filter escapes literal cells and emits HTML.
 

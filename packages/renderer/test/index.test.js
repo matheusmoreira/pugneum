@@ -765,7 +765,9 @@ describe('error handling', () => {
       [comment('x', true), '<!--x-->'],
       [namedBlock('slot', 'replace', [text('x')]), 'x'],
       [tag('p'), '<p></p>'],
-      [text('x'), 'x'],
+      [text('<b>&'), '&lt;b&gt;&amp;'],
+      [{type: 'Html', val: '<b>&amp;</b>'}, '<b>&amp;</b>'],
+      [{type: 'Doctype'}, '<!DOCTYPE html>'],
       [{type: 'YieldBlock'}, ''],
     ];
 
@@ -789,7 +791,7 @@ describe('error handling', () => {
     assert.ok(documentedNode, 'README must state its Node.js floor');
     assert.strictEqual(manifest.engines.node, '>=' + documentedNode[1]);
     assert.match(readme, /var pugneum = require\('pugneum'\);/);
-    assert.match(readme, /not an HTML sanitizer/);
+    assert.match(readme, /Use trusted templates and filters/);
     assert.match(readme, /escapes `&` as `&amp;` and `"` as `&quot;`/);
     assert.match(readme, /SVG-like names outside SVG are ordinary paired HTML/);
     assert.match(readme, /selfClosing.*never suppresses the end tag/s);

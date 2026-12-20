@@ -79,8 +79,8 @@ console.log(JSON.stringify(ast, null, '  '))
 
 ### Input contract
 
-Pass a flat array of tokens from `pugneum-lexer` (token stream v2) or an
-already expanded stream (v1). Each token needs a string `type` and a
+Pass a flat array of tokens from `pugneum-lexer` (token stream v3) or an
+already expanded stream. Each token needs a string `type` and a
 `loc.start` with one-based safe-integer `line` and `column` numbers.
 Structural boundary tokens must balance and one `eos` must end the array.
 An `inline-source` token requires a string `val` without CR or LF.
@@ -150,12 +150,16 @@ The title after the term remains data.
   past one shorthand and any attached attributes. It returns `-1` for an
   invalid opener or incomplete group. Full parsing checks the enclosing syntax.
 
-### AST contract (v2)
+### AST contract (v3)
 
 The parser returns a `Block` root. These tables describe parser output.
 Later stages may extend the nodes.
 
-Version 2 represents all HTML and SVG elements as `Tag` nodes, including
+`Text.val` holds the characters to display, including literal angle brackets
+and ampersands. A `doctype` token produces a `Doctype` node. Only the filter
+stage produces `Html` nodes, for trusted markup from HTML filters.
+
+The parser represents all HTML and SVG elements as `Tag` nodes, including
 inline elements such as `#(em text)`. Tag names keep their authored spelling.
 The parser consumes the pipeless dot while reading the body. Mixin calls
 carry arguments and content, and the linker determines which slots each call
@@ -183,6 +187,7 @@ row says otherwise. A field is always present unless marked optional.
 | Node | Parser-owned fields |
 | --- | --- |
 | `Block` | `nodes: Node[]`, `line: number`, `filename: string \| undefined`; no `column`; optional `isFootnoteBody: true` |
+| `Doctype` | No additional fields. |
 | `Text` | `val: string`; optional `isFootnoteSeparator: true` |
 | `Tag` | `name: string`, `block: Block`, `attrs: Attribute[]` |
 | `Comment` | `val: string`, `buffer: boolean` |

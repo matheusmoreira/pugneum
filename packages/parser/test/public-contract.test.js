@@ -20,6 +20,7 @@ var nodeShapes = {
   ],
   BlockComment: ['block,buffer,column,filename,line,type,val'],
   Comment: ['buffer,column,filename,line,type,val'],
+  Doctype: ['column,filename,line,type'],
   Extends: ['column,file,filename,line,type'],
   FileReference: ['column,filename,line,path,type'],
   Filter: ['attrs,block,column,filename,line,name,type'],

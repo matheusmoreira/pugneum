@@ -67,7 +67,16 @@ describe('check mode', () => {
     const p = project(t);
     p.write(
       'src/index.pg',
-      '| <label for="foreign">Foreign</label><label for="custom">Custom</label><label for="integrated">Integrated</label><math><annotation-xml id="foreign" encoding="application/xml"></annotation-xml><annotation-xml encoding="text/html"><input id="integrated"></annotation-xml></math><x-control id="custom"></x-control>',
+      [
+        'label(for=foreign) Foreign',
+        'label(for=custom) Custom',
+        'label(for=integrated) Integrated',
+        'math',
+        '  annotation-xml#foreign(encoding="application/xml")',
+        '  annotation-xml(encoding="text/html")',
+        '    input#integrated',
+        'x-control#custom',
+      ].join('\n'),
     );
     const result = p.build();
     assert.deepEqual(
@@ -83,7 +92,12 @@ describe('check mode', () => {
     p.write('src/guide/index.pg', 'p Guide');
     p.write(
       'src/index.pg',
-      '| <a href="/blog//guide///post.html#target">Post</a><a href="/blog//guide///">Guide</a><a href="blob:https://example.test/token">Blob</a><a href="/api/feature%2Fname">API</a>',
+      [
+        'a(href="/blog//guide///post.html#target") Post',
+        'a(href="/blog//guide///") Guide',
+        'a(href="blob:https://example.test/token") Blob',
+        'a(href="/api/feature%2Fname") API',
+      ].join('\n'),
     );
     assert.deepEqual(p.build().diagnostics, []);
   });
@@ -93,12 +107,20 @@ describe('check mode', () => {
     p.write('src/post.pg', 'h1#heading Post');
     p.write(
       'src/index.pg',
-      '| <a href="post.html#heading">Relative</a><a href="/blog/post.html#heading">Root</a><a href="https://example.test/%62log/post.html#heading">Absolute</a><a href="/blogger/unmanaged.html">Outside mount</a>',
+      [
+        'a(href="post.html#heading") Relative',
+        'a(href="/blog/post.html#heading") Root',
+        'a(href="https://example.test/%62log/post.html#heading") Absolute',
+        'a(href="/blogger/unmanaged.html") Outside mount',
+      ].join('\n'),
     );
     assert.deepEqual(p.build().diagnostics, []);
     p.write(
       'src/index.pg',
-      '| <a href="/blog/missing.html">Missing</a><a href="/%62log/post.html#missing">Missing fragment</a>',
+      [
+        'a(href="/blog/missing.html") Missing',
+        'a(href="/%62log/post.html#missing") Missing fragment',
+      ].join('\n'),
     );
     assert.deepEqual(
       p.build().diagnostics.map((entry) => entry.code),
@@ -113,7 +135,22 @@ describe('check mode', () => {
     p.write('static/present.svg', '<svg></svg>');
     p.write(
       'src/index.pg',
-      '| <svg><filter><feImage href="missing-feimage.png"></feImage><feImage href="present.png" xlink:href="ignored.png"></feImage><feImage xlink:href="missing-legacy.png"></feImage></filter><script href="missing-svg.js"></script><script href="present.js" src="ignored-src.js"></script><image href="present.png"></image><use href="present.svg"></use><foreignObject><script src="present.js" href="ignored-html-href.js"></script></foreignObject></svg><script src="missing-html.js"></script><script href="ignored-html.js"></script><feimage href="ignored-outside-svg.png"></feimage>',
+      [
+        'svg',
+        '  filter',
+        '    feImage(href="missing-feimage.png")',
+        '    feImage(href="present.png" xlink:href="ignored.png")',
+        '    feImage(xlink:href="missing-legacy.png")',
+        '  script(href="missing-svg.js")',
+        '  script(href="present.js" src="ignored-src.js")',
+        '  image(href="present.png")',
+        '  use(href="present.svg")',
+        '  foreignObject',
+        '    script(src="present.js" href="ignored-html-href.js")',
+        'script(src="missing-html.js")',
+        'script(href="ignored-html.js")',
+        'feimage(href="ignored-outside-svg.png")',
+      ].join('\n'),
     );
     const result = p.build();
     assert.deepStrictEqual(
@@ -179,7 +216,15 @@ describe('check mode', () => {
     p.write('static/decoded.html', '<i id="café"></i>');
     p.write(
       'src/index.pg',
-      '| <a href="raw.html#caf%C3%A9">raw</a><a href="raw.html#legacy%20name">name</a><a href="raw.html#bad%name">percent</a><a href="decoded.html#caf%C3%A9">decoded</a><a href="decoded.html#TOP">top</a><a href="decoded.html#caf%C3%A9:~:text=Heading">text</a><a href="decoded.html#absent">missing</a>',
+      [
+        'a(href="raw.html#caf%C3%A9") raw',
+        'a(href="raw.html#legacy%20name") name',
+        'a(href="raw.html#bad%name") percent',
+        'a(href="decoded.html#caf%C3%A9") decoded',
+        'a(href="decoded.html#TOP") top',
+        'a(href="decoded.html#caf%C3%A9:~:text=Heading") text',
+        'a(href="decoded.html#absent") missing',
+      ].join('\n'),
     );
     const result = p.build();
     assert.deepStrictEqual(
@@ -206,15 +251,12 @@ describe('check mode', () => {
 
   test('inspects relationships in copied and secondary generated HTML', (t) => {
     const p = project(t, {assets: [{from: 'static', to: '.'}]});
-    p.write(
-      'src/index.pg',
-      '| <a href="copy.html#present">Valid copied target</a>',
-    );
+    p.write('src/index.pg', 'a(href="copy.html#present") Valid copied target');
     p.write(
       'static/copy.html',
       '<h2 id="present">Heading</h2><a href="missing-copy.html">Broken</a>',
     );
-    p.write('src/second.pg', '| <label for="missing-control">Name</label>');
+    p.write('src/second.pg', 'label(for="missing-control") Name');
     const result = p.build();
     assert.deepStrictEqual(
       result.diagnostics.map((entry) => [
@@ -233,7 +275,11 @@ describe('check mode', () => {
     p.write('static/present.png', 'image');
     p.write(
       'src/index.pg',
-      '| <img alt="" src="present.png" srcset="present.png 1x, missing-img.png 2x"><picture><source srcset="data:image/png;base64,AAAA 1x, missing-source.png 2x"></picture>',
+      [
+        'img(alt="" src="present.png" srcset="present.png 1x, missing-img.png 2x")',
+        'picture',
+        '  source(srcset="data:image/png;base64,AAAA 1x, missing-source.png 2x")',
+      ].join('\n'),
     );
     const result = p.build();
     assert.deepStrictEqual(
@@ -245,10 +291,11 @@ describe('check mode', () => {
   });
 
   test('each output check switch suppresses only its own relationship diagnostics', (t) => {
-    const p = project(t);
+    const assets = [{from: 'static', to: '.'}];
+    const p = project(t, {assets});
     p.write(
-      'src/index.pg',
-      '| <img src="absent.png"><label for="absent">Name</label><i id="dup"></i><i id="dup"></i>',
+      'static/checks.html',
+      '<img src="absent.png"><label for="absent">Name</label><i id="dup"></i><i id="dup"></i>',
     );
     const codes = {
       links: 'PUGNEUM:BROKEN_LINK',
@@ -262,6 +309,7 @@ describe('check mode', () => {
         JSON.stringify({
           inputDirectory: 'src',
           outputDirectory: 'site',
+          assets,
           checks: disabled ? {[disabled]: false} : true,
         }),
       );
@@ -292,12 +340,12 @@ describe('check mode', () => {
     assert.ok(!fs.existsSync(path.join(p.cwd, 'site')));
   });
 
-  test('checks raw HTML, copied documents, local fragments, labels, and ARIA targets', (t) => {
+  test('checks copied HTML, local fragments, labels, and ARIA targets', (t) => {
     const p = project(t, {assets: [{from: 'static', to: '.'}]});
     p.write('static/other.html', '<h2 id="present">Other</h2>');
     p.write(
-      'src/index.pg',
-      '| <img src="missing.png"><label for="absent">Name</label><div aria-labelledby="absent" aria-describedby="hint"></div><a href="other.html#absent">Jump</a><i id="duplicate"></i><i id="duplicate"></i>',
+      'static/relationships.html',
+      '<img src="missing.png"><label for="absent">Name</label><div aria-labelledby="absent" aria-describedby="hint"></div><a href="other.html#absent">Jump</a><i id="duplicate"></i><i id="duplicate"></i>',
     );
     const result = p.build();
     const codes = result.diagnostics.map((entry) => entry.code);
@@ -316,7 +364,7 @@ describe('check mode', () => {
     );
     assert.ok(
       result.diagnostics.every((entry) =>
-        entry.location.filename.endsWith('index.html'),
+        entry.location.filename.endsWith('relationships.html'),
       ),
     );
   });
@@ -333,7 +381,18 @@ describe('check mode', () => {
     );
     p.write(
       'src/index.pg',
-      '| <base href="https://example.test/blog/guide/"><a href="?q=1#caf%C3%A9">A</a><a href="#legacy">B</a><a href="#top">Top</a><a href="https://external.test/missing">External</a><img alt="" src="../images/a%20b.png" srcset="data:image/png;base64,AAAA 1x, ../images/a%20b.png 2x"><input id="name"><label for="name">Name</label><label>Implicit<input></label>',
+      [
+        'base(href="https://example.test/blog/guide/")',
+        'a(href="?q=1#caf%C3%A9") A',
+        'a(href="#legacy") B',
+        'a(href="#top") Top',
+        'a(href="https://external.test/missing") External',
+        'img(alt="" src="../images/a%20b.png" srcset="data:image/png;base64,AAAA 1x, ../images/a%20b.png 2x")',
+        'input#name',
+        'label(for="name") Name',
+        'label Implicit',
+        '  input',
+      ].join('\n'),
     );
     const result = p.build();
     assert.strictEqual(result.ok, true, JSON.stringify(result.diagnostics));
@@ -430,7 +489,11 @@ describe('check mode', () => {
     );
     p.write(
       'src/index.pg',
-      '| <template><img src="missing.png"><label for="missing">Inert</label></template>',
+      [
+        'template',
+        '  img(src="missing.png")',
+        '  label(for="missing") Inert',
+      ].join('\n'),
     );
     assert.strictEqual(p.build().ok, true);
   });

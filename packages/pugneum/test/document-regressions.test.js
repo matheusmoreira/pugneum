@@ -327,96 +327,82 @@ test('outer stored element IDs remain live while foreign elements keep their nam
   assert.match(anchors.html, /<li id="footnote-a" role="doc-endnote">/);
 });
 
-test('TOC labels project raw HTML without duplicating heading markup', () => {
+test('TOC labels read literal text and structured elements without interpreting markup', () => {
   const markup = '<a id="learn" href="/more">More &amp; less</a>';
-  for (const body of [':verbatim\n    ' + markup, '| ' + markup, ':html']) {
-    const result = compile('toc\nh2#topic\n  ' + body, {
-      filters: {
-        html: {type: 'html', filter: () => markup},
-      },
-    });
-    assert.deepEqual(tocEntries(result.document), [['#topic', 'More & less']]);
-    assert.equal(tags(result.document, 'a').length, 2);
-    assert.equal(
-      tags(result.document, 'h2')[0].children[0].attribs.id,
-      'learn',
-    );
-    assert.ok(result.html.endsWith('<h2 id="topic">' + markup + '</h2>'));
+  for (const body of ['| ' + markup, ':text\n    ' + markup]) {
+    const result = compile('toc\nh2#topic\n  ' + body);
+    assert.deepEqual(tocEntries(result.document), [['#topic', markup]]);
+    assert.equal(tags(result.document, 'a').length, 1);
+    assert.equal(DomUtils.textContent(tags(result.document, 'h2')[0]), markup);
   }
-  const literal = compile('toc\nh2#topic\n  :text\n    ' + markup);
-  assert.deepEqual(tocEntries(literal.document), [['#topic', markup]]);
-  assert.equal(tags(literal.document, 'a').length, 1);
-});
-
-test('TOC raw HTML projection preserves split markup, entities and stored content', () => {
-  const result = compile(
-    'toc\nh2#topic\n  | <a id="learn" href="/more">Mo\n  span re\n  |  &am\n  :tail',
-    {
-      filters: {
-        tail: {type: 'html', filter: () => 'p; less</a>'},
-      },
-    },
-  );
+  const result = compile('toc\nh2#topic\n  a#learn(href="/more") More & less');
   assert.deepEqual(tocEntries(result.document), [['#topic', 'More & less']]);
   assert.equal(tags(result.document, 'a').length, 2);
-  for (const body of [
-    ':verbatim\n    One<br><img alt="&lt;picture&gt; &amp;amp;">' +
-      '<script>Hidden</script><style>Hidden</style>' +
-      '<template>Hidden</template><textarea>Hidden</textarea><title>Hidden</title>Two',
-    '| One\n  br\n  img(alt="<picture> &amp;")\n  script.\n    Hidden\n  | Two',
-  ]) {
-    const projected = compile('toc\nh2#topic\n  ' + body);
-    assert.deepEqual(tocEntries(projected.document), [
-      ['#topic', 'One <picture> &amp;Two'],
-    ]);
-  }
-  const boundary = compile('toc\nh2#topic &copy#(span ;)');
-  assert.deepEqual(tocEntries(boundary.document), [['#topic', '©;']]);
+  assert.ok(result.html.endsWith('<h2 id="topic">' + markup + '</h2>'));
 });
 
-test('TOC tokenization respects foreign content and HTML integration points', () => {
+test('only HTML filters contributing to a TOC label fail, at the filter site', () => {
+  const filters = {badge: {type: 'html', filter: () => '<span>Beta</span>'}};
+  const options = {filename: 'guide.pg', filters, read: () => 'Beta'};
+  for (const [source, line, column] of [
+    ['toc\nh2#install\n  :badge', 3, 3],
+    ['toc\nh2#install Install\n  em\n    :badge', 4, 5],
+    ['mixin new\n  :badge\ntoc\nh2#install\n  +new', 2, 3],
+    ['toc\nh2#install\n  :badge:text\n    Text', 3, 3],
+    ['toc\nh2#install\n  include:badge:text badge.txt', 3, 10],
+  ]) {
+    assert.throws(() => compile(source, options), {
+      code: 'PUGNEUM:HTML_FILTER_IN_TOC',
+      filename: 'guide.pg',
+      line,
+      column,
+    });
+  }
+  for (const source of [
+    'h2#install Install\n  :badge',
+    'toc\nh2 Install\n  :badge',
+  ])
+    assert.ok(compile(source, options).html.includes('<span>Beta</span>'));
+  const hidden = compile(
+    'toc\nh2#install Install\n  template\n    :badge',
+    options,
+  );
+  assert.deepEqual(tocEntries(hidden.document), [['#install', 'Install']]);
+});
+
+test('TOC labels retain alternatives and skip stored HTML content', () => {
+  const result = compile(
+    [
+      'toc',
+      'h2#topic One',
+      '  br',
+      '  img(alt="<picture> &amp;")',
+      '  script Hidden',
+      '  style Hidden',
+      '  template Hidden',
+      '  textarea Hidden',
+      '  title Hidden',
+      '  | Two',
+    ].join('\n'),
+  );
+  assert.deepEqual(tocEntries(result.document), [
+    ['#topic', 'One <picture> &amp;Two'],
+  ]);
+  const boundary = compile('toc\nh2#topic &copy#(span ;)');
+  assert.deepEqual(tocEntries(boundary.document), [['#topic', '&copy;']]);
+});
+
+test('TOC labels respect foreign content and HTML integration points', () => {
   for (const [body, expected] of [
     ['svg\n    title\n      b Bold', 'Bold'],
     ['svg\n    title\n      img(alt=Picture)', 'Picture'],
-    ['| <svg><title>Chart <span>details</span></title></svg>', 'Chart details'],
-    [
-      ':verbatim\n    <svg><text>A<![CDATA[B < C & D]]>E</text></svg>',
-      'AB < C & DE',
-    ],
-    [':verbatim\n    <math><mrow><![CDATA[1 < 2]]></mrow></math>', '1 < 2'],
-    [':verbatim\n    A<![CDATA[hidden]]><title><b>Hidden</b></title>B', 'AB'],
-    ['| <svg><title><title>Hidden</title>Visible</title></svg>', 'Visible'],
+    ['svg\n    title Chart #(span details)', 'Chart details'],
+    ['svg\n    text AB < C & DE', 'AB < C & DE'],
+    ['math\n    mrow 1 < 2', '1 < 2'],
+    ['svg\n    title\n      title Hidden\n      | Visible', 'Visible'],
   ]) {
     const {document} = compile('toc\nh2#topic\n  ' + body);
     assert.deepEqual(tocEntries(document), [['#topic', expected]], body);
-  }
-});
-
-test('equivalent raw and structured markup in an alternative gives the same TOC text', () => {
-  const label =
-    'Type <CODE class="first second" data-ex="1" enabled>sample</CODE>';
-  const raw = compile("toc\nh2#topic <img alt='" + label + "'>");
-  const mixed = compile(
-    "toc\nh2#topic <img alt='Type #(CODE.first.second(data-ex=1 enabled) sample)'>",
-  );
-  assert.deepEqual(tocEntries(raw.document), [['#topic', label]]);
-  assert.equal(mixed.html, raw.html);
-});
-
-test('compact SVG in a TOC alternative follows the final child list', () => {
-  for (const [child, path] of [
-    ['footnotes\n        n Unused', '<path />'],
-    ['yield', '<path></path>'],
-    ['//- invisible', '<path></path>'],
-  ]) {
-    const {html, document} = compile(
-      "toc\nh2#a\n  | <img src=x alt='\n  svg\n    path\n      " +
-        child +
-        "\n  | '>",
-    );
-    const label = '<svg>' + path + '</svg>';
-    assert.ok(html.includes("alt='" + label + "'"), html);
-    assert.deepEqual(tocEntries(document), [['#a', label]]);
   }
 });
 
@@ -610,7 +596,7 @@ test('direct and linked mixin insertions agree on immediate line joins', () => {
   }
 });
 
-test('TOC comment projection reads only block comment children', () => {
+test('TOC labels omit both kinds of comments', () => {
   for (const type of ['Comment', 'BlockComment']) {
     const ast = parse(lex('toc\nh2#title'));
     const comment = {type, buffer: true, val: 'kept'};
@@ -623,30 +609,24 @@ test('TOC comment projection reads only block comment children', () => {
         },
       });
     ast.nodes[1].block.nodes = [
-      {type: 'Text', val: "<img alt='L"},
+      {type: 'Text', val: 'L'},
       comment,
-      {type: 'Text', val: "R'>"},
+      {type: 'Text', val: 'R'},
     ];
     const html = render(link.resolve(ast));
     const text = type === 'BlockComment' ? 'kept child' : 'kept';
     const label = 'L<!--' + text + '-->R';
-    assert.ok(html.includes("alt='" + label + "'"));
-    assert.deepEqual(tocEntries(parseDocument(html)), [['#title', label]]);
+    assert.ok(html.includes(label));
+    assert.deepEqual(tocEntries(parseDocument(html)), [['#title', 'LR']]);
   }
 });
 
-test('footnote boundaries are invisible even inside an alternative or CDATA', () => {
+test('TOC labels omit footnote markers without changing adjacent text', () => {
   for (const [body, expected] of [
-    ["<img src=x alt='A^[n]B'>", 'AB'],
-    ['<img src=x alt=A^[n]B>', 'AB'],
-    ['<img src=x alt="\ue000^[n]&#xe001;^[n]&#xe000;">', '\ue000\ue001\ue000'],
-    [String.raw`<svg><text><\![CDATA[A^[n]B]]></text></svg>`, 'AB'],
+    ['A^[n]B', 'AB'],
+    ['\ue000^[n]\ue001^[n]\ue000', '\ue000\ue001\ue000'],
     ['&am^[n]p;', '&amp;'],
-    ["<img src=x alt='&am^[n]p;'>", '&amp;'],
-    [
-      "<img src=x alt='<!---->^[n]&lt;!--a--&gt;^[n]<!--b-->'>",
-      '<!----><!--a--><!--b-->',
-    ],
+    ['<b>^[n]</b>', '<b></b>'],
   ]) {
     const {document} = compile('toc\nh2#a ' + body + '\nfootnotes\n  n Note');
     assert.deepEqual(tocEntries(document), [['#a', expected]], body);
@@ -662,8 +642,8 @@ test('TOC labels keep text contiguous across discarded source and empty yields',
     'references\n    r /unused',
   ]) {
     for (const [before, after, expected] of [
-      ['&am', 'p;', '&'],
-      ['<em', '>Joined</em>', 'Joined'],
+      ['&am', 'p;', '&amp;'],
+      ['<em', '>Joined</em>', '<em>Joined</em>'],
     ]) {
       const result = compile(
         'toc\nh2#topic\n  | ' + before + '\n  ' + omitted + '\n  | ' + after,
@@ -738,7 +718,7 @@ test('TOC literal image alternatives and ID fallbacks retain their visible text'
     const {document, warnings} = compile(
       [
         'toc',
-        `h2#image Before &amp; #(img(alt="${literal}")) &lt;after&gt;`,
+        `h2#image Before & #(img(alt="${literal}")) <after>`,
         'h2(id="café-2")',
       ].join('\n'),
     );

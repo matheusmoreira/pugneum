@@ -550,7 +550,7 @@ describe('documented escaping', () => {
       ['\\_(value)', '_(value)'],
       ['\\`(value)', '`(value)'],
       ['\\~(value)', '~(value)'],
-      ['\\&(value)', '&(value)'],
+      ['\\&(value)', '&amp;(value)'],
       ['\\^(value)', '^(value)'],
       ['\\%(value)', '%(value)'],
       ['\\,(value)', ',(value)'],
@@ -581,7 +581,7 @@ describe('documented escaping', () => {
       pg.render('p `(\\#{name})'),
       '<p><code>#{name}</code></p>',
     );
-    assert.strictEqual(pg.render(':verbatim\n  \\#{name}'), '\\#{name}');
+    assert.strictEqual(pg.render(':text\n  \\#{name}'), '\\#{name}');
   });
 });
 
@@ -1640,7 +1640,7 @@ describe('del/ins/sup/kbd/sub shorthands', () => {
   });
 
   it('should render escaped \\&( as literal', () => {
-    assert.strictEqual(pg.render('p \\&(not ins)'), '<p>&(not ins)</p>');
+    assert.strictEqual(pg.render('p \\&(not ins)'), '<p>&amp;(not ins)</p>');
   });
 
   it('should render ^(sup) shorthand', () => {
@@ -1812,6 +1812,10 @@ describe('link shorthand', () => {
     }
     assert.equal(
       pg.render('p @(/plain <b>Explicit</b>)'),
+      '<p><a href="/plain">&lt;b&gt;Explicit&lt;/b&gt;</a></p>',
+    );
+    assert.equal(
+      pg.render('p @(/plain #(b Explicit))'),
       '<p><a href="/plain"><b>Explicit</b></a></p>',
     );
   });

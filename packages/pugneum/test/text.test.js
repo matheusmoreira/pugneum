@@ -14,19 +14,49 @@ describe('bundled literal text', () => {
         'pre\n  code\n    :text\n      <div> & *(literal) #{name}\n      "quoted"',
         {warnings: []},
       ),
-      '<pre><code>&lt;div&gt; &amp; *(literal) #{name}\n&quot;quoted&quot;</code></pre>',
+      '<pre><code>&lt;div&gt; &amp; *(literal) #{name}\n"quoted"</code></pre>',
     );
   });
 
-  test('keeps text typed through nested filters and preserves verbatim', () => {
-    assert.strictEqual(
-      pg.render(':verbatim:text:text\n  <b>&</b>', {warnings: []}),
-      '&lt;b&gt;&amp;&lt;/b&gt;',
+  test('ordinary text, inline code, and text filters have one escaping boundary', () => {
+    for (const source of [
+      '| <b>&</b>',
+      ':text\n  <b>&</b>',
+      ':text:text\n  <b>&</b>',
+    ])
+      assert.equal(pg.render(source), '&lt;b&gt;&amp;&lt;/b&gt;');
+    assert.equal(
+      pg.render('p <b> &amp; & "hi"'),
+      '<p>&lt;b&gt; &amp;amp; &amp; "hi"</p>',
     );
-    assert.strictEqual(
-      pg.render(':verbatim\n  <b>&</b>', {warnings: []}),
-      '<b>&</b>',
+    assert.equal(
+      pg.render('p `(<em> & </em>)'),
+      '<p><code>&lt;em&gt; &amp; &lt;/em&gt;</code></p>',
     );
+    assert.equal(pg.render('p #(b A & B)'), '<p><b>A &amp; B</b></p>');
+    assert.equal(
+      pg.render('doctype html\n| <!DOCTYPE html>'),
+      '<!DOCTYPE html>&lt;!DOCTYPE html&gt;',
+    );
+  });
+
+  test('HTML script and style keep their code, while foreign content and RCDATA receive literal text', () => {
+    const body = 'a < b && c > d';
+    for (const name of ['script', 'STYLE']) {
+      assert.equal(
+        pg.render(name + '.\n  ' + body),
+        '<' + name + '>' + body + '</' + name + '>',
+      );
+      assert.equal(
+        pg.render('svg\n  ' + name + '.\n    ' + body),
+        '<svg><' + name + '>a &lt; b &amp;&amp; c &gt; d</' + name + '></svg>',
+      );
+    }
+    assert.equal(
+      pg.render('title <a> & B\ntextarea </textarea>'),
+      '<title>&lt;a&gt; &amp; B</title><textarea>&lt;/textarea&gt;</textarea>',
+    );
+    assert.equal(pg.render('// <ok> &\n  <text> &'), '<!-- <ok> &<text> &-->');
   });
 
   test('loads literal files through the include pipeline', (t) => {
@@ -36,12 +66,20 @@ describe('bundled literal text', () => {
       path.join(directory, 'example.html'),
       '<b>#{name}</b>\r\n&',
     );
-    assert.strictEqual(
-      pg.render('include:verbatim:text example.html', {
-        filename: path.join(directory, 'page.pg'),
-        warnings: [],
-      }),
-      '&lt;b&gt;#{name}&lt;/b&gt;\n&amp;',
-    );
+    for (const include of ['include', 'include:text'])
+      assert.strictEqual(
+        pg.render(include + ' example.html', {
+          filename: path.join(directory, 'page.pg'),
+          warnings: [],
+        }),
+        '&lt;b&gt;#{name}&lt;/b&gt;\n&amp;',
+      );
+    for (const name of ['script', 'style'])
+      assert.equal(
+        pg.render(name + '\n  include example.html', {
+          filename: path.join(directory, 'page.pg'),
+        }),
+        '<' + name + '><b>#{name}</b>\n&</' + name + '>',
+      );
   });
 });

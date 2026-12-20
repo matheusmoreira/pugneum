@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {describe, test} = require('node:test');
 const pg = require('pugneum');
-const {createRenderer, render} = require('./helpers');
+const {createRenderer} = require('./helpers');
 
 const field = createRenderer('form-field.pg');
 const skip = createRenderer('skip-link.pg');
@@ -54,13 +54,19 @@ describe('navigation and form authoring helpers', () => {
   test('two fields and a skip target pass complete-site relationship checks', (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-form-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-    const html = render(
-      'include @pugneum-mixins/form-field.pg\ninclude @pugneum-mixins/skip-link.pg\n+skip-link\nmain#main(tabindex="-1")\n  form\n    +form-field(email Email)\n      input#email(type=email aria-describedby=email-hint)\n      block hint\n        | Your work address.\n    +form-field(message Message)\n      textarea#message(aria-describedby=message-error aria-invalid=true)\n      block error\n        | Please include a message.',
+    for (const name of ['form-field.pg', 'skip-link.pg'])
+      fs.copyFileSync(
+        path.join(__dirname, '..', name),
+        path.join(directory, '_' + name),
+      );
+    fs.writeFileSync(
+      path.join(directory, 'index.pg'),
+      'include _form-field.pg\ninclude _skip-link.pg\n+skip-link\nmain#main(tabindex="-1")\n  form\n    +form-field(email Email)\n      input#email(type=email aria-describedby=email-hint)\n      block hint\n        | Your work address.\n    +form-field(message Message)\n      textarea#message(aria-describedby=message-error aria-invalid=true)\n      block error\n        | Please include a message.',
     );
-    fs.writeFileSync(path.join(directory, 'index.pg'), ':verbatim\n  ' + html);
     const result = pg.build(
       {
         inputDirectory: directory,
+        exclude: ['_*.pg'],
         outputDirectory: path.join(directory, 'site'),
         checks: true,
       },

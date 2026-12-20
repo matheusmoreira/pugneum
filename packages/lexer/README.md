@@ -117,7 +117,7 @@ console.log(JSON.stringify(lex('div(data-foo="bar")\n  p Hello', {filename: 'my-
 ]
 ```
 
-### Token stream contract (v2)
+### Token stream contract (v3)
 
 `lex()` returns a flat array of tokens. Every token has a string `type` and a
 `loc` object containing `start`, `end`, and the supplied `filename` (or
@@ -134,7 +134,8 @@ A successful stream has these balance and termination guarantees:
 - Exactly one zero-width `eos` token terminates the array. Empty input therefore
   returns an array containing only `eos`.
 
-A `text` token carries plain or literal content. An explicit empty text line
+A `doctype` token represents the `doctype html` directive. It has no `val`.
+A `text` token carries literal characters without HTML escaping. An explicit empty text line
 keeps its empty token. An `inline-source` token carries one physical span of
 prose in its string `val`, including escapes, possible markup, and adjacent
 text. Its `loc` covers the entire span. A pipeless block keeps separate
@@ -149,7 +150,7 @@ For example, `p @[guide Read me]` produces three tokens.
 | `eos` | | 19 to 19 |
 
 Pass this array to `parse(tokens, options)` as usual. Tools that consume
-the v1 expanded tokens can call `parse.expandInline(tokens, options)` from
+expanded tokens can call `parse.expandInline(tokens, options)` from
 `pugneum-parser`. The parser reports malformed inline syntax, including
 unclosed references. Pass `options.source` to include the original lines in
 diagnostics.

@@ -1086,11 +1086,10 @@ exports[`auxiliary/blocks-in-blocks-layout.pg 1`] = `
   "type": "Block",
   "nodes": [
     {
-      "type": "Text",
+      "type": "Doctype",
       "line": 1,
       "column": 1,
-      "filename": "auxiliary/blocks-in-blocks-layout.pg",
-      "val": "<!DOCTYPE html>"
+      "filename": "auxiliary/blocks-in-blocks-layout.pg"
     },
     {
       "type": "Tag",
@@ -2846,7 +2845,7 @@ exports[`blockquote.pg 1`] = `
                   "line": 3,
                   "column": 7,
                   "filename": "blockquote.pg",
-                  "val": "Try to define yourself by what you do, and you&#8217;ll burnout every time. You are. That is enough. I rest in that."
+                  "val": "Try to define yourself by what you do, and you’ll burnout every time. You are. That is enough. I rest in that."
                 }
               ],
               "line": 2,
@@ -5688,7 +5687,7 @@ exports[`filters.stylus.pg 1`] = `
 }
 `;
 
-exports[`filters.verbatim.pg 1`] = `
+exports[`filters.text.pg 1`] = `
 {
   "type": "Block",
   "nodes": [
@@ -5706,7 +5705,7 @@ exports[`filters.verbatim.pg 1`] = `
               "nodes": [
                 {
                   "type": "Filter",
-                  "name": "verbatim",
+                  "name": "text",
                   "block": {
                     "type": "Block",
                     "nodes": [
@@ -5714,53 +5713,53 @@ exports[`filters.verbatim.pg 1`] = `
                         "type": "Text",
                         "line": 4,
                         "column": 5,
-                        "filename": "filters.verbatim.pg",
+                        "filename": "filters.text.pg",
                         "val": "filters are applied at compile time"
                       },
                       {
                         "type": "Text",
                         "line": 5,
                         "column": 1,
-                        "filename": "filters.verbatim.pg",
+                        "filename": "filters.text.pg",
                         "val": "\\n"
                       },
                       {
                         "type": "Text",
                         "line": 5,
                         "column": 5,
-                        "filename": "filters.verbatim.pg",
+                        "filename": "filters.text.pg",
                         "val": "with no #(b interpolation) at #{all}"
                       }
                     ],
                     "line": 3,
-                    "filename": "filters.verbatim.pg"
+                    "filename": "filters.text.pg"
                   },
                   "attrs": [],
                   "line": 3,
                   "column": 3,
-                  "filename": "filters.verbatim.pg"
+                  "filename": "filters.text.pg"
                 }
               ],
               "line": 2,
-              "filename": "filters.verbatim.pg"
+              "filename": "filters.text.pg"
             },
             "attrs": [],
             "line": 2,
             "column": 2,
-            "filename": "filters.verbatim.pg"
+            "filename": "filters.text.pg"
           }
         ],
         "line": 1,
-        "filename": "filters.verbatim.pg"
+        "filename": "filters.text.pg"
       },
       "attrs": [],
       "line": 1,
       "column": 1,
-      "filename": "filters.verbatim.pg"
+      "filename": "filters.text.pg"
     }
   ],
   "line": 0,
-  "filename": "filters.verbatim.pg"
+  "filename": "filters.text.pg"
 }
 `;
 
@@ -8238,21 +8237,12 @@ exports[`includes.pg 1`] = `
                     "filename": "includes.pg",
                     "path": "auxiliary/includable.js",
                     "line": 10,
-                    "column": 22
+                    "column": 13
                   },
                   "line": 10,
                   "column": 5,
                   "filename": "includes.pg",
-                  "filters": [
-                    {
-                      "type": "IncludeFilter",
-                      "name": "verbatim",
-                      "attrs": [],
-                      "line": 10,
-                      "column": 12,
-                      "filename": "includes.pg"
-                    }
-                  ]
+                  "filters": []
                 }
               ],
               "line": 9,

@@ -76,7 +76,6 @@ const expectedReleaseManifests = Object.freeze({
       'nodes.js',
     ],
     dependencies: {
-      parse5: '7.3.0',
       'pugneum-error': '^3.0.0',
       'pugneum-renderer': '^2.0.0',
       'pugneum-walker': '^3.0.0',

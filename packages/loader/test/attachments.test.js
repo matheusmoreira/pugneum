@@ -20,8 +20,7 @@ test('shared reader buffers and typed-array slices stay independent across attac
         resolve: (name) => name,
         read: () => shared,
       };
-      const input = () =>
-        parse(lex('include:verbatim a.txt\ninclude:verbatim b.txt'));
+      const input = () => parse(lex('include:text a.txt\ninclude:text b.txt'));
       for (let pass = 0; pass < 2; pass++) {
         const [a, b] = load(input(), {...options}).nodes.map(
           (node) => node.file,
@@ -50,7 +49,7 @@ test('mutating one lazy raw attachment cannot alter cached source for later load
   };
   const run = (source, settings = options) =>
     load(parse(lex(source, settings)), {...settings}).nodes[0].file;
-  const first = run('include:verbatim payload.txt');
+  const first = run('include:text payload.txt');
   first.raw[0] = 88;
   assert.equal(first.str, 'Xirst');
   const warm = run('include payload.txt');

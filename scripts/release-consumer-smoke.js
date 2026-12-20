@@ -476,7 +476,9 @@ function smokeLinker() {
     'p See @[site the site]',
     'references',
     '  site https://example.test/',
-    'h2#heading <a id="body-link" href="/more">Heading &amp; detail</a><svg><title><b>!</b></title></svg>',
+    'h2#heading',
+    '  a#body-link(href="/more") Heading & detail',
+    '  svg: title: b !',
     'toc',
     'p Note^[note]',
     'footnotes',
@@ -507,7 +509,7 @@ function smokeLinker() {
     )
       labels.push(node.block.nodes.map((child) => child.val).join(''));
   });
-  assert.deepEqual(labels, ['Heading &amp; detail!']);
+  assert.deepEqual(labels, ['Heading & detail!']);
   assert.ok(
     options.warnings.some(
       (warning) => warning.code === 'PUGNEUM:IMG_WITHOUT_ALT',
@@ -550,10 +552,15 @@ function smokeFilterer() {
     attrs: [],
     block: block([text('<hello>')]),
   });
-  const ast = filter(block([invocation('text'), invocation('verbatim')]));
+  const ast = filter(block([invocation('text'), invocation('custom')]), {
+    custom: {type: 'html', filter: (input) => input},
+  });
   assert.deepEqual(
-    ast.nodes.map((node) => node.val),
-    ['&lt;hello&gt;', '<hello>'],
+    ast.nodes.map(({type, val}) => [type, val]),
+    [
+      ['Text', '<hello>'],
+      ['Html', '<hello>'],
+    ],
   );
 
   const includeAst = block([

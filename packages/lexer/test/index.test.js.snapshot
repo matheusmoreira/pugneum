@@ -3252,7 +3252,7 @@ exports[`attrs.unescaped.pg 1`] = `
 exports[`auxiliary/blocks-in-blocks-layout.pg 1`] = `
 [
   {
-    "type": "text",
+    "type": "doctype",
     "loc": {
       "start": {
         "line": 1,
@@ -3263,8 +3263,7 @@ exports[`auxiliary/blocks-in-blocks-layout.pg 1`] = `
         "line": 1,
         "column": 13
       }
-    },
-    "val": "<!DOCTYPE html>"
+    }
   },
   {
     "type": "newline",
@@ -7325,10 +7324,10 @@ exports[`blockquote.pg 1`] = `
       "filename": "blockquote.pg",
       "end": {
         "line": 3,
-        "column": 123
+        "column": 117
       }
     },
-    "val": "Try to define yourself by what you do, and you&#8217;ll burnout every time. You are. That is enough. I rest in that."
+    "val": "Try to define yourself by what you do, and you’ll burnout every time. You are. That is enough. I rest in that."
   },
   {
     "type": "outdent",
@@ -14426,7 +14425,7 @@ exports[`filters.stylus.pg 1`] = `
 ]
 `;
 
-exports[`filters.verbatim.pg 1`] = `
+exports[`filters.text.pg 1`] = `
 [
   {
     "type": "tag",
@@ -14435,7 +14434,7 @@ exports[`filters.verbatim.pg 1`] = `
         "line": 1,
         "column": 1
       },
-      "filename": "filters.verbatim.pg",
+      "filename": "filters.text.pg",
       "end": {
         "line": 1,
         "column": 5
@@ -14450,7 +14449,7 @@ exports[`filters.verbatim.pg 1`] = `
         "line": 2,
         "column": 1
       },
-      "filename": "filters.verbatim.pg",
+      "filename": "filters.text.pg",
       "end": {
         "line": 2,
         "column": 2
@@ -14465,7 +14464,7 @@ exports[`filters.verbatim.pg 1`] = `
         "line": 2,
         "column": 2
       },
-      "filename": "filters.verbatim.pg",
+      "filename": "filters.text.pg",
       "end": {
         "line": 2,
         "column": 5
@@ -14480,7 +14479,7 @@ exports[`filters.verbatim.pg 1`] = `
         "line": 3,
         "column": 1
       },
-      "filename": "filters.verbatim.pg",
+      "filename": "filters.text.pg",
       "end": {
         "line": 3,
         "column": 3
@@ -14495,25 +14494,25 @@ exports[`filters.verbatim.pg 1`] = `
         "line": 3,
         "column": 3
       },
-      "filename": "filters.verbatim.pg",
+      "filename": "filters.text.pg",
       "end": {
         "line": 3,
-        "column": 12
+        "column": 8
       }
     },
-    "val": "verbatim"
+    "val": "text"
   },
   {
     "type": "start-pipeless-text",
     "loc": {
       "start": {
         "line": 3,
-        "column": 12
+        "column": 8
       },
-      "filename": "filters.verbatim.pg",
+      "filename": "filters.text.pg",
       "end": {
         "line": 3,
-        "column": 12
+        "column": 8
       }
     }
   },
@@ -14524,7 +14523,7 @@ exports[`filters.verbatim.pg 1`] = `
         "line": 4,
         "column": 5
       },
-      "filename": "filters.verbatim.pg",
+      "filename": "filters.text.pg",
       "end": {
         "line": 4,
         "column": 40
@@ -14539,7 +14538,7 @@ exports[`filters.verbatim.pg 1`] = `
         "line": 5,
         "column": 1
       },
-      "filename": "filters.verbatim.pg",
+      "filename": "filters.text.pg",
       "end": {
         "line": 5,
         "column": 5
@@ -14553,7 +14552,7 @@ exports[`filters.verbatim.pg 1`] = `
         "line": 5,
         "column": 5
       },
-      "filename": "filters.verbatim.pg",
+      "filename": "filters.text.pg",
       "end": {
         "line": 5,
         "column": 41
@@ -14568,7 +14567,7 @@ exports[`filters.verbatim.pg 1`] = `
         "line": 6,
         "column": 1
       },
-      "filename": "filters.verbatim.pg",
+      "filename": "filters.text.pg",
       "end": {
         "line": 6,
         "column": 1
@@ -14582,7 +14581,7 @@ exports[`filters.verbatim.pg 1`] = `
         "line": 6,
         "column": 1
       },
-      "filename": "filters.verbatim.pg",
+      "filename": "filters.text.pg",
       "end": {
         "line": 6,
         "column": 1
@@ -14596,7 +14595,7 @@ exports[`filters.verbatim.pg 1`] = `
         "line": 6,
         "column": 1
       },
-      "filename": "filters.verbatim.pg",
+      "filename": "filters.text.pg",
       "end": {
         "line": 6,
         "column": 1
@@ -14610,7 +14609,7 @@ exports[`filters.verbatim.pg 1`] = `
         "line": 6,
         "column": 1
       },
-      "filename": "filters.verbatim.pg",
+      "filename": "filters.text.pg",
       "end": {
         "line": 6,
         "column": 1
@@ -21535,31 +21534,16 @@ exports[`includes.pg 1`] = `
     }
   },
   {
-    "type": "filter",
-    "loc": {
-      "start": {
-        "line": 10,
-        "column": 12
-      },
-      "filename": "includes.pg",
-      "end": {
-        "line": 10,
-        "column": 21
-      }
-    },
-    "val": "verbatim"
-  },
-  {
     "type": "path",
     "loc": {
       "start": {
         "line": 10,
-        "column": 22
+        "column": 13
       },
       "filename": "includes.pg",
       "end": {
         "line": 10,
-        "column": 45
+        "column": 36
       }
     },
     "val": "auxiliary/includable.js"

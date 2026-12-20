@@ -130,7 +130,7 @@
     "filters.markdown.pg",
     "filters.nested.pg",
     "filters.stylus.pg",
-    "filters.verbatim.pg",
+    "filters.text.pg",
     "fixtures/empty.pg",
     "footnotes.pg",
     "mixin-variables.pg",

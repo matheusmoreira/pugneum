@@ -46,13 +46,17 @@ If any filter fails, discard the tree and start again from source.
 A filter descriptor has a `type` and a synchronous `filter(input, attrs, context)`
 method. Return a string. Use `text` for literal text or `html` for trusted
 markup. Filter results never enter the parser. A block contains literal text
-or nested filters. A `text` result is escaped exactly once on the way into an
-HTML filter or the document. An `html` result stays raw until a later filter
-explicitly treats it as text. HTML filters can use
+or nested filters. A `text` result is escaped exactly once when it enters
+an HTML filter. An `html` result stays raw unless an outer `text` filter
+turns it back into literal text. HTML filters can use
 `require('pugneum-filterer/escape-text')` to escape literal content.
 
-The supplied `filters` object takes precedence over the built-ins `text`
-and `verbatim` and installed `pugneum-filter-<name>` packages.
+The outermost result becomes a `Text` or `Html` node with the returned
+string as `val`. The renderer escapes `Text` in ordinary HTML text positions
+and preserves `Html` as markup.
+
+The supplied `filters` object takes precedence over the bundled `text`
+filter and installed `pugneum-filter-<name>` packages.
 `options.filterOptions[name]` overrides inline attributes. The compiler
 sets `attrs.filename` to the input file. The read-only `context.invocation`
 points to the filter in the template. `context.body`, when available,

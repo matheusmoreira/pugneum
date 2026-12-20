@@ -179,7 +179,7 @@ failure it throws an `ASTValidationError` with `code === 'INVALID_AST'` plus
 `kind` and `path` fields identifying the violated contract.
 
 The validator recognizes schema version `walk.AST_SCHEMA_VERSION` (currently
-`2`). The walker's default limit of `512` structural edges
+`3`). The walker's default limit of `512` structural edges
 (`walk.MAX_AST_DEPTH`) is independent of the parser's 256-expression limit.
 Blocks and text leaves also count toward the walker's depth. A deeply nested
 document can parse successfully and exceed the limit during traversal.
@@ -240,12 +240,10 @@ options untouched.
 If a hook fails, earlier changes may already be visible. Discard the tree
 and parse the source again before another walk.
 
-The `Tag.name` field must begin with an ASCII
-letter. Internal characters may be ASCII letters, digits, underscores, hyphens,
-or colons, including separator runs such as `custom--card`, `svg::title`, and
-`x:-y`. A multi-character name must end with an ASCII letter, digit, or
-underscore. The lexer and the walker apply the same markup-name rules to
-templates and programmatically constructed trees.
+A `Tag.name` must start with an ASCII letter. Dots, Unicode characters and
+trailing hyphens are valid in a decoded name. Whitespace, NUL, `/` and `>`
+are forbidden. `Doctype` has no required fields beyond its type. `Text` and
+`Html` are leaves with a string `val`. The latter carries trusted filter markup.
 
 ```js
 var assert = require('node:assert/strict');

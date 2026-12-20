@@ -28,10 +28,10 @@ its own line numbers under the original filename. To use the same text for
 both, provide the edited bytes through `read`. For binary input, use `raw`
 directly.
 
-For `Include` and `Extends` (pugneum source files, as opposed to `RawInclude`,
-which is verbatim text) it also lexes and parses the file and recursively loads
-*its* dependencies, attaching the result as `file.ast`. `RawInclude` targets are
-read but never lexed/parsed, so they have no `file.ast`.
+For `Include` and `Extends` the loader lexes and parses the file, loads its
+dependencies and attaches the result as `file.ast`. A `RawInclude` supplies
+file contents without parsing. Unfiltered contents become literal text when
+the linker assembles the document.
 
 ## Installation
 

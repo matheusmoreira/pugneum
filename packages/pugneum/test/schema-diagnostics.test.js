@@ -13,10 +13,15 @@ const pg = require('../');
 test('chained include diagnostics identify the actual filter input', () => {
   const filename = '/virtual/page.pg';
   const read = () => 'A & B ||| C';
-  for (const chain of ['table', 'table:verbatim', 'table:text']) {
+  for (const chain of ['table', 'table:identity', 'table:text']) {
     const changed = chain === 'table:text';
     assert.throws(
-      () => pg.render('include:' + chain + ' rows.txt', {filename, read}),
+      () =>
+        pg.render('include:' + chain + ' rows.txt', {
+          filename,
+          read,
+          filters: {identity: {type: 'html', filter: (text) => text}},
+        }),
       {
         code: 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT',
         filename: changed

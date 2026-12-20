@@ -1252,7 +1252,7 @@ class Lexer {
     if (!match || !linePaddingRe.test(this.input.slice(match[0].length)))
       return;
     this.consume(match[0].length);
-    this.emitToken('text', match[0].length, '<!DOCTYPE html>');
+    this.emitToken('doctype', match[0].length);
     this.consumeEndOfLinePadding();
     return true;
   }

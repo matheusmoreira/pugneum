@@ -3,7 +3,7 @@
 // Characterization tests pinning the documented behavior of the mixin
 // library on edge-case / author-mistake input. These mixins are pure
 // structure (no runtime), so the behaviors below are inherent language
-// properties — raw text output, optional trailing arguments, whitespace
+// properties — literal text output, optional trailing arguments, whitespace
 // argument splitting, and presence-based `given`. The tests exist so the
 // chosen behavior is intentional and any future change is deliberate. See
 // the "Notes" section of README.md.
@@ -19,28 +19,25 @@ var renderFigure = createRenderer('figure.pg');
 var renderFileSystem = createRenderer('file-system.pg');
 var renderQuote = createRenderer('quote.pg');
 
-describe('mixin text arguments are emitted raw (not HTML-escaped)', () => {
-  test('+file name with markup characters passes through verbatim', () => {
+describe('mixin text arguments render as literal text', () => {
+  test('+file name with markup characters renders as text', () => {
     var input = "+file('a<b>.js')";
     var html = renderFileSystem(input);
-    assert.ok(html.includes('<code>a<b>.js</code>'));
-    assert.ok(!html.includes('&lt;'));
+    assert.ok(html.includes('<code>a&lt;b&gt;.js</code>'));
   });
 
-  test('+details summary with markup characters passes through verbatim', () => {
+  test('+details summary with markup characters renders as text', () => {
     var input = "+details('a < b & c')\n  p x";
     var html = renderDetails(input);
-    assert.ok(html.includes('<summary>a < b & c</summary>'));
-    assert.ok(!html.includes('&lt;'));
-    assert.ok(!html.includes('&amp;'));
+    assert.ok(html.includes('<summary>a &lt; b &amp; c</summary>'));
   });
 
-  test('+code content with angle brackets and ampersands passes through verbatim', () => {
+  test('+code content with angle brackets and ampersands renders as text', () => {
     var input = '+code\n  | if (a < b && c > d) {}';
     var html = renderCode(input);
-    assert.ok(html.includes('<code>if (a < b && c > d) {}</code>'));
-    assert.ok(!html.includes('&lt;'));
-    assert.ok(!html.includes('&amp;'));
+    assert.ok(
+      html.includes('<code>if (a &lt; b &amp;&amp; c &gt; d) {}</code>'),
+    );
   });
 
   test('name is substituted single-pass: a nested #{...} stays literal', () => {

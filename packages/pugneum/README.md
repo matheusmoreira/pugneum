@@ -56,7 +56,7 @@ That code compiles to:
 
 > The HTML output blocks throughout this document are indented and wrapped for
 > readability. Pugneum does not add indentation or whitespace between elements,
-> but it preserves newlines that are part of authored text, raw includes, and
+> but it preserves newlines that are part of authored text, included files, and
 > filter output. The tags, attributes, escaping, and ordering shown are exact;
 > presentation-only indentation and wrapping are not byte-for-byte.
 
@@ -70,6 +70,15 @@ In `p Hello` the first space starts the text. A tab in place of that space
 is an error. A tab immediately after it is part of the text.
 
 ## Text
+
+Write the characters you want to display. For example, `p A & B < C`
+produces `<p>A &amp; B &lt; C</p>`. Writing `&amp;` in the template displays
+the five characters `&amp;`. Use Unicode directly for symbols such as © and →.
+
+Ordinary text, inline code, link labels, mixin arguments in text positions
+and included text files all follow this rule. Use `p #(b Hello)` for a bold
+element. Writing `p <b>Hello</b>` displays the angle brackets and tags.
+The built-in `:verbatim` filter has been removed.
 
 ### Piped text
 
@@ -126,6 +135,11 @@ if (foo) {
 Use a `script` without the dot to compile child markup, includes, or mixins,
 such as an HTML template stored in a script element. Attributes on `script.`
 still support the ordinary attribute syntax, including mixin variables.
+
+Text directly inside HTML `script` and `style` elements passes through as code.
+Use `include` for an external script or stylesheet, or `:text` to disable
+inline syntax in a style block. The browser still recognizes the closing tag
+of the enclosing element in these bodies.
 
 ## Inline tag shorthand
 
@@ -364,8 +378,8 @@ and document checks run after all pages compile successfully.
 
 Document checks cover local `href`, `src`, `poster`, and image/source `srcset`
 URLs, HTML fragment targets, explicit form labels, `aria-labelledby`, and
-`aria-describedby`. Raw HTML and HTML-producing filters participate. Copied HTML
-is checked too. Only the staged pages, feeds, and declared assets are available as
+`aria-describedby`. The checker reads the complete output, including HTML from
+filters and copied HTML files. Only the staged pages, feeds, and declared assets are available as
 link targets; old or hand-added output files cannot satisfy links. Directory URLs
 resolve to `index.html`; custom host rewrites are not inferred. Remote URLs are never fetched,
 and CSS/JavaScript contents are not crawled. The checker and feed reader use
@@ -540,7 +554,7 @@ Put other punctuation in the label. For example, this link displays `List<T>`.
 references
   lista-2 /tipos
 
-p @[lista-2 List&lt;T&gt;]
+p @[lista-2 List<T>]
 ```
 
 ```html
@@ -851,6 +865,13 @@ Avoid using the URL-encoded spelling of a heading ID as a separate target
 on the same page. For example, a link to `#café` can land on an element
 with `id="caf%C3%A9"` before the browser tries `id="café"`.
 
+The TOC reads the heading's text, including text filters and image alternatives.
+A `br` contributes a space. Footnote markers and stored content are omitted.
+An empty label falls back to the ID. An HTML filter contributing to a label
+raises `PUGNEUM:HTML_FILTER_IN_TOC` at the filter. Use a structured element
+such as `span Beta` there. HTML filters still work in unlisted headings and
+on pages without a TOC.
+
 Headings inside HTML `template`, `script`, `style`, `title`, and `textarea`
 elements are excluded from the page's heading list. A `toc` inside an HTML
 `template` still uses that page-wide list; it does not build a separate table
@@ -929,10 +950,11 @@ html
     h1 My Page
 ```
 
-Included `.pg` files are parsed as pugneum.
-Non-`.pg` files are included as raw text.
-Textual raw includes normalize LF, CRLF, and CR line endings to LF before
-insertion or non-binary filtering; binary include filters receive exact bytes.
+An unfiltered `.pg` file is a Pugneum template. Other files supply literal
+text. For example, `include example.html` displays the source of that file.
+To compose a page from elements, put them in a `.pg` file and include it.
+Text input normalizes LF, CRLF and CR line endings to LF. Binary include
+filters receive the original bytes.
 
 An included Pugneum template can use `yield` to choose where a block supplied
 by the caller is inserted:
@@ -952,22 +974,22 @@ Supplying a block to a template with no `yield` is an error. If the included
 template has several `yield` sites, each receives an independent copy of the
 caller block.
 
-Include with a filter to transform the content:
+To embed a stylesheet, include it directly inside `style`.
 
 ```pugneum
 head
   style
-    include:verbatim styles.css
+    include styles.css
 ```
 
 Include filters may have only `text` or `html` output types and must return a
 string. Chained include filters such as `include:outer:inner file.txt` run from
 right to left. If the innermost descriptor declares `binary: true`, it receives
 the exact file `Buffer`; every outer filter receives the preceding string
-result. Filter result types are preserved at every edge: `text` is escaped once
-when it crosses into `html` output or reaches the document, while
-`html` stays raw unless a later `text` filter promises literal text. Repeated
-`text` stages do not double-escape. Block filters follow the same rules.
+result. Text passes unchanged between `text` filters. It is escaped when
+it enters an `html` filter or when the renderer writes ordinary HTML text.
+An `html` result supplies trusted markup unless an outer `text` filter
+converts it to literal text. Block filters follow the same rules.
 
 Paths starting with `/` are resolved from `basedir`.
 Relative paths resolve from the including file's directory. They must remain
@@ -1011,8 +1033,7 @@ Apply a filter with `:filtername`:
   }
 ```
 
-`:text` and `:verbatim` are bundled with Pugneum. The other filters in this table are
-optional packages:
+Pugneum includes `:text`. The other filters are optional packages.
 
 | Filter | Availability | Description |
 |---|---|---|
@@ -1020,8 +1041,7 @@ optional packages:
 | `:prismjs` | `pugneum-filter-prismjs` | Syntax highlighting via Prism |
 | `:code` | `pugneum-filter-code` | Complete code blocks, source excerpts, captions, and highlighted lines |
 | `:table` | `pugneum-filter-table` | Pipe-delimited table syntax |
-| `:verbatim` | bundled | Pass-through, no transformation |
-| `:text` | bundled | Literal text with automatic HTML escaping |
+| `:text` | bundled | Literal text without inline syntax |
 
 Use `:text` for literal HTML, shell, or template examples:
 
@@ -1033,9 +1053,8 @@ pre
 ```
 
 This displays the authored characters as text. Inline shorthands and mixin
-interpolation remain literal. `include:text example.html` displays the contents
-of a file through the same escaping boundary. Text is escaped once when it
-reaches HTML output; `:verbatim` continues to emit raw HTML.
+interpolation remain literal. Both `include example.html` and
+`include:text example.html` display the file's source in ordinary text.
 
 Install the optional filter packages you use, for example:
 

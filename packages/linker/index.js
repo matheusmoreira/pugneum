@@ -1,13 +1,7 @@
-const {Tokenizer, TokenizerMode} = require('parse5');
 const {
   asciiLowerCase,
-  childNamespaceMode,
-  compactSvg,
-  emitAttributes,
   hasFootnoteContent,
-  htmlVoid,
   isFootnoteSeparator,
-  sanitizeCommentContent,
 } = require('pugneum-renderer/markup');
 const {validated: walk, validate, MAX_AST_DEPTH} = require('pugneum-walker');
 const makeError = require('pugneum-error');
@@ -18,7 +12,6 @@ const nodes = require('./nodes');
 const {resolveRetainedInterpolation, variableFrom} = require('./mixin-slots');
 const mixinEnvironment = Symbol.for('pugneum.mixinEnvironment');
 const referenceImageAltOmitted = Symbol.for('pugneum.referenceImageAltOmitted');
-const literalText = Symbol.for('pugneum.literalText');
 
 const error = diagnostics.error;
 const warn = diagnostics.warn;
@@ -665,14 +658,8 @@ function resolveToc(ast, sources, reachableFootnotes, pendingLabels) {
     headings.length > 0,
   );
   for (const heading of headings) {
-    const body = heading.node.block;
     heading.text =
-      (body &&
-        extractTocText(
-          headingMarkup(body, heading.context, reachableFootnotes.length > 0),
-          heading.context,
-        )) ||
-      heading.id;
+      extractText(heading.node.block, heading.context, sources) || heading.id;
   }
 
   const replacements = new Map();
@@ -701,13 +688,6 @@ function resolveToc(ast, sources, reachableFootnotes, pendingLabels) {
   );
 }
 
-function escapeText(value) {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
 // A parser-produced footnote body can be reused as a heading or image
 // label. Decide which lines survive only after projecting their children.
 function scheduleBlock(node, parent, pending, chunks) {
@@ -725,7 +705,7 @@ function scheduleBlock(node, parent, pending, chunks) {
 
 function finishProjectedLine(chunks, segment) {
   const parts = chunks.splice(segment.start);
-  if (parts.some((part) => part === null || hasFootnoteContent(part))) {
+  if (parts.some(hasFootnoteContent)) {
     if (segment.wroteContent) chunks.push(' ');
     for (const part of parts) chunks.push(part);
     segment.wroteContent = true;
@@ -733,9 +713,9 @@ function finishProjectedLine(chunks, segment) {
   segment.start = chunks.length;
 }
 
-function extractText(body) {
+function extractText(body, heading, sources) {
   const chunks = [];
-  const pending = [{node: body, parent: htmlContext}];
+  const pending = [{node: body, parent: heading || htmlContext}];
   while (pending.length > 0) {
     const entry = pending.pop();
     if (entry.segment) {
@@ -744,15 +724,25 @@ function extractText(body) {
     }
     const {node, parent} = entry;
     const context = elementContext(node, parent);
-    if (node.type === 'BlockComment' || node.type === 'FootnoteRef') continue;
-    if (node.type === 'Text') {
-      // Generated literal text retains its display value across an HTML-to-
-      // attribute projection. Ordinary authored text stays literal here. A
-      // later edit to Text.val supersedes the retained display value.
-      const literal = node[literalText];
-      chunks.push(
-        literal && literal.html === node.val ? literal.text : node.val,
+    if (heading && !context.live) continue;
+    if (node.type === 'Html' && heading)
+      error(
+        'HTML_FILTER_IN_TOC',
+        'Cannot derive a TOC label from an HTML filter. Use text or structured tags in this heading.',
+        node,
+        sources,
       );
+    if (node.type === 'Text' || node.type === 'Html') {
+      chunks.push(node.val);
+      continue;
+    }
+    if (
+      heading &&
+      node.type === 'Tag' &&
+      context.namespace === 'html' &&
+      context.name === 'br'
+    ) {
+      chunks.push(' ');
       continue;
     }
     if (isHtmlImage(node, context)) {
@@ -775,175 +765,6 @@ function extractText(body) {
     }
   }
   return chunks.join('');
-}
-
-function extractTocText(chunks, context) {
-  if (!chunks.includes(null))
-    return escapeText(headingText(chunks.join(''), context));
-
-  // A marker interrupts an entity without opening or closing HTML syntax,
-  // even inside an unquoted alternative. Tokenize with two private-use
-  // characters that have identical HTML behavior. Only the generated
-  // positions change, so literal and entity-encoded copies survive.
-  function project(marker) {
-    return headingText(
-      chunks.map((chunk) => chunk ?? marker).join(''),
-      context,
-    );
-  }
-  let text = project('\ue000');
-  if (text.includes('\ue000')) {
-    const alternate = project('\ue001');
-    text = text.replaceAll('\ue000', (match, offset) =>
-      alternate[offset] === '\ue001' ? '' : match,
-    );
-  }
-  return escapeText(text);
-}
-
-// Tokenize the heading as one stream. The tokenizer needs the namespace at
-// each start tag, before it decides whether a title contains text or markup.
-// Keep the same element contexts as the rest of the linker, including foreign
-// br and img elements, rather than applying HTML tree repair to the AST.
-function headingText(markup, inheritedContext) {
-  let text = '';
-  const contexts = [inheritedContext];
-  function characters(token) {
-    if (contexts.at(-1).childrenLive) text += token.chars;
-  }
-  function updateNamespace() {
-    const mode = childNamespaceMode(contexts.at(-1));
-    tokenizer.inForeignNode = mode !== 'html' && mode !== 'math-text';
-  }
-  const tokenizer = new Tokenizer(
-    {},
-    {
-      onCharacter: characters,
-      onWhitespaceCharacter: characters,
-      onNullCharacter() {
-        if (tokenizer.inForeignNode) characters({chars: '\uFFFD'});
-      },
-      onComment() {},
-      onDoctype() {},
-      onEof() {},
-      onStartTag({tagName: name, attrs, selfClosing}) {
-        const node = {
-          type: 'Tag',
-          name,
-          attrs: attrs.map(({name, value}) => ({name, val: value})),
-        };
-        const context = elementContext(node, contexts.at(-1));
-        if (context.namespace === 'html') {
-          if (context.live) {
-            if (name === 'br') text += ' ';
-            if (name === 'img')
-              text += attrs.find((a) => a.name === 'alt')?.value || '';
-          }
-          if (htmlVoid.has(name)) return;
-          if (name === 'title' || name === 'textarea')
-            tokenizer.state = TokenizerMode.RCDATA;
-          else if (name === 'script')
-            tokenizer.state = TokenizerMode.SCRIPT_DATA;
-          else if (
-            ['style', 'xmp', 'iframe', 'noembed', 'noframes'].includes(name)
-          )
-            tokenizer.state = TokenizerMode.RAWTEXT;
-          else if (name === 'plaintext')
-            tokenizer.state = TokenizerMode.PLAINTEXT;
-        } else if (selfClosing) return;
-        contexts.push(context);
-        updateNamespace();
-      },
-      onEndTag({tagName}) {
-        const index = contexts.findLastIndex(
-          (context) => context.name === tagName,
-        );
-        if (index > 0) {
-          contexts.length = index;
-          updateNamespace();
-        }
-      },
-    },
-  );
-  tokenizer.write(markup, true);
-  return text;
-}
-
-// Raw markup may leave the tokenizer inside a quoted attribute when a
-// structured element starts. Preserve the original tag spelling and every
-// attribute, including class coalescing and boolean attributes.
-function headingMarkup(body, inheritedContext, hasFootnotes) {
-  const chunks = [];
-  const write = (value) => chunks.push(value);
-  const pending = [{node: body, parent: inheritedContext}];
-  while (pending.length) {
-    const entry = pending.pop();
-    if (entry.close) {
-      write(entry.close);
-      continue;
-    }
-    if (entry.segment) {
-      finishProjectedLine(chunks, entry.segment);
-      continue;
-    }
-    if (entry.comment !== undefined) {
-      const value = chunks.splice(entry.comment).join('');
-      write('<!--' + sanitizeCommentContent(value) + '-->');
-      continue;
-    }
-    const {node, parent} = entry;
-    if (node.type === 'Comment' || node.type === 'BlockComment') {
-      if (node.buffer) {
-        pending.push({comment: chunks.length});
-        write(node.val || '');
-        if (node.type === 'BlockComment' && node.block)
-          pending.push({node: node.block, parent});
-      }
-      continue;
-    }
-    if (node.type === 'Text') {
-      write(node.val);
-      continue;
-    }
-    if (node.type === 'Block' || node.type === 'NamedBlock') {
-      scheduleBlock(node, parent, pending, chunks);
-      continue;
-    }
-    const name = staticElementName(node);
-    if (name !== null) {
-      const context = elementContext(node, parent);
-      write('<' + node.name);
-      emitAttributes(node.attrs || [], write);
-      if (context.namespace === 'html' && htmlVoid.has(name)) {
-        write('>');
-        continue;
-      }
-      if (
-        context.namespace === 'svg' &&
-        (node.selfClosing || compactSvg.has(name)) &&
-        (!node.block ||
-          (node.block.type === 'Block' &&
-            node.block.nodes.every(
-              (child) => child.type === 'Footnotes' && !hasFootnotes,
-            )))
-      ) {
-        write(' />');
-        continue;
-      }
-      write('>');
-      pending.push({close: '</' + node.name + '>'});
-      if (node.block) pending.push({node: node.block, parent: context});
-    } else if (
-      node.type === 'ReferenceLink' ||
-      node.type === 'ReferenceImage'
-    ) {
-      pending.push({node: node.block, parent});
-    } else if (hasLabelContent(node, hasFootnotes)) {
-      // Rendered markers whose text is omitted still separate HTML tokens.
-      write(null);
-    }
-  }
-  return chunks;
 }
 
 function buildTocNav(headings, tocNode) {

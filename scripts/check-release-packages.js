@@ -444,8 +444,8 @@ function scenarios(tarballs) {
     {
       name: 'linker-minimum',
       smoke: 'linker',
+      absent: ['parse5', 'htmlparser2'],
       dependencies: {
-        parse5: '7.3.0',
         'pugneum-error': localSpec(tarballs, 'pugneum-error'),
         'pugneum-lexer': localSpec(tarballs, 'pugneum-lexer'),
         'pugneum-linker': localSpec(tarballs, 'pugneum-linker'),
@@ -454,7 +454,6 @@ function scenarios(tarballs) {
         'pugneum-walker': localSpec(tarballs, 'pugneum-walker'),
       },
       resolutions: [
-        resolution('pugneum-linker', 'parse5', '7.3.0'),
         localResolution('pugneum-linker', 'pugneum-error'),
         localResolution('pugneum-linker', 'pugneum-renderer'),
         localResolution('pugneum-linker', 'pugneum-walker'),
@@ -598,7 +597,6 @@ function scenarios(tarballs) {
         resolution('pugneum-filter-prismjs', 'prism-minmaxed', '1.0.0'),
         resolution('pugneum', 'parse5', '7.3.0'),
         resolution('pugneum-feed', 'parse5', '7.3.0'),
-        resolution('pugneum-linker', 'parse5', '7.3.0'),
       ],
     },
     {

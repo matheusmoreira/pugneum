@@ -1,5 +1,9 @@
-// Templates may contain raw HTML. Escape attribute values and keep comments
-// well formed. The walker validates tag names and attribute shapes before render.
+function escapeText(value) {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 function escapeAttrValue(str) {
   return str.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
@@ -130,10 +134,10 @@ function emitAttributes(attrs, write) {
 
 module.exports = {
   asciiLowerCase,
-  childNamespaceMode,
   compactSvg,
   elementNamespace,
   emitAttributes,
+  escapeText,
   hasFootnoteContent,
   htmlVoid,
   isFootnoteSeparator,

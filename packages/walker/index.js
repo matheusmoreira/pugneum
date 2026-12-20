@@ -1,4 +1,4 @@
-const AST_SCHEMA_VERSION = 2;
+const AST_SCHEMA_VERSION = 3;
 const activeParentSeeds = new WeakMap();
 const collectValidatedObjects = Symbol('collectValidatedObjects');
 const validateDependencyASTs = Symbol('validateDependencyASTs');
@@ -11,12 +11,14 @@ const knownNodeTypes = new Set([
   'Block',
   'BlockComment',
   'Comment',
+  'Doctype',
   'Extends',
   'FileReference',
   'Filter',
   'FootnoteRef',
   'Footnotes',
   'Given',
+  'Html',
   'Include',
   'IncludeFilter',
   'Mixin',
@@ -217,6 +219,8 @@ function walkNode(ast, context, attachment) {
       case 'Given':
         walkRequiredChild(ast, 'block', 'Block', context);
         break;
+      case 'Doctype':
+      case 'Html':
       case 'Toc':
       case 'References':
       case 'Comment':
@@ -946,6 +950,9 @@ function validateNodeShape(node, type, path, state) {
       expectString(node, 'name', path, state);
       addNode(node, 'block', path, children, state, 'Block');
       break;
+    case 'Html':
+      expectString(node, 'val', path, state);
+      break;
     case 'Text':
       expectString(node, 'val', path, state);
       expectOptionalBoolean(node, 'isFootnoteSeparator', path, state);
@@ -996,6 +1003,7 @@ function validateNodeShape(node, type, path, state) {
       }
       break;
     }
+    case 'Doctype':
     case 'MixinBlock':
     case 'Toc':
     case 'YieldBlock':

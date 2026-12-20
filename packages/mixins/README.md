@@ -209,16 +209,10 @@ or add alert roles. Use ordinary `fieldset` and `legend` for groups of controls.
 These mixins follow pugneum's core model: the template author
 is the HTML author. A few consequences are worth calling out.
 
-**Text arguments and slot text are emitted raw.** The `name`
-in `+file`/`+directory`, a scalar `summary` in `+details`, the code
-fed to `+code`, and any text in breadcrumb, quote, or citation slots are
-written to the output verbatim — `<`, `>` and `&` are not
-escaped. (Attribute values such as `href`/`cite`/`class` *are*
-escaped.) If a value may contain HTML metacharacters or is not
-fully trusted, pre-escape it or pass it through an escaping
-filter (`+code` content is typically produced by
-`:prismjs`/`:highlight.js`, which escape). Do not feed
-untrusted data straight into these text positions.
+**Text arguments and slot text are literal.** A file name such as
+`+file('a<b>.js')` displays as `a<b>.js`. The renderer escapes `<`, `>` and
+`&` in ordinary text. Write those characters directly. Use Pugneum tags in
+a slot to create elements. Code highlighting filters produce their own HTML.
 
 **Multi-word arguments must be quoted.** An unquoted argument
 list splits on whitespace, so `+details(System Requirements)`

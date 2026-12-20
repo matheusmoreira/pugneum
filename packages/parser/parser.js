@@ -1,7 +1,6 @@
 'use strict';
 
 const error = require('pugneum-error');
-const literalText = Symbol.for('pugneum.literalText');
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
 );
@@ -51,15 +50,8 @@ class Parser {
   }
 
   textNode(tok, val) {
-    const node = {
-      type: 'Text',
-      line: tok.loc.start.line,
-      column: tok.loc.start.column,
-      filename: this.filename,
-      val: val !== undefined ? val : tok.val,
-    };
-    const literal = Object.getOwnPropertyDescriptor(tok, literalText);
-    if (literal) Object.defineProperty(node, literalText, literal);
+    const node = this.node('Text', tok);
+    node.val = val ?? tok.val;
     return node;
   }
 
@@ -159,6 +151,8 @@ class Parser {
     if (inlineStartTokens.has(type)) return this.parseText(multilineText);
 
     switch (type) {
+      case 'doctype':
+        return this.node('Doctype', this.advance());
       case 'tag':
         return this.parseTag(this.advance());
       case 'mixin':

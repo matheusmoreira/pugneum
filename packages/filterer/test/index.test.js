@@ -467,19 +467,9 @@ test('a throwing per-filter option getter becomes a coded diagnostic', () => {
   );
 });
 
-test('verbatim filter passes text through unchanged', () => {
-  const source = `
-p
-  :verbatim
-    <strong>raw html</strong>
-`;
-
-  const ast = parseSource(source, {filename});
-  const output = filter(ast, {});
-
-  const textNode = output.nodes[0].block.nodes[0];
-  assert.strictEqual(textNode.type, 'Text');
-  assert.strictEqual(textNode.val, '<strong>raw html</strong>');
+test('verbatim is no longer a bundled filter', () => {
+  const ast = parseSource(':verbatim\n  <strong>raw html</strong>', {filename});
+  assert.throws(() => filter(ast, {}), {code: 'PUGNEUM:UNKNOWN_FILTER'});
 });
 
 test('filters can be used with options', () => {
@@ -503,7 +493,7 @@ p
   );
 });
 
-test('text type filter escapes HTML entities', () => {
+test('text filters leave escaping to the renderer', () => {
   const textFilter = {
     type: 'text',
     filter: function (str) {
@@ -522,9 +512,10 @@ p
 
   const textNode = output.nodes[0].block.nodes[0];
   assert.strictEqual(textNode.type, 'Text');
-  assert.strictEqual(
-    textNode.val,
-    '&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt; &amp; &quot;quotes&quot;',
+  assert.strictEqual(textNode.val, '<script>alert("xss")</script> & "quotes"');
+  assert.equal(
+    render(output),
+    '<p>&lt;script&gt;alert("xss")&lt;/script&gt; &amp; "quotes"</p>',
   );
 });
 
@@ -546,7 +537,7 @@ p
   const output = filter(ast, {htmlFilter});
 
   const textNode = output.nodes[0].block.nodes[0];
-  assert.strictEqual(textNode.type, 'Text');
+  assert.strictEqual(textNode.type, 'Html');
   assert.strictEqual(textNode.val, '<strong>bold text</strong>');
 });
 
@@ -739,9 +730,12 @@ test('block filter edges preserve text and html types without double escaping', 
         crossesTextBoundary ? escaped : payload,
         `${innerType} -> ${outerType} input`,
       );
+      assert.equal(output.nodes[0].val, outerInput);
       assert.strictEqual(
-        output.nodes[0].val,
-        innerType === 'html' && outerType === 'html' ? payload : escaped,
+        render(output),
+        outerType === 'text'
+          ? '&lt;strong&gt;&amp;amp; "quoted"&lt;/strong&gt;'
+          : outerInput,
         `${innerType} -> ${outerType} output`,
       );
     }
@@ -879,7 +873,7 @@ p
   const output = filter(ast, customFilters);
 
   const textNode = output.nodes[0].block.nodes[0];
-  assert.strictEqual(textNode.type, 'Text');
+  assert.strictEqual(textNode.type, 'Html');
   assert.strictEqual(textNode.name, undefined);
 });
 
@@ -1034,7 +1028,7 @@ test('single html-type include filter passes file content through raw', () => {
   const ast = rawIncludeAst([{name: 'wrap', attrs: []}], 'a & b');
   const output = filter(ast, {wrap});
   const node = output.nodes[0];
-  assert.strictEqual(node.type, 'Text');
+  assert.strictEqual(node.type, 'Html');
   assert.strictEqual(node.val, '<b>a & b</b>');
 });
 
@@ -1084,7 +1078,8 @@ test('single text-type include filter escapes the final output', () => {
   const output = filter(ast, {ident});
   const node = output.nodes[0];
   assert.strictEqual(node.type, 'Text');
-  assert.strictEqual(node.val, '&lt;x&gt; &amp; &quot;y&quot;');
+  assert.strictEqual(node.val, '<x> & "y"');
+  assert.equal(render(output), '&lt;x&gt; &amp; "y"');
 });
 
 test('include filter chain applies right-to-left (innermost wraps file first)', () => {
@@ -1138,9 +1133,12 @@ test('include filter edges preserve text and html types without double escaping'
         crossesTextBoundary ? escaped : payload,
         `${innerType} -> ${outerType} input`,
       );
+      assert.equal(output.nodes[0].val, outerInput);
       assert.strictEqual(
-        output.nodes[0].val,
-        innerType === 'html' && outerType === 'html' ? payload : escaped,
+        render(output),
+        outerType === 'text'
+          ? '&lt;strong&gt;&amp;amp; "quoted"&lt;/strong&gt;'
+          : outerInput,
         `${innerType} -> ${outerType} output`,
       );
     }

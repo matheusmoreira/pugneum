@@ -463,8 +463,8 @@ test('inline heads are parsed only after the reference name ends', () => {
     for (const [head, expected] of [
       [':text(a A)', 'hi]'],
       [':text(a):text(a)', 'hi]'],
-      [':text:verbatim', 'hi]'],
-      ['b: :text:verbatim', '<b>hi]</b>'],
+      [':text:text', 'hi]'],
+      ['b: :text:text', '<b>hi]</b>'],
     ])
       assertIndependentGroups(
         defs,
@@ -576,7 +576,7 @@ test('multiline sibling heads preserve physical offsets after a reference', () =
         'em:' + nl + 'b hi]',
         '+' + nl + 'show("]")',
         '+show' + nl + '("]")',
-        'b:' + nl + '  :text:verbatim hi]',
+        'b:' + nl + '  :text:text hi]',
       ]) {
         const before = '🌱 ';
         const line = before + key + '#(' + head + ')';

@@ -100,7 +100,7 @@ test('a closing bracket after a reference stays in the surrounding prose', () =>
 
 test('reference labels can display punctuation that would be invalid in a key', () => {
   const source =
-    'references\n  lista-2 /docs List&lt;T&gt;\ntoc\nh2#tipos @[lista-2]\np @[lista-2 A&amp;B]';
+    'references\n  lista-2 /docs List<T>\ntoc\nh2#tipos @[lista-2]\np @[lista-2 A&B]';
   const html = pg.render(source);
   assert.ok(html.includes('<a href="#tipos">List&lt;T&gt;</a>'));
   assert.ok(html.includes('<a href="/docs">List&lt;T&gt;</a>'));

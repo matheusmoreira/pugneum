@@ -67,16 +67,19 @@ var resolved = link.resolve(filtered, options);
 console.log(render(resolved)); // <p>Hello world</p>
 ```
 
-`link(ast, options)` is the convenient equivalent for already-filtered trees or
-trees with no filters. `link.assemble(ast, options)` performs only inheritance
-and inclusion. `link.resolve(ast, options)` performs only document-global
-resolution and linting. Before resolving those document facts, `link()` and
-`link.resolve()` lower mixin declarations and calls into independent call-site
-AST instances. Expansion records references to footnotes in first-use order.
+`link(ast, options)` combines assembly and resolution for already-filtered
+trees or trees with no filters. `link.assemble(ast, options)` performs only
+inheritance and inclusion. `link.resolve(ast, options)` handles document-wide
+resolution and linting. Both `link()` and `link.resolve()` first expand mixin
+calls into independent AST instances. Expansion records references to
+footnotes in first-use order.
 Each reached note can add more references to that same list.
 The linker checks IDs and missing image alternatives once on the resolved tree.
 
 Each public linker call checks its input tree once, including dependencies.
+Calling `link.assemble` and `link.resolve` separately also checks the intermediate
+tree on entry to `link.resolve`. That check can reject a tree over 512 edges
+deep even when expanding a mixin would bring it back under the limit.
 Internal passes work on that tree in place. Repeated yields, inheritance
 slots, and mixin calls get independent syntax. Keep application data outside
 the AST.

@@ -211,21 +211,21 @@ module.exports = function checkSite({
     .filter((filename) => /\.html?$/i.test(filename))
     .sort()) {
     const document = loadDocument(name);
-    const seen = new Set();
     for (const node of document.elements) {
       const attrs = node.attribs;
       const namespace = node.namespace;
-      if (enabled.duplicates && attrs.id !== undefined) {
-        if (seen.has(attrs.id))
-          report(
-            document,
-            node,
-            'DUPLICATE_ID',
-            `Duplicate id '${attrs.id}' (ids must be unique)`,
-            'warning',
-          );
-        seen.add(attrs.id);
-      }
+      if (
+        enabled.duplicates &&
+        attrs.id !== undefined &&
+        document.ids.get(attrs.id) !== node
+      )
+        report(
+          document,
+          node,
+          'DUPLICATE_ID',
+          `Duplicate id '${attrs.id}' (ids must be unique)`,
+          'warning',
+        );
       if (
         enabled.images &&
         namespace === NS.HTML &&
@@ -362,6 +362,8 @@ module.exports = function checkSite({
         }
       }
     }
+    // Later pages can still link to IDs and named anchors.
+    document.elements.length = 0;
   }
   return diagnostics;
 };

@@ -414,6 +414,8 @@ test('missing undotted assets keep their media-specific 404 through preview fail
         });
         assert.equal(response.status, status, method + ' ' + accept);
         const body = await response.text();
+        if (status === 200)
+          assert.ok(Number(response.headers.get('content-length')) > 0);
         if (method === 'GET' && status === 200)
           assert.match(body, /Waiting for a successful build/);
         else assert.equal(body, '');
@@ -657,6 +659,21 @@ test('mount changes preserve empty query and fragment delimiters', async (t) => 
     });
     assert.deepEqual(harness.redirects, [p.url + '/blog/guide.html' + suffix]);
     assert.equal(harness.reloads, 0);
+  }
+});
+
+test('preview keeps leading text intact after whitespace', async (t) => {
+  for (const source of [
+    '|  👋 Hello',
+    '|  & Press',
+    'doctype html\n|  👋',
+    'html\n  |  & Text',
+  ]) {
+    const html = pg.render(source);
+    const p = await site(t, html);
+    const served = await (await fetch(p.url)).text();
+    const text = html.slice(html.indexOf('>') + 1);
+    assert.ok(served.endsWith('</script>' + text), served);
   }
 });
 

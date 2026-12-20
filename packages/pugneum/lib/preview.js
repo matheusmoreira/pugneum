@@ -111,8 +111,9 @@ function injectClient(html, script) {
             : location.startOffset;
         if (tagName !== 'html') tokenizer.pause();
       },
-      onCharacter({location}) {
-        offset = location.startOffset;
+      onCharacter() {
+        // A character token can start inside an entity or a surrogate pair.
+        // Keep the last complete boundary.
         tokenizer.pause();
       },
       onEndTag() {},
@@ -268,7 +269,6 @@ module.exports = function preview(port = 3000, onError = () => {}) {
         return files.readFile(filename, {maxBytes: 64 * 1024 * 1024});
       }
       if (files) {
-        let missing;
         for (const candidate of createSiteMapping.fileCandidates(
           location.path,
           extensionless,
@@ -282,7 +282,6 @@ module.exports = function preview(port = 3000, onError = () => {}) {
               return;
             }
             bytes = loadFile();
-            missing = undefined;
             break;
           } catch (error) {
             if (
@@ -295,22 +294,19 @@ module.exports = function preview(port = 3000, onError = () => {}) {
               ].includes(error.code)
             )
               throw error;
-            missing = error;
           }
         }
-        if (missing)
-          throw Object.assign(new Error('File not found', {cause: missing}), {
-            code: 'ENOENT',
-          });
-      } else if (!state.ok && isPageRequest(location, request.headers)) {
+      }
+      if (!bytes && !metadata) {
+        if (state.ok || !isPageRequest(location, request.headers)) {
+          response.writeHead(404);
+          response.end();
+          return;
+        }
         filename = 'index.html';
         bytes = Buffer.from(
           '<!DOCTYPE html><html lang="en"><head><title>Pugneum preview</title></head><body><p>Waiting for a successful build.</p></body></html>',
         );
-      } else {
-        response.writeHead(404);
-        response.end();
-        return;
       }
       const type =
         TYPES[path.extname(filename).toLowerCase()] ||
@@ -325,21 +321,6 @@ module.exports = function preview(port = 3000, onError = () => {}) {
       });
       response.end(request.method === 'HEAD' ? undefined : bytes);
     } catch (error) {
-      if (
-        !state.ok &&
-        ['ENOENT', 'ENOTDIR'].includes(error.code) &&
-        isPageRequest(location, request.headers)
-      ) {
-        response.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'});
-        response.end(
-          request.method === 'HEAD'
-            ? undefined
-            : '<!DOCTYPE html><html lang="en"><head><title>Pugneum preview</title></head><body><p>Waiting for a successful build.</p>' +
-                script +
-                '</body></html>',
-        );
-        return;
-      }
       response.writeHead(
         error instanceof URIError
           ? 400

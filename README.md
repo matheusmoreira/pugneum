@@ -431,11 +431,11 @@ fatal error may be available.
 build. Use `--warnings-as-errors=IMG_WITHOUT_ALT,DUPLICATE_ID` for selected codes,
 or set `warningsAsErrors` in configuration to a boolean or array of codes. The
 CLI flag overrides configuration. A warning failure prevents publication.
-After publication, `OUTPUT_CLEANUP_FAILED` identifies a backup that could
-not be removed. The build remains `ok: true`, `published: true`, with exit
-status `0` even with `warningsAsErrors`. Warnings before publication, including
-`STAGING_CLEANUP_FAILED` when discarding a staging tree, follow the configured
-warning policy.
+After publication, `OUTPUT_CLEANUP_FAILED` reports a cleanup problem, such
+as failure to remove a backup or close a directory handle. The build remains
+`ok: true`, `published: true`, with exit status `0` even with `warningsAsErrors`.
+Warnings before publication follow the configured warning policy. This includes
+`STAGING_CLEANUP_FAILED` when discarding a staging tree.
 
 `--diagnostics=json` writes one version-2 build-result object to stdout, including
 on argument, configuration, or compilation failure. The default `text` format

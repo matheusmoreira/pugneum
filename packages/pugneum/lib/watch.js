@@ -417,6 +417,20 @@ module.exports = function watch(configuration, options = {}) {
       }
     }, debounce);
   }
+  function currentSignature(observations) {
+    return signature(
+      fingerprint(
+        targets,
+        outputDirectory,
+        watchDirectories,
+        observations,
+        false,
+        shallowTargets,
+      ),
+      generatedPathsForOutput(),
+      targets,
+    );
+  }
   function rebuild() {
     if (closed) return;
     const oldTargets = targets;
@@ -555,18 +569,7 @@ module.exports = function watch(configuration, options = {}) {
         );
       },
     );
-    last = signature(
-      fingerprint(
-        targets,
-        outputDirectory,
-        watchDirectories,
-        observations,
-        false,
-        shallowTargets,
-      ),
-      generatedPathsForOutput(),
-      targets,
-    );
+    last = currentSignature(observations);
     if (preview) {
       preview.update(result);
       controller.url = preview.url;
@@ -588,18 +591,7 @@ module.exports = function watch(configuration, options = {}) {
         if (closed) return;
         timer = setInterval(() => {
           try {
-            const current = signature(
-              fingerprint(
-                targets,
-                outputDirectory,
-                watchDirectories,
-                new Map(),
-                false,
-                shallowTargets,
-              ),
-              generatedPathsForOutput(),
-              targets,
-            );
+            const current = currentSignature();
             if (current !== last) {
               last = current;
               schedule();

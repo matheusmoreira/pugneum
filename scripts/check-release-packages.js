@@ -346,6 +346,7 @@ function cohortResolutions() {
     localResolution('pugneum-filterer', 'pugneum-walker'),
     localResolution('pugneum-renderer', 'pugneum-error'),
     localResolution('pugneum-renderer', 'pugneum-walker'),
+    localResolution('pugneum', 'pugneum-error'),
     localResolution('pugneum', 'pugneum-filesystem'),
     localResolution('pugneum', 'pugneum-filterer'),
     localResolution('pugneum', 'pugneum-lexer'),
@@ -357,6 +358,8 @@ function cohortResolutions() {
     localResolution('pugneum-feed', 'pugneum-error'),
     localResolution('pugneum-feed', 'pugneum-filesystem'),
     localResolution('pugneum-mixins', 'pugneum'),
+    localResolution('pugneum-filter-highlight.js', 'pugneum-error'),
+    localResolution('pugneum-filter-prismjs', 'pugneum-error'),
     localResolution('pugneum-filter-highlight.js', 'pugneum-filterer'),
     localResolution('pugneum-filter-prismjs', 'pugneum-filterer'),
     localResolution('pugneum-filter-table', 'pugneum-filterer'),
@@ -735,6 +738,10 @@ function installConsumer(tempRoot, scenario) {
   run(process.execPath, ['smoke.js'], {
     cwd: consumerDirectory,
     env: {
+      // Keep child fixtures under the parent's cleanup even on a timeout.
+      TMPDIR: tempRoot,
+      TMP: tempRoot,
+      TEMP: tempRoot,
       PUGNEUM_RELEASE_SCENARIO: scenario.smoke,
       PUGNEUM_RELEASE_RESOLUTIONS: JSON.stringify(scenario.resolutions || []),
     },

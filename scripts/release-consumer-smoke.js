@@ -799,13 +799,13 @@ function smokeCliFilesystemBoundaries() {
       fs.rmSync(path.join(project.sourceDirectory, 'index.pg'));
       const fifo = path.join(project.sourceDirectory, 'special.pg');
       if (makeFifo(fifo)) {
-        const result = runCli(project, 3000);
+        const result = runCli(project, 3000, ['--diagnostics=json']);
         assert.ifError(result.error);
-        assert.notStrictEqual(
-          result.status,
-          0,
-          'CLI rejects a FIFO page without blocking',
-        );
+        assert.strictEqual(result.status, 1, result.stdout + result.stderr);
+        const {published, diagnostics} = JSON.parse(result.stdout);
+        assert.equal(published, false);
+        assert.equal(diagnostics[0].code, 'PUGNEUM:CLI_INPUT_ERROR');
+        assert.match(diagnostics[0].message, /special\.pg/);
         assert.ok(
           !fs.existsSync(path.join(project.outputDirectory, 'special.html')),
         );
@@ -1194,13 +1194,16 @@ function smokeCode(highlighters) {
   );
   for (const engine of ['prismjs', 'highlight.js']) {
     if (highlighters) {
-      assert.match(
-        code.filter('const value = 1;', {
-          engine,
-          language: 'javascript',
-          highlight: '1',
-        }),
-        /code-line is-highlighted/,
+      const html = code.filter('const value = 1;', {
+        engine,
+        language: 'javascript',
+        highlight: '1',
+      });
+      assert.match(html, /code-line is-highlighted/);
+      const keyword = engine === 'prismjs' ? 'token keyword' : 'hljs-keyword';
+      assert.ok(
+        html.includes('<span class="' + keyword + '">const</span>'),
+        html,
       );
     } else {
       assert.throws(

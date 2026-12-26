@@ -120,7 +120,12 @@ describe('repository test runner', () => {
           "describe('fixture', () => { test('pass', () => {}); });",
         ],
         false,
-        true,
+        /file load failed/,
+      ],
+      [
+        "describe('fixture', () => { test('pass', () => {}); }); test('skip', t => { t.after(() => { throw Error('cleanup failed'); }); t.skip('unavailable'); });",
+        false,
+        /cleanup failed/,
       ],
       [
         "describe('fixture', () => { test('pass', () => {}); test.skip('skip'); test.todo('todo', () => { throw Error('pending'); }); test('context skip', t => t.skip('')); });",
@@ -162,7 +167,7 @@ describe('repository test runner', () => {
           ),
           output,
         );
-      else if (fileFailure) assert.match(output, /file load failed/);
+      else if (fileFailure) assert.match(output, fileFailure);
       else {
         assert.match(output, /without running any (tests|suites)/);
         assert.doesNotMatch(output, /\[test-runner\] verified/);

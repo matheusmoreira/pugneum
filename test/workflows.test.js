@@ -60,7 +60,10 @@ describe('GitHub workflow policy', () => {
       (source.match(/run: .*prettier:check/g) || []).length,
       1,
     );
-    assert.match(source, /^  format:\n(?:.|\n)*?^  test:/m);
+    const [, format, runtime] = source.split(/^  (?:format|test):$/m);
+    assert.match(format, /run: .*prettier:check/);
+    assert.doesNotMatch(runtime, /prettier:check/);
+    assert.match(runtime, /run: .*npm@10\.9\.9 test$/m);
     assert.match(source, /os: \[ubuntu-latest, windows-latest\]/);
     assert.match(source, /node-version: \['22\.13\.0', '24', '26'\]/);
   });

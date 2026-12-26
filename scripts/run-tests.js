@@ -82,13 +82,19 @@ function runRepositoryTests(roots, timeout) {
       if (data.details && data.details.type === 'suite') counts.suites += 1;
       else counts.tests += 1;
     }
-    // A child process failure still fails the run, even without test bodies.
-    return true;
   }
 
   stream.on('test:pass', record);
   stream.on('test:fail', (data) => {
-    if (record(data)) process.exitCode = 1;
+    record(data);
+    // Skipped test bodies can still have failing cleanup hooks. A TODO
+    // exempts only an ordinary pending failure, not a broken hook.
+    if (
+      data.todo === undefined ||
+      data.todo === false ||
+      data.details?.error?.failureType === 'hookFailed'
+    )
+      process.exitCode = 1;
   });
   stream.on('end', () => {
     try {

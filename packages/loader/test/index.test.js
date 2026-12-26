@@ -1139,6 +1139,56 @@ describe('library includes', () => {
     }
   });
 
+  test('filename-free library branches retain independent roots in either order', () => {
+    const scoped = 'include @@pugneum/mock-lib/greeting.pg';
+    const plain = 'include @unscoped-mock-lib/greeting.pg';
+    for (const lines of [
+      [scoped, plain],
+      [plain, scoped],
+    ]) {
+      const files = [];
+      load(parseSource(lines.join('\n')), {
+        lex,
+        parse,
+        read(filename) {
+          files.push(filename);
+          return filename.endsWith('greeting.pg')
+            ? 'include piece.pg'
+            : 'p Part';
+        },
+      });
+      assert.equal(files.length, 4);
+      for (const i of [0, 2])
+        assert.equal(
+          files[i + 1],
+          path.join(path.dirname(files[i]), 'piece.pg'),
+        );
+      assert.notEqual(files[1], files[3]);
+    }
+  });
+
+  test('invalid root filenames are diagnosed before calling a canonicalizer', () => {
+    for (const filename of [0, 7]) {
+      let calls = 0;
+      assert.throws(
+        () =>
+          load(
+            {type: 'Block', nodes: [], filename},
+            {
+              lex,
+              parse,
+              canonicalize(value) {
+                calls++;
+                return value;
+              },
+            },
+          ),
+        {code: 'PUGNEUM:INVALID_AST'},
+      );
+      assert.equal(calls, 0);
+    }
+  });
+
   test('resolves @-prefixed include from node_modules', () => {
     assert.throws(
       () => require.resolve('@pugneum/mock-lib/package.json'),
@@ -1889,7 +1939,12 @@ describe('custom resolve and read', () => {
         /resolve must return a non-empty string/.test(err.msg),
     );
     assert.throws(
-      () => load(ast, {lex, parse, read: () => ({text: 'p child'})}),
+      () =>
+        load(parseSource(source, filename), {
+          lex,
+          parse,
+          read: () => ({text: 'p child'}),
+        }),
       (err) =>
         err.code === 'PUGNEUM:LOAD_ERROR' &&
         /read must return a Buffer, Uint8Array, or string/.test(err.msg),
@@ -2292,6 +2347,40 @@ describe('aggregate compilation limits', () => {
     );
     assert.strictEqual(reads, 1);
     assert.strictEqual(parses, 0);
+  });
+
+  test('cached dependency bytes count once per occurrence', () => {
+    for (const sourceBytes of [13, 14]) {
+      let reads = 0;
+      const run = () =>
+        load(
+          parseSource(
+            'include child.pg\ninclude child.pg',
+            '/virtual/entry.pg',
+          ),
+          {
+            lex,
+            parse,
+            resolve: () => '/virtual/child.pg',
+            read() {
+              reads++;
+              return 'p child';
+            },
+            dependencyCache: new Map(),
+            compilationLimits: {sourceBytes},
+            allowUncontainedPathsForTrustedInput: true,
+          },
+        );
+      if (sourceBytes === 13)
+        assert.throws(run, {
+          code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+          line: 2,
+          resource: 'sourceBytes',
+          attempted: 14,
+        });
+      else run();
+      assert.equal(reads, 1);
+    }
   });
 
   test('charges repeated cached dependency edges while reading once', () => {

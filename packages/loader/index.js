@@ -323,8 +323,14 @@ function loadDependencies(ast, options, depth, remainingDepth) {
             mixinContext,
             source: str,
           });
+          const state = options[loadState];
+          // Without an entry filename, each top-level library can establish
+          // its own root. Keep the cycle set and caches shared across branches.
           Object.defineProperty(opts, loadState, {
-            value: options[loadState],
+            value:
+              depth === 0 && !state.containmentRoot && file.path[0] === '@'
+                ? {...state}
+                : state,
           });
           // Reuse bytes only. Each occurrence is parsed in its own lexical context.
           const tokens = makeError.collectWarnings(opts, (local) =>
@@ -997,7 +1003,8 @@ function normalizeOptions(input, ast) {
     throw new TypeError('warnings must be a mutable array');
   options.compilationContext = makeError.getCompilationContext(options);
   delete options.compilationLimits;
-  options.filename ||= ast?.filename;
+  if (!options.filename && typeof ast?.filename === 'string')
+    options.filename = ast.filename;
   const containmentRoot = sourceContainmentRoot(options.filename, options);
   if (options.canonicalize === undefined) {
     options.canonicalize =

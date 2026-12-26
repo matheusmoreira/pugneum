@@ -83,7 +83,38 @@ test('successful AST preflights leave source accessors unread', () => {
   }
 });
 
-test('owned loading and foreign leaves retain sources at traversal preflights', () => {
+test('an assembly preflight locates a foreign leaf in its own source', () => {
+  const source = '\n\n part';
+  const leaf = {
+    type: 'Text',
+    val: 'part',
+    filename: 'part.pg',
+    line: 3,
+    column: 2,
+  };
+  assert.throws(
+    () =>
+      require('pugneum-linker').assemble(
+        {type: 'Block', nodes: [leaf], filename: 'entry.pg'},
+        {
+          filename: 'entry.pg',
+          source: 'p Entry',
+          sources: {'part.pg': source},
+          compilationLimits: {astNodes: 2},
+        },
+      ),
+    {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      resource: 'astNodes',
+      filename: 'part.pg',
+      line: 3,
+      column: 2,
+      source,
+    },
+  );
+});
+
+test('owned loading and assembly retain sources at traversal preflights', () => {
   const filename = 'entry.pg',
     source = '\np source';
   for (const astNodes of [2, 12]) {

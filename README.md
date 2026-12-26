@@ -956,8 +956,9 @@ raises `PUGNEUM:HTML_FILTER_IN_TOC` at the filter. Use a structured element
 such as `span Beta` there. HTML filters still work in unlisted headings and
 on pages without a TOC.
 
-Headings inside HTML `template`, `script`, `style`, `title`, and `textarea`
-elements are excluded from the page's heading list. HTML `noscript` content
+The page heading list skips contents of HTML `template` and text-only
+elements such as `iframe`, `script`, `style`, `title`, and `textarea`.
+HTML `noscript` content
 remains in the page but contributes neither headings nor label text to the
 TOC. Each HTML `template` has its own heading list. A `toc` inside it includes
 only that template's headings, excluding nested templates. An empty local
@@ -1414,8 +1415,8 @@ element with a nonempty `data-published-at` on the index page. Put the date
 on the article link itself if a card has several links.
 Feed title, author, and description are extracted from standard HTML
 metadata. The feed and each entry need a nonblank title. A blank article
-title falls back to the index headline. Atom entries need an article author
-or the feed-level fallback. RSS requires a nonblank index description or
+title falls back to the selected index link's text. Atom entries need an
+article author or the feed-level fallback. RSS requires a nonblank index description or
 `feeds.description`. Configured `atom` and `rss` names
 control both their output paths and public self links. An optional ISO-8601
 `buildDate` pins the RSS build time and invalid-publication fallbacks; otherwise
@@ -1559,7 +1560,7 @@ also receive extra own enumerable settings.
 | `basedir` | Entry file directory for relative paths | Explicit confinement root for absolute and relative filesystem includes/extends; required for absolute paths |
 | `allowUncontainedPathsForTrustedInput` | `false` | Explicitly disable the inferred entry-directory boundary for trusted templates and resolver results; cannot be combined with `basedir` |
 | `filters` | | Object mapping filter names to filter objects `{type, filter}`, where `type` is `text` or `html` and `filter(input, attrs, context)` returns a string |
-| `filterOptions` | | Per-filter options object, keyed by filter name. Invalid options raise `PUGNEUM:INVALID_FILTER_OPTIONS` when the filter runs |
+| `filterOptions` | | Per-filter options object, keyed by filter name. A malformed options map or per-filter options object raises `PUGNEUM:INVALID_FILTER_OPTIONS` when the filter runs. Filters report invalid option values with their own codes |
 | `resolve` | Default filesystem/package resolver | Synchronous hook `(requestedPath, includingFilename, options) => resolvedPath` for dependency resolution |
 | `read` | `fs.readFileSync` | Synchronous hook `(resolvedPath, options) => Buffer \| Uint8Array \| string` for dependency reads |
 | `canonicalize` | Real path or resolved virtual name | Hook `(resolvedPath, options) => identity` that gives aliases a stable identity for cycle detection |

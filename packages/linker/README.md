@@ -193,8 +193,9 @@ fragment's eligible headings, including headings from its reached endnotes.
 The page excludes template contents from its TOC and live ID/image diagnostics.
 The template element's own ID belongs to its parent. Foreign elements named
 `template` keep their namespace semantics. HTML integration points can start
-new scopes. HTML `script`, `style`, `title` and `textarea` contents remain
-outside live heading and diagnostic checks. Markers in text-only elements
+new scopes. HTML text-only elements such as `iframe`, `script`, `style`,
+`title` and `textarea` keep their contents outside live heading and
+diagnostic checks. Markers in text-only elements
 and HTML `noscript` retain their numbers and forward links. The list skips
 backlinks to those markers.
 
@@ -213,7 +214,7 @@ When inserting multiple copies of the same fragment, the caller must make
 IDs unique and rewrite links to match.
 
 `textarea` and `textarea.` process inline syntax. Generated anchors become
-text in the control, so a page backlink can lack a live target. Escape the
+text in the control, so the list omits the backlink. Escape the
 marker as `\^[name]` or use `textarea!` for literal body content. The lexer
 treats `!` blocks and `script.` bodies as literal input.
 

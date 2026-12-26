@@ -2094,6 +2094,78 @@ describe('binary contract and idempotency', () => {
 });
 
 describe('recursion depth limit', () => {
+  test('shares structural depth across files and reuses it for siblings', () => {
+    const wrap = (child) => 'section: '.repeat(84) + child;
+    const source = wrap('include middle.pg') + '\n' + wrap('include middle.pg');
+    const filename = path.join(__dirname, 'entry.pg');
+    const leaf = path.join(__dirname, 'leaf.pg');
+    const reads = [];
+    function run(last) {
+      reads.length = 0;
+      return load(parseSource(source, filename), {
+        filename,
+        source,
+        lex,
+        parse,
+        resolve: (name) => path.join(__dirname, name),
+        read(full) {
+          const name = path.basename(full);
+          reads.push(name);
+          if (name === 'middle.pg') return wrap('include leaf.pg');
+          if (name === 'leaf.pg') return wrap(last);
+          return 'raw';
+        },
+      });
+    }
+    // 3 × 84 tag/block pairs and 2 include/file/root triples leave two
+    // edges for the final tag/block or raw include/file.
+    for (const last of ['p', 'include text.txt']) {
+      const loaded = run(last);
+      walk.validate(loaded, {maxDepth: walk.MAX_AST_DEPTH});
+      assert.throws(
+        () => walk.validate(loaded, {maxDepth: walk.MAX_AST_DEPTH - 1}),
+        {
+          code: 'INVALID_AST',
+          kind: 'depth',
+        },
+      );
+    }
+    for (const last of ['p text', 'include next.pg']) {
+      assert.throws(
+        () => run(last),
+        (failure) =>
+          failure.code === 'PUGNEUM:INVALID_AST' &&
+          failure.filename === leaf &&
+          failure.line === 1 &&
+          /maximum structural depth of 512/.test(failure.msg),
+      );
+      assert.deepEqual(reads, ['middle.pg', 'leaf.pg']);
+    }
+  });
+
+  test('each extends edge counts toward the loaded tree limit', () => {
+    const filename = path.join(__dirname, 'entry.pg');
+    const source = 'extends 1.pg';
+    function chain(end) {
+      return load(parseSource(source, filename), {
+        filename,
+        source,
+        lex,
+        parse,
+        resolve: (name) => path.join(__dirname, name),
+        read(full) {
+          const step = Number(path.basename(full, '.pg'));
+          return step === 170 ? end : 'extends ' + (step + 1) + '.pg';
+        },
+      });
+    }
+    assert.equal(chain('p').type, 'Block');
+    assert.throws(() => chain('p text'), {
+      code: 'PUGNEUM:INVALID_AST',
+      filename: path.join(__dirname, '170.pg'),
+    });
+  });
+
   test('depth zero rejects the first structured edge before hooks or sources', () => {
     const filename = path.join(__dirname, 'entry.pg');
     const source = 'include child.pg';

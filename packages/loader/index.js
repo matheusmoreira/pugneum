@@ -16,6 +16,8 @@ module.exports.decodeSource = decodeSource;
 // (non-cyclic) include chain aborts with a coded PUGNEUM error instead of
 // overflowing the native call stack with an uncatchable RangeError.
 const DEFAULT_MAX_LOAD_DEPTH = 256;
+const treeDepthMessage =
+  'Loaded tree exceeds maximum structural depth of ' + walk.MAX_AST_DEPTH;
 const loadState = Symbol('pugneumLoaderState');
 const observeDependencyPath = Symbol.for('pugneum.observeDependencyPath');
 
@@ -117,18 +119,20 @@ function load(ast, input) {
       throw wrapLoadFailure(failure, options, ast);
     }
   }
-  return loadAST(ast, options, 0);
+  return loadAST(ast, options, 0, walk.MAX_AST_DEPTH);
 }
 
-function loadAST(ast, options, depth) {
+function loadAST(ast, options, depth, remainingDepth) {
   try {
-    return loadDependencies(ast, options, depth);
+    return loadDependencies(ast, options, depth, remainingDepth);
   } catch (failure) {
     if (thrownProperty(failure, 'code') !== 'INVALID_AST') throw failure;
     throw attachCause(
       makeError(
         'INVALID_AST',
-        thrownDetail(failure),
+        thrownProperty(failure, 'kind') === 'depth'
+          ? treeDepthMessage
+          : thrownDetail(failure),
         locationFor(options, failure),
       ),
       failure,
@@ -136,7 +140,7 @@ function loadAST(ast, options, depth) {
   }
 }
 
-function loadDependencies(ast, options, depth) {
+function loadDependencies(ast, options, depth, remainingDepth) {
   if (ast?.type !== 'Block')
     throw makeError(
       'INVALID_AST',
@@ -172,6 +176,16 @@ function loadDependencies(ast, options, depth) {
           locationFor(options, node),
         );
       }
+
+      // The dependency root sits two edges below this directive, through
+      // its FileReference. Each sibling starts with the same parent budget.
+      const childDepth = remainingDepth - parents.length - 2;
+      if (structured && childDepth < 0)
+        throw makeError(
+          'INVALID_AST',
+          treeDepthMessage,
+          locationFor(options, node),
+        );
 
       const fromFilename = file.filename || node.filename || options.filename;
       if (!file.filename && fromFilename)
@@ -319,7 +333,7 @@ function loadDependencies(ast, options, depth) {
           const fileAst = makeError.collectWarnings(opts, (local) =>
             options.parse(tokens, local),
           );
-          file.ast = loadAST(fileAst, opts, depth + 1);
+          file.ast = loadAST(fileAst, opts, depth + 1, childDepth);
         }
       } finally {
         if (structured) visiting.delete(canonical);
@@ -328,6 +342,7 @@ function loadDependencies(ast, options, depth) {
     {
       compilationContext: options.compilationContext,
       locate: (node) => locationFor(options, node),
+      maxDepth: remainingDepth,
       parents,
     },
   );

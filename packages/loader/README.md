@@ -85,7 +85,10 @@ file instead of the include.
  - `maxLoadDepth` (number): maximum depth of a chain of template includes
    and `extends` (an integer from `0` through `256`, default `256`). Literal
    and filtered file includes consume no depth. A deeper non-cyclic chain
-   throws `LOAD_DEPTH_EXCEEDED` before resolving or reading that edge
+   throws `LOAD_DEPTH_EXCEEDED` before resolving or reading that edge.
+   A separate 512-edge structural limit applies across the entire loaded tree.
+   Each template dependency adds the directive, file reference and child root
+   to its path. Wrapping tags also consume depth. Siblings reuse the same budget
  - `compilationLimits` (object) or `compilationContext` (created by
    `pugneum-error`): a local budget or a build-wide shared budget. The loader
    charges schema validation, traversed AST nodes, dependency edges, and
@@ -239,8 +242,8 @@ The loader throws coded `PUGNEUM:` errors that callers may discriminate on via
  - `PACKAGE_NOT_FOUND` — an `@`-prefixed package that is not installed
  - `LIBRARY_PATH_UNAVAILABLE` — the package exists but its requested subpath
    cannot be resolved or is not exported
- - `INVALID_AST` — a malformed known AST node or field (normally only reachable
-   through a hand-built or third-party AST)
+ - `INVALID_AST` — a malformed known AST node or field, or a loaded tree
+   exceeding 512 structural edges
  - `LOAD_ERROR` — any other read/resolve failure (e.g. a missing file);
    a `PUGNEUM:`-prefixed code thrown by a custom `read`, `resolve`, or
    `canonicalize` hook is preserved

@@ -1538,6 +1538,11 @@ also receive extra own enumerable settings.
 | `compilationContext` | New context per call | Shared cumulative context returned by `createCompilationContext()`; cannot be combined with `compilationLimits` |
 | `warnings` | Automatic stderr emission | Mutable array to collect non-fatal diagnostics. If supplied, the caller owns emission and Pugneum does not write warnings to stderr |
 
+The loader also checks a 512-edge structural depth limit across files.
+Nested markup and template dependencies count together, so a deeply wrapped
+include can reach this limit before `maxLoadDepth`. The error is
+`PUGNEUM:INVALID_AST`.
+
 Relative filesystem dependencies first resolve from the including file and
 must remain within the explicit `basedir` or the inferred entry-file directory.
 Only `allowUncontainedPathsForTrustedInput: true` disables that inferred root.

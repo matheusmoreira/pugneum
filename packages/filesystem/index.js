@@ -350,15 +350,10 @@ module.exports = function createRootedFilesystem(root) {
 
   function readFile(requestedPath, options) {
     const maxBytes = byteLimit(options);
-    let readOptions = options;
-    if (maxBytes !== undefined) {
-      readOptions = Object.assign({}, options);
-      delete readOptions.maxBytes;
-    }
     return withRegularFile(requestedPath, maxBytes, (fd, stat) =>
       maxBytes === undefined
-        ? fs.readFileSync(fd, readOptions)
-        : readBounded(fd, requestedPath, maxBytes, readOptions, stat.size),
+        ? fs.readFileSync(fd, options)
+        : readBounded(fd, requestedPath, maxBytes, options, stat.size),
     );
   }
 
@@ -407,8 +402,11 @@ module.exports = function createRootedFilesystem(root) {
       }
       throw error;
     } finally {
-      if (fd !== undefined) fs.closeSync(fd);
-      closeRoot(rootHandle);
+      try {
+        if (fd !== undefined) fs.closeSync(fd);
+      } finally {
+        closeRoot(rootHandle);
+      }
     }
   }
 
@@ -631,8 +629,11 @@ module.exports = function createRootedFilesystem(root) {
         verifyParentByName(resolved, parent, rootHandle);
       }
     } finally {
-      if (handle) closeParent(handle);
-      closeRoot(rootHandle);
+      try {
+        if (handle) closeParent(handle);
+      } finally {
+        closeRoot(rootHandle);
+      }
     }
   }
 
@@ -693,8 +694,10 @@ module.exports = function createRootedFilesystem(root) {
       }
       writeData(tempFd, data, options);
       fs.fsyncSync(tempFd);
-      fs.closeSync(tempFd);
+      // A failed close may already have released the descriptor.
+      const completedFd = tempFd;
       tempFd = undefined;
+      fs.closeSync(completedFd);
 
       if (!handle.descriptorBacked) {
         verifyParentByName(resolved, parent, rootHandle);
@@ -1043,7 +1046,13 @@ module.exports = function createRootedFilesystem(root) {
           close();
         } catch (error) {
           cleanupError =
-            cleanupError || writeFailed(destination.requestedPath, error);
+            cleanupError ||
+            writeFailed(
+              destination.requestedPath,
+              error,
+              'Could not close directory handle after publication attempt at ' +
+                destination.requestedPath,
+            );
         }
       }
     }

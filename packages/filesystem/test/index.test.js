@@ -151,6 +151,17 @@ describe('rooted regular-file reads', () => {
     fs.writeFileSync(path.join(root, 'text'), bytes);
     fs.writeFileSync(path.join(root, 'empty'), '');
     const files = createRootedFilesystem(root);
+    const inherited = Object.create({encoding: 'utf8'});
+    let reads = 0;
+    Object.defineProperty(inherited, 'maxBytes', {
+      enumerable: true,
+      get() {
+        reads++;
+        return bytes.length;
+      },
+    });
+    assert.equal(files.readFile('text', inherited), bytes.toString());
+    assert.equal(reads, 1);
     for (const encoding of [undefined, null, 'utf8', 'hex', 'base64']) {
       const options = {maxBytes: bytes.length, encoding};
       assert.deepStrictEqual(
@@ -637,6 +648,55 @@ describe('rooted atomic publication', () => {
     assert.equal(fs.readdirSync(path.join(root, 'nested')).length, 2);
   });
 
+  test('failed closes release the remaining handles and never retry a descriptor', (t) => {
+    const root = temporaryRoot(t);
+    const files = createRootedFilesystem(root);
+    fs.mkdirSync(path.join(root, 'nested'));
+    fs.writeFileSync(path.join(root, 'nested/file'), 'old');
+    const open = fs.openSync;
+    const close = fs.closeSync;
+    const handles = new Set();
+    const failure = new Error('close failed');
+    let failAfter;
+    let retries = 0;
+    t.mock.method(fs, 'openSync', (...args) => {
+      const fd = open(...args);
+      handles.add(fd);
+      return fd;
+    });
+    t.mock.method(fs, 'closeSync', (fd) => {
+      if (!handles.delete(fd)) {
+        retries++;
+        return;
+      }
+      close(fd);
+      if (--failAfter === 0) throw failure;
+    });
+    try {
+      const operations = [
+        () => files.readFile('nested/file'),
+        () => files.statFile('nested/file'),
+        () => files.writeFileAtomic('nested/file', 'new'),
+      ];
+      if (process.platform !== 'win32')
+        operations.push(() => files.assertWritableFile('nested/file'));
+      for (const operation of operations) {
+        failAfter = 1;
+        assert.throws(operation, (err) => err === failure);
+        assert.equal(handles.size, 0);
+        assert.equal(retries, 0);
+      }
+    } finally {
+      t.mock.restoreAll();
+      for (const fd of handles) close(fd);
+    }
+    assert.deepEqual(fs.readdirSync(path.join(root, 'nested')), ['file']);
+    assert.equal(
+      fs.readFileSync(path.join(root, 'nested/file'), 'utf8'),
+      'old',
+    );
+  });
+
   test('a failed atomic cleanup preserves the publication error and releases all handles', (t) => {
     const root = temporaryRoot(t);
     fs.mkdirSync(path.join(root, 'nested'));
@@ -826,6 +886,24 @@ describe('rooted atomic publication', () => {
     }
 
     const sandbox = temporaryRoot(t);
+    const fd = fs.openSync(sandbox, 'r');
+    try {
+      if (
+        !['/proc/self/fd/', '/dev/fd/'].some((prefix) => {
+          try {
+            return (
+              fs.realpathSync.native(prefix + fd) ===
+              fs.realpathSync.native(sandbox)
+            );
+          } catch {
+            return false;
+          }
+        })
+      )
+        return t.skip('Directory descriptor paths unavailable');
+    } finally {
+      fs.closeSync(fd);
+    }
     const root = path.join(sandbox, 'root');
     const feeds = path.join(root, 'feeds');
     const parked = path.join(root, 'parked');

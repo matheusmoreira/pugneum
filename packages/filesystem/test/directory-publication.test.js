@@ -26,6 +26,27 @@ function ioFailure(message) {
   return Object.assign(new Error(message), {code: 'EIO'});
 }
 
+test('a postpublication close error reports cleanup and leaves the new site live', (t) => {
+  if (process.platform === 'win32')
+    return t.skip('Directory handles unavailable');
+  const p = fixture(t, false);
+  const publish = p.files.prepareDirectoryReplacement('site');
+  const close = fs.closeSync;
+  const failure = ioFailure('close failed');
+  t.mock.method(fs, 'closeSync', (fd) => {
+    close(fd);
+    if (fs.existsSync(p.site)) throw failure;
+  });
+  const result = publish('stage');
+  t.mock.restoreAll();
+  assert.equal(result.cleanupError.cause, failure);
+  assert.match(result.cleanupError.message, /close directory handle/);
+  assert.equal(
+    fs.readFileSync(path.join(p.site, 'new.html'), 'utf8'),
+    'new site',
+  );
+});
+
 test('directory publication replaces the complete tree and preserves basic permissions', (t) => {
   const p = fixture(t);
   fs.chmodSync(p.site, 0o750);

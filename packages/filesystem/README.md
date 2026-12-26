@@ -16,8 +16,7 @@ The returned frozen object exposes:
 - `root`, the canonical configured root for diagnostics only;
 - `readFile(relative, options)`, which returns the same values as
   `fs.readFileSync`. An object option may additionally contain a non-negative
-  safe-integer `maxBytes` limit, which is removed before forwarding the other
-  options to Node;
+  safe-integer `maxBytes` limit. Bounded reads honor the requested `encoding`.
 - `statFile(relative, options)`, which returns the verified regular file's
   `fs.Stats` without reading its content; `options.maxBytes` optionally applies
   the same metadata size preflight as `readFile`;

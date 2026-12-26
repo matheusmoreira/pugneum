@@ -1,6 +1,10 @@
 const makeError = require('pugneum-error');
 const {MAX_AST_DEPTH} = require('pugneum-walker');
-const {asciiLowerCase, elementNamespace} = require('pugneum-renderer/markup');
+const {
+  asciiLowerCase,
+  elementNamespace,
+  htmlTextOnly,
+} = require('pugneum-renderer/markup');
 
 function staticElementName(node) {
   return node.type === 'Tag' ? asciiLowerCase(node.name) : null;
@@ -13,13 +17,6 @@ const htmlContext = {
   childrenLive: true,
   inNoscript: false,
 };
-const storedHtmlElements = new Set([
-  'template',
-  'script',
-  'style',
-  'textarea',
-  'title',
-]);
 
 function elementContext(node, parent) {
   const name = staticElementName(node);
@@ -36,7 +33,11 @@ function elementContext(node, parent) {
     inNoscript:
       parent.inNoscript || (namespace === 'html' && name === 'noscript'),
     childrenLive:
-      live && !(namespace === 'html' && storedHtmlElements.has(name)),
+      live &&
+      !(
+        namespace === 'html' &&
+        (name === 'template' || htmlTextOnly.has(name))
+      ),
   };
 }
 

@@ -57,6 +57,22 @@ describe('check mode', () => {
     );
   });
 
+  test('iframe contents contribute no TOC text or unreachable backlinks', (t) => {
+    const p = project(t);
+    const source =
+      'h1#title Hi\n  iframe(title=test) ^[x]\ntoc\np ^[y]\nfootnotes\n  x First\n  y Second';
+    p.write('src/index.pg', source);
+    assert.deepEqual(p.build().diagnostics, []);
+    const html = pg.render(source);
+    assert.match(html, /href="#title">Hi<\/a>/);
+    assert.match(html, /href="#footnote-x" role="doc-noteref">\[1\]/);
+    assert.match(
+      html,
+      /href="#footnote-y" id="footnote-reference-y" role="doc-noteref">\[2\]/,
+    );
+    assert.doesNotMatch(html, /footnote-reference-x/);
+  });
+
   test('a UTF-8 signature preserves the head and first-line columns', (t) => {
     const p = project(t, {assets: [{from: 'raw.html', to: '.'}]});
     const html =

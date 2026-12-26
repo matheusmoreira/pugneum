@@ -22,6 +22,20 @@ function asciiLowerCase(value) {
   });
 }
 
+// HTML parses apparent child tags here as text. Unlike noscript, the
+// behavior does not depend on scripting being enabled.
+const htmlTextOnly = new Set([
+  'iframe',
+  'noembed',
+  'noframes',
+  'plaintext',
+  'script',
+  'style',
+  'textarea',
+  'title',
+  'xmp',
+]);
+
 const htmlVoid = new Set([
   'area',
   'base',
@@ -145,6 +159,7 @@ module.exports = {
   emitAttributes,
   escapeText,
   hasFootnoteContent,
+  htmlTextOnly,
   htmlVoid,
   isFootnoteSeparator,
   sanitizeCommentContent,

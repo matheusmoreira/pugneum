@@ -1193,6 +1193,41 @@ describe('library includes', () => {
     }
   });
 
+  test('delegating to load.resolve keeps inferred roots on each branch', () => {
+    const library = 'include @unscoped-mock-lib/greeting.pg';
+    for (const local of ['include local.pg', 'include local.txt']) {
+      for (const lines of [
+        [local, library],
+        [library, local],
+      ]) {
+        const pieces = [];
+        load(parseSource(lines.join('\n')), {
+          lex,
+          parse,
+          resolve(name, from, options) {
+            return load.resolve(
+              name,
+              from || path.resolve('local/entry.pg'),
+              options,
+            );
+          },
+          read(filename) {
+            if (filename.endsWith('piece.pg'))
+              pieces.push(path.basename(path.dirname(filename)));
+            else if (filename.endsWith('.pg')) return 'include piece.pg';
+            return 'p Leaf';
+          },
+        });
+        assert.deepEqual(
+          pieces.sort(),
+          local.endsWith('.pg')
+            ? ['local', 'unscoped-mock-lib']
+            : ['unscoped-mock-lib'],
+        );
+      }
+    }
+  });
+
   test('invalid root filenames are diagnosed before calling a canonicalizer', () => {
     for (const filename of [0, 7]) {
       let calls = 0;

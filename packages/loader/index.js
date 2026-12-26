@@ -140,25 +140,25 @@ function loadAST(ast, options, depth, remainingDepth) {
   }
 }
 
-function loadDependencies(ast, options, depth, remainingDepth) {
+function loadDependencies(ast, fileOptions, depth, remainingDepth) {
   if (ast?.type !== 'Block')
     throw makeError(
       'INVALID_AST',
       'Expected a Block root',
-      locationFor(options, ast),
+      locationFor(fileOptions, ast),
     );
   const parents = [];
   return walk(
     ast,
     function (node) {
-      options.compilationContext.charge(
+      fileOptions.compilationContext.charge(
         'astNodes',
         1,
-        locationFor(options, node),
+        locationFor(fileOptions, node),
         'loading AST nodes',
       );
-      if (!node.filename && options.filename)
-        writeOwn(node, 'filename', options.filename);
+      if (!node.filename && fileOptions.filename)
+        writeOwn(node, 'filename', fileOptions.filename);
       if (
         node.type !== 'Include' &&
         node.type !== 'RawInclude' &&
@@ -168,12 +168,12 @@ function loadDependencies(ast, options, depth, remainingDepth) {
       }
       const file = node.file;
       const structured = node.type === 'Extends' || node.type === 'Include';
-      const maxDepth = options.maxLoadDepth;
+      const maxDepth = fileOptions.maxLoadDepth;
       if (structured && depth >= maxDepth) {
         throw makeError(
           'LOAD_DEPTH_EXCEEDED',
           'Include/extends chain exceeds maximum depth of ' + maxDepth,
-          locationFor(options, node),
+          locationFor(fileOptions, node),
         );
       }
 
@@ -184,9 +184,18 @@ function loadDependencies(ast, options, depth, remainingDepth) {
         throw makeError(
           'INVALID_AST',
           treeDepthMessage,
-          locationFor(options, node),
+          locationFor(fileOptions, node),
         );
 
+      // A custom resolver can delegate to load.resolve and infer a root
+      // during resolution. Keep it on this branch from the first hook on.
+      const state = fileOptions[loadState];
+      const options =
+        depth === 0 && !state.containmentRoot
+          ? Object.defineProperty({...fileOptions}, loadState, {
+              value: {...state},
+            })
+          : fileOptions;
       const fromFilename = file.filename || node.filename || options.filename;
       if (!file.filename && fromFilename)
         writeOwn(file, 'filename', fromFilename);
@@ -323,12 +332,7 @@ function loadDependencies(ast, options, depth, remainingDepth) {
             mixinContext,
             source: str,
           });
-          const state = options[loadState];
-          // Without an entry root, a library or custom resolver can start
-          // an independent branch. Share the cycle set and caches only.
-          Object.defineProperty(opts, loadState, {
-            value: depth === 0 && !state.containmentRoot ? {...state} : state,
-          });
+          Object.defineProperty(opts, loadState, {value: options[loadState]});
           // Reuse bytes only. Each occurrence is parsed in its own lexical context.
           const tokens = makeError.collectWarnings(opts, (local) =>
             options.lex(str, local),
@@ -343,8 +347,8 @@ function loadDependencies(ast, options, depth, remainingDepth) {
       }
     },
     {
-      compilationContext: options.compilationContext,
-      locate: (_, coordinates) => locationFor(options, coordinates),
+      compilationContext: fileOptions.compilationContext,
+      locate: (_, coordinates) => locationFor(fileOptions, coordinates),
       maxDepth: remainingDepth,
       parents,
     },

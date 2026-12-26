@@ -14,23 +14,27 @@ var manifest = require('../../../test-cases/manifest.json');
 var readme = fs.readFileSync(path.join(packageRoot, 'README.md'), 'utf8');
 
 test('inline expansion rejects unsafe spans before shifting positions', () => {
-  for (const expand of [parse, parse.expandInline]) {
-    const loc = {start: {line: 1, column: Number.MAX_SAFE_INTEGER}};
-    assert.throws(
-      () =>
-        expand([
-          {type: 'inline-source', val: '*(x)', loc},
-          {type: 'eos', loc},
-        ]),
-      /token at index 0.*safe-integer column/,
-    );
-    loc.start.column -= 4;
-    assert.doesNotThrow(() =>
-      expand([
-        {type: 'inline-source', val: '*(x)', loc},
-        {type: 'eos', loc},
-      ]),
-    );
+  for (const type of ['inline-source', 'text']) {
+    const loc = {start: {line: 1, column: Number.MAX_SAFE_INTEGER - 3}};
+    const tokens = [
+      {type, val: '*(x)', loc},
+      {type: 'eos', loc},
+    ];
+    for (const expand of [parse, parse.expandInline])
+      assert.throws(
+        () => expand(tokens),
+        /token at index 0.*safe-integer column/,
+      );
+    loc.start.column--;
+    const expanded = parse.expandInline(tokens);
+    const [node] = parse(tokens).nodes;
+    if (type === 'text') {
+      assert.equal(expanded[0].val, '*(x)');
+      assert.equal(node.val, '*(x)');
+    } else {
+      assert.equal(expanded[1].val, 'strong');
+      assert.equal(node.name, 'strong');
+    }
   }
 });
 

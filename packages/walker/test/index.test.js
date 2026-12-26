@@ -80,6 +80,27 @@ describe('compilation budget', function () {
     ]);
   });
 
+  test('validation checks and charges optional TOC attributes', () => {
+    const charges = [];
+    const toc = {type: 'Toc', attrs: [{name: 'class', val: 'wide'}]};
+    walk.validate(toc, {
+      compilationContext: {
+        charge(resource, n) {
+          charges.push([resource, n]);
+        },
+      },
+    });
+    assert.deepEqual(charges, [
+      ['astNodes', 1],
+      ['astNodes', 1],
+    ]);
+    toc.attrs[0].val = 2;
+    assert.throws(() => walk.validate(toc), {
+      code: 'INVALID_AST',
+      path: '$.attrs[0].val',
+    });
+  });
+
   test('validation accounts for the root array before reading its entries', () => {
     const charges = [];
     const roots = [

@@ -448,6 +448,7 @@ class Lexer {
       ? options.tokenFilename
       : this.filename;
     this.warnings = options.warnings ?? [];
+    this.lookahead = childContext.lookahead === true;
     this.compilationContext = options.compilationContext;
     this.interpolated = childContext.interpolated || false;
     this.boundedText = childContext.boundedText || false;
@@ -475,6 +476,7 @@ class Lexer {
   }
 
   warn(code, message) {
+    if (this.lookahead) return;
     const location = this.sourceLocation(this.lineno, this.colno);
     error.recordWarning(
       this,
@@ -722,7 +724,7 @@ class Lexer {
 
   quotedTag() {
     const {raw, afterStart, unclosed} = readLeadingField(this.input);
-    if (unclosed) {
+    if (unclosed || raw.includes('\n')) {
       this.unclosedField = true;
       this.error('INVALID_TAG_NAME', 'Unclosed quoted tag name.');
     }
@@ -741,6 +743,7 @@ class Lexer {
   }
 
   filter(inInclude = false) {
+    if (this.input[0] === ':') this.rejectInvalidWhitespace(this.input[1], 1);
     const matched =
       this.scan(/^:([\w-]+(?:\.[\w-]+)*)/, 'filter') ||
       this.scan(/^:'([^'\r\n]+)'/, 'filter') ||
@@ -777,7 +780,7 @@ class Lexer {
       this.error(
         'INVALID_ID',
         '"' +
-          (/.[^ \t\(\#\.\:]*/.exec(this.input.slice(1)) || [''])[0] +
+          (/^[^\n][^ \t\n(#.:]*/.exec(this.input.slice(1)) || [''])[0] +
           '" is not a valid ID.',
       );
     }
@@ -795,7 +798,7 @@ class Lexer {
       this.error(
         'INVALID_CLASS_NAME',
         '"' +
-          (/.[^ \t\(\#\.\:]*/.exec(this.input.slice(1)) || [''])[0] +
+          (/^[^\n][^ \t\n(#.:]*/.exec(this.input.slice(1)) || [''])[0] +
           '" is not a valid class name.  Class names can only contain "_", "-", a-z, A-Z and 0-9, and must contain at least one of "_", a-z or A-Z',
       );
     }
@@ -1725,7 +1728,6 @@ class Lexer {
       case '+':
         return this.call() || this.fail();
       case ':':
-        this.rejectInvalidWhitespace(this.input[1], 1);
         return this.filter() || this.scan(/^: +/, ':') || this.fail();
       case '.':
         return this.pipelessMarker(first) || this.className() || this.fail();
@@ -1789,6 +1791,7 @@ class Lexer {
         break;
     }
 
+    if (first === '_' && this.input[1] === '(') return this.fail();
     if (first === '_' || (first >= '0' && first <= '9')) {
       return this.invalidTagName();
     }

@@ -842,15 +842,60 @@ test('inline shorthand reserves one depth level for its container', () => {
   );
 });
 
+test('distinguishes raw spans from expansion errors', () => {
+  const tokens = lex('p *(text');
+  assert.equal(tokens.find((t) => t.type === 'inline-source').val, '*(text');
+  assert.throws(() => parse.expandInline(tokens), {
+    code: 'PUGNEUM:NO_END_BRACKET',
+    line: 1,
+    column: 3,
+  });
+  assert.throws(() => lex('extends'), {code: 'PUGNEUM:NO_EXTENDS_PATH'});
+});
+
+test('diagnostics stay on the malformed physical line', () => {
+  for (const filename of [null, 7, {}])
+    assert.throws(() => lex('p Hello', {filename}), TypeError);
+  for (const [source, code, column] of [
+    ['"x\ny\t" Body', 'INVALID_TAG_NAME', 1],
+    ['include:\ttext file.txt', 'INVALID_TAB', 9],
+    ['include:text:\u00a0text file.txt', 'NON_ASCII_WHITESPACE', 14],
+    ['_(em)', 'INLINE_SYNTAX_AT_LINE_START', 1],
+    ['_panel', 'INVALID_TAG_NAME', 1],
+  ])
+    assert.throws(() => lex(source), {
+      code: 'PUGNEUM:' + code,
+      line: 1,
+      column,
+    });
+  for (const bad of ['#', '.ä'])
+    assert.throws(
+      () => lex(bad + '\nsection Hello'),
+      (err) => err.msg.startsWith('"' + bad.slice(1) + '"'),
+    );
+});
+
+test('inline lookahead formats warnings only for committed attributes', (t) => {
+  const error = require('pugneum-error');
+  const spy = t.mock.method(error, 'warning');
+  const warnings = [];
+  const source = 'p #(a(href=‘/x’) Hi) #(a(href=‘/y’) Hello)';
+  const compilationContext = error.createCompilationContext({diagnostics: 2});
+  expandedTokens(source, {warnings, compilationContext});
+  assert.equal(warnings.length, 2);
+  assert.equal(spy.mock.callCount(), 2);
+});
+
 test('many escaped shorthands in single text node', (t) => {
   const escapes = Array(100).fill('\\*(x)').join(' ');
   const input = 'p ' + escapes + ' end';
   const tokens = expandedTokens(input, {filename: 'stress.pg'});
   const textTokens = tokens.filter((tok) => tok.type === 'text');
   const joined = textTokens.map((tok) => tok.val).join('');
-  t.assert.strictEqual((joined.match(/\*\(x\)/g) || []).length, 100);
-  t.assert.ok(joined.endsWith('end'));
-  t.assert.ok(!joined.includes('<strong>'));
+  t.assert.strictEqual(joined, '*(x) '.repeat(100) + 'end');
+  t.assert.ok(
+    !tokens.some((token) => token.type === 'tag' && token.val === 'strong'),
+  );
 });
 
 describe('code span escaping (unescapeCodeSpan)', () => {

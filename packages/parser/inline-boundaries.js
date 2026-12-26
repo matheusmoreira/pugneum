@@ -41,6 +41,7 @@ function inlineHead(str, start) {
     {
       originalInput: str,
       interpolated: true,
+      lookahead: true,
     },
   );
   return {

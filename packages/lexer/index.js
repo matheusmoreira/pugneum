@@ -17,11 +17,14 @@ function lex(str, options) {
     );
   }
 
+  const filename = options.filename;
+  if (filename !== undefined && typeof filename !== 'string')
+    throw new TypeError('options.filename must be a string or undefined');
   const warnings = options.warnings;
   validateWarnings(warnings);
 
   const lexer = new Lexer(str, {
-    filename: options.filename,
+    filename,
     compilationContext: options.compilationContext,
     warnings,
   });

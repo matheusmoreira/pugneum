@@ -298,6 +298,26 @@ test('stored HTML preserves compilation without contributing live headings or ID
   assert.deepEqual(expanded.warnings, []);
 });
 
+test('only HTML noscript content is omitted from TOC headings and labels', () => {
+  const fallback = compile('toc\nNOSCRIPT\n  h2(id="api:v2") Fallback');
+  assert.deepEqual(
+    fallback.warnings.map((w) => w.code),
+    ['PUGNEUM:EMPTY_TOC'],
+  );
+  assert.equal(
+    fallback.html,
+    '<NOSCRIPT><h2 id="api:v2">Fallback</h2></NOSCRIPT>',
+  );
+
+  const result = compile(
+    'toc\nh1#map Map\n  noscript Alternative\nsvg\n  noscript\n    foreignObject\n      h2#live Live',
+  );
+  assert.deepEqual(tocEntries(result.document), [
+    ['#map', 'Map'],
+    ['#live', 'Live'],
+  ]);
+});
+
 test('outer stored element IDs remain live while foreign elements keep their namespace', () => {
   for (const source of [
     'p#same Live\ntemplate#same\n  p#same Stored',

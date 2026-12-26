@@ -388,8 +388,8 @@ and MathML namespaces. Inert HTML `template` contents are skipped.
 SVG link checks cover `href` or its `xlink:href` fallback on `a`, `use`,
 `image`, `feImage` and `script` only.
 Both readers use parse5's default scripting mode. They treat `noscript`
-fallback markup in the body as text. Keep headings intended for a generated
-TOC outside `noscript`.
+fallback markup in the body as text. The generated TOC skips those headings
+so its links work with scripting enabled.
 
 An HTML `base` element also affects generated fragment links. On a nested
 page, `base(href="/")` sends TOC and footnote links to the site root.
@@ -864,8 +864,8 @@ h2#design Design
 ```
 
 The TOC appears where you place `toc`. Headings without an `id` stay
-unlisted. A heading with an explicit `id` must supply a valid target
-when the page has a TOC. Write it as `#id` or `id="..."`.
+unlisted. Each listed heading must supply a valid target.
+Write it as `#id` or `id="..."`.
 
 TOC targets use the reference-name alphabet of Unicode letters (including
 combining accents), decimal digits and `-`, `_`, `.`, `/` or `+`. A missing
@@ -888,9 +888,9 @@ such as `span Beta` there. HTML filters still work in unlisted headings and
 on pages without a TOC.
 
 Headings inside HTML `template`, `script`, `style`, `title`, and `textarea`
-elements are excluded from the page's heading list. A `toc` inside an HTML
-`template` still uses that page-wide list; it does not build a separate table
-of contents from the stored fragment's headings.
+elements are excluded from the page's heading list. HTML `noscript` content
+remains in the page but contributes neither headings nor label text to the
+TOC. A `toc` inside an HTML `template` still uses the page-wide list.
 
 ## Template inheritance
 

@@ -172,7 +172,9 @@ The linker also resolves:
   applies only to generated TOC targets. Other HTML IDs remain unchanged.
   The linker reads labels directly from the tree. It includes literal text,
   image alternatives and a space for each HTML `br`. It skips stored content
-  and footnote markers. An empty label uses the heading ID. An HTML filter
+  and footnote markers. HTML `noscript` fallback content stays in the page
+  but contributes neither TOC entries nor label text.
+  An empty label uses the heading ID. An HTML filter
   contributing to a label raises `PUGNEUM:HTML_FILTER_IN_TOC` at the filter.
   Other headings can contain HTML filters. No HTML parser is required.
 

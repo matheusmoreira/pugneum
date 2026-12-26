@@ -180,6 +180,24 @@ describe('check mode', () => {
     assert.deepEqual(p.build().diagnostics, []);
   });
 
+  test('the TOC skips noscript headings while preserving fallback HTML', (t) => {
+    const p = project(t);
+    const source = [
+      'toc',
+      'h1#map Getting here',
+      'noscript',
+      '  section',
+      '    h2#directions Written directions',
+      '    p Take the second exit.',
+    ].join('\n');
+    const html = pg.render(source);
+    assert.ok(html.includes('<a href="#map">Getting here</a>'));
+    assert.ok(html.includes('<h2 id="directions">Written directions</h2>'));
+    assert.ok(!html.includes('href="#directions"'));
+    p.write('src/index.pg', source);
+    assert.deepEqual(p.build().diagnostics, []);
+  });
+
   test('only headings used by a TOC must have unambiguous IDs', () => {
     for (const id of [
       'v%2F',

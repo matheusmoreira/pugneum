@@ -624,7 +624,8 @@ function resolveToc(ast, sources, reachableFootnotes, pendingLabels) {
   // Collect headings and TOCs in rendered order, including reached endnotes.
   visitProjectedDocument(ast, reachableFootnotes, function (node, context) {
     if (node.type === 'Toc') tocNodes.push(node);
-    if (!context.live || context.namespace !== 'html') return;
+    if (!context.live || context.inNoscript || context.namespace !== 'html')
+      return;
     const headingName = staticElementName(node);
     if (headingName !== null) {
       if (!/^h[1-6]$/.test(headingName)) return;
@@ -723,7 +724,7 @@ function extractText(body, heading, sources) {
     }
     const {node, parent} = entry;
     const context = elementContext(node, parent);
-    if (heading && !context.live) continue;
+    if (heading && (!context.live || context.inNoscript)) continue;
     if (node.type === 'Html' && heading)
       error(
         'HTML_FILTER_IN_TOC',

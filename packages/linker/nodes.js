@@ -11,6 +11,7 @@ const htmlContext = {
   name: null,
   live: true,
   childrenLive: true,
+  inNoscript: false,
 };
 const storedHtmlElements = new Set([
   'template',
@@ -30,6 +31,10 @@ function elementContext(node, parent) {
     name,
     attrs: node.attrs,
     live,
+    // Fallback markup still participates in author diagnostics, but a
+    // page-wide TOC must work when scripting is enabled.
+    inNoscript:
+      parent.inNoscript || (namespace === 'html' && name === 'noscript'),
     childrenLive:
       live && !(namespace === 'html' && storedHtmlElements.has(name)),
   };

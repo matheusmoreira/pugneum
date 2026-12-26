@@ -523,6 +523,7 @@ describe('entry selection and assets', () => {
       ['*/'],
       ['index.pg/', 'draft*/', '🌱.pg/'],
       ['**/*/'],
+      ['**/'],
     ]) {
       const result = p.build({exclude});
       assert.equal(result.ok, true);

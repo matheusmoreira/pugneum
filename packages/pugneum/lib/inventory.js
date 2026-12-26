@@ -49,8 +49,9 @@ function matches(pattern, filename, directory) {
       if (parts[state] === '**') states.add(state + 1);
   }
   expand();
-  for (const name of names) {
-    if (states.has(parts.length)) return true; // An excluded directory excludes its descendants.
+  for (const [index, name] of names.entries()) {
+    // Only a real ancestor can exclude the rest of the path.
+    if (index > 0 && states.has(parts.length)) return true;
     const next = new Set();
     for (const state of states) {
       if (parts[state] === '**') next.add(state);

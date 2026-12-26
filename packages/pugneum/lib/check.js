@@ -11,6 +11,23 @@ const createSiteMapping = require('pugneum-filesystem/site-mapping');
 const {storedRelativeFile} = require('pugneum-filesystem/path-identity');
 const readInput = require('./read-input');
 
+const svgHrefElements = new Set([
+  'a',
+  'animate',
+  'animateMotion',
+  'animateTransform',
+  'feImage',
+  'image',
+  'linearGradient',
+  'mpath',
+  'pattern',
+  'radialGradient',
+  'script',
+  'set',
+  'textPath',
+  'use',
+]);
+
 function parseDocument(html, compilation, filename) {
   // Charge each source node as it is created, including stored template
   // children. Implied wrappers have no source location.
@@ -285,10 +302,7 @@ module.exports = function checkSite({
       }
       if (!enabled.links || node.name === 'base') continue;
       const urls = [];
-      if (
-        namespace === NS.SVG &&
-        ['a', 'use', 'image', 'feImage', 'script'].includes(node.name)
-      ) {
+      if (namespace === NS.SVG && svgHrefElements.has(node.name)) {
         const href =
           attrs.href === undefined ? attrs['xlink:href'] : attrs.href;
         if (href !== undefined) urls.push(href);

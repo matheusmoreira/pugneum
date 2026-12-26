@@ -137,6 +137,41 @@ describe('check mode', () => {
     );
   });
 
+  test('checks SVG paths, paint servers and animation targets', (t) => {
+    const p = project(t);
+    const elements = [
+      'textPath',
+      'mpath',
+      'linearGradient',
+      'radialGradient',
+      'pattern',
+      'animate',
+      'animateMotion',
+      'animateTransform',
+      'set',
+    ];
+    p.write(
+      'src/index.pg',
+      [
+        'svg',
+        '  path#present',
+        ...elements.map((tag) => '  ' + tag + '(href="#missing-' + tag + '")'),
+        '  textPath(xlink:href="#missing-legacy")',
+        '  linearGradient(href="#present" xlink:href="#ignored")',
+        '  g(href="#ignored")',
+        '  foreignObject: pattern(href="#ignored")',
+        'set(href="#ignored")',
+      ].join('\n'),
+    );
+    const {diagnostics} = p.build();
+    const targets = [...elements, 'legacy'];
+    assert.equal(diagnostics.length, targets.length);
+    for (const [index, target] of targets.entries()) {
+      assert.equal(diagnostics[index].code, 'PUGNEUM:BROKEN_FRAGMENT');
+      assert.ok(diagnostics[index].message.includes('#missing-' + target));
+    }
+  });
+
   test('checks SVG resource hrefs in their namespace and honors href precedence', (t) => {
     const p = project(t, {assets: [{from: 'static', to: '.'}]});
     p.write('static/present.png', 'image');

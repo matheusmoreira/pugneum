@@ -400,7 +400,9 @@ and CSS/JavaScript contents are not crawled. The checker and feed reader use
 parse5 to interpret the generated HTML, including implied elements and SVG
 and MathML namespaces. Inert HTML `template` contents are skipped.
 SVG link checks cover `href` or its `xlink:href` fallback on `a`, `use`,
-`image`, `feImage` and `script` only.
+`image`, `feImage`, `script`, `textPath`, `mpath`, `linearGradient`,
+`radialGradient`, `pattern`, `animate`, `animateMotion`, `animateTransform` and
+`set`.
 Both readers use parse5's default scripting mode. They treat `noscript`
 fallback markup in the body as text. The generated TOC skips those headings
 so its links work with scripting enabled.

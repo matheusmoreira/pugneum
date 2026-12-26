@@ -460,9 +460,11 @@ class Parser {
       toc.attrs = this.parseAttributes({
         names: new Set(['role', 'aria-label']),
       });
+      // In a colon expansion, the enclosing tag owns the next indent.
       if (
         ![
           'newline',
+          'indent',
           'outdent',
           'end-interpolation',
           'end-pipeless-text',

@@ -50,6 +50,18 @@ test('directives reject attached filters and quoted names remain tags', () => {
   );
 });
 
+test('a tag containing a TOC can also have indented siblings of the TOC', () => {
+  for (const toc of ['toc', 'toc(class=wide)']) {
+    assert.equal(
+      pg.render('main: ' + toc + '\n  h2#intro Intro'),
+      pg.render('main\n  ' + toc + '\n  h2#intro Intro'),
+    );
+    assert.throws(() => pg.render(toc + '\n  h2#intro Intro'), {
+      code: 'PUGNEUM:INVALID_TOKEN',
+    });
+  }
+});
+
 test('toc attributes decorate the generated nav and reserve its accessible name and role', () => {
   const page =
     'mixin contents(style)\n  toc(CLASS="#{style}" class=striped id=contents data-x="A&B")\n+contents(wide)\nh2#a A';

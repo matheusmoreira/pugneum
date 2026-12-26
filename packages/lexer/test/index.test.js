@@ -1407,6 +1407,24 @@ describe('context-aware multiline pipeless text', () => {
       .map((tok) => ({val: tok.val, loc: tok.loc}));
   }
 
+  test('a bang keeps literal lines and ends at the next sibling', () => {
+    const source = 'pre.foo#bar!  \n  #{name}\n    *(\np.\n  *(rich)';
+    const tokens = lex(source);
+    assert.deepEqual(tokens.find((token) => token.type === 'bang').loc.start, {
+      line: 1,
+      column: 12,
+    });
+    assert.deepEqual(
+      contentLines(tokens).map((line) => line.val),
+      ['#{name}', '  *('],
+    );
+    assert.equal(
+      tokens.find((token) => token.type === 'inline-source').val,
+      '*(rich)',
+    );
+    assertPhysicalTokenLocations(source, tokens, source);
+  });
+
   test('script dot bodies preserve code and physical lines literally', () => {
     const lines = [
       'const letters = /^[a-z]+$/;',

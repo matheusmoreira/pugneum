@@ -141,6 +141,11 @@ prose in its string `val`, including escapes, possible markup, and adjacent
 text. Its `loc` covers the entire span. A pipeless block keeps separate
 physical lines and `newline` tokens. The parser decides where each reference,
 label, and following expression ends and which line breaks belong to a group.
+
+The pipeless markers `.` and `!` produce `dot` and `bang` tokens respectively.
+The body of a `bang` block or `script.` uses literal `text` tokens for all
+lines, even when they contain inline syntax.
+
 For example, `p @[guide Read me]` produces three tokens.
 
 | Type | Value | Columns on line 1 |

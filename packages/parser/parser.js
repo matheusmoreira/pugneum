@@ -178,7 +178,8 @@ class Parser {
       case 'comment':
         return this.parseComment();
       case 'dot':
-        return this.parseDot();
+      case 'bang':
+        return this.parsePipelessBlock();
       case 'call':
         return this.parseCall();
       case 'yield':
@@ -197,7 +198,7 @@ class Parser {
     }
   }
 
-  parseDot() {
+  parsePipelessBlock() {
     const tok = this.advance();
     return this.parseTextBlock() || this.createBlock(tok.loc.start.line);
   }
@@ -676,8 +677,8 @@ class Parser {
 
   // Tags and mixin calls share the same kinds of body.
   tagBody(tag) {
-    if (this.peek().type === 'dot') {
-      tag.block = this.parseDot();
+    if (this.peek().type === 'dot' || this.peek().type === 'bang') {
+      tag.block = this.parsePipelessBlock();
       return tag;
     }
 

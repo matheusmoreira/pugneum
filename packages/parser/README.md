@@ -163,7 +163,8 @@ stage produces `Html` nodes, for trusted markup from HTML filters.
 
 The parser represents all HTML and SVG elements as `Tag` nodes, including
 inline elements such as `#(em text)`. Tag names keep their authored spelling.
-The parser consumes the pipeless dot while reading the body. Mixin calls
+The parser consumes the pipeless `.` or `!` while reading the body. The lexer
+already supplies literal text for a `!` block. Mixin calls
 carry arguments and content, and the linker determines which slots each call
 accepts.
 

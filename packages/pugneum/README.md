@@ -112,10 +112,24 @@ p.
 Bare tag declarations are not parsed here.</p>
 ```
 
-`script.` is the exception: its body is literal, with no inline shorthands,
-variable substitutions, or Pugneum escape processing. This applies to every
-script type. The usual block indentation and line-ending handling still apply,
-and the contents are emitted without HTML escaping:
+Use a trailing `!` for a literal block. It disables all Pugneum syntax in the
+body, including shorthands, mixin variables and backslash escapes. Attributes
+still work as usual. Both markers strip common indentation and normalize line
+endings. The surrounding element determines HTML escaping.
+
+```pugneum
+pre.example!
+  *(bold) #{name} ^[shipping]
+  <b> & </b>
+```
+
+```html
+<pre class="example">*(bold) #{name} ^[shipping]
+&lt;b&gt; &amp; &lt;/b&gt;</pre>
+```
+
+`script.` already works like `script!` for every script type. Its contents
+are emitted without HTML escaping.
 
 ```pugneum
 script(type='text/javascript').
@@ -137,7 +151,7 @@ such as an HTML template stored in a script element. Attributes on `script.`
 still support the ordinary attribute syntax, including mixin variables.
 
 Text directly inside HTML `script` and `style` elements passes through as code.
-Use `include` for an external script or stylesheet, or `:text` to disable
+Use `include` for an external script or stylesheet, or `style!` to disable
 inline syntax in a style block. The browser still recognizes the closing tag
 of the enclosing element in these bodies.
 
@@ -802,7 +816,7 @@ whitespace.
 Footnote resolution is document-wide, including references inside `textarea`.
 Generated anchor markup there becomes text in the control, so endnotes outside
 it can have backlinks with no live target. Authors who want literal markers
-should escape them as `\^[name]` or use the `:text` filter for the whole body.
+should escape them as `\^[name]` or use `textarea!` for the whole body.
 `script.` bodies are already literal and do not participate in footnote resolution.
 
 HTML `template` elements also use the page-wide footnote scope. Their definitions
@@ -1349,7 +1363,7 @@ See the `pugneum-feed` package for full configuration.
 
 ## Escaping
 
-In ordinary text and pipeless blocks other than `script.`, prefix a shorthand
+In ordinary text and `.` blocks other than `script.`, prefix a shorthand
 sigil with `\` to output it literally:
 
 | Escape | Output |
@@ -1383,7 +1397,7 @@ shorthand. In those contexts it suppresses variable interpolation and outputs
 
 Filter bodies are literal input to the selected filter, rather than Pugneum
 text. The lexer passes `\#{` through unchanged there; any further handling is
-defined by that filter. Literal `script.` bodies also preserve these backslashes
+defined by that filter. Literal `!` blocks and `script.` also preserve these backslashes
 unchanged.
 
 Tag names that collide with keywords can be escaped:

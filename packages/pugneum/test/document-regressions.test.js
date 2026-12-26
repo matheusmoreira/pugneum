@@ -203,6 +203,27 @@ test('discarded footnote-marker and image-label children create no document fact
   }
 });
 
+test('bang blocks keep literal text, with normal attributes and HTML escaping', () => {
+  const source = [
+    'mixin example(name)',
+    '  pre(data-name="#{name}")!',
+    '    *(bold) #{name} ^[missing] \\@(url) #(em',
+    '      :table <b>&',
+    '+example(test)',
+    'style!',
+    '  /* #{name} < & */',
+    'pre!',
+    'p.',
+    '  *(bold) !(/icon alt)',
+  ].join('\n');
+  assert.equal(
+    pg.render(source),
+    '<pre data-name="test">*(bold) #{name} ^[missing] \\@(url) #(em\n' +
+      '  :table &lt;b&gt;&amp;</pre><style>/* #{name} < & */</style><pre></pre>' +
+      '<p><strong>bold</strong> <img src="/icon" alt="alt"></p>',
+  );
+});
+
 test('script dot bodies bypass inline syntax without changing surrounding compilation', () => {
   const body = [
     'const letters = /^[a-z]+$/;',

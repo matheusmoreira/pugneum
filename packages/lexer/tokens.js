@@ -844,14 +844,14 @@ class Lexer {
     this.addText(value);
   }
 
-  dot() {
-    if (!this.lineToken('.', 'dot')) return;
-    // Look before the dot and skip only the owning tag's suffix.
+  pipelessMarker(marker) {
+    if (!this.lineToken(marker, marker === '!' ? 'bang' : 'dot')) return;
+    // Look before the marker and skip only the owning tag's suffix.
     let owner = this.tokens.length - 2;
     while (owner >= 0 && tagSuffixTokens.has(this.tokens[owner].type)) owner--;
     const tag = this.tokens[owner];
     const interpolationAllowed = this.interpolationAllowed;
-    if (tag?.type === 'tag' && /^script$/i.test(tag.val))
+    if (marker === '!' || (tag?.type === 'tag' && /^script$/i.test(tag.val)))
       this.interpolationAllowed = false;
     this.pipelessText();
     this.interpolationAllowed = interpolationAllowed;
@@ -1727,7 +1727,9 @@ class Lexer {
         this.rejectInvalidWhitespace(this.input[1], 1);
         return this.filter() || this.scan(/^: +/, ':') || this.fail();
       case '.':
-        return this.dot() || this.className() || this.fail();
+        return this.pipelessMarker(first) || this.className() || this.fail();
+      case '!':
+        return this.pipelessMarker(first) || this.fail();
       case '(':
         return this.attrs() || this.fail();
       case ' ':

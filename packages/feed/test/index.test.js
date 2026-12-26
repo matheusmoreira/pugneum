@@ -652,6 +652,9 @@ describe('end-to-end feed generation', () => {
       ['later', '2026-01-01T01:00:00.987654+01:00'],
       ['equal', '2026-01-01T00:00:00.9876540Z'],
       ['newest', '2026-01-01T00:00:00.98765400000000000001Z'],
+      ['fraction', '2026-01-01T00:00:00.0123456789Z'],
+      ['middle', '2026-01-01T00:00:00.050Z'],
+      ['boundary', '0000-01-01T00:00:00.000Z'],
       ['invalid', '9999-12-31T23:30:00-01:00'],
     ];
     const rows = dates.map(([title, date]) => {
@@ -676,19 +679,27 @@ describe('end-to-end feed generation', () => {
       path.join(f.input, 'index.html'),
       feedIndex('articles/post.html').replace(/<div.*?<\/div>/, rows.join('')),
     );
-    const buildDate = '2026-01-02T00:00:00.000001Z';
+    const buildDate = '2026-01-02T00:00:00.0000123456789Z';
     f.generate({buildDate});
-    const [header, ...entries] = fs
-      .readFileSync(path.join(f.output, 'atom.xml'), 'utf8')
-      .split('<entry>');
-    const items = fs
-      .readFileSync(path.join(f.output, 'rss.xml'), 'utf8')
-      .split('<item>')
-      .slice(1);
+    const atom = fs.readFileSync(path.join(f.output, 'atom.xml'), 'utf8');
+    const rss = fs.readFileSync(path.join(f.output, 'rss.xml'), 'utf8');
+    assertValidAtom(atom);
+    assertValidRss(rss);
+    const [header, ...entries] = atom.split('<entry>');
+    const items = rss.split('<item>').slice(1);
     for (const list of [entries, items])
       assert.deepEqual(
         list.map((item) => item.match(/<title>(.*?)<\/title>/)[1]),
-        ['newest', 'later', 'equal', 'earlier', 'invalid'],
+        [
+          'newest',
+          'later',
+          'equal',
+          'earlier',
+          'middle',
+          'fraction',
+          'boundary',
+          'invalid',
+        ],
       );
     assert.ok(header.includes('<updated>' + dates[3][1] + '</updated>'));
     assert.deepEqual(
@@ -698,6 +709,9 @@ describe('end-to-end feed generation', () => {
         '2026-01-01T00:00:00.987654Z',
         dates[2][1],
         dates[0][1],
+        dates[5][1],
+        dates[4][1],
+        dates[6][1],
         buildDate,
       ],
     );

@@ -208,13 +208,21 @@ function assertUrl(value, label) {
 }
 
 function assertIsoTimestamp(value) {
-  assert.match(value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-  assert.strictEqual(new Date(value).toISOString(), value);
+  assert.match(value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3,}Z$/);
+  const milliseconds = value.slice(0, 23) + 'Z';
+  assert.strictEqual(new Date(milliseconds).toISOString(), milliseconds);
 }
 
 function assertRfcTimestamp(value) {
-  assert.match(value, /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), /);
-  assert.strictEqual(new Date(value).toUTCString(), value);
+  // Parsing a legacy date string can turn 0000 into 2000. Supply
+  // the four-digit year separately and round-trip the complete instant.
+  const match = /, (\d\d [A-Z][a-z]{2}) (\d{4}) (\d\d:\d\d:\d\d) GMT$/.exec(
+    value,
+  );
+  assert.ok(match, 'RSS UTC timestamp');
+  const date = new Date(match[1] + ' 2000 ' + match[3] + ' GMT');
+  date.setUTCFullYear(Number(match[2]));
+  assert.strictEqual(date.toUTCString(), value);
 }
 
 module.exports = {assertValidAtom, assertValidRss};

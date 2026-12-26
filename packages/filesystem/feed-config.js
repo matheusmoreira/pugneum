@@ -188,8 +188,11 @@ function parseAuthoredDate(dateStr) {
   if (dateStr === null || dateStr === undefined || dateStr === '') {
     return null;
   }
-  if (typeof dateStr === 'string' && !hasValidIsoComponents(dateStr)) {
-    return null;
+  if (typeof dateStr === 'string') {
+    if (!hasValidIsoComponents(dateStr)) return null;
+    // Date can shift leading zeros in long fractions. Give it only the
+    // milliseconds. The feed model retains the full authored precision.
+    dateStr = dateStr.replace(/(\.\d{3})\d+/, '$1');
   }
   const d = new Date(normalizeToUtc(dateStr));
   // An authored four-digit year can cross the Atom boundary after the offset.

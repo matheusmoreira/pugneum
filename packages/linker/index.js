@@ -69,12 +69,10 @@ function walkDocumentContent(ast, before, inheritedContext = htmlContext) {
     ast,
     function (node, replace, control) {
       if (node.type === 'BlockComment') return false;
-      const context = elementContext(
-        node,
-        contexts.get(parents[0]) || inheritedContext,
-      );
+      const parent = contexts.get(parents[0]) || inheritedContext;
+      const context = elementContext(node, parent);
       contexts.set(node, context);
-      const descend = before(node, replace, control, context);
+      const descend = before(node, replace, control, context, parent);
       return nodes.documentLeaf(node) ? false : descend;
     },
     null,
@@ -110,8 +108,11 @@ function isStringIdAttribute(attribute) {
   return isIdAttribute(attribute) && typeof attribute.val === 'string';
 }
 
-function lintNode(node, sources, seenIds, context) {
+function lintNode(node, sources, seenIds, context, parent) {
   if (!context.live) return;
+  // A noscript element's own attributes are live. Only its descendants
+  // disappear when the checker parses the output with scripting enabled.
+  const fallback = parent.inNoscript;
   const name = staticElementName(node);
   if (name === null) return;
   const attrs = node.attrs || [];
@@ -125,11 +126,10 @@ function lintNode(node, sources, seenIds, context) {
           "Duplicate id '" + id + "' (ids must be unique)",
           attr.line != null ? attr : node,
           sources,
-          context.inNoscript || previous === 'fallback',
+          fallback || previous === 'fallback',
         );
       }
-      if (!previous || !context.inNoscript)
-        seenIds[id] = context.inNoscript ? 'fallback' : 'live';
+      if (!previous || !fallback) seenIds[id] = fallback ? 'fallback' : 'live';
     }
   }
   if (
@@ -142,7 +142,7 @@ function lintNode(node, sources, seenIds, context) {
       'img has no alt attribute (use alt="" for purely decorative images)',
       node,
       sources,
-      context.inNoscript,
+      fallback,
     );
   }
 }
@@ -150,8 +150,8 @@ function lintNode(node, sources, seenIds, context) {
 // Whole-document lints. Run once by link() on the final, fully assembled tree.
 function lintDocument(ast, sources) {
   const seenIds = Object.create(null);
-  walkDocumentContent(ast, function (node, replace, control, context) {
-    lintNode(node, sources, seenIds, context);
+  walkDocumentContent(ast, function (node, replace, control, context, parent) {
+    lintNode(node, sources, seenIds, context, parent);
   });
 }
 

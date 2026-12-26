@@ -142,17 +142,24 @@ function validateWarnings(warnings) {
   return validated;
 }
 
-function createWarningCollector() {
+function createWarningCollector(preferFallback = false) {
   const warnings = [];
-  const seen = new Set();
+  const seen = new Map();
   Object.defineProperty(warnings, 'push', {
     value: function () {
       const items = Array.from(arguments);
       const validated = validateWarnings(items);
       for (let i = 0; i < items.length; i++) {
         const key = warningKey(validated[i]);
-        if (seen.has(key)) continue;
-        seen.add(key);
+        const index = seen.get(key);
+        if (index !== undefined) {
+          // Checked builds replace live warnings with output diagnostics.
+          // A mixin can emit the same source warning in both contexts.
+          if (preferFallback === true && items[i].fallbackOnly)
+            warnings[index] = items[i];
+          continue;
+        }
+        seen.set(key, warnings.length);
         Array.prototype.push.call(warnings, items[i]);
       }
       return warnings.length;

@@ -210,6 +210,41 @@ describe('check mode', () => {
     }
   });
 
+  test('an ID on noscript itself receives one output diagnostic', (t) => {
+    const p = project(t);
+    for (const order of [
+      ['p#help', 'noscript#help'],
+      ['noscript#help', 'p#help'],
+    ]) {
+      p.write('src/index.pg', 'body\n  ' + order.join('\n  '));
+      const result = p.build({warningsAsErrors: ['DUPLICATE_ID']});
+      assert.deepEqual(
+        result.diagnostics.map((d) => [d.code, d.severity]),
+        [['PUGNEUM:DUPLICATE_ID', 'error']],
+      );
+    }
+  });
+
+  test('fallback warnings from a shared mixin survive either call order', (t) => {
+    const p = project(t);
+    for (const calls of [
+      ['+pic', 'noscript: +pic'],
+      ['noscript: +pic', '+pic'],
+    ]) {
+      p.write(
+        'src/index.pg',
+        'mixin pic\n  img#x\nbody\n  p#x\n  ' + calls.join('\n  '),
+      );
+      const {diagnostics} = p.build();
+      for (const code of ['PUGNEUM:IMG_WITHOUT_ALT', 'PUGNEUM:DUPLICATE_ID']) {
+        const matches = diagnostics.filter((d) => d.code === code);
+        assert.equal(matches.length, 2);
+        assert.deepEqual(matches.map((d) => d.location.line).sort(), [1, 2]);
+      }
+      assert.equal(p.build({check: false}).diagnostics.length, 2);
+    }
+  });
+
   test('fallback links are inactive and fallback IDs are unreachable', (t) => {
     const p = project(t);
     p.write(

@@ -675,7 +675,7 @@ module.exports = function build(configuration, options = {}, observer) {
   const cwd = absolutePath(process.cwd(), options.cwd || process.cwd());
   if (options.check !== undefined && typeof options.check !== 'boolean')
     throw new TypeError('Build check option must be a boolean');
-  const warnings = pg.createWarningCollector();
+  const warnings = pg.createWarningCollector(options.check);
   const pgOptions = {dependencyCache: new Map(), warnings};
   const state = {
     files: [],

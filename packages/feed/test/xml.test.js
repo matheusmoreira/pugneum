@@ -36,6 +36,7 @@ describe('escapeXml', () => {
   test('strips lone high and low surrogates', () => {
     assert.strictEqual(escapeXml('a\uD800b'), 'ab');
     assert.strictEqual(escapeXml('a\uDC00b'), 'ab');
+    assert.strictEqual(escapeXml('a\uD801\x01\uDC01b'), 'ab');
   });
 
   test('preserves valid surrogate pairs (astral characters)', () => {

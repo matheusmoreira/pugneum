@@ -355,7 +355,8 @@ The CLI uses these exit statuses:
 
 An optional `exclude` array selects files and directories that should not become
 pages. Patterns are relative to `inputDirectory`, use `/` separators, and support
-`*` and `?` within a name and `**` as a whole path segment. A directory match also
+`*` and `?` within a name and `**` as a whole path segment. Each `?` matches
+one Unicode code point, so `?.pg` excludes both `a.pg` and `🌱.pg`. A directory match also
 excludes its descendants. For example, `"exclude": ["partials/", "drafts/**",
 "**/_*"]` keeps fragments and drafts out of the page inventory. Explicit includes
 and extends can still load excluded templates. Defaults retain every `.pg` entry;

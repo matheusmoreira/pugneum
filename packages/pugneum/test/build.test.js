@@ -514,6 +514,16 @@ describe('directory build API', () => {
 });
 
 describe('entry selection and assets', () => {
+  test('excludes single-code-point entry and directory names', (t) => {
+    const p = project(t);
+    for (const name of ['a.pg', '🌱.pg', '🌱/post.pg'])
+      p.write('src/' + name, 'p(');
+    p.write('src/🌱a.pg', 'p Kept');
+    const result = p.build({exclude: ['?.pg', '?/']});
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    assert.deepEqual(result.files, ['index.html', '🌱a.html']);
+  });
+
   test('globstar excludes root, one-level and deep fragments with retained neighbors', (t) => {
     const p = project(t);
     for (const name of [

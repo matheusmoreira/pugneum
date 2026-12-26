@@ -7,6 +7,20 @@ const vm = require('node:vm');
 const {test} = require('node:test');
 const {isExcluded} = require('../lib/inventory');
 
+test('a question mark matches one Unicode code point, including after a star', () => {
+  for (const name of ['a', '🌱', 'é']) {
+    assert.equal(isExcluded(name + '.pg', ['?.pg']), true);
+    assert.equal(isExcluded(name + '.pg', ['??.pg']), false);
+    assert.equal(isExcluded('🌱' + name + '.pg', ['🌱?.pg']), true);
+    assert.equal(isExcluded(name + '.pg', ['*??.pg']), false);
+  }
+  for (const name of ['e\u0301', '🇧🇷', '🌱a']) {
+    assert.equal(isExcluded(name + '.pg', ['?.pg']), false);
+    assert.equal(isExcluded(name + '.pg', ['??.pg']), true);
+    assert.equal(isExcluded('prefix' + name + '.pg', ['*??.pg']), true);
+  }
+});
+
 test('wildcards retain their meaning when filenames contain literal asterisks', () => {
   for (const name of ['*draft.pg', 'draft*.pg', '**.pg', 'ordinary.pg']) {
     assert.strictEqual(isExcluded(name, ['*.pg']), true, name);

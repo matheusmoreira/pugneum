@@ -15,6 +15,11 @@ function stableDirectoryEntries(directory) {
 }
 
 function matchPart(pattern, text) {
+  // Both ? and backtracking after * must advance by whole code points.
+  if (pattern.includes('?')) {
+    pattern = Array.from(pattern);
+    text = Array.from(text);
+  }
   let p = 0,
     t = 0,
     star = -1,

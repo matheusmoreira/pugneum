@@ -2216,6 +2216,16 @@ describe('public boundary, depth, and ownership contracts', () => {
     assert.doesNotThrow(() => link(before, {warnings: [], maxLinkDepth: 2}));
   });
 
+  test('a yielded mixin call still rejects unsupported attributes', () => {
+    const ast = parse(lex('mixin box\n  p Hi\ninclude wrapper.pg\n  +box'));
+    const include = ast.nodes[1];
+    include.file.ast = parse(lex('yield'));
+    include.block.nodes[0].attrs = [{name: 'class', val: 'wide'}];
+    assert.throws(() => link(ast), {
+      code: 'PUGNEUM:UNSUPPORTED_MIXIN_CALL_ATTRIBUTES',
+    });
+  });
+
   test('fresh copies of a dependency have independent yields', () => {
     function includeWith(text, line) {
       const child = block(

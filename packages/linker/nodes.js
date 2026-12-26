@@ -228,6 +228,10 @@ function copySyntax(root, compilation, location, detail, defer) {
             value.type === 'Footnotes' && key === 'definitions',
           );
       }
+      // Calls reject attributes during expansion, including after yields or
+      // inheritance. Preserve their presence without traversing invalid data.
+      if (value.type === 'Mixin' && value.call && value.attrs?.length)
+        out.attrs = value.attrs;
       if (value.type === 'FileReference') {
         if (value.raw) {
           compilation.charge(

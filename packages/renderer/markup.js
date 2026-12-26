@@ -105,11 +105,17 @@ function hasFootnoteContent(value) {
   return /[^ \t\r\n\f]/.test(value);
 }
 
-function emitAttributes(attrs, write) {
+function emitAttributes(attrs, write, duplicate) {
+  const names = attrs.length > 1 && duplicate ? new Set() : null;
   const classes = [];
   let valuelessClass = false;
   for (const attr of attrs) {
-    if (asciiLowerCase(attr.name) !== 'class') continue;
+    const name = asciiLowerCase(attr.name);
+    if (name !== 'class') {
+      if (names?.has(name)) duplicate(name, attr);
+      names?.add(name);
+      continue;
+    }
     if (attr.val === true) valuelessClass = true;
     else classes.push(attr.val);
   }

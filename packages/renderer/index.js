@@ -131,6 +131,7 @@ function render(ast, options = {}) {
               ? node.val
               : escapeText(node.val),
             location,
+            node.type === 'Text',
           );
         return;
       case 'Tag':
@@ -191,7 +192,20 @@ function render(ast, options = {}) {
     const emit = (chunk) => write(chunk, location);
     emit('<');
     emit(name);
-    emitAttributes(attrs, emit);
+    emitAttributes(attrs, emit, (name, attr) => {
+      throw makeError(
+        name === 'id' ? 'DUPLICATE_ID' : 'DUPLICATE_ATTRIBUTE',
+        'Duplicate attribute "' + name + '" is not allowed.',
+        makeError.location(
+          {
+            filename: attr.filename ?? tag.filename,
+            line: attr.line ?? tag.line,
+            column: attr.column ?? tag.column,
+          },
+          options,
+        ),
+      );
+    });
 
     if (namespace === 'html' && htmlVoid.has(normalizedName)) {
       if (!empty) visit(block, {voidTag: tag}, write);
@@ -212,7 +226,21 @@ function render(ast, options = {}) {
     const rawText =
       namespace === 'html' &&
       (normalizedName === 'script' || normalizedName === 'style');
-    visit(block, {name: normalizedName, namespace, attrs, rawText}, write);
+    const context = {name: normalizedName, namespace, attrs, rawText};
+    if (
+      namespace === 'html' &&
+      (normalizedName === 'pre' || normalizedName === 'textarea')
+    ) {
+      // HTML consumes one LF after the start tag. Only compensate literal
+      // text at that boundary. Trusted HTML controls its own serialization.
+      let first = true;
+      visit(block, context, (chunk, origin, literal) => {
+        if (!chunk.length) return;
+        if (first && literal && /^[\r\n]/.test(chunk)) write('\n', origin);
+        first = false;
+        write(chunk, origin);
+      });
+    } else visit(block, context, write);
     emit('</');
     emit(name);
     emit('>');

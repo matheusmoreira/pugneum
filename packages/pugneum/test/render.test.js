@@ -306,25 +306,53 @@ describe('render()', () => {
     assert.strictEqual(pg.render('hr'), '<hr>');
   });
 
-  it('keeps reference images compact only inside SVG', () => {
+  it('preserves a first blank line in parsed HTML text controls', () => {
+    const {parseFragment} = require('parse5');
+    for (const name of ['pre', 'textarea']) {
+      const html = pg.render(name + '\n  |\n  | hello');
+      assert.equal(
+        parseFragment(html).childNodes[0].childNodes[0].value,
+        '\nhello',
+      );
+    }
+  });
+
+  it('keeps reference images in HTML at SVG integration points', () => {
+    const {
+      parseFragment,
+      html: {NS},
+    } = require('parse5');
     const source = [
       'references',
       '  icon /mark',
       'svg',
-      '  | ![icon Logo]',
+      '  image(href="/mark")',
       '  foreignObject',
       '    | ![icon Logo]',
-      '  | ![icon Logo]',
+      '  circle',
       'p ![icon Logo]',
     ].join('\n');
-
-    assert.equal(
-      pg.render(source),
-      '<svg><img src="/mark" alt="Logo" />' +
-        '<foreignObject><img src="/mark" alt="Logo"></foreignObject>' +
-        '<img src="/mark" alt="Logo" /></svg>' +
-        '<p><img src="/mark" alt="Logo"></p>',
+    const [svg, p] = parseFragment(pg.render(source)).childNodes;
+    assert.deepEqual(
+      svg.childNodes.map((n) => [n.tagName, n.namespaceURI]),
+      [
+        ['image', NS.SVG],
+        ['foreignObject', NS.SVG],
+        ['circle', NS.SVG],
+      ],
     );
+    for (const parent of [svg.childNodes[1], p]) {
+      const [img] = parent.childNodes;
+      assert.equal(img.tagName, 'img');
+      assert.equal(img.namespaceURI, NS.HTML);
+      assert.deepEqual(
+        img.attrs.map((a) => [a.name, a.value]),
+        [
+          ['src', '/mark'],
+          ['alt', 'Logo'],
+        ],
+      );
+    }
   });
 
   it('preserves content and namespace boundaries in SVG', () => {
@@ -2793,13 +2821,16 @@ describe('warnings', () => {
     // When render() owns the warnings array, diagnostics collected before a
     // hard error must still reach stderr (finally), not be discarded.
     var out = captureStderr(function () {
-      assert.throws(function () {
-        // Typographic quote (warning) on line 1, undefined reference (hard
-        // error) on line 2.
-        pg.render('a(href=' + LSQUO + '/x' + RSQUO + ') T\np @[missing]', {
-          filename: 'h.pg',
-        });
-      });
+      assert.throws(
+        function () {
+          // Typographic quote (warning) on line 1, undefined reference (hard
+          // error) on line 2.
+          pg.render('a(href=' + LSQUO + '/x' + RSQUO + ') T\np @[missing]', {
+            filename: 'h.pg',
+          });
+        },
+        {code: 'PUGNEUM:UNDEFINED_REFERENCE', line: 2, column: 3},
+      );
     });
     assert.match(out, /TYPOGRAPHIC_QUOTE_DELIMITER/);
   });

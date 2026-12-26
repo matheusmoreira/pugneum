@@ -29,6 +29,32 @@ describe('basic rendering', () => {
     assert.strictEqual(render(block([text('hello')])), 'hello');
   });
 
+  test('leading literal newlines survive an HTML parse and count toward output bytes', () => {
+    const literal = () => block([text(''), block([text('\nHello')])]);
+    for (const name of ['pre', 'TEXTAREA']) {
+      const tree = tag(name, [], [literal()]);
+      const expected = '<' + name + '>\n\nHello</' + name + '>';
+      assert.equal(render(tree), expected);
+      assert.throws(
+        () =>
+          render(tree, {compilationLimits: {outputBytes: expected.length - 1}}),
+        {code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED', resource: 'outputBytes'},
+      );
+    }
+    assert.equal(
+      render(tag('pre', [], [{type: 'Html', val: '\nRaw'}])),
+      '<pre>\nRaw</pre>',
+    );
+    assert.equal(
+      render(tag('pre', [], [tag('i'), literal()])),
+      '<pre><i></i>\nHello</pre>',
+    );
+    assert.equal(
+      render(tag('svg', [], [tag('pre', [], [literal()])])),
+      '<svg><pre>\nHello</pre></svg>',
+    );
+  });
+
   test('tag with text', () => {
     assert.strictEqual(
       render(block([tag('p', [], [text('hi')])])),
@@ -104,6 +130,25 @@ describe('attributes', () => {
       '<p title="#{name}&amp;"></p>',
     );
   });
+  test('repeated attributes fail at the second spelling except for class', () => {
+    for (const name of ['title', 'id']) {
+      const duplicate = attr(name.toUpperCase(), 'second', 2);
+      duplicate.column = 8;
+      assert.throws(() => render(tag('p', [attr(name, 'first'), duplicate])), {
+        code:
+          name === 'id'
+            ? 'PUGNEUM:DUPLICATE_ID'
+            : 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+        line: 2,
+        column: 8,
+      });
+    }
+    assert.equal(
+      render(tag('p', [attr('CLASS', 'one'), attr('class', 'two')])),
+      '<p class="one two"></p>',
+    );
+  });
+
   test('string attribute', () => {
     var attrs = [attr('href', '/home')];
     assert.strictEqual(

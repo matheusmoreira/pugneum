@@ -93,7 +93,9 @@ let html = render(parse(lex('p Hello, world!')));
 ### Output and trust model
 
 Use trusted templates and filters. The renderer escapes `&`, `<` and `>` in
-literal `Text` nodes, keeping their physical newlines. Text inside HTML
+literal `Text` nodes, keeping their physical newlines. When an HTML `pre`
+or `textarea` starts with a literal newline, the renderer writes an extra
+LF for the HTML parser to consume. Text inside HTML
 `script` and `style` is code and passes through unchanged. In SVG the same
 names follow foreign content rules, so text still receives HTML escaping.
 An `Html` node carries trusted output from an HTML filter. Its `val` goes
@@ -123,7 +125,9 @@ elements. Because HTML has no self-closing custom elements, a direct AST
 
 Class attributes are coalesced with the same HTML identity: string
 contributions are space-joined into one canonical `class="..."`, and a lone
-valueless contribution is preserved as `class`.
+valueless contribution is preserved as `class`. Repeated non-class attributes
+raise `PUGNEUM:DUPLICATE_ID` or `PUGNEUM:DUPLICATE_ATTRIBUTE` at the
+second occurrence. Attribute names use ASCII case-insensitive comparison.
 
 ### `options`
 

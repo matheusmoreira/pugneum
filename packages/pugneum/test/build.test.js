@@ -73,6 +73,35 @@ describe('directory build API', () => {
     );
   });
 
+  test('a missing watch target can only be created below a directory', (t) => {
+    const p = project(t);
+    p.write('site/old', 'Keep');
+    p.write('notes', 'regular file');
+    const target = path.join(p.cwd, 'notes', 'page');
+    // Windows reports ENOENT for a child of a file. Exercise that result on
+    // hosts where the same lookup fails with ENOTDIR.
+    for (const [owner, method] of [
+      [fs.realpathSync, 'native'],
+      [fs, 'lstatSync'],
+    ]) {
+      const original = owner[method];
+      t.mock.method(owner, method, (filename, ...args) => {
+        if (filename === target)
+          throw Object.assign(new Error('missing child'), {code: 'ENOENT'});
+        return original(filename, ...args);
+      });
+    }
+    for (const check of [true, false]) {
+      const result = p.build({watchTargets: ['notes/page']}, {check});
+      assert.equal(result.diagnostics[0]?.code, 'ENOTDIR');
+      assert.equal(result.exitCode, 4);
+      assert.equal(result.published, false);
+      assert.equal(p.read('site/old'), 'Keep');
+    }
+    fs.unlinkSync(path.join(p.cwd, 'notes'));
+    assert.equal(p.build({watchTargets: ['notes/page']}).published, true);
+  });
+
   test('hard failures determine exit status before promoted warnings', (t) => {
     const p = project(t);
     p.write('src/index.pg', 'img(src=/missing.png)');

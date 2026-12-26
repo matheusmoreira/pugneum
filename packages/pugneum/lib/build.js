@@ -313,7 +313,16 @@ function canonicalPath(filename, links = new Set()) {
       // Keep its literal route so nested links precede any '..' component.
       return canonicalPath(absolutePath(parent, fs.readlinkSync(entry)), links);
     }
-    return path.join(canonicalPath(parent, links), name);
+    const resolvedParent = canonicalPath(parent, links);
+    // Windows can report ENOENT for a child of a regular file. Only a
+    // missing parent or a directory can accommodate a future child.
+    const parentStat = fs.statSync(resolvedParent, {throwIfNoEntry: false});
+    if (parentStat && !parentStat.isDirectory())
+      throw Object.assign(new Error('Expected directory: ' + parent), {
+        code: 'ENOTDIR',
+        path: parent,
+      });
+    return path.join(resolvedParent, name);
   }
 }
 

@@ -317,6 +317,35 @@ describe('render()', () => {
     }
   });
 
+  it('keeps the exact newline count in markup serialized as text', () => {
+    const {
+      parseFragment,
+      html: {NS},
+    } = require('parse5');
+    for (const name of [
+      'textarea',
+      'title',
+      'style',
+      'script',
+      'iframe',
+      'xmp',
+      'noembed',
+      'noframes',
+    ]) {
+      const html = pg.render(
+        name + '\n  span\n    pre\n      |\n      | hello',
+      );
+      assert.equal(
+        parseFragment(html).childNodes[0].childNodes[0].value,
+        '<span><pre>\nhello</pre></span>',
+      );
+    }
+    const svg = pg.render('svg\n  textarea\n    |\n    | hello');
+    const control = parseFragment(svg).childNodes[0].childNodes[0];
+    assert.equal(control.namespaceURI, NS.SVG);
+    assert.equal(control.childNodes[0].value, '\nhello');
+  });
+
   it('keeps reference images in HTML at SVG integration points', () => {
     const {
       parseFragment,

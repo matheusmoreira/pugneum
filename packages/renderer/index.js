@@ -5,6 +5,7 @@ const {
   emitAttributes,
   escapeText,
   hasFootnoteContent,
+  htmlTextOnly,
   htmlVoid,
   isFootnoteSeparator,
   sanitizeCommentContent,
@@ -143,8 +144,10 @@ function render(ast, options = {}) {
         if (parent.voidTag) rejectVoidContent(parent.voidTag);
         const body = [node.val || ''];
         if (node.type === 'BlockComment')
-          visit(node.block, {...parent, rawText: true}, (chunk) =>
-            body.push(chunk),
+          visit(
+            node.block,
+            {...parent, rawText: true, textOnly: true},
+            (chunk) => body.push(chunk),
           );
         write('<!--', location);
         write(sanitizeCommentContent(body.join('')), location);
@@ -168,13 +171,18 @@ function render(ast, options = {}) {
   function renderFootnoteBody(block, parent, write, location) {
     let wroteContent = false;
     const line = [];
-    const collect = (chunk) => line.push(chunk);
+    let startsWithText;
+    const collect = (chunk, origin, literal) => {
+      if (!chunk.length) return;
+      if (!line.length) startsWithText = literal;
+      line.push(chunk);
+    };
     function finishLine() {
       const rendered = line.join('');
       line.length = 0;
       if (!hasFootnoteContent(rendered)) return;
       if (wroteContent) write(' ', location);
-      write(rendered, location);
+      write(rendered, location, startsWithText);
       wroteContent = true;
     }
     for (const child of block.nodes) {
@@ -226,8 +234,14 @@ function render(ast, options = {}) {
     const rawText =
       namespace === 'html' &&
       (normalizedName === 'script' || normalizedName === 'style');
-    const context = {name: normalizedName, namespace, attrs, rawText};
+    // Markup nested in a text control, raw text or a comment is text.
+    // Its apparent start tags do not consume a newline during HTML parsing.
+    const textOnly =
+      parent.textOnly ||
+      (namespace === 'html' && htmlTextOnly.has(normalizedName));
+    const context = {name: normalizedName, namespace, attrs, rawText, textOnly};
     if (
+      !parent.textOnly &&
       namespace === 'html' &&
       (normalizedName === 'pre' || normalizedName === 'textarea')
     ) {

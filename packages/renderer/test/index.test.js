@@ -35,6 +35,15 @@ describe('basic rendering', () => {
       const tree = tag(name, [], [literal()]);
       const expected = '<' + name + '>\n\nHello</' + name + '>';
       assert.equal(render(tree), expected);
+      assert.equal(
+        render(tag(name, [], [footnoteBody([text(''), literal()])])),
+        expected,
+      );
+      const trusted = footnoteBody([{type: 'Html', val: '\nHello'}]);
+      assert.equal(
+        render(tag(name, [], [trusted])),
+        '<' + name + '>\nHello</' + name + '>',
+      );
       assert.throws(
         () =>
           render(tree, {compilationLimits: {outputBytes: expected.length - 1}}),
@@ -50,8 +59,19 @@ describe('basic rendering', () => {
       '<pre><i></i>\nHello</pre>',
     );
     assert.equal(
-      render(tag('svg', [], [tag('pre', [], [literal()])])),
-      '<svg><pre>\nHello</pre></svg>',
+      render(tag('svg', [], [tag('textarea', [], [literal()])])),
+      '<svg><textarea>\nHello</textarea></svg>',
+    );
+  });
+
+  test('a buffered comment preserves literal start tags and newlines', () => {
+    assert.equal(
+      render(block([comment('', true, [tag('pre', [], [text('\nHello')])])])),
+      '<!--<pre>\nHello</pre>-->',
+    );
+    assert.equal(
+      render(tag('template', [], [tag('pre', [], [text('\nHello')])])),
+      '<template><pre>\n\nHello</pre></template>',
     );
   });
 

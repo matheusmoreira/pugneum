@@ -208,6 +208,7 @@ describe('rooted regular-file reads', () => {
     const open = t.mock.method(fs, 'openSync');
     const close = t.mock.method(fs, 'closeSync');
     const read = t.mock.method(fs, 'readSync');
+    const wholeRead = t.mock.method(fs, 'readFileSync');
     const checked = new Set();
     function verifyHandles(count, readBytes = false) {
       const handles = open.mock.calls.map((call) => call.result);
@@ -217,9 +218,14 @@ describe('rooted regular-file reads', () => {
         close.mock.calls.map((call) => call.arguments[0]),
         handles.toReversed(),
       );
-      const readers = new Set(read.mock.calls.map((call) => call.arguments[0]));
+      const readers = new Set(
+        [...read.mock.calls, ...wholeRead.mock.calls].map(
+          (call) => call.arguments[0],
+        ),
+      );
       assert.deepEqual([...readers], readBytes ? [handles[0]] : []);
-      for (const method of [open, close, read]) method.mock.resetCalls();
+      for (const method of [open, close, read, wholeRead])
+        method.mock.resetCalls();
       checked.clear();
     }
 
@@ -245,6 +251,8 @@ describe('rooted regular-file reads', () => {
       files.readFile('page', {encoding: 'utf8', maxBytes: 5}),
       'hello',
     );
+    verifyHandles(2, true);
+    assert.equal(files.readFile('page', 'utf8'), 'hello');
     verifyHandles(2, true);
     Object.defineProperty(process.versions, 'uv', {...uv, value: '1.50.0'});
     const stat = files.statFile('page');

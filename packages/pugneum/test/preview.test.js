@@ -9,6 +9,7 @@ const {once} = require('node:events');
 const {test} = require('node:test');
 const {parseDocument} = require('htmlparser2');
 const preview = require('../lib/preview');
+const statByHandle = require('../../../test/helpers/stat-by-handle');
 const pg = require('../');
 
 async function site(t, html) {
@@ -722,7 +723,7 @@ test('directory redirects validate the index without reading its body', async (t
   fs.mkdirSync(path.join(p.root, 'guide'));
   const filename = path.join(p.root, 'guide', 'index.html');
   fs.writeFileSync(filename, '<p>Guide</p>');
-  const identity = fs.statSync(filename);
+  const identity = statByHandle(filename);
   let reads = 0;
   const read = fs.readSync;
   t.mock.method(fs, 'readSync', function (fd) {
@@ -764,7 +765,7 @@ test('non-HTML HEAD validates metadata without reading the asset body', async (t
   const filename = path.join(p.root, 'large.bin');
   const body = Buffer.alloc(2 * 1024 * 1024, 7);
   fs.writeFileSync(filename, body);
-  const identity = fs.statSync(filename);
+  const identity = statByHandle(filename);
   let reads = 0;
   for (const name of ['readFileSync', 'readSync']) {
     const original = fs[name];

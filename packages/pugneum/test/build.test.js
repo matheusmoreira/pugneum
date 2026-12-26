@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {describe, test} = require('node:test');
 const createTempDirectory = require('../../../test/helpers/create-temp-directory');
+const statByHandle = require('../../../test/helpers/stat-by-handle');
 const pg = require('../');
 
 function project(t) {
@@ -373,8 +374,8 @@ describe('directory build API', () => {
     const p = project(t);
     p.write('src/index.pg', 'p x');
     p.write('src/z.pg', 'p z');
-    const first = fs.statSync(path.join(p.cwd, 'src/index.pg'));
-    const later = fs.statSync(path.join(p.cwd, 'src/z.pg'));
+    const first = statByHandle(path.join(p.cwd, 'src/index.pg'));
+    const later = statByHandle(path.join(p.cwd, 'src/z.pg'));
     const originalRead = fs.readSync;
     let laterReads = 0;
     let firstReads = 0;

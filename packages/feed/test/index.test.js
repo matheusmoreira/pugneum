@@ -613,15 +613,99 @@ describe('end-to-end feed generation', () => {
     });
     var atom = fs.readFileSync(path.join(output, 'atom.xml'), 'utf8');
     var rss = fs.readFileSync(path.join(output, 'rss.xml'), 'utf8');
+    for (const [xml, marker] of [
+      [atom, '<entry>'],
+      [rss, '<item>'],
+    ]) {
+      assert.deepEqual(
+        xml
+          .split(marker)
+          .slice(1)
+          .map((item) => item.match(/<title>(.*?)<\/title>/)?.[1]),
+        ['Newer', 'Older'],
+      );
+    }
     assert.ok(
-      atom.indexOf('<title>Newer</title>') <
-        atom.indexOf('<title>Older</title>'),
+      atom
+        .split('<entry>')[0]
+        .includes('<updated>2026-01-01T00:00:00.000Z</updated>'),
     );
-    assert.ok(atom.includes('<updated>2026-01-01T00:00:00.000Z</updated>'));
     assert.ok(
       rss.includes(
         '<lastBuildDate>Tue, 03 Feb 2026 04:05:06 GMT</lastBuildDate>',
       ),
+    );
+  });
+
+  test('preserves fractional instants across offset, tie and invalid dates', (t) => {
+    const f = boundaryFixture(t);
+    const dates = [
+      ['earlier', '2026-01-01T00:00:00.987234Z'],
+      ['later', '2026-01-01T01:00:00.987654+01:00'],
+      ['equal', '2026-01-01T00:00:00.9876540Z'],
+      ['newest', '2026-01-01T00:00:00.98765400000000000001Z'],
+      ['invalid', '9999-12-31T23:30:00-01:00'],
+    ];
+    const rows = dates.map(([title, date]) => {
+      fs.writeFileSync(
+        path.join(f.input, title + '.html'),
+        feedArticle(title).replace(
+          '<title>Post</title>',
+          '<title>' + title + '</title>',
+        ),
+      );
+      return (
+        '<a href="' +
+        title +
+        '.html" data-published-at="' +
+        date +
+        '">' +
+        title +
+        '</a>'
+      );
+    });
+    fs.writeFileSync(
+      path.join(f.input, 'index.html'),
+      feedIndex('articles/post.html').replace(/<div.*?<\/div>/, rows.join('')),
+    );
+    const buildDate = '2026-01-02T00:00:00.000001Z';
+    f.generate({buildDate});
+    const [header, ...entries] = fs
+      .readFileSync(path.join(f.output, 'atom.xml'), 'utf8')
+      .split('<entry>');
+    const items = fs
+      .readFileSync(path.join(f.output, 'rss.xml'), 'utf8')
+      .split('<item>')
+      .slice(1);
+    for (const list of [entries, items])
+      assert.deepEqual(
+        list.map((item) => item.match(/<title>(.*?)<\/title>/)[1]),
+        ['newest', 'later', 'equal', 'earlier', 'invalid'],
+      );
+    assert.ok(header.includes('<updated>' + dates[3][1] + '</updated>'));
+    assert.deepEqual(
+      entries.map((e) => e.match(/<published>(.*?)<\/published>/)[1]),
+      [
+        dates[3][1],
+        '2026-01-01T00:00:00.987654Z',
+        dates[2][1],
+        dates[0][1],
+        buildDate,
+      ],
+    );
+    assert.ok(
+      items[0].includes('<pubDate>Thu, 01 Jan 2026 00:00:00 GMT</pubDate>'),
+    );
+    fs.writeFileSync(
+      path.join(f.input, 'index.html'),
+      feedIndex('articles/post.html').replace('2026-01-01', 'invalid'),
+    );
+    f.generate({buildDate});
+    assert.ok(
+      fs
+        .readFileSync(path.join(f.output, 'atom.xml'), 'utf8')
+        .split('<entry>')[0]
+        .includes('<updated>' + buildDate + '</updated>'),
     );
   });
 
@@ -2378,7 +2462,7 @@ describe('feed filesystem boundary', () => {
     fixture.generate();
     const atom = fs.readFileSync(path.join(fixture.output, 'atom.xml'), 'utf8');
     assert.equal((atom.match(/<entry>/g) || []).length, 1);
-    assert.match(atom, /<title>Site<\/title>/);
+    assert.match(atom.split('<entry>')[1], /<title>Site<\/title>/);
   });
 
   test('does not reinterpret a protocol-relative host as a local directory', (t) => {

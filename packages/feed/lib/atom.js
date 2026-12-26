@@ -1,4 +1,5 @@
 const {escapeXml} = require('./xml');
+const {atomInstant} = require('./model');
 
 exports.chunks = function* serializeAtom(feed) {
   // Carry the language as xml:lang on the root, mirroring RSS's <language>.
@@ -15,7 +16,7 @@ exports.chunks = function* serializeAtom(feed) {
     '  <link href="' + escapeXml(feed.atomUrl) + '" rel="self"/>',
     '  <id>' + escapeXml(feed.url) + '</id>',
     '  <updated>' +
-      escapeXml(new Date(feed.updatedEpoch).toISOString()) +
+      escapeXml(atomInstant(feed.updatedEpoch, feed.updated)) +
       '</updated>',
   ];
   if (feed.author) {
@@ -35,7 +36,7 @@ exports.chunks = function* serializeAtom(feed) {
 };
 
 function atomEntry(entry) {
-  const timestamp = new Date(entry.publishedEpoch).toISOString();
+  const timestamp = atomInstant(entry.publishedEpoch, entry.published);
 
   return [
     '  <entry>',

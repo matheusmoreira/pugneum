@@ -192,7 +192,9 @@ function parseAuthoredDate(dateStr) {
     return null;
   }
   const d = new Date(normalizeToUtc(dateStr));
-  return isNaN(d.getTime()) ? null : d;
+  // An authored four-digit year can cross the Atom boundary after the offset.
+  const year = d.getUTCFullYear();
+  return year >= 0 && year <= 9999 ? d : null;
 }
 
 function captureBuildEpoch(configuredBuildDate, makeError) {

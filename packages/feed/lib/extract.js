@@ -1,4 +1,5 @@
 const fs = require('fs');
+const {comparePublishedDesc} = require('./model');
 const parse5 = require('parse5');
 const {parseAuthoredDate} = require('pugneum-filesystem/feed-config');
 const {
@@ -132,15 +133,6 @@ function extractEntries(dom) {
   // peers return 0 so the runtime's stable sort preserves document order.
   entries.sort(comparePublishedDesc);
   return entries;
-}
-
-function comparePublishedDesc(a, b) {
-  const aValid = Number.isFinite(a.publishedEpoch);
-  const bValid = Number.isFinite(b.publishedEpoch);
-  if (aValid && bValid) return b.publishedEpoch - a.publishedEpoch;
-  if (aValid) return -1;
-  if (bValid) return 1;
-  return 0;
 }
 
 function extractKeywords(raw) {

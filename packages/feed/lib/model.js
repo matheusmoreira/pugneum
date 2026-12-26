@@ -1,5 +1,32 @@
 const feedError = require('./error');
 
+// Date represents the UTC millisecond. Keep the remaining authored digits
+// as decimal text so neither output nor ordering depends on floating point.
+function fractionTail(value) {
+  if (typeof value !== 'string') return '';
+  return /\.(?:\d{3})(\d+)/.exec(value)?.[1] ?? '';
+}
+
+function comparePublishedDesc(a, b) {
+  if (a.publishedEpoch === null) return b.publishedEpoch === null ? 0 : 1;
+  if (b.publishedEpoch === null) return -1;
+  const difference = b.publishedEpoch - a.publishedEpoch;
+  if (difference !== 0) return difference;
+  const left = fractionTail(a.published);
+  const right = fractionTail(b.published);
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const digit = (right[i] ?? '0') - (left[i] ?? '0');
+    if (digit !== 0) return digit;
+  }
+  return 0;
+}
+
+function atomInstant(epoch, source) {
+  return (
+    new Date(epoch).toISOString().slice(0, -1) + fractionTail(source) + 'Z'
+  );
+}
+
 function isNonemptyText(value) {
   return typeof value === 'string' && value.trim() !== '';
 }
@@ -32,9 +59,11 @@ function prepareFeed(feed) {
       );
     }
 
-    const epoch = entry.publishedEpoch;
-    if (epoch === null) entry.publishedEpoch = feed.buildEpoch;
-    else if (newest === null || epoch > newest) newest = epoch;
+    if (entry.publishedEpoch === null) {
+      entry.publishedEpoch = feed.buildEpoch;
+      entry.published = feed.buildDate;
+    } else if (!newest || comparePublishedDesc(entry, newest) < 0)
+      newest = entry;
   }
   if (!isNonemptyText(feed.description)) {
     throw feedError(
@@ -43,9 +72,12 @@ function prepareFeed(feed) {
     );
   }
 
-  feed.updatedEpoch = newest ?? feed.buildEpoch;
+  feed.updatedEpoch = newest?.publishedEpoch ?? feed.buildEpoch;
+  feed.updated = newest ? newest.published : feed.buildDate;
   return feed;
 }
 
 exports.isNonemptyText = isNonemptyText;
 exports.prepareFeed = prepareFeed;
+exports.comparePublishedDesc = comparePublishedDesc;
+exports.atomInstant = atomInstant;

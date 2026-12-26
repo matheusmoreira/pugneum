@@ -12,6 +12,8 @@ function publishedDate(published, buildDate = fallback) {
 
 describe('strict ISO date components', () => {
   [
+    '9999-12-31T23:59:59-01:00',
+    '0000-01-01T00:00:00+01:00',
     '2026-02-30',
     '2025-02-29',
     '2026-04-31T12:00:00Z',
@@ -27,6 +29,16 @@ describe('strict ISO date components', () => {
     test('falls back for ' + value, () => {
       assert.strictEqual(publishedDate(value), fallback);
     });
+  });
+
+  test('build dates must fit the four-digit UTC year', () => {
+    for (const buildDate of [
+      '9999-12-31T23:59:59-01:00',
+      '0000-01-01T00:00:00+01:00',
+    ])
+      assert.throws(() => makeFeed({buildDate}), {
+        code: 'PUGNEUM:FEED_INVALID_BUILD_DATE',
+      });
   });
 
   test('accepts a leap day with time, fraction, and offset', () => {

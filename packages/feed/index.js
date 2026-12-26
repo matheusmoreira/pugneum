@@ -533,6 +533,7 @@ module.exports = function generateFeeds(options) {
       title: isNonemptyText(articleData.title)
         ? articleData.title
         : entry.title,
+      published: entry.published,
       publishedEpoch: entry.publishedEpoch,
       summary: articleData.description,
       author: articleData.author,
@@ -550,6 +551,7 @@ module.exports = function generateFeeds(options) {
     entries,
     atomUrl: publicFeedUrl(site, atomPath),
     rssUrl: publicFeedUrl(site, rssPath),
+    buildDate: feedsConfig.buildDate,
     buildEpoch,
   });
 

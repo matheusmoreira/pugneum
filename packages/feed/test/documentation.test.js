@@ -14,7 +14,7 @@ describe('feed documentation contract', () => {
     assert.match(readme, /Datetimes with no zone also mean UTC/);
     assert.match(readme, /Invalid or overflowing values/);
     assert.match(readme, /ordered by their UTC instant/);
-    assert.match(readme, /captures one\nbuild instant/);
+    assert.match(readme, /captures one\s+build instant/);
     assert.match(readme, /RSS\n`lastBuildDate` is always the build instant/);
     assert.match(readme, /`PUGNEUM:FEED_INVALID_BUILD_DATE`/);
   });

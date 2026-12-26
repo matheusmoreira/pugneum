@@ -137,7 +137,8 @@ on the article link so a byline cannot become the entry.
 (`YYYY-MM-DD`) or a datetime with hours and minutes, optional seconds (and
 fractional seconds), and an optional `Z` or `+HH:MM`/`-HH:MM` offset. Date-only
 values mean midnight UTC. Datetimes with no zone also mean UTC, so output is
-independent of the build machine's timezone.
+independent of the build machine's timezone. The UTC year must still be
+between 0000 and 9999 after applying the offset.
 Invalid or overflowing values (for example `2026-02-30`, an hour of `24`, or a
 non-ISO string) use the one feed build timestamp for entry serialization
 instead of being normalized to another instant. An invalid configured
@@ -146,8 +147,9 @@ feeds are disabled. Empty publication attributes are not entries. Valid entries
 are ordered by their UTC instant regardless of authored offset; equal instants
 retain document order, and invalid values remain stable after valid entries.
 
-The generator parses each authored date to one numeric instant and captures one
-build instant before reading input. If `feeds.buildDate` is present, that exact
+Sorting and Atom timestamps preserve fractional seconds beyond milliseconds.
+RSS displays whole seconds. The generator captures one build instant before
+reading input. If `feeds.buildDate` is present, that exact
 normalized instant is used; otherwise the build-start clock is read once. Atom
 `updated` is the newest valid authored publication instant, falling back to the
 build instant when no valid publication exists (including an empty feed). RSS

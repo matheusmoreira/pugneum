@@ -80,6 +80,79 @@ describe('compilation budget', function () {
     ]);
   });
 
+  test('validation accounts for the root array before reading its entries', () => {
+    const charges = [];
+    const roots = [
+      {type: 'Text', val: 'a'},
+      {type: 'Text', val: 'b'},
+    ];
+    walk.validate(roots, {
+      allowRootArray: true,
+      compilationContext: {
+        charge(resource, n) {
+          charges.push([resource, n]);
+        },
+      },
+    });
+    assert.deepEqual(charges, [
+      ['astNodes', 2],
+      ['astNodes', 1],
+      ['astNodes', 1],
+    ]);
+    Object.defineProperty(roots, 0, {
+      get() {
+        assert.fail('premature element access');
+      },
+    });
+    assert.throws(
+      () =>
+        walk.validate(roots, {
+          allowRootArray: true,
+          compilationContext: {
+            charge() {
+              throw new Error('limit');
+            },
+          },
+        }),
+      /limit/,
+    );
+  });
+
+  test('a fourth argument disambiguates hooks even when undefined', () => {
+    const node = {type: 'Text', val: 'before'};
+    assert.throws(
+      () =>
+        walk(
+          node,
+          (n) => {
+            n.val = 'after';
+          },
+          {},
+          undefined,
+        ),
+      TypeError,
+    );
+    assert.equal(node.val, 'before');
+  });
+
+  test('stopping and revisiting the current node conflict in either order', () => {
+    for (const first of [true, false])
+      for (const list of [true, false])
+        assert.throws(
+          () =>
+            walk(
+              {type: 'Block', nodes: [{type: 'Text', val: 't'}]},
+              (node, replace, control) => {
+                if (node.type !== 'Text') return;
+                if (first) control.stop();
+                replace.revisit(list ? [node] : node);
+                if (!first) control.stop();
+              },
+            ),
+          /cannot be combined/,
+        );
+  });
+
   test('walking charges once for input validation', function () {
     var used = 0;
     var context = {

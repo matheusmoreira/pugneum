@@ -391,6 +391,32 @@ test('parameterized MathML annotation encoding selects image-label slots for eac
   );
 });
 
+test('validation budgets use a loaded dependency path for unstamped descendants', () => {
+  const filename = 'entry.pg',
+    source = 'include child.pg',
+    child = '\np child';
+  const ast = parse(lex(source, {filename}), {filename});
+  const file = ast.nodes[0].file;
+  file.fullPath = 'child.pg';
+  file.ast = parse(lex(child));
+  assert.throws(
+    () =>
+      link.assemble(ast, {
+        filename,
+        source,
+        sources: {'child.pg': child},
+        compilationLimits: {astNodes: 7},
+      }),
+    {
+      code: 'PUGNEUM:COMPILATION_LIMIT_EXCEEDED',
+      filename: 'child.pg',
+      source: child,
+      line: 2,
+      column: 1,
+    },
+  );
+});
+
 test('invalid descendants use the nearest definition record and effective physical file', () => {
   const filename = 'entry.pg',
     child = 'child.pg',

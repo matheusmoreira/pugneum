@@ -83,7 +83,7 @@ function walkAST(ast, before, after, options) {
     after &&
     typeof after === 'object' &&
     !Array.isArray(after) &&
-    typeof options === 'undefined'
+    arguments.length === 3
   ) {
     options = after;
     after = null;
@@ -267,7 +267,7 @@ function invokeHook(hook, ast, attachment, context, currentDepth) {
       throw new Error('a hook may request only one replacement');
     }
     if (isSelfReplacement(ast, replacement, attachment.arrayAllowed)) {
-      request = {kind: 'self', value: ast};
+      request = {kind, value: ast, self: true};
       return;
     }
     // Only public hooks can supply unchecked replacements.
@@ -297,14 +297,11 @@ function invokeHook(hook, ast, attachment, context, currentDepth) {
   } finally {
     active = false;
   }
-  if (!request || request.kind === 'self') return {applied: false, result};
+  if (request?.kind === 'revisit' && context.stopped)
+    throw new Error('replace.revisit() cannot be combined with control.stop()');
+  if (!request || request.self) return {applied: false, result};
   let {value} = request;
   if (request.kind === 'revisit') {
-    if (context.stopped) {
-      throw new Error(
-        'replace.revisit() cannot be combined with control.stop()',
-      );
-    }
     value = Array.isArray(value)
       ? walkAndMergeNodes(value, context, attachment.expectedType)
       : walkNode(value, context, attachment);
@@ -600,6 +597,13 @@ function validateAST(ast, options) {
     );
   }
 
+  if (Array.isArray(ast) && roots.length && compilationContext)
+    compilationContext.charge(
+      'astNodes',
+      roots.length,
+      {},
+      'validating AST collection entries',
+    );
   const active = new WeakSet();
   // Mutating passes reject any second occurrence. Reuse their ownership
   // set for this check. Read-only passes can share subtrees, so remember the
@@ -649,9 +653,18 @@ function validateAST(ast, options) {
       }
       let location;
       if (compilationContext) {
-        const coordinates = !locate
-          ? validationLocation(node, validationState)
-          : node;
+        const coordinates = validationLocation(node, validationState);
+        if (!coordinates.filename) {
+          if (entry.dependencyFile) {
+            try {
+              const filename = entry.dependencyFile.fullPath;
+              if (typeof filename === 'string') coordinates.filename = filename;
+            } catch {
+              // An unavailable optional path cannot replace the diagnostic.
+            }
+          } else coordinates.filename = entry.parent?.filename;
+        }
+        entry.filename = coordinates.filename;
         location = locate
           ? locate(node, coordinates, entry.parent?.node)
           : coordinates;

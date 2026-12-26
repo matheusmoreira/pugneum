@@ -347,7 +347,7 @@ function loadDependencies(ast, options, depth, remainingDepth) {
     },
     {
       compilationContext: options.compilationContext,
-      locate: (node) => locationFor(options, node),
+      locate: (_, coordinates) => locationFor(options, coordinates),
       maxDepth: remainingDepth,
       parents,
     },

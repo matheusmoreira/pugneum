@@ -371,7 +371,8 @@ module.exports = function watch(configuration, options = {}) {
     );
   if (!Number.isSafeInteger(port) || port < 0 || port > 65535)
     throw new TypeError('Preview port must be an integer from 0 to 65535');
-  if (options.serve && options.check)
+  const {check, warningsAsErrors, serve} = options;
+  if (serve && check)
     throw new TypeError(
       'Preview requires publication; --serve and --check cannot be combined',
     );
@@ -398,7 +399,7 @@ module.exports = function watch(configuration, options = {}) {
     readyResolve = resolve;
     readyReject = reject;
   });
-  const preview = options.serve ? require('./preview')(port, fail) : null;
+  const preview = serve ? require('./preview')(port, fail) : null;
   controller.close = async () => {
     closed = true;
     clearInterval(timer);
@@ -474,7 +475,7 @@ module.exports = function watch(configuration, options = {}) {
     // their contents can be read by this build, including the initial build.
     const result = build(
       configuration,
-      {...options, cwd},
+      {cwd, check, warningsAsErrors},
       {
         inputs: capture,
         dependency(filename, shallow, output, directories) {
@@ -579,8 +580,8 @@ module.exports = function watch(configuration, options = {}) {
   }
   function fail(error) {
     if (closed) return;
-    controller.emit('watchError', error);
     readyReject(error);
+    controller.emit('watchError', error);
     controller.close();
   }
   function start() {

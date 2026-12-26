@@ -49,6 +49,63 @@ async function project(t, source = 'p Initial', serve = false) {
 }
 
 describe('watch and preview', () => {
+  test('watch preserves inherited check and hidden warning policies on rebuild', async (t) => {
+    const cwd = createTempDirectory('pg-watch-options-');
+    t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
+    fs.mkdirSync(path.join(cwd, 'src'));
+    fs.mkdirSync(path.join(cwd, 'site'));
+    const page = path.join(cwd, 'src/index.pg');
+    const previous = path.join(cwd, 'site/index.html');
+    fs.writeFileSync(previous, 'Previous');
+    const config = {inputDirectory: 'src', outputDirectory: 'site'};
+    const options = Object.assign(
+      Object.create({
+        get check() {
+          return true;
+        },
+      }),
+      {cwd, pollInterval: 50, debounce: 0},
+    );
+    Object.defineProperty(options, 'warningsAsErrors', {value: true});
+    fs.writeFileSync(page, 'a(href="missing") Gone');
+    const watcher = pg.watch(config, options);
+    try {
+      await watcher.ready;
+      assert.equal(watcher.result.diagnostics[0].code, 'PUGNEUM:BROKEN_LINK');
+      assert.equal(watcher.result.published, false);
+      for (const [source, ok] of [
+        ['img', false],
+        ['p Fixed', true],
+      ]) {
+        const next = once(watcher, 'build', {
+          signal: AbortSignal.timeout(5000),
+        });
+        fs.writeFileSync(page, source);
+        const [result] = await next;
+        assert.equal(result.ok, ok);
+        assert.equal(result.published, false);
+        assert.equal(fs.readFileSync(previous, 'utf8'), 'Previous');
+        if (!ok)
+          assert.equal(result.diagnostics[0].code, 'PUGNEUM:IMG_WITHOUT_ALT');
+      }
+    } finally {
+      await watcher.close();
+    }
+  });
+
+  test('closing from a startup error listener still rejects ready', async () => {
+    const watcher = pg.watch(undefined, {check: 1});
+    let failure;
+    watcher.on('watchError', (error) => {
+      failure = error;
+      watcher.close();
+    });
+    await assert.rejects(
+      watcher.ready,
+      (error) => error === failure && error instanceof TypeError,
+    );
+  });
+
   test('library lookup watches missing and nearer installations with or without manifests', async (t) => {
     for (const existing of [false, true])
       for (const manifest of [false, true])
@@ -818,6 +875,7 @@ describe('watch and preview', () => {
       const end = buffered.indexOf('\n\n');
       const frame = buffered.slice(0, end);
       buffered = buffered.slice(end + 2);
+      assert.match(frame, /^data: /);
       return JSON.parse(frame.slice('data: '.length));
     }
     assert.deepStrictEqual(await nextState(), initial);

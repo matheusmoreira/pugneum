@@ -291,7 +291,12 @@ test('replacing formerly watched directory descendants with a file does not dupl
         });
         assert.equal((await moved).ok, true);
         assert.equal(changed, externalEdit);
-        if (externalEdit) assert.equal((await nextBuild(watcher)).ok, false);
+        if (externalEdit) {
+          const failed = await nextBuild(watcher);
+          assert.equal(failed.ok, false);
+          assert.equal(failed.published, false);
+          assert.equal(failed.diagnostics[0].code, 'ENOTDIR');
+        }
         assert.equal(p.read('src/site/folder'), 'new file');
         await delay(220);
         assert.equal(p.builds.length, externalEdit ? 3 : 2);

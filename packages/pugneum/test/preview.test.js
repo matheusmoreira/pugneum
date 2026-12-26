@@ -168,6 +168,10 @@ test('preview preserves a leading UTF-8 signature and any following literal BOM'
     const p = await site(t, html);
     const served = Buffer.from(await (await fetch(p.url)).arrayBuffer());
     assert.deepEqual(served.subarray(0, 3), Buffer.from('\ufeff'));
+    assert.equal(
+      served.toString('utf8').match(/\/__pugneum\/client\.js/g)?.length,
+      1,
+    );
     const removeClient = (text) =>
       text.replace(
         /<script\b[^>]*src="[^"]*\/__pugneum\/client\.js"[^>]*><\/script>/,

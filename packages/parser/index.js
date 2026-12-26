@@ -65,6 +65,15 @@ function validateTokenStream(tokens) {
       }
     }
     if (
+      (token.type === 'inline-source' || token.type === 'text') &&
+      typeof token.val === 'string' &&
+      token.val.length > Number.MAX_SAFE_INTEGER - token.loc.start.column
+    ) {
+      invalidTokenStream(
+        'token at index ' + i + ' extends beyond a safe-integer column',
+      );
+    }
+    if (
       token.loc.filename !== undefined &&
       typeof token.loc.filename !== 'string'
     ) {
@@ -118,6 +127,7 @@ function prepare(tokens, options) {
   if (mixinContext === undefined) mixinContext = [];
   if (
     !Array.isArray(mixinContext) ||
+    mixinContext.includes(undefined) ||
     mixinContext.some((kind) => kind !== 'def' && kind !== 'call')
   ) {
     throw new TypeError(

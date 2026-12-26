@@ -8,6 +8,22 @@ const attributeInterpolationValue = Symbol.for(
   'pugneum.attributeInterpolationValue',
 );
 
+const mixinArgumentInterpolation = Symbol.for(
+  'pugneum.mixinArgumentInterpolation',
+);
+
+function copyCallArguments(args) {
+  const copy = args.slice();
+  const sources = args[mixinArgumentInterpolation];
+  if (sources)
+    Object.defineProperty(copy, mixinArgumentInterpolation, {
+      value: sources.map((entry) => ({...entry})),
+      writable: true,
+      configurable: true,
+    });
+  return copy;
+}
+
 const MAX_PARSE_DEPTH = 256;
 
 function asciiLowerCase(value) {
@@ -542,7 +558,7 @@ class Parser {
     const {val: name, args} = tok;
     const mixin = this.node('Mixin', tok, {
       name,
-      args,
+      args: copyCallArguments(args),
       block: this.createBlock(tok.loc.start.line),
       call: true,
     });
@@ -605,7 +621,12 @@ class Parser {
     const block = this.block();
     this.mixinKind = outer;
     this.inMixin = inMixin;
-    return this.node('Mixin', tok, {name, args, block, call: false});
+    return this.node('Mixin', tok, {
+      name,
+      args: args.map((parameter) => ({...parameter})),
+      block,
+      call: false,
+    });
   }
 
   parseTextBlock() {

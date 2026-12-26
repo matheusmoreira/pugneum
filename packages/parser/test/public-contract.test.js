@@ -13,6 +13,45 @@ var testCasesRoot = path.join(repositoryRoot, 'test-cases');
 var manifest = require('../../../test-cases/manifest.json');
 var readme = fs.readFileSync(path.join(packageRoot, 'README.md'), 'utf8');
 
+test('inline expansion rejects unsafe spans before shifting positions', () => {
+  for (const expand of [parse, parse.expandInline]) {
+    const loc = {start: {line: 1, column: Number.MAX_SAFE_INTEGER}};
+    assert.throws(
+      () =>
+        expand([
+          {type: 'inline-source', val: '*(x)', loc},
+          {type: 'eos', loc},
+        ]),
+      /token at index 0.*safe-integer column/,
+    );
+    loc.start.column -= 4;
+    assert.doesNotThrow(() =>
+      expand([
+        {type: 'inline-source', val: '*(x)', loc},
+        {type: 'eos', loc},
+      ]),
+    );
+  }
+});
+
+test('scanner treats unmatched quoted filter names as unclosed fields', () => {
+  for (const group of ['#(:"text)', "*(#(:'text))"])
+    assert.equal(parse.scanInlineGroup(group, 0), -1);
+});
+
+test('editing parsed arguments and their retained spelling leaves tokens reusable', () => {
+  const tokens = lex('mixin show(x)\n  p #{x}\n+show("\\#{q}")');
+  const key = Symbol.for('pugneum.mixinArgumentInterpolation');
+  const [definition, call] = parse(tokens).nodes;
+  definition.args[0].name = 'edited';
+  call.args[0] = 'edited';
+  call.args[key][0].source = 'edited';
+  const [nextDefinition, nextCall] = parse(tokens).nodes;
+  assert.equal(nextDefinition.args[0].name, 'x');
+  assert.deepEqual(nextCall.args, ['#{q}']);
+  assert.equal(nextCall.args[key][0].source, '\\#{q}');
+});
+
 var nodeShapes = {
   Block: [
     'filename,line,nodes,type',

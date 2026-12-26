@@ -518,6 +518,14 @@ describe('error paths', () => {
   });
 
   test('inline expansion and AST parsing share the shorthand depth boundary', () => {
+    for (const leaf of ['!(pic)', '*(x)', '*()', '@(/)']) {
+      const nested = (depth) =>
+        lex('p ' + '*('.repeat(depth) + leaf + ')'.repeat(depth));
+      assert.doesNotThrow(() => parse(parse.expandInline(nested(254))));
+      assert.throws(() => parse.expandInline(nested(255)), {
+        code: 'PUGNEUM:NESTING_TOO_DEEP',
+      });
+    }
     const deepestAccepted = nestedInlineSource(255);
     const tokens = lex(deepestAccepted, {filename: 'test.pg'});
     assert.doesNotThrow(() =>
@@ -778,7 +786,14 @@ describe('fragment mixin context', () => {
   });
 
   test('rejects malformed inherited mixin contexts', () => {
-    for (const mixinContext of [null, 'def', {}, ['definition']]) {
+    for (const mixinContext of [
+      null,
+      'def',
+      {},
+      ['definition'],
+      new Array(1),
+      ['def', ,],
+    ]) {
       assert.throws(
         () => parseSource('p text', 'fragment.pg', {mixinContext}),
         /options\.mixinContext.*"def" or "call"/,

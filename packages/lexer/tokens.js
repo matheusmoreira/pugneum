@@ -751,6 +751,7 @@ class Lexer {
       const close = this.input.indexOf(quote, 2);
       const newline = this.input.search(/[\r\n]/);
       if (close === -1 || (newline !== -1 && newline < close)) {
+        this.unclosedField = true;
         this.incrementColumn(1);
         this.error(
           'MALFORMED_FILTER',

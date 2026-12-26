@@ -84,6 +84,10 @@ already expanded stream. Each token needs a string `type` and a
 `loc.start` with one-based safe-integer `line` and `column` numbers.
 Structural boundary tokens must balance and one `eos` must end the array.
 An `inline-source` token requires a string `val` without CR or LF.
+Text spans must end within the safe-integer column range. Parsing copies
+mixin arguments and their retained escape information. JSON serialization
+loses non-enumerable interpolation metadata on arguments and attributes.
+Keep the original source for round trips that need those escapes.
 `options` may be omitted, set to `null`, or supplied as a non-array object.
 Other values throw a `TypeError`.
 

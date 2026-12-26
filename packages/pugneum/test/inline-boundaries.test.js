@@ -1419,16 +1419,16 @@ test('calls retain backslashes before already-literal malformed markers', () => 
         const expected =
           '<span>' + value + '|' + (mixed ? '#{valid}' : '') + '</span>';
 
-        if (!mixed) {
-          assert.equal(
-            pg.render(declaration + 'p ' + call),
-            '<p>' + expected + '</p>',
-          );
-          assert.equal(
-            pg.render(declaration + 'mixin outer\n  p ' + call + '\n+outer'),
-            '<p>' + expected + '</p>',
-          );
-        }
+        assert.equal(
+          pg.render(declaration + 'p ' + call),
+          '<p>' + expected + '</p>',
+        );
+        assert.equal(
+          pg.render(
+            declaration + 'mixin outer(valid)\n  p ' + call + '\n+outer(OK)',
+          ),
+          '<p>' + expected.replace('#{valid}', 'OK') + '</p>',
+        );
       }
     }
   }

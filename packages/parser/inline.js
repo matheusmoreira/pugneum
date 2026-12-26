@@ -259,13 +259,17 @@ class InlineReader extends Lexer {
     return null;
   }
 
-  createChildReader(input, options) {
-    if (options.interpolated && this.depth >= MAX_INLINE_ELEMENT_DEPTH) {
+  checkElementDepth() {
+    if (this.depth >= MAX_INLINE_ELEMENT_DEPTH) {
       this.error(
         'NESTING_TOO_DEEP',
         `Template nesting exceeds maximum depth of ${MAX_PARSE_DEPTH}`,
       );
     }
+  }
+
+  createChildReader(input, options) {
+    if (options.interpolated) this.checkElementDepth();
     const child = new InlineReader(
       input,
       {
@@ -312,6 +316,7 @@ class InlineReader extends Lexer {
   }
 
   startDesugaredElement(tag) {
+    this.checkElementDepth();
     this.emitToken('start-interpolation', 2);
     // The tag spelling is generated, so it is zero-width at the first authored
     // payload boundary. User-authored child text receives its own mapped span.

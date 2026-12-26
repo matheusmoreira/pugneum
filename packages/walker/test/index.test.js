@@ -101,6 +101,44 @@ describe('compilation budget', function () {
     });
   });
 
+  test('a footnote body inherits its definition filename during charging', () => {
+    const locations = [];
+    let reads = 0;
+    const body = {
+      type: 'Block',
+      nodes: [{type: 'Text', val: 'note', line: 3, column: 2}],
+    };
+    walk.validate(
+      {
+        type: 'Footnotes',
+        filename: 'layout.pg',
+        definitions: [
+          {
+            name: 'n',
+            block: body,
+            get filename() {
+              reads++;
+              return 'notes.pg';
+            },
+          },
+        ],
+      },
+      {
+        compilationContext: {
+          charge(resource, n, location) {
+            locations.push(location);
+          },
+        },
+      },
+    );
+    assert.equal(reads, 1);
+    assert.deepEqual(locations.at(-1), {
+      filename: 'notes.pg',
+      line: 3,
+      column: 2,
+    });
+  });
+
   test('validation accounts for the root array before reading its entries', () => {
     const charges = [];
     const roots = [

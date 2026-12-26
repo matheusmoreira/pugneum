@@ -663,7 +663,11 @@ function validateAST(ast, options) {
             } catch {
               // An unavailable optional path cannot replace the diagnostic.
             }
-          } else coordinates.filename = entry.parent?.filename;
+          } else {
+            coordinates.filename =
+              entry.definitionOccurrence?.coordinates?.filename ||
+              entry.parent?.filename;
+          }
         }
         entry.filename = coordinates.filename;
         if (

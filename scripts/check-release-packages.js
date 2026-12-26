@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {pathToFileURL} = require('node:url');
 const {spawnSync} = require('node:child_process');
 
 const repositoryRoot = path.resolve(__dirname, '..');
@@ -292,7 +291,9 @@ function packRelease(tempRoot) {
 
 function localSpec(tarballs, name) {
   assert.ok(tarballs[name], `missing tarball for ${name}`);
-  return pathToFileURL(tarballs[name]).href;
+  // Each manifest lives in consumers/<scenario>. Keep TEMP out of the spec
+  // because npm can turn the ~ in a Windows short name into a literal %7E.
+  return `file:../../tarballs/${path.basename(tarballs[name])}`;
 }
 
 function localDependencies(tarballs, names) {

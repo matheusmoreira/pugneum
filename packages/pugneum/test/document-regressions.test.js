@@ -17,6 +17,11 @@ function compile(source, options = {}) {
   return {html, warnings, document: parseDocument(html)};
 }
 
+function* linkBoth(create) {
+  yield link(create());
+  yield link.resolve(link.assemble(create()));
+}
+
 function compileAst(ast) {
   const warnings = [];
   const options = {warnings};
@@ -457,14 +462,15 @@ test('TOC labels join only emitted lines of a reused footnote body', () => {
   ]) {
     const source =
       'footnotes\n  n\n    #(+empty)\n    ' + line + '\n    #(+empty)';
-    const body = parse(lex(source)).nodes[0].definitions[0].block;
-    const ast = parse(lex('mixin empty\n  block\ntoc\nh2#a'));
-    ast.nodes.at(-1).block = body;
-    const result = compileAst(link.assemble(ast));
-    assert.deepEqual(tocEntries(result.document), [['#a', expected]]);
-    assert.deepEqual(tocEntries(parseDocument(render(link.resolve(ast)))), [
-      ['#a', expected],
-    ]);
+    for (const tree of linkBoth(() => {
+      const body = parse(lex(source)).nodes[0].definitions[0].block;
+      const ast = parse(lex('mixin empty\n  block\ntoc\nh2#a'));
+      ast.nodes.at(-1).block = body;
+      return ast;
+    }))
+      assert.deepEqual(tocEntries(parseDocument(render(tree))), [
+        ['#a', expected],
+      ]);
   }
 });
 
@@ -532,22 +538,24 @@ test('mixins preserve deferred joins when inserting label content', () => {
 });
 
 test('a marked caller block still supplies named and unnamed slots separately', () => {
-  const doc = parse(
-    lex(
-      'mixin empty\n  block\nmixin label\n  block title\n    p Fallback\n  block\n+label\n  block title\n    p Header',
-    ),
-  );
-  const body = parse(
-    lex('footnotes\n  n\n    #(+empty)\n    A\n    #(+empty)\n    B'),
-  ).nodes[0].definitions[0].block;
-  const call = doc.nodes.at(-1);
-  // A separator inside an ordinary nested Block is literal text. Moving it
-  // up into the footnote body would discard the trailing space.
-  body.nodes.push({type: 'Block', nodes: [{...body.nodes[1]}]});
-  body.nodes.unshift(...call.block.nodes);
-  call.block = body;
-  for (const input of [doc, link.resolve(doc)]) {
-    assert.equal(render(input), '<p>Header</p>A B ');
+  for (const tree of linkBoth(() => {
+    const doc = parse(
+      lex(
+        'mixin empty\n  block\nmixin label\n  block title\n    p Fallback\n  block\n+label\n  block title\n    p Header',
+      ),
+    );
+    const body = parse(
+      lex('footnotes\n  n\n    #(+empty)\n    A\n    #(+empty)\n    B'),
+    ).nodes[0].definitions[0].block;
+    const call = doc.nodes.at(-1);
+    // A separator inside an ordinary nested Block is literal text. Moving it
+    // up into the footnote body would discard the trailing space.
+    body.nodes.push({type: 'Block', nodes: [{...body.nodes[1]}]});
+    body.nodes.unshift(...call.block.nodes);
+    call.block = body;
+    return doc;
+  })) {
+    assert.equal(render(tree), '<p>Header</p>A B ');
   }
 });
 
@@ -593,21 +601,23 @@ test('mixed slots keep ordinary nested caller content literal in marked bodies',
   const block = (...nodes) => ({type: 'Block', nodes});
   for (const named of ['', 'block title\n  ']) {
     for (const wrapped of [false, true]) {
-      const doc = parse(lex('mixin m\n  ' + named + 'block\n+m'));
-      const [decl, call] = doc.nodes;
-      const body = lines('Prefix');
-      body.nodes.push(...decl.block.nodes);
-      decl.block = body;
-      const sep = lines('A\n    B').nodes[1];
-      call.block = block(wrapped ? block(sep) : sep);
-      for (const tree of [doc, link.resolve(doc)]) {
+      for (const tree of linkBoth(() => {
+        const doc = parse(lex('mixin m\n  ' + named + 'block\n+m'));
+        const [decl, call] = doc.nodes;
+        const body = lines('Prefix');
+        body.nodes.push(...decl.block.nodes);
+        decl.block = body;
+        const sep = lines('A\n    B').nodes[1];
+        call.block = block(wrapped ? block(sep) : sep);
+        return doc;
+      })) {
         assert.equal(render(tree), wrapped ? 'Prefix ' : 'Prefix');
       }
     }
   }
 });
 
-test('direct and linked mixin insertions agree on immediate line joins', () => {
+test('combined and staged mixin insertions agree on immediate line joins', () => {
   const read = (value) => parse(lex(value));
   const lines = (value) =>
     read('footnotes\n  n\n    ' + value).nodes[0].definitions[0].block;
@@ -619,22 +629,28 @@ test('direct and linked mixin insertions agree on immediate line joins', () => {
           : site === 'given'
           ? 'block slot\n  given slot\n    p base'
           : 'block';
-      const doc = read('mixin gap\n  ' + body + '\nh2#a');
-      const heading = doc.nodes.at(-1);
-      heading.block = lines('#(+gap)end\n    next');
-      const call = heading.block.nodes[0];
-      const sep = lines('A\n    B').nodes[1];
-      const nodes = [wrapped ? {type: 'Block', nodes: [sep]} : sep];
-      if (site === 'declaration') doc.nodes[0].block.nodes = nodes;
-      if (site === 'caller') call.block = {type: 'Block', nodes};
-      if (site === 'given' || site === 'named') {
-        call.block = read('+gap\n  block slot').nodes[0].block;
-        if (site === 'named') call.block.nodes[0].nodes = nodes;
-        else doc.nodes[0].block.nodes[1].block.nodes = nodes;
+      for (const tree of linkBoth(() => {
+        const doc = read('mixin gap\n  ' + body + '\nh2#a');
+        const heading = doc.nodes.at(-1);
+        heading.block = lines('#(+gap)end\n    next');
+        const call = heading.block.nodes[0];
+        const sep = lines('A\n    B').nodes[1];
+        const nodes = [wrapped ? {type: 'Block', nodes: [sep]} : sep];
+        if (site === 'declaration') doc.nodes[0].block.nodes = nodes;
+        if (site === 'caller') call.block = {type: 'Block', nodes};
+        if (site === 'given' || site === 'named') {
+          call.block = read('+gap\n  block slot').nodes[0].block;
+          if (site === 'named') call.block.nodes[0].nodes = nodes;
+          else doc.nodes[0].block.nodes[1].block.nodes = nodes;
+        }
+        return doc;
+      })) {
+        assert.equal(
+          render(tree),
+          '<h2 id="a">' + (wrapped ? ' ' : '') + 'end next</h2>',
+          site,
+        );
       }
-      const expected = '<h2 id="a">' + (wrapped ? ' ' : '') + 'end next</h2>';
-      assert.equal(render(link.resolve(doc)), expected, site);
-      assert.equal(render(doc), expected, site);
     }
   }
 });

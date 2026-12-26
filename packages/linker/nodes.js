@@ -143,14 +143,38 @@ const syntaxFields = new Set([
   'isFootnoteBody',
   'isFootnoteSeparator',
 ]);
-const childFields = new Set([
-  'nodes',
-  'block',
-  'attrs',
-  'args',
-  'definitions',
-  'file',
-  'filters',
+// Syntax records share property names with application metadata. Only read
+// child fields that belong to this node or to a footnote definition.
+const childTypes = new Map([
+  ['nodes', new Set(['Block', 'NamedBlock'])],
+  [
+    'block',
+    new Set([
+      'Tag',
+      'BlockComment',
+      'Mixin',
+      'Filter',
+      'Include',
+      'ReferenceLink',
+      'ReferenceImage',
+      'Given',
+      'FootnoteRef',
+    ]),
+  ],
+  [
+    'attrs',
+    new Set([
+      'Tag',
+      'Filter',
+      'IncludeFilter',
+      'ReferenceLink',
+      'ReferenceImage',
+    ]),
+  ],
+  ['args', new Set(['Mixin'])],
+  ['definitions', new Set(['References', 'Footnotes'])],
+  ['file', new Set(['Include', 'Extends', 'RawInclude'])],
+  ['filters', new Set(['RawInclude'])],
 ]);
 const attributeInterpolationSource = Symbol.for(
   'pugneum.attributeInterpolationSource',
@@ -168,7 +192,7 @@ const annotations = [
 ];
 
 function copySyntax(root, compilation, location, detail, defer) {
-  function copy(value, expanding, depth) {
+  function copy(value, expanding, depth, noteDefinition = false) {
     if (value === null || typeof value !== 'object') return value;
     if (expanding && defer(value)) return value;
     // A previous yield can already be over the limit. Arrays and records
@@ -185,14 +209,22 @@ function copySyntax(root, compilation, location, detail, defer) {
     compilation.charge('materializedNodes', 1, location, detail);
     let out;
     if (Array.isArray(value))
-      out = value.map((child) => copy(child, expanding, depth));
+      out = value.map((child) => copy(child, expanding, depth, noteDefinition));
     else {
       out = {};
       if (value.type === 'BlockComment' && !value.buffer) expanding = false;
       for (const key of Object.keys(value)) {
         if (syntaxFields.has(key)) out[key] = value[key];
-        else if (childFields.has(key))
-          out[key] = copy(value[key], expanding, depth);
+        else if (
+          childTypes.get(key)?.has(value.type) ||
+          (noteDefinition && key === 'block')
+        )
+          out[key] = copy(
+            value[key],
+            expanding,
+            depth,
+            value.type === 'Footnotes' && key === 'definitions',
+          );
       }
       if (value.type === 'FileReference') {
         if (value.raw) {

@@ -1119,6 +1119,7 @@ describe('named mixin blocks', () => {
     label.block = namedBlock('unused', 'replace');
     const span = tag('span', [], [label]);
     Object.defineProperty(span, 'nodes', {
+      enumerable: true,
       get() {
         assert.fail('Tag.nodes is application metadata');
       },
@@ -1736,11 +1737,14 @@ describe('unused mixin warnings', () => {
     assert.strictEqual(warnings.length, 0);
   });
 
-  test('warnings are discarded when no collector is supplied', () => {
-    // Must not throw when options/warnings is absent; the warning is collected
-    // into an internal throwaway array.
+  test('the linker supplies a missing collector on the options object', () => {
     const decl = mixinDef('unused', [], [tag('p', [], [text('x')])]);
-    assert.strictEqual(render(block([decl]), {filename: 'test'}), '');
+    const options = {filename: 'test'};
+    assert.strictEqual(render(block([decl]), options), '');
+    assert.deepEqual(
+      options.warnings.map((w) => [w.code, w.filename, w.line]),
+      [['PUGNEUM:UNUSED_MIXIN', 'test', 1]],
+    );
   });
 });
 

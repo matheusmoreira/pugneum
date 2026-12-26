@@ -43,29 +43,30 @@ test('nested linker calls use retained argument spelling only for an unchanged c
     ['#{x}', '#{x}'],
     ['changed #{x}', 'changed Value'],
   ]) {
-    const ast = parse(lex(source));
-    const call = ast.nodes[1].block.nodes[0];
-    call.args[0] = argument;
-    Object.defineProperty(call.args, symbol, {
-      value: [{value: '#{x}', source: '\\#{x}'}],
-    });
-    Object.defineProperty(
-      call,
-      Symbol.for('pugneum.attributeInterpolationSource'),
-      {
-        get() {
-          assert.fail('read attribute provenance on a mixin call');
+    for (const pipeline of [
+      link,
+      (tree) => link.resolve(link.assemble(load(tree, {lex, parse}))),
+    ]) {
+      const ast = parse(lex(source));
+      const call = ast.nodes[1].block.nodes[0];
+      call.args[0] = argument;
+      Object.defineProperty(call.args, symbol, {
+        value: [{value: '#{x}', source: '\\#{x}'}],
+      });
+      Object.defineProperty(
+        call,
+        Symbol.for('pugneum.attributeInterpolationSource'),
+        {
+          get() {
+            assert.fail('read attribute provenance on a mixin call');
+          },
         },
-      },
-    );
-    for (const result of [
-      link(ast),
-      link.resolve(link.assemble(load(ast, {lex, parse}))),
-    ])
+      );
       assert.equal(
-        require('pugneum-renderer')(result),
+        require('pugneum-renderer')(pipeline(ast)),
         '<p>' + expected + '</p>',
       );
+    }
   }
 });
 

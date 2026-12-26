@@ -1502,10 +1502,13 @@ describe('footnote error paths', () => {
   });
 
   test('INVALID_FOOTNOTE_NAME for a name with illegal characters', () => {
-    assert.throws(
-      () => linkSource('p a^[x]\n\nfootnotes\n  a.b bad name'),
-      (err) => err.code === 'PUGNEUM:INVALID_FOOTNOTE_NAME',
-    );
+    const ast = parse(lex('footnotes\n  ok Note'));
+    ast.nodes[0].definitions[0].name = 'a.b';
+    assert.throws(() => link.resolve(ast), {
+      code: 'PUGNEUM:INVALID_FOOTNOTE_NAME',
+      line: 2,
+      column: 3,
+    });
   });
 });
 
@@ -1723,8 +1726,8 @@ describe('footnote transitive fixpoint and multi-reference rendering', () => {
     assert.strictEqual(ids.length, new Set(ids).size);
     assert.strictEqual(endnoteIds.size, 4);
     assert.strictEqual(noterefIds.size, 5);
-    assert.ok(noterefTargets.every((target) => endnoteIds.has(target)));
-    assert.ok(backlinkTargets.every((target) => noterefIds.has(target)));
+    assert.deepEqual(noterefTargets, [[...endnoteIds][0], ...endnoteIds]);
+    assert.deepEqual(backlinkTargets, [...noterefIds]);
     assert.strictEqual(
       warnings.filter((warning) => warning.code === 'PUGNEUM:DUPLICATE_ID')
         .length,

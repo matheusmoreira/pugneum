@@ -205,7 +205,24 @@ describe('rooted regular-file reads', () => {
     Object.defineProperty(process, 'platform', {...platform, value: 'win32'});
     Object.defineProperty(process.versions, 'uv', {...uv, value: '1.49.2'});
 
-    let handles = 0;
+    const open = t.mock.method(fs, 'openSync');
+    const close = t.mock.method(fs, 'closeSync');
+    const read = t.mock.method(fs, 'readSync');
+    const checked = new Set();
+    function verifyHandles(count, readBytes = false) {
+      const handles = open.mock.calls.map((call) => call.result);
+      assert.equal(handles.length, count);
+      assert.deepEqual([...checked], handles);
+      assert.deepEqual(
+        close.mock.calls.map((call) => call.arguments[0]),
+        handles.toReversed(),
+      );
+      const readers = new Set(read.mock.calls.map((call) => call.arguments[0]));
+      assert.deepEqual([...readers], readBytes ? [handles[0]] : []);
+      for (const method of [open, close, read]) method.mock.resetCalls();
+      checked.clear();
+    }
+
     let changed;
     for (const name of ['lstatSync', 'statSync', 'fstatSync']) {
       const original = fs[name];
@@ -214,11 +231,12 @@ describe('rooted regular-file reads', () => {
         if (stat.isFile()) {
           stat.ino = changed === 'missing file ID' ? 0 : 101;
           if (name === 'fstatSync') {
-            handles++;
-            stat.dev = changed === 'volume' && handles === 2 ? 9 : 7;
+            checked.add(args[0]);
+            const second = args[0] !== open.mock.calls[0].result;
+            stat.dev = changed === 'volume' && second ? 9 : 7;
             if (changed === 'file') stat.ino = 102;
-            if (changed === 'second file' && handles === 2) stat.ino = 103;
-          } else stat.dev = changed === 'path' && handles ? 8 : 0;
+            if (changed === 'second file' && second) stat.ino = 103;
+          } else stat.dev = changed === 'path' && checked.size ? 8 : 0;
         }
         return stat;
       });
@@ -227,8 +245,12 @@ describe('rooted regular-file reads', () => {
       files.readFile('page', {encoding: 'utf8', maxBytes: 5}),
       'hello',
     );
-    assert.equal(handles, 2);
-    assert.equal(files.statFile('page').size, 5);
+    verifyHandles(2, true);
+    Object.defineProperty(process.versions, 'uv', {...uv, value: '1.50.0'});
+    const stat = files.statFile('page');
+    assert.equal(stat.size, 5);
+    assert.equal(stat.dev, 7);
+    verifyHandles(2);
     for (changed of [
       'file',
       'second file',
@@ -236,14 +258,13 @@ describe('rooted regular-file reads', () => {
       'volume',
       'path',
     ]) {
-      handles = 0;
       assertPathEscape(() => files.readFile('page'));
+      verifyHandles(changed === 'second file' || changed === 'volume' ? 2 : 1);
     }
     changed = undefined;
-    handles = 0;
     Object.defineProperty(process.versions, 'uv', {...uv, value: '1.51.0'});
     assertPathEscape(() => files.readFile('page'));
-    assert.equal(handles, 1);
+    verifyHandles(1);
   });
 
   test('rejects an oversized regular file before allocating its contents', (t) => {

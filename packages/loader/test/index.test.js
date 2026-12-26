@@ -142,7 +142,7 @@ describe('option validation', () => {
     });
   }
 
-  for (const invalid of [null, 'def', {}, ['definition']]) {
+  for (const invalid of [null, 'def', {}, ['definition'], new Array(1)]) {
     test(`rejects mixinContext=${JSON.stringify(invalid)}`, () => {
       assert.throws(
         () =>
@@ -1164,6 +1164,32 @@ describe('library includes', () => {
           path.join(path.dirname(files[i]), 'piece.pg'),
         );
       assert.notEqual(files[1], files[3]);
+    }
+  });
+
+  test('a custom top-level file cannot set a sibling library root', () => {
+    const local = 'include local.pg';
+    const library = 'include @component/card.pg';
+    for (const lines of [
+      [local, library],
+      [library, local],
+    ]) {
+      const files = [];
+      load(parseSource(lines.join('\n')), {
+        lex,
+        parse,
+        resolve(name, from) {
+          if (from) return path.join(path.dirname(from), name);
+          if (name === 'local.pg') return path.resolve('local', name);
+          return path.resolve(name.slice(1));
+        },
+        read(filename) {
+          if (!filename.endsWith('piece.pg')) return 'include piece.pg';
+          files.push(path.basename(path.dirname(filename)));
+          return 'p Part';
+        },
+      });
+      assert.deepEqual(files.sort(), ['component', 'local']);
     }
   });
 

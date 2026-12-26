@@ -324,13 +324,10 @@ function loadDependencies(ast, options, depth, remainingDepth) {
             source: str,
           });
           const state = options[loadState];
-          // Without an entry filename, each top-level library can establish
-          // its own root. Keep the cycle set and caches shared across branches.
+          // Without an entry root, a library or custom resolver can start
+          // an independent branch. Share the cycle set and caches only.
           Object.defineProperty(opts, loadState, {
-            value:
-              depth === 0 && !state.containmentRoot && file.path[0] === '@'
-                ? {...state}
-                : state,
+            value: depth === 0 && !state.containmentRoot ? {...state} : state,
           });
           // Reuse bytes only. Each occurrence is parsed in its own lexical context.
           const tokens = makeError.collectWarnings(opts, (local) =>
@@ -942,6 +939,7 @@ function normalizeOptions(input, ast) {
   }
   if (
     !Array.isArray(options.mixinContext) ||
+    options.mixinContext.includes(undefined) ||
     options.mixinContext.some((kind) => kind !== 'def' && kind !== 'call')
   ) {
     throw new TypeError(

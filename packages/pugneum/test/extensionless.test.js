@@ -185,7 +185,9 @@ test('preview retains the published extensionless setting through failed rebuild
       published: false,
       extensionless: false,
     });
-    assert.equal((await fetch(url)).status, 200);
+    const retained = await fetch(url);
+    assert.equal(retained.status, 200);
+    assert.match(await retained.text(), /<p>Content<\/p>/);
     server.update({...built, extensionless: false});
     assert.equal((await fetch(url)).status, 404);
     server.update({...built, ok: false, published: false, extensionless: true});

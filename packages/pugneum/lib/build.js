@@ -568,21 +568,23 @@ function runBuild(configuration, cwd, pgOptions, warnings, options, state) {
 
     if (feeds && feeds.enabled !== false) {
       // pugneum-feed is an optional peer dependency. Detect its absence with an
-      // isolated resolution probe: only failure here means "not installed". A
-      // MODULE_NOT_FOUND raised while loading a present package can instead name
-      // one of its transitive dependencies and is handled as a feed failure.
+      // isolated probe. A missing main entry also raises MODULE_NOT_FOUND,
+      // but Node identifies the installed manifest in error.path.
       let feedAvailable = true;
       try {
         require.resolve('pugneum-feed');
       } catch (resolveError) {
-        if (resolveError && resolveError.code === 'MODULE_NOT_FOUND') {
+        if (
+          resolveError?.code === 'MODULE_NOT_FOUND' &&
+          resolveError.path === undefined
+        ) {
           feedAvailable = false;
-          warnings.push({
+          require('pugneum-error').recordWarning(pgOptions, {
             code: 'PUGNEUM:FEED_NOT_INSTALLED',
             message: 'pugneum-feed is not installed, skipping feed generation',
           });
         } else {
-          throw resolveError;
+          rethrowFeedError(resolveError);
         }
       }
 

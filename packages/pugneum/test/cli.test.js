@@ -156,7 +156,7 @@ function makeFeedProject(t, feeds = NO_FEEDS, options = {}) {
   return {tmp, outputDirectory};
 }
 
-function writeFeedResolutionBlocker(directory) {
+function writeFeedResolutionBlocker(directory, failure = {}) {
   const preload = path.join(directory, 'block-pugneum-feed.cjs');
   fs.writeFileSync(
     preload,
@@ -167,6 +167,7 @@ function writeFeedResolutionBlocker(directory) {
       "  if (request === 'pugneum-feed') {",
       '    const error = new Error("Cannot find module \'pugneum-feed\'");',
       "    error.code = 'MODULE_NOT_FOUND';",
+      '    Object.assign(error, ' + JSON.stringify(failure) + ');',
       '    throw error;',
       '  }',
       '  return Reflect.apply(originalResolveFilename, this, arguments);',
@@ -530,7 +531,8 @@ describe('CLI', () => {
     writeConfiguration(tmp);
     const preload = writeAliasedDirectoryIdentity(tmp);
 
-    run([], {cwd: tmp, preload});
+    const result = spawnCli([], {cwd: tmp, preload});
+    assert.equal(result.status, 0, result.stderr);
 
     assert.strictEqual(
       fs.readFileSync(path.join(tmp, 'out', 'a', 'one.html'), 'utf8'),
@@ -1009,8 +1011,8 @@ describe('CLI', () => {
     assert.ok(!fs.existsSync(path.join(tmp, 'out', 'fresh.html')));
     assert.deepStrictEqual(
       fs
-        .readdirSync(path.join(tmp, 'out'))
-        .filter((name) => /\.(?:temporary|rollback)$/.test(name)),
+        .readdirSync(tmp)
+        .filter((name) => name.endsWith('.directory-rollback')),
       [],
     );
     assertNoStagingDirectory(tmp);
@@ -1043,7 +1045,12 @@ describe('CLI', () => {
 
   test('builds HTML without resolving the optional feed package when feeds are absent', (t) => {
     const project = makeFeedProject(t);
-    const result = spawnCli([], {cwd: project.tmp});
+    const result = spawnCli([], {
+      cwd: project.tmp,
+      preload: writeFeedResolutionBlocker(project.tmp, {
+        code: 'UNEXPECTED_RESOLUTION',
+      }),
+    });
     assert.strictEqual(result.status, 0);
     assert.strictEqual(result.stderr, '');
     assert.ok(fs.existsSync(path.join(project.outputDirectory, 'index.html')));
@@ -1100,6 +1107,42 @@ describe('CLI', () => {
     assert.ok(!fs.existsSync(path.join(project.outputDirectory, 'atom.xml')));
     assert.ok(!fs.existsSync(path.join(project.outputDirectory, 'rss.xml')));
   });
+
+  test('a missing peer counts against the prepublication diagnostic budget', (t) => {
+    const {tmp} = makeFeedProject(t, {});
+    writeConfiguration(tmp, {feeds: {}, compilationLimits: {diagnostics: 0}});
+    const result = spawnCli(['--diagnostics=json'], {
+      cwd: tmp,
+      preload: writeFeedResolutionBlocker(tmp),
+    });
+    const {published, diagnostics} = JSON.parse(result.stdout);
+    assert.equal(published, false);
+    assert.equal(diagnostics[0].details.resource, 'diagnostics');
+  });
+
+  for (const code of ['MODULE_NOT_FOUND', 'ERR_INVALID_PACKAGE_CONFIG'])
+    test(
+      'a broken installed feed package preserves earlier feeds (' + code + ')',
+      (t) => {
+        const {tmp, outputDirectory} = makeFeedProject(t, {
+          url: 'https://example.test/',
+        });
+        fs.mkdirSync(outputDirectory, {recursive: true});
+        const atom = path.join(outputDirectory, 'atom.xml');
+        fs.writeFileSync(atom, 'earlier');
+        const preload = writeFeedResolutionBlocker(tmp, {
+          code,
+          path: path.join(tmp, 'node_modules/pugneum-feed/package.json'),
+        });
+        const result = spawnCli(['--diagnostics=json'], {cwd: tmp, preload});
+        assert.equal(result.status, 7, result.stderr);
+        const {published, diagnostics} = JSON.parse(result.stdout);
+        assert.equal(published, false);
+        assert.equal(diagnostics[0].code, 'PUGNEUM:CLI_FEED_ERROR');
+        assert.equal(diagnostics[0].cause.code, code);
+        assert.equal(fs.readFileSync(atom, 'utf8'), 'earlier');
+      },
+    );
 
   test('reports an installed feed package load failure as a feed error', (t) => {
     const project = makeFeedProject(t, {url: 'https://example.test/'});

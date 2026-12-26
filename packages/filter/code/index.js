@@ -133,7 +133,16 @@ function regionMarker(line) {
 
 function selectRegion(rows, source, options, context) {
   function sourceError(message, number) {
-    const body = context && context.body;
+    const {body, invocation} = context || {};
+    // An empty block has no body coordinates. An empty include still owns
+    // line one of its input file, independently of the calling template.
+    if (
+      !body &&
+      source === '' &&
+      invocation &&
+      invocation.filename === options.filename
+    )
+      return error('INVALID_CODE_REGION', message, invocation);
     const location = body
       ? {...body, line: body.line + number - 1}
       : {filename: options.filename, source, line: number, column: 1};

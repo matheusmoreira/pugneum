@@ -72,7 +72,8 @@ When `region` is used, all recognized delimiters in the source must balance.
 
 Missing, duplicate, unclosed, or mismatched regions produce
 `PUGNEUM:INVALID_CODE_REGION` with the included source filename and line (or
-the filter body's source location). Malformed options produce
+the filter body's source location). An empty block points to the `:code`
+directive. An empty included file points to its first line. Malformed options produce
 `PUGNEUM:INVALID_CODE_OPTION`; unavailable highlighter packages produce
 `PUGNEUM:CODE_HIGHLIGHTER_MISSING`. Filter options are static, so use an explicit
 language rather than a mixin argument interpolation inside the filter.

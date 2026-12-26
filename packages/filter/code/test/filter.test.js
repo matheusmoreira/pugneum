@@ -369,6 +369,42 @@ describe('complete code examples', () => {
     );
   });
 
+  test('empty region input points to the block directive or to the included file', (t) => {
+    const directory = temporary(t);
+    const filename = path.join(directory, 'page.pg');
+    const included = path.join(directory, 'empty.js');
+    fs.writeFileSync(included, '');
+    const prefix = 'p Intro\ndiv\n  ';
+    for (const name of [undefined, filename]) {
+      assert.throws(
+        () =>
+          pg.render(prefix + ':code(region=demo)', {
+            filename: name,
+            filters: {code},
+          }),
+        (err) =>
+          err.code === 'PUGNEUM:INVALID_CODE_REGION' &&
+          err.filename === name &&
+          err.line === 3 &&
+          err.column === 3 &&
+          err.message.includes('3|   :code(region=demo)'),
+      );
+    }
+    assert.throws(
+      () =>
+        pg.render(prefix + 'include:code(region=demo) empty.js', {
+          filename,
+          filters: {code},
+        }),
+      {
+        code: 'PUGNEUM:INVALID_CODE_REGION',
+        filename: included,
+        line: 1,
+        column: 1,
+      },
+    );
+  });
+
   test('block filter errors retain source body coordinates and literals stay literal', () => {
     assert.strictEqual(
       parseCode(

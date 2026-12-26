@@ -157,13 +157,31 @@ describe('README examples', () => {
   });
 
   test('every Pugneum fence compiles', () => {
-    assert.strictEqual(pugneumExamples.length, 45);
+    assert.strictEqual(pugneumExamples.length, 48);
     for (const example of pugneumExamples) {
       assert.doesNotThrow(
         () => renderExample(example),
         `${example.heading} example at README.md:${example.line}`,
       );
     }
+  });
+
+  test('the literal example and both template footnote examples render as described', () => {
+    const literal = pugneumExamples.find(({source}) =>
+      source.startsWith('pre.example!'),
+    );
+    assert.equal(
+      renderExample(literal),
+      '<pre class="example">*(bold) #{name} ^[shipping]\n&lt;b&gt; &amp; &lt;/b&gt;</pre>',
+    );
+    const [inherited, local] = pugneumExamples
+      .filter(({heading}) => heading === 'Footnotes in HTML templates')
+      .map(renderExample);
+    assert.match(inherited, /href="#footnote-shipping"/);
+    assert.match(inherited, /<\/template><section role="doc-endnotes">/);
+    assert.doesNotMatch(inherited, /doc-backlink/);
+    assert.match(local, /href="#template-1-footnote-shipping"/);
+    assert.match(local, /role="doc-backlink".*<\/section><\/template>$/);
   });
 
   test('the reference example keeps punctuation in the displayed label', () => {

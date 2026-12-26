@@ -479,7 +479,7 @@ describe('directory build API', () => {
     const p = project(t);
     p.write('shared/part.pg', 'a(href=‘/old’) Old');
     p.write('src/index.pg', 'include ../shared/part.pg');
-    const config = {baseDirectory: '.', compilationLimits: {sourceBytes: 100}};
+    const config = {baseDirectory: '.', compilationLimits: {sourceBytes: 48}};
     const before = process.cwd();
     const first = p.build(config);
     assert.strictEqual(first.ok, true);
@@ -514,6 +514,22 @@ describe('directory build API', () => {
 });
 
 describe('entry selection and assets', () => {
+  test('directory patterns leave the root and regular pages in the inventory', (t) => {
+    const p = project(t);
+    p.write('src/draft.pg/index.pg', 'p Nested');
+    p.write('src/🌱.pg', 'p Kept');
+    p.write('src/draft/entry.pg', 'p Draft');
+    for (const exclude of [
+      ['*/'],
+      ['index.pg/', 'draft*/', '🌱.pg/'],
+      ['**/*/'],
+    ]) {
+      const result = p.build({exclude});
+      assert.equal(result.ok, true);
+      assert.deepEqual(result.files, ['index.html', '🌱.html']);
+    }
+  });
+
   test('excludes single-code-point entry and directory names', (t) => {
     const p = project(t);
     for (const name of ['a.pg', '🌱.pg', '🌱/post.pg'])
@@ -860,6 +876,9 @@ describe('entry selection and assets', () => {
     assert.strictEqual(result.ok, true);
     assert.strictEqual(p.read('site/style.css'), 'new');
     for (const config of [
+      {inputDirectory: 'src\0'},
+      {outputDirectory: 'site\0'},
+      {baseDirectory: 'base\0'},
       {exclude: ['../escape']},
       {exclude: '**/*.pg'},
       {assets: [{from: 'static', to: '../escape'}]},

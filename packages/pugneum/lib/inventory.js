@@ -40,8 +40,8 @@ function matchPart(pattern, text) {
   return p === pattern.length;
 }
 
-function matches(pattern, filename) {
-  const parts = pattern.replace(/\/$/, '/**').split('/');
+function matches(pattern, filename, directory) {
+  const parts = pattern.replace(/\/$/, '').split('/');
   const names = filename.split(path.sep);
   let states = new Set([0]);
   function expand() {
@@ -60,11 +60,14 @@ function matches(pattern, filename) {
     states = next;
     expand();
   }
-  return states.has(parts.length);
+  return states.has(parts.length) && (directory || !pattern.endsWith('/'));
 }
 
-function isExcluded(filename, patterns) {
-  return patterns.some((pattern) => matches(pattern, filename));
+function isExcluded(filename, patterns, directory = false) {
+  return (
+    filename !== '' &&
+    patterns.some((pattern) => matches(pattern, filename, directory))
+  );
 }
 
 function isBuildArtifact(name) {
@@ -79,7 +82,7 @@ function isBuildArtifact(name) {
 function visitFiles(root, outputIdentity, visitFile, exclude) {
   const active = new Set();
   function visit(relative) {
-    if (exclude && isExcluded(relative, exclude)) return;
+    if (exclude && isExcluded(relative, exclude, true)) return;
     const directory = path.join(root, relative);
     const stat = fs.lstatSync(directory, {bigint: true});
     if (stat.isSymbolicLink()) return;

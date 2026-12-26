@@ -81,6 +81,14 @@ function readConfiguration(configuration, cwd) {
   if (baseDirectory != null && typeof baseDirectory !== 'string') {
     throw inputError('"baseDirectory" must be a string');
   }
+  for (const [name, value] of Object.entries({
+    inputDirectory,
+    outputDirectory,
+    baseDirectory,
+  })) {
+    if (value?.includes('\0'))
+      throw inputError(name + ' cannot contain a NUL character');
+  }
   validateWarningPolicy(configuration.warningsAsErrors);
   const extensionless = configuration.extensionless;
   if (extensionless !== undefined && typeof extensionless !== 'boolean')

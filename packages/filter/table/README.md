@@ -40,7 +40,9 @@ errors.
   rows with multiple cells. A single cell needs at least one pipe, as in `| A |`.
 - Ordinary spaces pad rows, cells and captions. Tabs and Unicode spaces are literal text.
   Escape a pipe with `\|` and a backslash with `\\`. Quotes and brackets are literal.
-- Start with a caption line such as "caption Results" to label the table.
+- Start with a line such as `caption Results` to label the table. If the first
+  non-space character after `caption` is a pipe, the line is a row.
+  `caption | Count` and `| caption | Count |` give the same two cells.
 - A row of at least three dashes per column makes the preceding rows column headers.
   Use :--- for left, ---: for right and :---: for centered alignment.
   A double pipe splits column groups in this separator and acts as a single

@@ -49,6 +49,17 @@ test('a caption keyword requires an ordinary space', () => {
   }
 });
 
+test('a first cell named caption can omit the opening pipe', () => {
+  const rest = '\n--- | ---\nPhoto | 2';
+  const expected = render('| caption | Count |' + rest);
+  for (const row of ['caption | Count', 'caption   | Count |', 'caption|Count'])
+    assert.equal(render(row + rest), expected);
+  assert.match(
+    render('caption Photos | May\nName | Count' + rest),
+    /^<table><caption>Photos \| May<\/caption>/,
+  );
+});
+
 test('escapes attributes supplied on the table invocation', () => {
   assert.match(
     render('a|b', {filename: 'a.pg', class: 'a&"b', hidden: true, skip: false}),

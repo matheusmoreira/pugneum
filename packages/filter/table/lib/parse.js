@@ -100,8 +100,11 @@ module.exports = function parseTable(text, body, invocation) {
       column: (body.column ?? 1) + raw.indexOf(line),
     };
     if (first && line.startsWith('caption ')) {
-      caption = trimSpaces(line.slice(8));
-      continue;
+      const title = trimSpaces(line.slice(8));
+      if (!title.startsWith('|')) {
+        caption = title;
+        continue;
+      }
     }
     if (Object.hasOwn(order, line)) {
       finish('tbody');

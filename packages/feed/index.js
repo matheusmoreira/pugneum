@@ -10,7 +10,7 @@ const {
 } = require('pugneum-filesystem/path-identity');
 const filesystemErrors = createRootedFilesystem.ERROR_CODES;
 const extract = require('./lib/extract');
-const {prepareFeed} = require('./lib/model');
+const {isNonemptyText, prepareFeed} = require('./lib/model');
 const atom = require('./lib/atom');
 const feedError = require('./lib/error');
 const validateFeedConfig = require('pugneum-filesystem/feed-config');
@@ -530,7 +530,9 @@ module.exports = function generateFeeds(options) {
 
     entries.push({
       url: articleLocation.href,
-      title: articleData.title || entry.title,
+      title: isNonemptyText(articleData.title)
+        ? articleData.title
+        : entry.title,
       publishedEpoch: entry.publishedEpoch,
       summary: articleData.description,
       author: articleData.author,

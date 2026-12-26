@@ -47,4 +47,5 @@ function prepareFeed(feed) {
   return feed;
 }
 
+exports.isNonemptyText = isNonemptyText;
 exports.prepareFeed = prepareFeed;

@@ -352,9 +352,14 @@ describe('end-to-end feed generation', () => {
     }
   });
 
-  test('uses the index headline when an article has only an SVG title', (t) => {
+  test('uses the index headline for missing or blank HTML titles and ignores SVG titles', (t) => {
     var fixture = boundaryFixture(t);
-    for (var title of ['', '<title>Document title</title>']) {
+    for (const [title, expected] of [
+      ['', 'Post'],
+      ['<title></title>', 'Post'],
+      ['<title> \n\t&nbsp; </title>', 'Post'],
+      ['<title>Document title</title>', 'Document title'],
+    ]) {
       fs.writeFileSync(
         path.join(fixture.input, 'articles', 'post.html'),
         '<html><head>' +
@@ -368,10 +373,7 @@ describe('end-to-end feed generation', () => {
         var feed = htmlparser2.parseFeed(
           fs.readFileSync(path.join(fixture.output, name), 'utf8'),
         );
-        assert.strictEqual(
-          feed.items[0].title,
-          title ? 'Document title' : 'Post',
-        );
+        assert.strictEqual(feed.items[0].title, expected);
       }
     }
   });

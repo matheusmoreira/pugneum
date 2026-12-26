@@ -86,9 +86,9 @@ encoded as `%5C`; on Windows, it separates directories. A trailing separator
 does not name a regular output file and is rejected as an invalid option.
 
 The resolved feed title and every resolved entry title must contain non-space
-text. The article's HTML `<head><title>` takes precedence. A missing or empty
-title falls back to the index link text. A title containing only whitespace
-fails the nonblank check. Atom entry authors resolve
+text. The article's HTML `<head><title>` takes precedence. A missing, empty or
+whitespace-only article title falls back to the index link text. If both are
+blank, generation fails with `FEED_MISSING_ENTRY_TITLE`. Atom entry authors resolve
 from the article first and then the feed-level author. Generation fails with a
 coded diagnostic if an entry has neither. When every Atom entry supplies its
 own author, the feed-level `<author>` may be absent; this also permits a new,

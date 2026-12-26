@@ -128,6 +128,11 @@ describe('repository test runner', () => {
         /cleanup failed/,
       ],
       [
+        "describe('fixture', () => { test('pass', () => {}); }); test.todo('pending', t => { t.after(() => { throw Error('cleanup failed'); }); });",
+        false,
+        /cleanup failed/,
+      ],
+      [
         "describe('fixture', () => { test('pass', () => {}); test.skip('skip'); test.todo('todo', () => { throw Error('pending'); }); test('context skip', t => t.skip('')); });",
         true,
       ],

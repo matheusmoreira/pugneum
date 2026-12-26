@@ -852,9 +852,10 @@ fragment links to match.
 
 ### Literal markers
 
-Pugneum processes footnote references inside `textarea`.
-Generated anchor markup there becomes text in the control, so endnotes outside
-it can have backlinks with no live target. Authors who want literal markers
+Pugneum numbers references in `noscript` and `textarea` and generates the
+forward link. Endnotes omit backlinks to those markers. Fallback content is
+hidden when scripting is enabled, and the anchor markup in a `textarea`
+becomes text in the control. Authors who want literal markers
 should escape them as `\^[name]` or use `textarea!` for the whole body.
 `script.` bodies are already literal and do not participate in footnote resolution.
 
@@ -926,7 +927,9 @@ on the same page. For example, a link to `#café` can land on an element
 with `id="caf%C3%A9"` before the browser tries `id="café"`.
 
 The TOC reads the heading's text, including text filters and image alternatives.
-A `br` contributes a space. Footnote markers and stored content are omitted.
+A `br` contributes a space. Footnote numbers appear as plain text in the link.
+For example, `h2#delivery Delivery^[shipping]` gives `Delivery[1]` when
+shipping is the first note. Stored content is omitted.
 An empty label falls back to the ID. An HTML filter contributing to a label
 raises `PUGNEUM:HTML_FILTER_IN_TOC` at the filter. Use a structured element
 such as `span Beta` there. HTML filters still work in unlisted headings and

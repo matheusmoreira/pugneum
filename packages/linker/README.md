@@ -171,8 +171,8 @@ The linker also resolves:
   Invalid targets raise `PUGNEUM:INVALID_TOC_ID` at the heading. The rule
   applies only to generated TOC targets. Other HTML IDs remain unchanged.
   The linker reads labels directly from the tree. It includes literal text,
-  image alternatives and a space for each HTML `br`. It skips stored content
-  and footnote markers. HTML `noscript` fallback content stays in the page
+  image alternatives, plain-text footnote numbers and a space for each
+  HTML `br`. It skips stored content. HTML `noscript` fallback content stays in the page
   but contributes neither TOC entries nor label text.
   An empty label uses the heading ID. An HTML filter
   contributing to a label raises `PUGNEUM:HTML_FILTER_IN_TOC` at the filter.
@@ -192,7 +192,9 @@ The page excludes template contents from its TOC and live ID/image diagnostics.
 The template element's own ID belongs to its parent. Foreign elements named
 `template` keep their namespace semantics. HTML integration points can start
 new scopes. HTML `script`, `style`, `title` and `textarea` contents remain
-outside live heading and diagnostic checks.
+outside live heading and diagnostic checks. Markers in text-only elements
+and HTML `noscript` retain their numbers and forward links. The list skips
+backlinks to those markers.
 
 A page and each HTML template may each declare one `footnotes` block.
 Duplicate blocks or names in the same scope raise `DUPLICATE_FOOTNOTES_BLOCK`

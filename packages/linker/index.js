@@ -164,12 +164,8 @@ link.assemble = (ast, options) => runStage(ast, options, assemble);
 link.resolve = (ast, options) => runStage(ast, options, resolveDocument);
 module.exports = link;
 
-// Document-level resolution over the final assembled + filtered tree: references,
-// then TOC, then footnotes, then the whole-document lint. resolveToc must run
-// before resolveFootnotes (heading text is captured before footnote [n] markers
-// exist, so a heading like `h2#sec Title^[n]` does not pull a resolved "[1]" into
-// its TOC entry). lintDocument runs last so it sees resolution-generated ids
-// (footnote ids, etc.).
+// Read the assigned note numbers for heading labels before replacing markers
+// with links. Lint last so generated IDs participate in duplicate detection.
 function resolveDocument(ast, options) {
   const features = expandMixinInstances(ast, options, isolateCommentBlock);
   const {reachableFootnotes, unusedMixins} = features;
@@ -469,9 +465,8 @@ function resolveFootnotes(ast, sources, features) {
 
     note.id ??= allocateDocumentId(footnoteDefId(name), owner, page);
     const attrs = [nodes.attribute(node, 'href', '#' + note.id)];
-    // Inert template contents cannot be targets of backlinks in an enclosing
-    // document. An inherited reference needs only the forward link.
-    if (scope === owner) {
+    // A backlink needs a reachable marker in the same document as the list.
+    if (scope === owner && !features.inactiveRefs.has(node)) {
       const refId = allocateDocumentId(
         footnoteRefId(name, note.refIds.length + 1),
         owner,
@@ -609,7 +604,8 @@ function resolveToc(ast, sources, features, pendingLabels) {
   for (const {headings} of scopes)
     for (const heading of headings || []) {
       heading.text =
-        extractText(heading.node.block, heading.context, sources) || heading.id;
+        extractText(heading.node.block, heading.context, sources, scopeFor) ||
+        heading.id;
     }
 
   const replacements = new Map();
@@ -664,7 +660,7 @@ function finishProjectedLine(chunks, segment) {
   segment.start = chunks.length;
 }
 
-function extractText(body, heading, sources) {
+function extractText(body, heading, sources, scopeFor) {
   const chunks = [];
   const pending = [{node: body, parent: heading || htmlContext}];
   while (pending.length > 0) {
@@ -676,6 +672,12 @@ function extractText(body, heading, sources) {
     const {node, parent} = entry;
     const context = elementContext(node, parent);
     if (heading && (!context.live || context.inNoscript)) continue;
+    if (heading && node.type === 'FootnoteRef') {
+      const note = scopeFor.get(node).owner.reached.get(node.name);
+      // resolveFootnotes diagnoses undefined names at the original marker.
+      if (note) chunks.push('[' + note.number + ']');
+      continue;
+    }
     if (node.type === 'Html' && heading)
       error(
         'HTML_FILTER_IN_TOC',

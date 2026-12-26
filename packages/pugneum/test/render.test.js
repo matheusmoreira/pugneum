@@ -2085,13 +2085,12 @@ describe('table of contents', () => {
     assert.match(result, /href="#first"/);
   });
 
-  it('should not include footnote markers in toc text', () => {
+  it('includes footnote numbers as plain text in the TOC', () => {
     const result = pg.render(
       'toc\n\nh2#intro Introduction^[fn1]\np Text.\n\nfootnotes\n  fn1 A note.',
     );
-    // ToC link should have clean text without [1]
-    assert.match(result, /<a href="#intro">Introduction<\/a>/);
-    assert.doesNotMatch(result, /<a href="#intro">Introduction\[1\]<\/a>/);
+    assert.match(result, /<a href="#intro">Introduction\[1\]<\/a>/);
+    assert.equal(result.match(/role="doc-backlink"/g).length, 1);
     // Heading itself should have the footnote marker
     assert.match(result, /<h2 id="intro">Introduction<sup>/);
     // Footnote section should still render
@@ -2102,7 +2101,7 @@ describe('table of contents', () => {
     const result = pg.render(
       'footnotes\n  fn1 A note.\n\ntoc\n\nh2#sec Section^[fn1]',
     );
-    assert.match(result, /<a href="#sec">Section<\/a>/);
+    assert.match(result, /<a href="#sec">Section\[1\]<\/a>/);
     assert.match(result, /\[1\]<\/a><\/sup>/);
   });
 

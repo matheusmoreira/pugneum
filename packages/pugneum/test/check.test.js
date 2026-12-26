@@ -38,6 +38,25 @@ describe('check mode', () => {
     assert.deepEqual(p.build().diagnostics, []);
   });
 
+  test('only live footnote markers get backlinks and reference IDs', (t) => {
+    const p = project(t);
+    const source =
+      'noscript: p ^[a]\ntextarea ^[b]\np ^[a]\nfootnotes\n  a First\n  b Second';
+    p.write('src/index.pg', source);
+    assert.deepEqual(p.build().diagnostics, []);
+    const html = pg.render(source);
+    assert.equal(html.match(/role="doc-backlink"/g).length, 1);
+    assert.equal(html.match(/id="footnote-reference-/g).length, 1);
+    assert.match(
+      html,
+      /<p><sup><a href="#footnote-a" id="footnote-reference-a" role="doc-noteref">\[1\]/,
+    );
+    assert.match(
+      html,
+      /<textarea><sup><a href="#footnote-b" role="doc-noteref">\[2\]/,
+    );
+  });
+
   test('a UTF-8 signature preserves the head and first-line columns', (t) => {
     const p = project(t, {assets: [{from: 'raw.html', to: '.'}]});
     const html =

@@ -75,6 +75,7 @@ class MixinExpander {
       footnotes: false,
       scopes: [],
       scopeFor: new WeakMap(),
+      inactiveRefs: new WeakSet(),
     };
     this.documentScope = this.createDocumentScope();
     this.element = htmlContext;
@@ -201,6 +202,8 @@ class MixinExpander {
       case 'FootnoteRef':
         this.features.footnotes = true;
         this.features.scopeFor.set(node, this.documentScope);
+        if (!this.element.childrenLive || this.element.inNoscript)
+          this.features.inactiveRefs.add(node);
         this.footnoteRefs.push(node);
         break;
       case 'References':

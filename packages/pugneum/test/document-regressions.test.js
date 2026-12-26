@@ -192,7 +192,9 @@ test('discarded footnote-marker and image-label children create no document fact
     if (image) ast.nodes.splice(3, 0, node);
     else ast.nodes[1].block.nodes.push(node);
     const result = compileAst(ast);
-    assert.deepEqual(tocEntries(result.document), [['#shown', 'Visible']]);
+    assert.deepEqual(tocEntries(result.document), [
+      ['#shown', image ? 'Visible' : 'Visible[1]'],
+    ]);
     assert.ok(!result.html.includes('#ghost'));
     assert.deepEqual(
       result.warnings.map((w) => w.code),
@@ -662,12 +664,13 @@ test('TOC labels omit both kinds of comments', () => {
   }
 });
 
-test('TOC labels omit footnote markers without changing adjacent text', () => {
+test('TOC labels show footnote numbers without changing adjacent text', () => {
   for (const [body, expected] of [
-    ['A^[n]B', 'AB'],
-    ['\ue000^[n]\ue001^[n]\ue000', '\ue000\ue001\ue000'],
-    ['&am^[n]p;', '&amp;'],
-    ['<b>^[n]</b>', '<b></b>'],
+    ['A^[n]B', 'A[1]B'],
+    ['^[n] ^[n]', '[1] [1]'],
+    ['\ue000^[n]\ue001^[n]\ue000', '\ue000[1]\ue001[1]\ue000'],
+    ['&am^[n]p;', '&am[1]p;'],
+    ['<b>^[n]</b>', '<b>[1]</b>'],
   ]) {
     const {document} = compile('toc\nh2#a ' + body + '\nfootnotes\n  n Note');
     assert.deepEqual(tocEntries(document), [['#a', expected]], body);
@@ -833,6 +836,21 @@ test('only HTML template elements start a new scope at integration points', () =
   ]);
 });
 
+test('TOCs share the numbers in their headings without creating references', () => {
+  const {document} = compile(
+    'toc\ntoc\nh2#delivery ^[a] ^[b]\ntemplate\n  toc\n  h2#more More^[b]\nfootnotes\n  b Second\n  a First',
+  );
+  assert.deepEqual(tocEntries(document), [
+    ['#delivery', '[1] [2]'],
+    ['#delivery', '[1] [2]'],
+    ['#more', 'More[2]'],
+  ]);
+  assert.equal(
+    tags(document, 'a').filter((a) => a.attribs.role === 'doc-backlink').length,
+    2,
+  );
+});
+
 test('template references without a local list share page numbering and omit inert backlinks', () => {
   const {document, warnings} = compile(
     [
@@ -942,8 +960,8 @@ test('a template in a reached note expands only its own reached definitions', ()
     ].join('\n'),
   );
   assert.deepEqual(tocEntries(document), [
-    ['#page', 'Page'],
-    ['#local', 'Local'],
+    ['#page', 'Page[1]'],
+    ['#local', 'Local[1]'],
   ]);
   assert.deepEqual(
     tags(document, 'section').map((section) => section.attribs.role),
@@ -1062,7 +1080,7 @@ test('TOC and author ID reservation exclude unused footnotes', () => {
   }
 });
 
-test('TOC follows live footnote order at their document position without markers', () => {
+test('TOC follows live footnote order and preserves marker numbers', () => {
   for (const transitive of [false, true]) {
     const {document, warnings} = compile(
       [
@@ -1078,8 +1096,8 @@ test('TOC follows live footnote order at their document position without markers
     );
     const expected = [
       ['#before', 'Before'],
-      ['#b', 'Beta'],
-      ['#a', 'Alpha'],
+      ['#b', 'Beta[2]'],
+      ['#a', 'Alpha[1]'],
       ['#after', 'After'],
     ];
     assert.deepEqual(tocEntries(document), expected);

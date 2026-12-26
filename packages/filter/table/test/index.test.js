@@ -62,6 +62,24 @@ test('escapes attributes supplied on the table invocation', () => {
   });
   assert.throws(() => render(null), {code: 'PUGNEUM:INVALID_TABLE_INPUT'});
 });
+
+test('rejects duplicate HTML attributes at the table invocation', () => {
+  const invocation = {filename: 'table.pg', line: 3, column: 5};
+  for (const attrs of [
+    {CLASS: 'wide', class: 'striped'},
+    {'data-id': 1, 'Data-ID': 2},
+    {HIDDEN: true, hidden: true},
+  ])
+    assert.throws(() => render('a|b', attrs, {invocation}), {
+      code: 'PUGNEUM:INVALID_TABLE_ATTRIBUTES',
+      ...invocation,
+    });
+  assert.match(
+    render('a|b', {CLASS: false, class: 'wide striped', É: 1, é: 2}),
+    /^<table class="wide striped" É="1" é="2">/,
+  );
+});
+
 test('keeps pipe escapes and permits ragged data rows', () => {
   for (const nl of ['\n', '\r\n', '\r']) {
     assert.equal(

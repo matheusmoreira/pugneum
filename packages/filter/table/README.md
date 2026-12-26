@@ -48,7 +48,9 @@ errors.
 - A row of at least three equals signs per column starts the footer.
   Separate lines containing thead, tbody or tfoot can also mark sections.
 - Rows can have different widths. Box-drawing borders and verticals are supported.
-- Set HTML attributes on the table invocation, for example :table(class="results").
+- Set HTML attributes on the table invocation, for example `:table(class="wide striped")`.
+  Write each attribute once. Names that differ only in ASCII letter case,
+  such as `CLASS` and `class`, raise `INVALID_TABLE_ATTRIBUTES`.
   Cell text such as td(colspan=2) is displayed literally.
 
 An invalid row or section raises a located Pugneum error. The filter uses the

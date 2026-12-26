@@ -13,6 +13,7 @@ function tableAttributes(attrs, location) {
       'table attributes must be an object',
       location,
     );
+  const names = new Set();
   let out = '';
   for (const [key, value] of Object.entries(attrs)) {
     if (key === 'filename' || value == null || value === false) continue;
@@ -25,6 +26,14 @@ function tableAttributes(attrs, location) {
         'Invalid table attribute ' + key,
         location,
       );
+    const name = key.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+    if (names.has(name))
+      throw error(
+        'INVALID_TABLE_ATTRIBUTES',
+        'Duplicate table attribute ' + key,
+        location,
+      );
+    names.add(name);
     out += ' ' + key;
     if (value !== true) out += '="' + escape(String(value)) + '"';
   }

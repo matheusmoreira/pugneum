@@ -29,6 +29,15 @@ function project(t, config = {}) {
 }
 
 describe('check mode', () => {
+  test('no page backlink targets an inherited reference in inert content', (t) => {
+    const p = project(t);
+    p.write(
+      'src/index.pg',
+      'template\n  p See^[shipping]\nfootnotes\n  shipping Ships free.',
+    );
+    assert.deepEqual(p.build().diagnostics, []);
+  });
+
   test('a UTF-8 signature preserves the head and first-line columns', (t) => {
     const p = project(t, {assets: [{from: 'raw.html', to: '.'}]});
     const html =

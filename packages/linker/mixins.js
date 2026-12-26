@@ -22,6 +22,7 @@ const {
   appendItems,
   block,
   elementContext,
+  footnoteBodyContext,
   htmlContext,
   isHtmlImage,
   copySyntax,
@@ -68,13 +69,33 @@ class MixinExpander {
     this.noteBindings = null;
     this.callStack = [];
     this.expansionDepth = 0;
-    this.features = {references: false, toc: false, footnotes: false};
-    this.footnoteDefinitions = new Map();
-    this.footnoteNames = new Set();
+    this.features = {
+      references: false,
+      toc: false,
+      footnotes: false,
+      scopes: [],
+      scopeFor: new WeakMap(),
+    };
+    this.documentScope = this.createDocumentScope();
+    this.element = htmlContext;
+    this.footnoteRefs = [];
     this.deferredCalls = [];
     this.commentDepth = 0;
     this.imageAlternative = null;
     this.imageElement = null;
+  }
+
+  createDocumentScope(template, parent) {
+    const {scopes, scopeFor} = this.features;
+    const scope = {
+      template,
+      parent,
+      prefix: template ? 'template-' + scopes.length + '-' : '',
+      reached: new Map(),
+    };
+    scopes.push(scope);
+    if (template) scopeFor.set(template, scope);
+    return scope;
   }
 
   locate(node) {
@@ -165,17 +186,22 @@ class MixinExpander {
         node.nodes = this.expandNodes(node.nodes);
         break;
       case 'Tag':
-        node.block = this.expandTagBody(node);
+        node.block = this.imageElement
+          ? this.expandImageTagBody(node)
+          : this.expandElementBody(node);
         break;
       case 'Filter':
         node.block = this.expandBody(node.block);
         break;
       case 'Toc':
         this.features.toc = true;
+        this.documentScope.headings ??= [];
+        this.features.scopeFor.set(node, this.documentScope);
         break;
       case 'FootnoteRef':
         this.features.footnotes = true;
-        this.footnoteNames.add(node.name);
+        this.features.scopeFor.set(node, this.documentScope);
+        this.footnoteRefs.push(node);
         break;
       case 'References':
         this.features.references = true;
@@ -195,7 +221,8 @@ class MixinExpander {
             this.imageElement = parent;
           }
         } else {
-          this.expandBlock(node.block);
+          // A resolved reference link wraps its label in an anchor.
+          this.expandElementBody({type: 'Tag', name: 'a', block: node.block});
         }
         if (this.callStack.length > 0) {
           setHidden(node, mixinEnvironment, this.callStack.at(-1).environment);
@@ -221,6 +248,13 @@ class MixinExpander {
         break;
       case 'Footnotes': {
         this.features.footnotes = true;
+        if (this.documentScope.definitions)
+          this.error(
+            'DUPLICATE_FOOTNOTES_BLOCK',
+            'Only one footnotes block is allowed per page or HTML template',
+            node,
+          );
+        this.features.scopeFor.set(node, this.documentScope);
         // Save lexical bindings once for all the definitions in this block.
         const copies = new Map();
         const capture = (scope) =>
@@ -236,13 +270,29 @@ class MixinExpander {
             callerScope: capture(frame.callerScope),
           };
         });
+        this.documentScope.bindings = {
+          scope,
+          stack,
+          context: footnoteBodyContext(this.element),
+        };
+        const definitions = new Map();
+        this.documentScope.definitions = definitions;
         for (const definition of node.definitions) {
-          if (!this.footnoteDefinitions.has(definition.name))
-            this.footnoteDefinitions.set(definition.name, {
+          if (!/^[a-zA-Z0-9_-]+$/.test(definition.name))
+            this.error(
+              'INVALID_FOOTNOTE_NAME',
+              "Footnote name '" +
+                definition.name +
+                "' contains invalid characters (only a-z, A-Z, 0-9, -, _ allowed)",
               definition,
-              scope,
-              stack,
-            });
+            );
+          if (definitions.has(definition.name))
+            this.error(
+              'DUPLICATE_FOOTNOTE',
+              "Duplicate footnote '" + definition.name + "'",
+              definition,
+            );
+          definitions.set(definition.name, definition);
         }
         break;
       }
@@ -251,9 +301,29 @@ class MixinExpander {
     return [node];
   }
 
-  expandTagBody(node) {
+  expandElementBody(node) {
+    const parent = this.element;
+    const outer = this.documentScope;
+    const context = elementContext(node, parent);
+    if (
+      !this.commentDepth &&
+      context.live &&
+      context.namespace === 'html' &&
+      context.name === 'template'
+    ) {
+      this.documentScope = this.createDocumentScope(node, outer);
+      this.element = htmlContext;
+    } else this.element = context;
+    try {
+      return this.expandBody(node.block);
+    } finally {
+      this.element = parent;
+      this.documentScope = outer;
+    }
+  }
+
+  expandImageTagBody(node) {
     const parent = this.imageElement;
-    if (!parent) return this.expandBody(node.block);
     const context = elementContext(node, parent);
     if (isHtmlImage(node, context)) return block(node, []);
     const environment = this.callStack.at(-1)?.environment;
@@ -519,15 +589,30 @@ class MixinExpander {
 
   expandReachableFootnotes() {
     const reached = [];
-    // Set iteration visits newly added references in first-use order.
-    for (const name of this.footnoteNames) {
-      const entry = this.footnoteDefinitions.get(name);
-      if (!entry) continue; // The footnote resolver reports missing definitions.
-      this.callStack = entry.stack.slice();
-      this.mixinScope = entry.scope;
+    // Resolve ownership only after all sibling blocks are known. Expanding a
+    // reached definition appends its own references to the same queue.
+    for (const ref of this.footnoteRefs) {
+      const scope = this.features.scopeFor.get(ref);
+      if (!scope.owner) {
+        let owner = scope;
+        while (!owner.definitions && owner.parent) owner = owner.parent;
+        scope.owner = owner;
+      }
+      const owner = scope.owner;
+      const definition = owner.definitions?.get(ref.name);
+      if (!definition || owner.reached.has(ref.name)) continue;
+      owner.reached.set(ref.name, {
+        definition,
+        number: owner.reached.size + 1,
+        refIds: [],
+      });
+      this.documentScope = owner;
+      this.element = owner.bindings.context;
+      this.callStack = owner.bindings.stack.slice();
+      this.mixinScope = owner.bindings.scope;
       this.noteBindings = new WeakMap();
-      this.expandBlock(entry.definition.block);
-      reached.push(entry.definition);
+      this.expandBlock(definition.block);
+      reached.push(definition);
     }
     return reached;
   }

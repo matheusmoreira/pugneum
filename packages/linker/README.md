@@ -180,44 +180,40 @@ The linker also resolves:
 
 ### Scope of references and footnotes
 
-Live heading/ID and image-alt accounting respects HTML namespaces and stored
-content boundaries. Descendants of HTML `template`, `script`, `style`, `title`
-and `textarea` do not contribute TOC targets or live ID/image diagnostics;
-the outer element's own ID still does. Foreign elements with those names keep
-their namespace semantics, including HTML integration points. Stored markup,
-mixin expansion and reference-link resolution are preserved.
+Resolution uses the assembled tree after inheritance, includes, filters and
+mixin expansion. File boundaries have no effect on scope. Named links and
+images (`@[name]`, `![name]`) share a document-wide `references` namespace.
+Duplicate names raise `DUPLICATE_REFERENCE`. Missing names raise
+`UNDEFINED_REFERENCE`. Filters return text or HTML. Table cells are literal.
 
-Reference (`@[name]`, `![name]`), footnote (`^[name]`), and `toc` resolution
-runs as a single pass over the **fully assembled document** — after `extends`
-and `include` are spliced in and filters have run. Resolution is therefore
-**document-global**: a `@[name]`/`^[name]` use matches any
-`references`/`footnotes` block in the assembled tree, regardless of which
-physical file the use or the definition came from (a use in an included partial
-resolves against a block in the including file, and vice versa). A use with no
-matching definition anywhere in the document raises `UNDEFINED_REFERENCE` /
-`UNDEFINED_FOOTNOTE`; because the namespace is document-wide, duplicate names
-collide across files (`DUPLICATE_REFERENCE` / `DUPLICATE_FOOTNOTE`), and only
-one `footnotes` block is allowed per document (`DUPLICATE_FOOTNOTES_BLOCK`).
-Filters return text or HTML. Table cells are literal text.
+Each HTML `template` has its own heading list. A local `toc` uses only that
+fragment's eligible headings, including headings from its reached endnotes.
+The page excludes template contents from its TOC and live ID/image diagnostics.
+The template element's own ID belongs to its parent. Foreign elements named
+`template` keep their namespace semantics. HTML integration points can start
+new scopes. HTML `script`, `style`, `title` and `textarea` contents remain
+outside live heading and diagnostic checks.
 
-`textarea` retains ordinary inline processing, including in pipeless text.
-Its generated markup is text in the output control. A footnote reference there
-can therefore produce endnotes elsewhere in the document with a backlink that
-has no live target. Avoiding this is the author's responsibility: escape the
-marker as `\^[name]` or use `:text` for literal body content. The lexer treats
-`script.` bodies as literal input, so they introduce no footnote references;
-non-dot scripts still compile normally.
+A page and each HTML template may each declare one `footnotes` block.
+Duplicate blocks or names in the same scope raise `DUPLICATE_FOOTNOTES_BLOCK`
+or `DUPLICATE_FOOTNOTE`. A template without a block inherits the nearest
+enclosing list. A local block, including an empty one, owns all references in
+its scope regardless of declaration order. Missing names in that list raise
+`UNDEFINED_FOOTNOTE`.
 
-HTML `template` elements retain page-wide footnote and TOC resolution. Footnote
-names and the one-`footnotes`-block limit are shared with the surrounding page.
-A `toc` inside a template uses the page's live heading list, excluding stored
-headings even when they belong to that same template. References and backlinks
-crossing into template contents have no live target until the contents are
-inserted into the page; inserting copies can duplicate generated IDs. Managing
-these limitations is the author's responsibility. Templates do not currently
-establish independent footnote or TOC scopes.
+Each list numbers notes in first-use order. An inherited reference counts
+toward that order and produces a forward link only, since an enclosing list
+cannot link back into stored content. Locally generated IDs use a prefix such
+as `template-1-` and avoid author IDs on the page and in the same fragment.
+When inserting multiple copies of the same fragment, the caller must make
+IDs unique and rewrite links to match.
 
-`BlockComment` descendants are outside that document-global scope because the
+`textarea` and `textarea.` process inline syntax. Generated anchors become
+text in the control, so a page backlink can lack a live target. Escape the
+marker as `\^[name]` or use `textarea!` for literal body content. The lexer
+treats `!` blocks and `script.` bodies as literal input.
+
+`BlockComment` descendants are outside document resolution because the
 renderer serializes a buffered body into one HTML comment string (and discards
 an unbuffered body). Headings, IDs, images, references, footnotes, and `toc`
 inside either form therefore do not create live navigation, endnotes, usage, or

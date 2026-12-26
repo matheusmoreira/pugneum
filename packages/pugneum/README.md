@@ -813,19 +813,47 @@ one or more ASCII letters, digits, hyphens, or underscores; definitions and
 references use exactly the same grammar, without surrounding or internal
 whitespace.
 
-Footnote resolution is document-wide, including references inside `textarea`.
+### Footnotes in HTML templates
+
+A `template` without a `footnotes` block uses the nearest enclosing list.
+Here the page gets a shipping note even before the template is inserted.
+
+```pugneum
+template#product
+  p Delivery^[shipping]
+footnotes
+  shipping Orders ship on weekdays.
+```
+
+The marker counts toward page numbering in first-use order. It links to the
+page note. The page omits a backlink to the marker because the browser cannot
+follow it into stored content. Ordinary page references still get backlinks.
+
+Put a `footnotes` block inside the template to give it an independent list.
+It starts at 1 and can reuse names from the page.
+
+```pugneum
+template#product
+  p Delivery^[shipping]
+  footnotes
+    shipping This item ships separately.
+```
+
+Each page or HTML template can have one block. A local block owns every
+reference in its scope, even if it appears last or is empty. A missing name
+raises `PUGNEUM:UNDEFINED_FOOTNOTE`. Neither the page nor sibling templates
+can use a template's private definitions. Nested templates follow the same
+rule. Generated local IDs have a prefix such as `template-1-`. If you insert
+multiple copies of one template, give each copy unique IDs and update its
+fragment links to match.
+
+### Literal markers
+
+Pugneum processes footnote references inside `textarea`.
 Generated anchor markup there becomes text in the control, so endnotes outside
 it can have backlinks with no live target. Authors who want literal markers
 should escape them as `\^[name]` or use `textarea!` for the whole body.
 `script.` bodies are already literal and do not participate in footnote resolution.
-
-HTML `template` elements also use the page-wide footnote scope. Their definitions
-and references share the same namespace as the surrounding page, and only one
-`footnotes` block is allowed across the assembled document. A reference or backlink
-crossing into stored template content has no live target until that content is
-inserted into the page. Inserting copies can duplicate generated IDs. Authors
-are responsible for these fragment-lifecycle and ID limitations; templates do
-not currently receive independent footnote scopes.
 
 ## Table filter
 
@@ -904,7 +932,9 @@ on pages without a TOC.
 Headings inside HTML `template`, `script`, `style`, `title`, and `textarea`
 elements are excluded from the page's heading list. HTML `noscript` content
 remains in the page but contributes neither headings nor label text to the
-TOC. A `toc` inside an HTML `template` still uses the page-wide list.
+TOC. Each HTML `template` has its own heading list. A `toc` inside it includes
+only that template's headings, excluding nested templates. An empty local
+list produces an `EMPTY_TOC` warning even if the page has headings.
 
 ## Template inheritance
 

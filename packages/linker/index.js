@@ -17,26 +17,16 @@ const warn = diagnostics.warn;
 
 const {elementContext, htmlContext, isHtmlImage, staticElementName} = nodes;
 
-// Reached definitions render below these generated elements, not directly
-// beneath the authored footnotes container. Follow the same namespace changes.
-function footnoteBodyContext(context) {
-  for (const name of ['section', 'ol', 'li'])
-    context = elementContext({type: 'Tag', name}, context);
-  return context;
-}
-
-function hasLabelContent(node, footnotes = true, toc = true) {
+function hasLabelContent(node, emits = () => true) {
   if (node.type === 'References' || node.type === 'YieldBlock') return false;
-  if (node.type === 'Footnotes') return footnotes;
-  if (node.type === 'Toc') return toc;
+  if (node.type === 'Footnotes' || node.type === 'Toc') return emits(node);
   if ((node.type === 'Comment' || node.type === 'BlockComment') && !node.buffer)
     return false;
   if (node.type !== 'Block' && node.type !== 'NamedBlock') return true;
   const lines = node.type === 'Block' && node.isFootnoteBody;
   return node.nodes.some(
     (child) =>
-      !(lines && isFootnoteSeparator(child)) &&
-      hasLabelContent(child, footnotes, toc),
+      !(lines && isFootnoteSeparator(child)) && hasLabelContent(child, emits),
   );
 }
 
@@ -187,11 +177,9 @@ function resolveDocument(ast, options) {
   const pendingLabels = [];
   if (features.references)
     ast = resolveReferences(ast, sources, reachableFootnotes, pendingLabels);
-  if (features.toc)
-    ast = resolveToc(ast, sources, reachableFootnotes, pendingLabels);
-  else completeReferenceLabels(pendingLabels, reachableFootnotes, false);
-  if (features.footnotes)
-    ast = resolveFootnotes(ast, sources, reachableFootnotes);
+  if (features.toc) ast = resolveToc(ast, sources, features, pendingLabels);
+  else completeReferenceLabels(pendingLabels, features);
+  if (features.footnotes) ast = resolveFootnotes(ast, sources, features);
 
   lintDocument(ast, sources);
   for (const mixin of unusedMixins) {
@@ -279,21 +267,25 @@ function normalizeOptions(ast, options = {}) {
 // not include generated reference markers and diagnostic order stays stable.
 // This projection is read-only. Structural rewrites use walkReferenceContent,
 // whose definition walks run after the containing document walk has finished.
-function visitProjectedDocument(ast, reachableFootnotes, visit) {
-  walkDocumentContent(ast, function (node, replace, control, context) {
-    if (node.type !== 'Footnotes') return visit(node, context);
-    for (const definition of reachableFootnotes) {
-      walkDocumentContent(
-        definition.block,
-        function (inner, innerReplace, innerControl, innerContext) {
-          if (inner.type === 'Footnotes') return false;
-          return visit(inner, innerContext);
-        },
-        footnoteBodyContext(context),
-      );
+function visitProjectedDocument(ast, {scopes, scopeFor}, visit) {
+  // Each template element belongs to the outer document. Visit its contents
+  // exactly once, as a separate HTML fragment with its own headings and IDs.
+  for (const scope of scopes) {
+    function project(node, replace, control, context) {
+      if (node.type === 'Footnotes') {
+        for (const {definition} of scope.reached.values())
+          walkDocumentContent(
+            definition.block,
+            project,
+            scope.bindings.context,
+          );
+        return false;
+      }
+      visit(node, context, scope);
+      if (node.type === 'Tag' && scopeFor.has(node)) return false;
     }
-    return false;
-  });
+    walkDocumentContent(scope.template ? scope.template.block : ast, project);
+  }
 }
 
 // Walk the rendered document while pruning the Footnotes container, then walk
@@ -302,9 +294,11 @@ function visitProjectedDocument(ast, reachableFootnotes, visit) {
 // content graph without requiring reference and footnote syntax to be coupled.
 function walkReferenceContent(ast, reachableFootnotes, before) {
   function visit(node, replace, control) {
-    if (node.type === 'Footnotes' || node.type === 'BlockComment') return false;
+    if (node.type === 'BlockComment') return false;
     const descend = before(node, replace, control);
-    return nodes.documentLeaf(node) ? false : descend;
+    return node.type === 'Footnotes' || nodes.documentLeaf(node)
+      ? false
+      : descend;
   }
 
   ast = walk(ast, visit);
@@ -314,10 +308,15 @@ function walkReferenceContent(ast, reachableFootnotes, before) {
   return ast;
 }
 
-function completeReferenceLabels(labels, reachedNotes, hasHeadings) {
+function completeReferenceLabels(labels, {scopeFor}) {
+  function emits(node) {
+    const scope = scopeFor.get(node);
+    return node.type === 'Footnotes'
+      ? scope.reached.size > 0
+      : scope.headings.length > 0;
+  }
   for (const {block, fallback} of labels)
-    if (!hasLabelContent(block, reachedNotes.length > 0, hasHeadings))
-      block.nodes.push(fallback);
+    if (!hasLabelContent(block, emits)) block.nodes.push(fallback);
 }
 
 function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
@@ -358,7 +357,7 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
     const attrs = [];
     if (node.type === 'ReferenceLink') {
       let block = node.block;
-      if (!hasLabelContent(block, false, false)) {
+      if (!hasLabelContent(block, () => false)) {
         const fallback = nodes.text(node, def.defaultText || node.name);
         if (hasLabelContent(block))
           // Endnotes and TOCs still need to produce their output or diagnostics.
@@ -422,11 +421,8 @@ function toSuperscript(n) {
     .join('');
 }
 
-// Preferred footnote anchor ids retain the established readable output. Actual
-// ids are allocated once from the document-wide namespace below, because these
-// candidates are not injective for adversarial names (`x` reference 2 versus
-// `x-2` reference 1, or definition `reference-x` versus reference `x`) and can
-// also collide with author-provided ids.
+// Local template prefixes keep generated IDs distinct when inserting a
+// fragment. A repeated reference to x can still collide with a name like x-2.
 function footnoteDefId(name) {
   return 'footnote-' + name;
 }
@@ -437,78 +433,32 @@ function footnoteRefId(name, index) {
     : 'footnote-reference-' + name + '-' + index;
 }
 
-function allocateDocumentId(preferred, allocatedIds) {
-  let id = preferred;
+function allocateDocumentId(preferred, scope, page) {
+  const base = scope.prefix + preferred;
+  let id = base;
   let suffix = 2;
-  while (allocatedIds.has(id)) {
-    id = preferred + '-' + suffix++;
-  }
-  allocatedIds.add(id);
+  while (scope.ids.has(id) || page.ids.has(id)) id = base + '-' + suffix++;
+  scope.ids.add(id);
   return id;
 }
 
-function resolveFootnotes(ast, sources, reachableFootnotes) {
-  const definitions = Object.create(null);
-  const allocatedIds = new Set();
-  let definitionContext;
-
-  function reserveIds(node, context) {
-    if (!context.live) return;
-    if (staticElementName(node) !== null) {
-      for (const attr of node.attrs || []) {
-        if (isStringIdAttribute(attr)) {
-          allocatedIds.add(attr.val);
-        }
-      }
-    }
-  }
-
-  // Check every definition name, but descend only into reached bodies.
-  function collect(node, replace, control, context) {
-    if (node.type !== 'Footnotes') return reserveIds(node, context);
-    if (definitionContext) {
-      error(
-        'DUPLICATE_FOOTNOTES_BLOCK',
-        'Only one footnotes block is allowed per document',
-        node,
-        sources,
-      );
-    }
-    definitionContext = footnoteBodyContext(context);
-    for (const def of node.definitions) {
-      if (!/^[a-zA-Z0-9_-]+$/.test(def.name)) {
-        error(
-          'INVALID_FOOTNOTE_NAME',
-          "Footnote name '" +
-            def.name +
-            "' contains invalid characters (only a-z, A-Z, 0-9, -, _ allowed)",
-          def,
-          sources,
-        );
-      }
-      if (def.name in definitions) {
-        error(
-          'DUPLICATE_FOOTNOTE',
-          "Duplicate footnote '" + def.name + "'",
-          def,
-          sources,
-        );
-      }
-      definitions[def.name] = def;
-    }
-    return false;
-  }
-
-  walkDocumentContent(ast, collect);
-  for (const definition of reachableFootnotes)
-    walkDocumentContent(definition.block, collect, definitionContext);
-
-  const numbered = new Map();
+function resolveFootnotes(ast, sources, features) {
+  const {scopes, scopeFor, reachableFootnotes} = features;
+  const page = scopes[0];
+  for (const scope of scopes) scope.ids = new Set();
+  visitProjectedDocument(ast, features, function (node, context, scope) {
+    if (!context.live || node.type !== 'Tag') return;
+    for (const attr of node.attrs || [])
+      if (isStringIdAttribute(attr)) scope.ids.add(attr.val);
+  });
 
   function resolveRef(node, replace) {
     if (node.type !== 'FootnoteRef') return;
     const {name} = node;
-    if (!(name in definitions)) {
+    const scope = scopeFor.get(node);
+    const {owner} = scope;
+    const note = owner.reached.get(name);
+    if (!note) {
       error(
         'UNDEFINED_FOOTNOTE',
         "Undefined footnote '" + name + "'",
@@ -517,30 +467,23 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
       );
     }
 
-    let note = numbered.get(name);
-    if (!note) {
-      note = {
-        definition: definitions[name],
-        number: numbered.size + 1,
-        id: allocateDocumentId(footnoteDefId(name), allocatedIds),
-        refIds: [],
-      };
-      numbered.set(name, note);
+    note.id ??= allocateDocumentId(footnoteDefId(name), owner, page);
+    const attrs = [nodes.attribute(node, 'href', '#' + note.id)];
+    // Inert template contents cannot be targets of backlinks in an enclosing
+    // document. An inherited reference needs only the forward link.
+    if (scope === owner) {
+      const refId = allocateDocumentId(
+        footnoteRefId(name, note.refIds.length + 1),
+        owner,
+        page,
+      );
+      note.refIds.push(refId);
+      attrs.push(nodes.attribute(node, 'id', refId));
     }
-
-    const refId = allocateDocumentId(
-      footnoteRefId(name, note.refIds.length + 1),
-      allocatedIds,
-    );
-    note.refIds.push(refId);
-
+    attrs.push(nodes.attribute(node, 'role', 'doc-noteref'));
     const anchorNode = nodes.tag(node, {
       name: 'a',
-      attrs: [
-        nodes.attribute(node, 'href', '#' + note.id),
-        nodes.attribute(node, 'id', refId),
-        nodes.attribute(node, 'role', 'doc-noteref'),
-      ],
+      attrs,
       nodes: [nodes.text(node, '[' + note.number + ']')],
     });
 
@@ -554,75 +497,85 @@ function resolveFootnotes(ast, sources, reachableFootnotes) {
 
   ast = walkReferenceContent(ast, reachableFootnotes, resolveRef);
 
-  for (const name in definitions) {
-    if (!numbered.has(name)) {
-      warn(
-        'UNUSED_FOOTNOTE',
-        "Footnote '" + name + "' is defined but never referenced",
-        definitions[name],
-        sources,
-      );
+  for (const scope of scopes) {
+    if (!scope.definitions) continue;
+    for (const [name, definition] of scope.definitions) {
+      if (!scope.reached.has(name)) {
+        warn(
+          'UNUSED_FOOTNOTE',
+          "Footnote '" + name + "' is defined but never referenced",
+          definition,
+          sources,
+        );
+      }
     }
   }
 
-  return walkDocumentContent(ast, function before(node, replace) {
-    if (node.type === 'Footnotes') {
-      if (numbered.size === 0) {
-        replace.final([]);
-        return;
+  return walkReferenceContent(
+    ast,
+    reachableFootnotes,
+    function before(node, replace) {
+      if (node.type === 'Footnotes') {
+        const {reached} = scopeFor.get(node);
+        if (reached.size === 0) {
+          replace.final([]);
+          return;
+        }
+
+        const listItems = Array.from(
+          reached.values(),
+          ({definition, id, refIds}) => {
+            // The body owns its line separators. Backlinks stay outside it.
+            const content = [definition.block];
+            for (const [index, refId] of refIds.entries()) {
+              const label =
+                index === 0 ? '↩' : '↩' + toSuperscript(index + 1);
+              content.push(
+                nodes.tag(definition, {
+                  name: 'a',
+                  attrs: [
+                    nodes.attribute(definition, 'href', '#' + refId),
+                    nodes.attribute(definition, 'role', 'doc-backlink'),
+                  ],
+                  nodes: [nodes.text(definition, label)],
+                }),
+              );
+            }
+            return nodes.tag(definition, {
+              name: 'li',
+              attrs: [
+                nodes.attribute(definition, 'id', id),
+                nodes.attribute(definition, 'role', 'doc-endnote'),
+              ],
+              nodes: content,
+            });
+          },
+        );
+
+        const olNode = nodes.tag(node, {
+          name: 'ol',
+          nodes: listItems,
+        });
+
+        replace.final(
+          nodes.tag(node, {
+            name: 'section',
+            attrs: [nodes.attribute(node, 'role', 'doc-endnotes')],
+            nodes: [olNode],
+          }),
+        );
       }
-
-      const listItems = Array.from(
-        numbered.values(),
-        ({definition, id, refIds}) => {
-          // The body owns its line separators. Backlinks stay outside it.
-          const content = [definition.block];
-          for (const [index, refId] of refIds.entries()) {
-            const label = index === 0 ? '↩' : '↩' + toSuperscript(index + 1);
-            content.push(
-              nodes.tag(definition, {
-                name: 'a',
-                attrs: [
-                  nodes.attribute(definition, 'href', '#' + refId),
-                  nodes.attribute(definition, 'role', 'doc-backlink'),
-                ],
-                nodes: [nodes.text(definition, label)],
-              }),
-            );
-          }
-          return nodes.tag(definition, {
-            name: 'li',
-            attrs: [
-              nodes.attribute(definition, 'id', id),
-              nodes.attribute(definition, 'role', 'doc-endnote'),
-            ],
-            nodes: content,
-          });
-        },
-      );
-
-      const olNode = nodes.tag(node, {
-        name: 'ol',
-        nodes: listItems,
-      });
-
-      replace.final(
-        nodes.tag(node, {
-          name: 'section',
-          attrs: [nodes.attribute(node, 'role', 'doc-endnotes')],
-          nodes: [olNode],
-        }),
-      );
-    }
-  });
+    },
+  );
 }
 
-function resolveToc(ast, sources, reachableFootnotes, pendingLabels) {
-  const headings = [];
+function resolveToc(ast, sources, features, pendingLabels) {
+  const {scopes, scopeFor, reachableFootnotes} = features;
   const tocNodes = [];
 
   // Collect headings and TOCs in rendered order, including reached endnotes.
-  visitProjectedDocument(ast, reachableFootnotes, function (node, context) {
+  visitProjectedDocument(ast, features, function (node, context, {headings}) {
+    if (!headings) return;
     if (node.type === 'Toc') tocNodes.push(node);
     if (!context.live || context.inNoscript || context.namespace !== 'html')
       return;
@@ -652,18 +605,16 @@ function resolveToc(ast, sources, reachableFootnotes, pendingLabels) {
     }
   });
 
-  completeReferenceLabels(
-    pendingLabels,
-    reachableFootnotes,
-    headings.length > 0,
-  );
-  for (const heading of headings) {
-    heading.text =
-      extractText(heading.node.block, heading.context, sources) || heading.id;
-  }
+  completeReferenceLabels(pendingLabels, features);
+  for (const {headings} of scopes)
+    for (const heading of headings || []) {
+      heading.text =
+        extractText(heading.node.block, heading.context, sources) || heading.id;
+    }
 
   const replacements = new Map();
   for (const node of tocNodes) {
+    const {headings} = scopeFor.get(node);
     if (headings.length === 0) {
       warn(
         'EMPTY_TOC',

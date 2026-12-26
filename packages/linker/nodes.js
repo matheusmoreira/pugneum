@@ -40,6 +40,13 @@ function elementContext(node, parent) {
   };
 }
 
+// Endnote bodies render below these generated elements.
+function footnoteBodyContext(context) {
+  for (const name of ['section', 'ol', 'li'])
+    context = elementContext({type: 'Tag', name}, context);
+  return context;
+}
+
 function isHtmlImage(node, context) {
   return context.namespace === 'html' && staticElementName(node) === 'img';
 }
@@ -225,6 +232,7 @@ module.exports = {
   slotChildField,
   appendItems,
   elementContext,
+  footnoteBodyContext,
   htmlContext,
   isHtmlImage,
   staticElementName,

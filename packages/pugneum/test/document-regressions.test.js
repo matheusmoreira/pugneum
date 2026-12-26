@@ -779,8 +779,197 @@ test('TOC literal image alternatives and ID fallbacks retain their visible text'
   );
 });
 
+test('HTML templates have independent TOCs at each nesting level', () => {
+  const {document, warnings} = compile(
+    [
+      'toc',
+      'h2#page Page',
+      'TEMPLATE',
+      '  toc',
+      '  h2#outer Outer',
+      '  noscript: h2#fallback Hidden',
+      '  template',
+      '    toc',
+      '    h3#inner Inner',
+      '  h3#more More',
+      'template',
+      '  h2(id="x:y") No TOC here',
+      'template',
+      '  toc',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    tags(document, 'nav').map((nav) =>
+      tags(nav, 'a').map((a) => a.attribs.href),
+    ),
+    [['#page'], ['#outer', '#more'], ['#inner']],
+  );
+  assert.deepEqual(
+    warnings.map((w) => w.code),
+    ['PUGNEUM:EMPTY_TOC'],
+  );
+  assert.throws(() => compile('template\n  toc\n  h2(id="x:y") Local'), {
+    code: 'PUGNEUM:INVALID_TOC_ID',
+    line: 3,
+  });
+});
+
+test('only HTML template elements start a new scope at integration points', () => {
+  const {document} = compile(
+    [
+      'svg',
+      '  template',
+      '    toc',
+      '    foreignObject: h2#page On page',
+      '  foreignObject',
+      '    template',
+      '      toc',
+      '      h2#local In template',
+    ].join('\n'),
+  );
+  assert.deepEqual(tocEntries(document), [
+    ['#page', 'On page'],
+    ['#local', 'In template'],
+  ]);
+});
+
+test('template references without a local list share page numbering and omit inert backlinks', () => {
+  const {document, warnings} = compile(
+    [
+      'template',
+      '  p Details^[shipping] ^[rates]',
+      'p Read^[terms] and see^[shipping]',
+      'footnotes',
+      '  terms Terms',
+      '  rates Rates',
+      '  shipping Shipping',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    tags(document, 'sup').map((sup) => DomUtils.textContent(sup)),
+    ['[1]', '[2]', '[3]', '[1]'],
+  );
+  assert.deepEqual(
+    tags(document, 'li').map((li) => li.attribs.id),
+    ['footnote-shipping', 'footnote-rates', 'footnote-terms'],
+  );
+  assert.deepEqual(
+    tags(document, 'a').map((a) => [a.attribs.href, a.attribs.id]),
+    [
+      ['#footnote-shipping', undefined],
+      ['#footnote-rates', undefined],
+      ['#footnote-terms', 'footnote-reference-terms'],
+      ['#footnote-shipping', 'footnote-reference-shipping'],
+      ['#footnote-reference-shipping', undefined],
+      ['#footnote-reference-terms', undefined],
+    ],
+  );
+  assert.deepEqual(warnings, []);
+});
+
+test('local footnotes belong to the template instance, even through mixin slots and nested templates', () => {
+  const {document, warnings} = compile(
+    [
+      'references',
+      '  docs /docs Docs',
+      'mixin card(label)',
+      '  template',
+      '    toc',
+      '    block',
+      '    template: p Nested^[shipping]',
+      '    footnotes',
+      '      shipping #(h2#info #{label}) @[docs] ^[rates]',
+      '      rates Local rates',
+      'p Page^[shipping]',
+      '+card(First)',
+      '  p#template-1-footnote-reference-shipping Local^[shipping]',
+      '+card(Second)',
+      '  p Local^[shipping]',
+      'div#template-3-footnote-shipping',
+      'footnotes',
+      '  shipping Main page',
+    ].join('\n'),
+  );
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(tocEntries(document), [
+    ['#info', 'First'],
+    ['#info', 'Second'],
+  ]);
+  assert.deepEqual(
+    tags(document, 'li')
+      .filter((li) => li.attribs.role)
+      .map((li) => li.attribs.id),
+    [
+      'template-1-footnote-shipping',
+      'template-1-footnote-rates',
+      'template-3-footnote-shipping-2',
+      'template-3-footnote-rates',
+      'footnote-shipping',
+    ],
+  );
+  const links = tags(document, 'a');
+  assert.equal(links.filter((a) => a.attribs.href === '/docs').length, 2);
+  assert.equal(
+    links.filter((a) => a.attribs.href === '#template-1-footnote-shipping')
+      .length,
+    2,
+  );
+  assert.ok(
+    links.some(
+      (a) => a.attribs.href === '#template-1-footnote-reference-shipping-2',
+    ),
+  );
+  assert.deepEqual(
+    tags(document, 'sup').map((sup) => DomUtils.textContent(sup)),
+    ['[1]', '[1]', '[1]', '[2]', '[1]', '[1]', '[2]'],
+  );
+});
+
+test('a template in a reached note expands only its own reached definitions', () => {
+  const {document, warnings} = compile(
+    [
+      'mixin card',
+      '  template',
+      '    toc',
+      '    h2#local Local^[x]',
+      '    footnotes',
+      '      x Local note',
+      '      dead @[missing]',
+      'toc',
+      'h1#page Page^[x]',
+      'footnotes',
+      '  x #(+card)',
+    ].join('\n'),
+  );
+  assert.deepEqual(tocEntries(document), [
+    ['#page', 'Page'],
+    ['#local', 'Local'],
+  ]);
+  assert.deepEqual(
+    tags(document, 'section').map((section) => section.attribs.role),
+    ['doc-endnotes', 'doc-endnotes'],
+  );
+  assert.deepEqual(
+    warnings.map((w) => w.code),
+    ['PUGNEUM:UNUSED_FOOTNOTE'],
+  );
+});
+
+test('a local list is a boundary even if empty or missing the requested name', () => {
+  for (const source of [
+    'p ^[a]\ntemplate\n  footnotes\n    a Private',
+    'template\n  p ^[a]\n  footnotes\nfootnotes\n  a Public',
+    'footnotes\n  a Public\ntemplate\n  p ^[a]\n  footnotes\n    b Other',
+  ])
+    assert.throws(() => compile(source), {code: 'PUGNEUM:UNDEFINED_FOOTNOTE'});
+  assert.throws(() => compile('template\n  footnotes\n  footnotes'), {
+    code: 'PUGNEUM:DUPLICATE_FOOTNOTES_BLOCK',
+    line: 3,
+  });
+});
+
 test('footnote ID allocation preserves the container document context', () => {
-  for (const container of ['div', 'template', 'textarea']) {
+  for (const container of ['div', 'textarea']) {
     const source = `p ^[a]\n${container}\n  footnotes\n    a #(span#footnote-reference-a test)`;
     const {html} = compile(source);
     const live = container === 'div';

@@ -203,9 +203,10 @@ categories: `<category term="...">` in Atom and `<category>` in RSS.
 The reader uses parse5 to parse pages and serialize the selected HTML.
 This can insert implied elements such as `<tbody>` or change the spelling of
 character references. HTML text in `<textarea>` is escaped once. SVG and
-MathML CDATA sections contribute their text. When a reader parses serialized
-`pre` or `textarea` content, it can remove another leading newline. A leading
-blank line in those elements may therefore disappear from the feed.
+MathML CDATA sections contribute their text. When the first text in an HTML
+`pre` or `textarea` starts with a visible newline, the serializer adds a newline
+immediately after the opening tag. The feed reader consumes it during HTML
+parsing, preserving the visible blank lines.
 
 Extraction ignores ordinary HTML `<template>` contents when selecting metadata,
 dated entries, entry links, and article bodies. SVG titles are not document

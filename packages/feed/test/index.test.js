@@ -403,6 +403,42 @@ describe('end-to-end feed generation', () => {
     }
   });
 
+  test('feed HTML keeps visible leading blank lines after a second parse', (t) => {
+    const fixture = boundaryFixture(t);
+    const body = [
+      '<pre>\n\n&lt;code&gt; &amp;</pre>',
+      '<textarea>\n\n\n&lt;b&gt;</textarea>',
+      '<pre>\nSingle</pre>',
+      '<pre><!--first-->\nNext</pre>',
+      '<pre><b>Prefix</b>\nNext</pre>',
+      '<template><pre>\n\nStored</pre></template>',
+      '<svg><textarea>\nForeign</textarea></svg>',
+    ].join('');
+    fs.writeFileSync(
+      path.join(fixture.input, 'articles', 'post.html'),
+      '<article>' + body + '</article>',
+    );
+    for (const selector of ['article', 'pre']) {
+      fixture.generate({selector});
+      for (const [name, tag] of [
+        ['atom.xml', 'content'],
+        ['rss.xml', 'content:encoded'],
+      ]) {
+        const xml = fs.readFileSync(path.join(fixture.output, name), 'utf8');
+        const doc = htmlparser2.parseDocument(xml, {xmlMode: true});
+        const content = htmlparser2.DomUtils.getElementsByTagName(tag, doc)[0];
+        const html = htmlparser2.DomUtils.textContent(content);
+        if (selector === 'pre') assert.equal(html, '\n&lt;code&gt; &amp;');
+        else
+          assert.equal(
+            parse5.serialize(parse5.parseFragment(html)),
+            parse5.serialize(parse5.parseFragment(body)),
+            name,
+          );
+      }
+    }
+  });
+
   test('ignores template-local metadata and entries while retaining article markup', (t) => {
     var fixture = boundaryFixture(t);
     var inertMetadata =

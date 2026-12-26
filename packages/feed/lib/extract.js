@@ -157,7 +157,25 @@ function extractContent(dom, tagName, contentBase) {
   for (const node of documentNodes(dom)) {
     if (!node.tagName || asciiLowerCase(node.tagName) !== tagName) continue;
     if (contentBase) rewriteRelativeUrls(node, contentBase);
-    return parse5.serialize(node);
+    return parse5.serialize(node, {
+      treeAdapter: {
+        ...parse5.defaultTreeAdapter,
+        getTextNodeContent(text) {
+          // HTML parsing consumes one LF immediately after these start tags.
+          // The selector itself contributes only its children to the feed.
+          const parent = text.parentNode;
+          if (
+            text.value.startsWith('\n') &&
+            parent !== node &&
+            parent.namespaceURI === parse5.html.NS.HTML &&
+            (parent.tagName === 'pre' || parent.tagName === 'textarea') &&
+            parent.childNodes[0] === text
+          )
+            return '\n' + text.value;
+          return text.value;
+        },
+      },
+    });
   }
   return '';
 }

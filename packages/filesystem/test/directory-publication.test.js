@@ -2,14 +2,14 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
+const createTempDirectory = require('../../../test/helpers/create-temp-directory');
 const rooted = require('../');
 const modelStoredAliases = require('./fixtures/stored-aliases');
 
 function fixture(t, existing = true) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-publish-dir-'));
+  const root = createTempDirectory('pg-publish-dir-');
   t.after(() => fs.rmSync(root, {recursive: true, force: true}));
   const stage = path.join(root, 'stage');
   fs.mkdirSync(stage, {mode: 0o700});

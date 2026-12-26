@@ -1,6 +1,6 @@
 var fs = require('fs');
-var os = require('os');
 var path = require('path');
+const createTempDirectory = require('../../../test/helpers/create-temp-directory');
 const {
   parseAuthoredDate,
   captureBuildEpoch,
@@ -9,7 +9,7 @@ const {prepareFeed} = require('../lib/model');
 const feedError = require('../lib/error');
 
 function temporaryDirectory(t, prefix) {
-  var directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  var directory = createTempDirectory(prefix);
   t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
   return directory;
 }

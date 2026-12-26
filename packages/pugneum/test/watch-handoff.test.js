@@ -2,15 +2,15 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const {once} = require('node:events');
 const {setTimeout: delay} = require('node:timers/promises');
 const {test} = require('node:test');
+const createTempDirectory = require('../../../test/helpers/create-temp-directory');
 const pg = require('../');
 
 function project(t, source = 'p Page') {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-handoff-'));
+  const cwd = createTempDirectory('pg-watch-handoff-');
   let watcher;
   const builds = [];
   const write = (name, text) => {

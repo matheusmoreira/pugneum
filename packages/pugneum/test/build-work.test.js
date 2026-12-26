@@ -2,14 +2,14 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
+const createTempDirectory = require('../../../test/helpers/create-temp-directory');
 const rootedFilesystem = require('pugneum-filesystem');
 const pg = require('../');
 
 test('sibling assets and pages prepare their staging parent once per build', (t) => {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-build-work-'));
+  const cwd = createTempDirectory('pg-build-work-');
   t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
   fs.mkdirSync(path.join(cwd, 'src/group'), {recursive: true});
   fs.mkdirSync(path.join(cwd, 'static'));

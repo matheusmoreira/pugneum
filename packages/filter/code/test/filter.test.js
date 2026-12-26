@@ -2,9 +2,9 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const {describe, test} = require('node:test');
+const createTempDirectory = require('../../../../test/helpers/create-temp-directory');
 const {Parser} = require('htmlparser2');
 const pg = require('pugneum');
 const code = require('../');
@@ -43,7 +43,7 @@ function parseCode(html) {
 }
 
 function temporary(t) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-code-'));
+  const directory = createTempDirectory('pg-code-');
   t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
   return directory;
 }

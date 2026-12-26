@@ -5,10 +5,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
+const createTempDirectory = require('../../../test/helpers/create-temp-directory');
 const pg = require('../');
 
 function project(t) {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-disposable-'));
+  const cwd = createTempDirectory('pg-disposable-');
   t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
   function write(name, data) {
     const filename = path.join(cwd, name);
@@ -827,6 +828,8 @@ for (const preserveRealpathSpelling of [false, true])
       [fs, 'openSync'],
       [fs, 'mkdtempSync'],
       [fs, 'readdirSync'],
+      [fs, 'chmodSync'],
+      [fs, 'rmSync'],
     ]) {
       const original = owner[key];
       t.mock.method(owner, key, (name, ...args) =>
@@ -858,6 +861,7 @@ for (const preserveRealpathSpelling of [false, true])
     assert.equal(first.outputDirectory, destination);
     const second = p.build(config);
     success(second);
+    assert.deepEqual(second.diagnostics, []);
     assert.equal(second.outputDirectory, destination);
     assert.equal(
       fs.readFileSync(path.join(destination, 'index.html'), 'utf8'),

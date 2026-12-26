@@ -297,7 +297,7 @@ test('error() returns a native Error with a useful caller stack', function () {
   assert.strictEqual(Object.getPrototypeOf(err), Error.prototype);
   assert.strictEqual(typeof err.stack, 'string');
   assert.match(err.stack, /^Error: stack\.pg:2\n\nStack message\n/);
-  assert.match(err.stack, /packages\/error\/test\/index\.test\.js/);
+  assert.ok(err.stack.includes(__filename), err.stack);
 });
 
 describe('without source', function () {

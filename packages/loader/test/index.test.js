@@ -2,9 +2,9 @@
 
 var assert = require('node:assert/strict');
 var fs = require('fs');
-var os = require('os');
 var path = require('path');
 var {test, describe} = require('node:test');
+const createTempDirectory = require('../../../test/helpers/create-temp-directory');
 
 var walk = require('pugneum-walker');
 var lex = require('pugneum-lexer');
@@ -516,7 +516,7 @@ describe('path resolution', () => {
   });
 
   test('an omitted basedir confines relative loads to the entry directory', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-entry-root-'));
+    const root = createTempDirectory('loader-entry-root-');
     const entryDirectory = path.join(root, 'site');
     fs.mkdirSync(entryDirectory);
     fs.writeFileSync(path.join(root, 'secret.pg'), 'p secret');
@@ -537,7 +537,7 @@ describe('path resolution', () => {
   });
 
   test('trusted input can opt out of the inferred entry boundary explicitly', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-trusted-'));
+    const root = createTempDirectory('loader-trusted-');
     const entryDirectory = path.join(root, 'site');
     fs.mkdirSync(entryDirectory);
     fs.writeFileSync(path.join(root, 'shared.pg'), 'p shared');
@@ -561,10 +561,8 @@ describe('path resolution', () => {
   });
 
   test('the inferred entry boundary rejects a symlink to an outside target', (t) => {
-    const entryDirectory = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'loader-entry-symlink-'),
-    );
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-outside-'));
+    const entryDirectory = createTempDirectory('loader-entry-symlink-');
+    const outside = createTempDirectory('loader-outside-');
     fs.writeFileSync(path.join(outside, 'secret.pg'), 'p secret');
     try {
       fs.symlinkSync(outside, path.join(entryDirectory, 'escape'), 'dir');
@@ -609,7 +607,7 @@ describe('path resolution', () => {
     // basedir /x must not be escaped by /../x-evil — the containment check
     // requires a path separator after the base, so a sibling whose name shares
     // the base prefix is rejected.
-    var base = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-base-'));
+    var base = createTempDirectory('loader-base-');
     var evil = base + '-evil';
     fs.mkdirSync(evil, {recursive: true});
     fs.writeFileSync(evil + '/secret.pg', 'p secret');
@@ -632,8 +630,8 @@ describe('path resolution', () => {
   test('throws PATH_ESCAPE when a symlink inside basedir points outside it', () => {
     // The containment check uses realpath, so a symlink that lives inside
     // basedir but resolves outside it cannot be used to escape the sandbox.
-    var base = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-sym-'));
-    var outside = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-out-'));
+    var base = createTempDirectory('loader-sym-');
+    var outside = createTempDirectory('loader-out-');
     fs.writeFileSync(outside + '/secret.pg', 'p secret');
     fs.symlinkSync(outside, base + '/escape');
     try {
@@ -676,8 +674,8 @@ describe('path resolution', () => {
   });
 
   test('basedir contains a custom resolver result before read', () => {
-    const basedir = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-custom-'));
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-outside-'));
+    const basedir = createTempDirectory('loader-custom-');
+    const outside = createTempDirectory('loader-outside-');
     let reads = 0;
     try {
       const filename = path.join(basedir, 'page.pg');
@@ -707,10 +705,8 @@ describe('path resolution', () => {
   });
 
   test('the inferred entry boundary contains a custom resolver before read', () => {
-    const entryDirectory = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'loader-custom-entry-'),
-    );
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-outside-'));
+    const entryDirectory = createTempDirectory('loader-custom-entry-');
+    const outside = createTempDirectory('loader-outside-');
     let reads = 0;
     try {
       const filename = path.join(entryDirectory, 'page.pg');
@@ -736,8 +732,8 @@ describe('path resolution', () => {
   });
 
   test('default resolution reads the checked target after a symlink swap', () => {
-    const basedir = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-swap-'));
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-swap-out-'));
+    const basedir = createTempDirectory('loader-swap-');
+    const outside = createTempDirectory('loader-swap-out-');
     const insideFile = path.join(basedir, 'inside.pg');
     const outsideFile = path.join(outside, 'outside.pg');
     const alias = path.join(basedir, 'alias.pg');
@@ -779,7 +775,7 @@ describe('path resolution', () => {
   });
 
   test('observes lexical and canonical includes before read and retains missing lookups', (t) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-observe-'));
+    const root = createTempDirectory('loader-observe-');
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     const filename = path.join(root, 'index.pg');
     const observe = Symbol.for('pugneum.observeDependencyPath');
@@ -826,9 +822,7 @@ describe('path resolution', () => {
 
 describe('library includes', () => {
   test('observes absent and higher-priority installations for each requested resource', (t) => {
-    const root = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'loader-missing-install-'),
-    );
+    const root = createTempDirectory('loader-missing-install-');
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     const directory = path.join(root, 'site');
     const filename = path.join(directory, 'entry.pg');
@@ -874,9 +868,7 @@ describe('library includes', () => {
   });
 
   test('native canonical paths agree with reading nested directory symlinks containing a parent segment', (t) => {
-    const root = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'loader-native-realpath-'),
-    );
+    const root = createTempDirectory('loader-native-realpath-');
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     fs.mkdirSync(path.join(root, 'real/deep'), {recursive: true});
     fs.mkdirSync(path.join(root, 'real/site'));
@@ -904,9 +896,7 @@ describe('library includes', () => {
   });
 
   test('observes selected package manifest and resource spellings through installation aliases', (t) => {
-    const root = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'loader-library-observe-'),
-    );
+    const root = createTempDirectory('loader-library-observe-');
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     const filename = path.join(root, 'entry.pg');
     const modules = path.join(root, 'node_modules');
@@ -967,9 +957,7 @@ describe('library includes', () => {
   });
 
   test('exported packages remain available through NODE_PATH fallback', (t) => {
-    const root = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'loader-global-package-'),
-    );
+    const root = createTempDirectory('loader-global-package-');
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     const modules = path.join(root, 'global');
     const installed = path.join(modules, 'global-kit');
@@ -1001,9 +989,7 @@ describe('library includes', () => {
   });
 
   test('installed aliases use the installation boundary rather than manifest name', (t) => {
-    const root = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'loader-package-alias-'),
-    );
+    const root = createTempDirectory('loader-package-alias-');
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     for (const name of ['alias-kit', '@scope/alias-kit']) {
       for (const exported of [false, true]) {
@@ -1046,9 +1032,7 @@ describe('library includes', () => {
   });
 
   test('an unavailable template never falls through the selected package installation', (t) => {
-    const root = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'loader-package-choice-'),
-    );
+    const root = createTempDirectory('loader-package-choice-');
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     for (const exported of [false, true]) {
       const name = 'chosen-' + (exported ? 'exports' : 'legacy');
@@ -1103,7 +1087,7 @@ describe('library includes', () => {
   });
 
   test('repeated package edges reuse installation discovery within each load', (t) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-package-work-'));
+    const root = createTempDirectory('loader-package-work-');
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     const installed = path.join(root, 'node_modules/repeated-kit');
     fs.mkdirSync(path.join(installed, 'templates/nested'), {recursive: true});
@@ -1335,7 +1319,7 @@ describe('library includes', () => {
   });
 
   test('library lookup prefers the version beside the including project', () => {
-    const site = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-site-'));
+    const site = createTempDirectory('loader-site-');
     const packageName = '@pugneum/mock-lib';
     const packageRoot = path.join(site, 'node_modules', '@pugneum', 'mock-lib');
     fs.mkdirSync(packageRoot, {recursive: true});
@@ -1417,7 +1401,7 @@ describe('circular dependency detection', () => {
   });
 
   test('a symlink alias back to the entry is rejected before read', () => {
-    const basedir = fs.mkdtempSync(path.join(os.tmpdir(), 'loader-cycle-'));
+    const basedir = createTempDirectory('loader-cycle-');
     const filename = path.join(basedir, 'entry.pg');
     const alias = path.join(basedir, 'entry-alias.pg');
     const source = 'include entry-alias.pg';
@@ -1450,9 +1434,7 @@ describe('circular dependency detection', () => {
   });
 
   test('basedir gives custom filesystem resolvers canonical cycle identity', () => {
-    const basedir = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'loader-custom-cycle-'),
-    );
+    const basedir = createTempDirectory('loader-custom-cycle-');
     const filename = path.join(basedir, 'entry.pg');
     const entryAlias = path.join(basedir, 'entry-alias.pg');
     const source = 'include entry.pg';

@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const {test} = require('node:test');
 const lex = require('pugneum-lexer');
 const parse = require('pugneum-parser');
@@ -26,10 +27,10 @@ test('public stages pass a plain page forward without copying it', () => {
 test('a failed page can be compiled from cached input with a fresh tree', () => {
   let reads = 0;
   const source = 'include child.pg\ninclude child.pg';
-  const filename = '/pages/child.pg';
+  const filename = path.resolve('/pages/child.pg');
   const child = 'p\n  :custom\n    value';
   const options = {
-    filename: '/pages/root.pg',
+    filename: path.resolve('/pages/root.pg'),
     resolve: () => filename,
     read() {
       reads++;
@@ -84,12 +85,12 @@ test('repeated mixin output has independent syntax with original coordinates', (
 });
 
 test('an error in a mixin body points back to its physical file', () => {
-  const filename = '/pages/card.pg';
+  const filename = path.resolve('/pages/card.pg');
   const source = 'mixin card\n  p @[missing]';
   assert.throws(
     () =>
       pg.render('include card.pg\n+card', {
-        filename: '/pages/root.pg',
+        filename: path.resolve('/pages/root.pg'),
         resolve: () => filename,
         read: () => source,
         warnings: [],

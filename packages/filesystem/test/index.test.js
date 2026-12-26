@@ -3,15 +3,15 @@ const {spawnSync} = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
-const os = require('node:os');
 const path = require('node:path');
 const {describe, test} = require('node:test');
+const createTempDirectory = require('../../../test/helpers/create-temp-directory');
 
 const createRootedFilesystem = require('../');
 const {ERROR_CODES} = createRootedFilesystem;
 
 function temporaryRoot(t) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pugneum-fs-'));
+  const directory = createTempDirectory('pugneum-fs-');
   t.after(() => fs.rmSync(directory, {recursive: true}));
   return directory;
 }

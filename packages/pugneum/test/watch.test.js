@@ -3,16 +3,16 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const {once} = require('node:events');
 const {spawnSync} = require('node:child_process');
 const {setTimeout: delay} = require('node:timers/promises');
 const {describe, test} = require('node:test');
+const createTempDirectory = require('../../../test/helpers/create-temp-directory');
 const pg = require('../');
 
 async function project(t, source = 'p Initial', serve = false) {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-'));
+  const cwd = createTempDirectory('pg-watch-');
   const write = (name, content) => {
     const filename = path.join(cwd, name);
     fs.mkdirSync(path.dirname(filename), {recursive: true});
@@ -55,9 +55,7 @@ describe('watch and preview', () => {
         await t.test(
           `existing=${existing}, manifest=${manifest}`,
           async (t) => {
-            const cwd = fs.mkdtempSync(
-              path.join(os.tmpdir(), 'pg-watch-library-'),
-            );
+            const cwd = createTempDirectory('pg-watch-library-');
             fs.mkdirSync(path.join(cwd, 'src'));
             fs.mkdirSync(path.join(cwd, 'node_modules'));
             fs.writeFileSync(
@@ -105,9 +103,7 @@ describe('watch and preview', () => {
   test('initial missing inputs recover when they appear after the failing validation probe', async (t) => {
     for (const configuredByFile of [false, true])
       await t.test(String(configuredByFile), async (t) => {
-        const cwd = fs.mkdtempSync(
-          path.join(os.tmpdir(), 'pg-watch-early-input-'),
-        );
+        const cwd = createTempDirectory('pg-watch-early-input-');
         const input = path.join(cwd, 'src');
         const config = {inputDirectory: 'src', outputDirectory: 'site'};
         fs.writeFileSync(
@@ -152,9 +148,7 @@ describe('watch and preview', () => {
   });
 
   test('an explicit output parent ignores its publication creation but retains later edits and removal', async (t) => {
-    const cwd = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'pg-watch-explicit-parent-'),
-    );
+    const cwd = createTempDirectory('pg-watch-explicit-parent-');
     fs.mkdirSync(path.join(cwd, 'src'));
     fs.writeFileSync(path.join(cwd, 'src/index.pg'), 'p Initial');
     const watcher = pg.watch(
@@ -195,9 +189,7 @@ describe('watch and preview', () => {
   test('retargeting an explicit directory alias remains visible beneath a shared base', async (t) => {
     for (const kind of ['input', 'asset'])
       await t.test(kind, async (t) => {
-        const cwd = fs.mkdtempSync(
-          path.join(os.tmpdir(), 'pg-watch-retarget-'),
-        );
+        const cwd = createTempDirectory('pg-watch-retarget-');
         for (const name of ['one', 'two', 'src'])
           fs.mkdirSync(path.join(cwd, name));
         fs.writeFileSync(path.join(cwd, 'src/index.pg'), 'p Page');
@@ -249,9 +241,7 @@ describe('watch and preview', () => {
         await t.test(
           `${code}, initial=${initiallyDenied}, excluded=${excluded}`,
           async (t) => {
-            const cwd = fs.mkdtempSync(
-              path.join(os.tmpdir(), 'pg-watch-access-'),
-            );
+            const cwd = createTempDirectory('pg-watch-access-');
             const notes = path.join(cwd, 'src/notes');
             const input = path.join(cwd, 'src/index.pg');
             fs.mkdirSync(notes, {recursive: true});
@@ -304,7 +294,7 @@ describe('watch and preview', () => {
   test('directory edits between stat and enumeration keep watch available', async (t) => {
     for (const phase of ['realpath', 'readdir'])
       await t.test(phase, async (t) => {
-        const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-rename-'));
+        const cwd = createTempDirectory('pg-watch-rename-');
         const old = path.join(cwd, 'src/old');
         const moved = path.join(cwd, 'src/new');
         fs.mkdirSync(old, {recursive: true});
@@ -358,7 +348,7 @@ describe('watch and preview', () => {
   });
 
   test('an edit after a final stat is not absorbed by the poll baseline', async (t) => {
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-final-stat-'));
+    const cwd = createTempDirectory('pg-watch-final-stat-');
     fs.mkdirSync(path.join(cwd, 'src'));
     const source = path.join(cwd, 'src/index.pg');
     const output = path.join(cwd, 'site/index.html');
@@ -394,9 +384,7 @@ describe('watch and preview', () => {
   });
 
   test('a missing explicit package file remains watched until it is created', async (t) => {
-    const cwd = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'pg-watch-missing-package-'),
-    );
+    const cwd = createTempDirectory('pg-watch-missing-package-');
     fs.mkdirSync(path.join(cwd, 'src'));
     fs.mkdirSync(path.join(cwd, 'node_modules/mylib'), {recursive: true});
     fs.writeFileSync(
@@ -425,9 +413,7 @@ describe('watch and preview', () => {
   });
 
   test('creating output parents does not rebuild but authored files there remain watched', async (t) => {
-    const cwd = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'pg-watch-output-parent-'),
-    );
+    const cwd = createTempDirectory('pg-watch-output-parent-');
     fs.mkdirSync(path.join(cwd, 'src'));
     fs.writeFileSync(path.join(cwd, 'src/index.pg'), 'p Initial');
     const watcher = pg.watch(
@@ -456,7 +442,7 @@ describe('watch and preview', () => {
   });
 
   test('initial and newly configured roots retain edits made during compilation', async (t) => {
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-new-roots-'));
+    const cwd = createTempDirectory('pg-watch-new-roots-');
     const config = path.join(cwd, 'pugneum.json');
     for (const root of ['first', 'second']) {
       fs.mkdirSync(path.join(cwd, root));
@@ -529,7 +515,7 @@ describe('watch and preview', () => {
   test('separate and nested outputs observe source changes without output loops', async (t) => {
     for (const outputDirectory of ['site', 'src/site']) {
       await t.test(outputDirectory, async (t) => {
-        const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-overlap-'));
+        const cwd = createTempDirectory('pg-watch-overlap-');
         fs.mkdirSync(path.join(cwd, 'src'));
         const write = (name, contents) => {
           fs.mkdirSync(path.dirname(path.join(cwd, name)), {recursive: true});
@@ -688,7 +674,7 @@ describe('watch and preview', () => {
   });
 
   test('closing before startup or from the first build event releases the process', (t) => {
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-close-'));
+    const cwd = createTempDirectory('pg-watch-close-');
     t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
     fs.mkdirSync(path.join(cwd, 'src'));
     fs.writeFileSync(path.join(cwd, 'src/index.pg'), 'p Test');
@@ -718,7 +704,7 @@ describe('watch and preview', () => {
   });
 
   test('an explicit symlinked source root does not watch its nested output', async (t) => {
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-watch-alias-'));
+    const cwd = createTempDirectory('pg-watch-alias-');
     fs.mkdirSync(path.join(cwd, 'src'));
     fs.writeFileSync(path.join(cwd, 'src/index.pg'), 'p Initial');
     fs.symlinkSync(path.join(cwd, 'src'), path.join(cwd, 'alias'), 'junction');

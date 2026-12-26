@@ -3,6 +3,7 @@ const {describe, test} = require('node:test');
 const {execFileSync, spawnSync} = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const createTempDirectory = require('../../../test/helpers/create-temp-directory');
 const os = require('os');
 const htmlparser2 = require('htmlparser2');
 
@@ -50,7 +51,7 @@ function runExpectFail(args, opts) {
 }
 
 function makeTemporaryDirectory(t, prefix = 'pg-cli-') {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const directory = createTempDirectory(prefix);
   t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
   return directory;
 }

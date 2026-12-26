@@ -2,13 +2,13 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const {describe, test} = require('node:test');
+const createTempDirectory = require('../../../test/helpers/create-temp-directory');
 const pg = require('../');
 
 function project(t) {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-build-'));
+  const cwd = createTempDirectory('pg-build-');
   t.after(() => fs.rmSync(cwd, {recursive: true, force: true}));
   function write(name, content) {
     const filename = path.join(cwd, name);

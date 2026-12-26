@@ -115,18 +115,20 @@ function lintNode(node, sources, seenIds, context) {
   if (name === null) return;
   const attrs = node.attrs || [];
   for (const attr of attrs) {
-    if (isStringIdAttribute(attr)) {
-      const loc = attr.line != null ? attr : node;
-      if (seenIds[attr.val]) {
+    if (isIdAttribute(attr)) {
+      const id = attr.val === true ? '' : attr.val;
+      const previous = seenIds[id];
+      if (previous) {
         warn(
           'DUPLICATE_ID',
-          "Duplicate id '" + attr.val + "' (ids must be unique)",
-          loc,
+          "Duplicate id '" + id + "' (ids must be unique)",
+          attr.line != null ? attr : node,
           sources,
+          context.inNoscript || previous === 'fallback',
         );
-      } else {
-        seenIds[attr.val] = true;
       }
+      if (!previous || !context.inNoscript)
+        seenIds[id] = context.inNoscript ? 'fallback' : 'live';
     }
   }
   if (
@@ -139,6 +141,7 @@ function lintNode(node, sources, seenIds, context) {
       'img has no alt attribute (use alt="" for purely decorative images)',
       node,
       sources,
+      context.inNoscript,
     );
   }
 }

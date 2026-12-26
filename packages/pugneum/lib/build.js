@@ -727,6 +727,7 @@ module.exports = function build(configuration, options = {}, observer) {
   }
   const compilerWarnings = warnings.filter(
     (entry) =>
+      entry.fallbackOnly ||
       !state.checked ||
       !(
         (entry.code === 'PUGNEUM:IMG_WITHOUT_ALT' &&

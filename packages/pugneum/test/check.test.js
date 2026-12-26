@@ -181,6 +181,35 @@ describe('check mode', () => {
     assert.match(diagnostics[1].message, /#%74op/);
   });
 
+  test('check retains author warnings that depend on fallback markup', (t) => {
+    const p = project(t);
+    for (const order of [
+      ['noscript: p#help', 'p#help'],
+      ['p#help', 'noscript: p#help'],
+    ]) {
+      p.write(
+        'src/index.pg',
+        [
+          'body',
+          ...[...order, 'p#help', 'noscript: img', 'img'].map(
+            (line) => '  ' + line,
+          ),
+        ].join('\n'),
+      );
+      const result = p.build({warningsAsErrors: ['DUPLICATE_ID']});
+      assert.equal(result.ok, false);
+      assert.deepEqual(
+        result.diagnostics.map((d) => [d.code, d.severity]).sort(),
+        [
+          ['PUGNEUM:DUPLICATE_ID', 'error'],
+          ['PUGNEUM:DUPLICATE_ID', 'error'],
+          ['PUGNEUM:IMG_WITHOUT_ALT', 'warning'],
+          ['PUGNEUM:IMG_WITHOUT_ALT', 'warning'],
+        ],
+      );
+    }
+  });
+
   test('fallback links are inactive and fallback IDs are unreachable', (t) => {
     const p = project(t);
     p.write(

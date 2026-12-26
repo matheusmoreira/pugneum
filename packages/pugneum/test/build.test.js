@@ -234,6 +234,32 @@ describe('directory build API', () => {
     assert.equal(p.read('site/index.html'), '<p>Hello</p>');
   });
 
+  test('a staging cleanup warning is reported alongside the original failure', (t) => {
+    const p = project(t);
+    p.write('src/index.pg', 'p(');
+    const rm = fs.rmSync;
+    t.mock.method(fs, 'rmSync', (name, options) => {
+      if (path.basename(name).startsWith('.site.pugneum-stage-'))
+        throw new Error('Could not clean stage');
+      return rm(name, options);
+    });
+    const result = p.build();
+    assert.equal(result.published, false);
+    assert.ok(
+      result.diagnostics.some(
+        (d) =>
+          d.severity === 'error' && d.location.filename.endsWith('index.pg'),
+      ),
+    );
+    assert.ok(
+      result.diagnostics.some(
+        (d) =>
+          d.code === 'PUGNEUM:STAGING_CLEANUP_FAILED' &&
+          d.severity === 'warning',
+      ),
+    );
+  });
+
   test('postpublication cleanup warnings cannot retroactively fail a committed build', (t) => {
     const p = project(t);
     assert.equal(p.build().ok, true);

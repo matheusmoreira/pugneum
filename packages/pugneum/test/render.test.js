@@ -2105,6 +2105,15 @@ describe('table of contents', () => {
     assert.match(result, /\[1\]<\/a><\/sup>/);
   });
 
+  it('compares valueless and empty IDs as HTML does', () => {
+    const warnings = [];
+    pg.render('p(id)\np(ID="")', {warnings});
+    assert.deepEqual(
+      warnings.map((w) => [w.code, w.line]),
+      [['PUGNEUM:DUPLICATE_ID', 2]],
+    );
+  });
+
   it('applies HTML semantics case-insensitively while preserving tag spelling', () => {
     const warnings = [];
     const result = pg.render(

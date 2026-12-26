@@ -24,7 +24,7 @@
     "parse5": "8.1.1"
   },
   "devDependencies": {
-    "htmlparser2": "9.1.0",
+    "htmlparser2": "12.0.0",
     "pugneum-feed": "^2.0.0",
     "pugneum-walker": "^3.0.0"
   },

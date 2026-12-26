@@ -148,7 +148,7 @@ const expectedReleaseManifests = Object.freeze({
       parse5: '8.1.1',
     },
     devDependencies: {
-      htmlparser2: '9.1.0',
+      htmlparser2: '12.0.0',
       'pugneum-feed': '^2.0.0',
       'pugneum-walker': '^3.0.0',
     },
@@ -165,7 +165,7 @@ const expectedReleaseManifests = Object.freeze({
       'pugneum-filterer': '^2.0.0',
     },
     devDependencies: {
-      htmlparser2: '9.1.0',
+      htmlparser2: '12.0.0',
       pugneum: '^3.0.0',
       'pugneum-filter-highlight.js': '^2.0.0',
       'pugneum-filter-prismjs': '^2.0.0',
@@ -207,7 +207,7 @@ const expectedReleaseManifests = Object.freeze({
       'pugneum-error': '^3.0.0',
     },
     devDependencies: {
-      htmlparser2: '9.1.0',
+      htmlparser2: '12.0.0',
       'pugneum-filterer': '^2.0.0',
       'pugneum-lexer': '^2.0.0',
       'pugneum-parser': '^2.0.0',
@@ -232,7 +232,7 @@ const expectedReleaseManifests = Object.freeze({
       'pugneum-error': '^3.0.0',
       'pugneum-filesystem': '^2.0.0',
     },
-    devDependencies: {htmlparser2: '9.1.0', saxes: '^6.0.0'},
+    devDependencies: {htmlparser2: '12.0.0', saxes: '^6.0.0'},
   },
   'packages/mixins': {
     name: 'pugneum-mixins',

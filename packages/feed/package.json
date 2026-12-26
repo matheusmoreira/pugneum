@@ -31,7 +31,7 @@
   },
   "funding": "https://github.com/sponsors/matheusmoreira",
   "devDependencies": {
-    "htmlparser2": "9.1.0",
+    "htmlparser2": "12.0.0",
     "saxes": "^6.0.0"
   }
 }

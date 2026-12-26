@@ -361,7 +361,7 @@ describe('render()', () => {
     );
     assert.deepStrictEqual(
       svgChildren.map((node) => node.name),
-      ['rect', 'circle', 'animatemotion', 'foreignobject'],
+      ['rect', 'circle', 'animateMotion', 'foreignObject'],
     );
     assert.deepStrictEqual(
       svgChildren.map((node) =>

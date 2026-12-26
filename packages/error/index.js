@@ -283,7 +283,19 @@ function normalizeCoordinate(value, minimum) {
   } catch (_error) {
     return undefined;
   }
-  return Number.isSafeInteger(number) && number >= minimum ? number : undefined;
+  if (!Number.isSafeInteger(number) || number < minimum) return undefined;
+  // Number can round a decimal fraction to an integer or underflow to zero.
+  if (type === 'string' && /[.eE]/.test(value)) {
+    const decimal = /^[+-]?(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(
+      value.trim(),
+    );
+    if (decimal) {
+      const digits = decimal[1] + (decimal[2] || '');
+      const point = decimal[1].length + Number(decimal[3] || 0);
+      if (/[1-9]/.test(digits.slice(Math.max(0, point)))) return undefined;
+    }
+  }
+  return number;
 }
 
 function snapshotOptions(options) {

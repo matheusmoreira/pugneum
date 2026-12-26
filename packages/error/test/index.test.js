@@ -635,6 +635,8 @@ describe('robust against odd inputs', function () {
       -1,
       0,
       1.5,
+      '1.999999999999999999',
+      '1.000000000000000001',
       Number.MAX_SAFE_INTEGER + 1,
       9007199254740993n,
       {},
@@ -669,12 +671,29 @@ describe('robust against odd inputs', function () {
       assert.strictEqual(diagnostic.byteOffset, 0);
       assert.strictEqual(diagnostic.toJSON().location.byteOffset, 0);
 
-      for (const invalid of [-1, 1.5, Infinity, '', Symbol('offset')]) {
+      for (const invalid of [
+        -1,
+        1.5,
+        '-1e-400',
+        '1e-500',
+        Infinity,
+        '',
+        Symbol('offset'),
+      ]) {
         diagnostic = factory('BYTE', 'message', {byteOffset: invalid});
         assert.strictEqual(diagnostic.byteOffset, undefined);
         assert.ok(!('byteOffset' in diagnostic.toJSON().location));
       }
     }
+  });
+
+  test('integral decimal spellings with exponents remain available', () => {
+    const value = error('COORDINATE', 'message', {
+      line: '1.20e+1',
+      column: '30e-1',
+      byteOffset: '0.0',
+    });
+    assert.deepEqual([value.line, value.column, value.byteOffset], [12, 3, 0]);
   });
 
   test('safe BigInt and numeric-string coordinates become JSON numbers', function () {
@@ -1124,8 +1143,8 @@ describe('bounded source indexing', function () {
   });
 
   test('a failed source scan cannot pair a new key with stale context', function () {
-    var oldSource = 'atomic-old';
-    var newSource = 'atomic-new';
+    var oldSource = 'atomic-old\nx';
+    var newSource = 'x\natomic-new';
     assert.match(
       error('CACHE', 'message', {line: 1, source: oldSource}).message,
       /atomic-old/,
@@ -1143,17 +1162,17 @@ describe('bounded source indexing', function () {
     };
     try {
       assert.throws(function () {
-        error('CACHE', 'message', {line: 1, source: newSource});
+        error('CACHE', 'message', {line: 2, source: newSource});
       }, /injected scan failure/);
     } finally {
       String.prototype.charCodeAt = originalCharCodeAt;
     }
 
     var retry = error('CACHE', 'message', {
-      line: 1,
+      line: 2,
       source: newSource,
     }).message;
-    assert.match(retry, /atomic-new/);
+    assert.match(retry, /> 2\| atomic-new/);
     assert.doesNotMatch(retry, /atomic-old/);
   });
 });

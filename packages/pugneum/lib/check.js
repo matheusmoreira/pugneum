@@ -74,8 +74,9 @@ function srcsetUrls(value) {
   return urls;
 }
 
-function hasFragment(document, fragment) {
-  if (document.ids.has(fragment) || document.anchors.has(fragment)) return true;
+function hasFragment(document, fragment, idOnly) {
+  if (document.ids.has(fragment) || (!idOnly && document.anchors.has(fragment)))
+    return true;
   // HTML checks the literal fragment first, then percent-decodes with UTF-8
   // replacement semantics. Malformed percent escapes remain literal text.
   const decoded = fragment.replace(/(?:%[0-9a-f]{2})+/gi, (bytes) =>
@@ -83,8 +84,8 @@ function hasFragment(document, fragment) {
   );
   return (
     document.ids.has(decoded) ||
-    document.anchors.has(decoded) ||
-    decoded.toLowerCase() === 'top'
+    (!idOnly &&
+      (document.anchors.has(decoded) || decoded.toLowerCase() === 'top'))
   );
 }
 
@@ -108,6 +109,7 @@ module.exports = function checkSite({
   const current = new Set(files);
   const directories = new Map();
   const aliases = new Map();
+  let inventoryBySpelling;
   const documents = new Map();
   const diagnostics = [];
   const site = createSiteMapping(siteUrl || 'https://pugneum.invalid/');
@@ -117,7 +119,27 @@ module.exports = function checkSite({
     if (!stagingFiles.root) return;
     if (!aliases.has(name)) {
       const stored = storedRelativeFile(stagingFiles.root, name, directories);
-      aliases.set(name, current.has(stored) ? stored : undefined);
+      // A shared parent may have kept the spelling of an earlier asset.
+      // Index by directory entry, never by inode (unlisted hard links).
+      if (
+        stored !== undefined &&
+        !current.has(stored) &&
+        !inventoryBySpelling
+      ) {
+        inventoryBySpelling = new Map();
+        for (const file of files) {
+          const spelling = storedRelativeFile(
+            stagingFiles.root,
+            file,
+            directories,
+          );
+          if (spelling !== undefined) inventoryBySpelling.set(spelling, file);
+        }
+      }
+      aliases.set(
+        name,
+        current.has(stored) ? stored : inventoryBySpelling?.get(stored),
+      );
     }
     return aliases.get(name);
   }
@@ -366,7 +388,8 @@ module.exports = function checkSite({
         }
         if (target.fragment && /\.html?$/i.test(target.name)) {
           const linked = loadDocument(target.name);
-          if (!hasFragment(linked, target.fragment))
+          const idOnly = namespace === NS.SVG && node.name !== 'a';
+          if (!hasFragment(linked, target.fragment, idOnly))
             report(
               document,
               node,

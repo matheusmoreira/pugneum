@@ -156,9 +156,49 @@ describe('check mode', () => {
     );
   });
 
+  test('SVG element references require IDs while anchors allow navigation fallbacks', (t) => {
+    const p = project(t);
+    p.write(
+      'src/index.pg',
+      [
+        'a(name="legacy")',
+        'a(href="#top") Top',
+        'svg',
+        '  a(href="#legacy") Link',
+        '  a(href="#top") Top',
+        '  use(href="#legacy")',
+        '  textPath(href="#%74op")',
+        '  path#present',
+        '  animate(href="#%70resent")',
+      ].join('\n'),
+    );
+    const {diagnostics} = p.build();
+    assert.deepEqual(
+      diagnostics.map((d) => d.code),
+      Array(2).fill('PUGNEUM:BROKEN_FRAGMENT'),
+    );
+    assert.match(diagnostics[0].message, /#legacy/);
+    assert.match(diagnostics[1].message, /#%74op/);
+  });
+
+  test('fallback links are inactive and fallback IDs are unreachable', (t) => {
+    const p = project(t);
+    p.write(
+      'src/index.pg',
+      'noscript: a#directions(href="missing") Help\na(href="#directions") Directions',
+    );
+    assert.deepEqual(
+      p.build().diagnostics.map((d) => d.code),
+      ['PUGNEUM:BROKEN_FRAGMENT'],
+    );
+  });
+
   test('checks SVG paths, paint servers and animation targets', (t) => {
     const p = project(t);
     const elements = [
+      'a',
+      'image',
+      'use',
       'textPath',
       'mpath',
       'linearGradient',
@@ -430,6 +470,16 @@ describe('check mode', () => {
     );
     const result = p.build();
     const codes = result.diagnostics.map((entry) => entry.code);
+    assert.deepEqual(
+      result.diagnostics
+        .filter((d) => d.code === 'PUGNEUM:MISSING_ID_TARGET')
+        .map((d) => d.message)
+        .sort(),
+      [
+        "aria-describedby refers to missing id 'hint'",
+        "aria-labelledby refers to missing id 'absent'",
+      ],
+    );
     for (const code of [
       'IMG_WITHOUT_ALT',
       'BROKEN_LINK',

@@ -109,7 +109,7 @@ test('volume-equivalent links and fragments use the inventoried directory entry'
   p.write(
     'index.html',
     '<a href="POST.HTML#heading">Post</a><a href="POST.HTML#absent">Missing fragment</a>' +
-      '<a href="GUIDE/CAFE%CC%81#heading">Guide</a><a href="UNLISTED.HTML#heading">Unlisted</a>',
+      '<a href="guide/map.png">Map</a><a href="GUIDE/CAFE%CC%81#heading">Guide</a><a href="UNLISTED.HTML#heading">Unlisted</a>',
   );
   p.write('post.html', '<h1 id="heading">Post</h1>');
   p.write('guide/café.html', '<h1 id="heading">Guide</h1>');
@@ -161,6 +161,8 @@ test('volume-equivalent links and fragments use the inventoried directory entry'
     return stored === name ? resolved : name;
   });
 
+  p.write('guide/map.png', 'image');
+  files.push(path.join('GUIDE', 'map.png'));
   const first = p.run(files, true);
   assert.deepEqual(
     first.diagnostics.map(({code}) => code),
@@ -168,11 +170,11 @@ test('volume-equivalent links and fragments use the inventoried directory entry'
   );
   assert.match(first.diagnostics[0].message, /POST.HTML#absent/);
   assert.match(first.diagnostics[1].message, /UNLISTED.HTML#heading/);
-  assert.equal(first.reads, files.length);
+  assert.equal(first.reads, files.length - 1);
   const second = p.run([...files, 'unlisted.html'], true);
   assert.deepEqual(
     second.diagnostics.map(({code}) => code),
     ['PUGNEUM:BROKEN_FRAGMENT'],
   );
-  assert.equal(second.reads, files.length + 1);
+  assert.equal(second.reads, files.length);
 });

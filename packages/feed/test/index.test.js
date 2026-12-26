@@ -715,8 +715,15 @@ describe('end-to-end feed generation', () => {
         buildDate,
       ],
     );
-    assert.ok(
-      items[0].includes('<pubDate>Thu, 01 Jan 2026 00:00:00 GMT</pubDate>'),
+    // Legacy date readers can interpret the year 0000 as 2000.
+    // Assert the actual RSS dates before any reader can reinterpret them.
+    assert.deepEqual(
+      items.map((item) => item.match(/<pubDate>(.*?)<\/pubDate>/)[1]),
+      [
+        ...Array(6).fill('Thu, 01 Jan 2026 00:00:00 GMT'),
+        'Sat, 01 Jan 0000 00:00:00 GMT',
+        'Fri, 02 Jan 2026 00:00:00 GMT',
+      ],
     );
     fs.writeFileSync(
       path.join(f.input, 'index.html'),

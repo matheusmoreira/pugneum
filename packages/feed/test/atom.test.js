@@ -9,6 +9,25 @@ function generateAtom(feed) {
   return Array.from(atomChunks(feed)).join('');
 }
 
+test('required metadata and fallbacks use the text that survives XML encoding', () => {
+  const blank = '\x08\ufffe \ud800';
+  for (const [fields, code] of [
+    [{title: blank}, 'FEED_MISSING_TITLE'],
+    [{description: blank}, 'FEED_MISSING_DESCRIPTION'],
+    [{entries: [makeEntry({title: blank})]}, 'FEED_MISSING_ENTRY_TITLE'],
+    [
+      {author: blank, entries: [makeEntry({author: blank})]},
+      'FEED_MISSING_AUTHOR',
+    ],
+  ])
+    assert.throws(() => makeFeed(fields), {code: 'PUGNEUM:' + code});
+  const feed = makeFeed({
+    author: 'Site',
+    entries: [makeEntry({author: blank})],
+  });
+  assert.equal(feed.entries[0].author, 'Site');
+});
+
 test('generates valid Atom feed', (t) => {
   var feed = makeFeed({
     title: 'Test Site',
@@ -40,7 +59,7 @@ test('generates valid Atom feed', (t) => {
   t.assert.snapshot(xml);
 });
 
-test('chunked Atom serialization is byte-identical and entry-bounded', () => {
+test('chunked Atom serialization is entry-bounded', () => {
   var feed = makeFeed({
     title: 'Test Site',
     description: 'A test site',
@@ -65,7 +84,7 @@ test('chunked Atom serialization is byte-identical and entry-bounded', () => {
 
   var chunks = Array.from(atomChunks(feed));
 
-  assert.strictEqual(chunks.join(''), generateAtom(feed));
+  assertValidAtom(chunks.join(''));
   assert.strictEqual(chunks.length, feed.entries.length + 2);
   assert.ok(!chunks[0].includes('<entry>'));
   assert.ok(chunks[1].includes('<id>https://example.com/first</id>'));

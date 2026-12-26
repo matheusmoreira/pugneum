@@ -52,7 +52,7 @@ components, and non-regular files are rejected. Article `href` values have a
 separate URL-to-file mapping; this path rule does not imply that query,
 fragment, or percent-encoded URL forms are filesystem names.
 
-The feed home `url` must be absolute — it must include an HTTP(S) scheme and host
+When generating feeds, the feed home `url` must be absolute — it must include an HTTP(S) scheme and host
 (`https://example.com/`). A path-only or protocol-relative value such as
 `/blog/` or `//cdn/` would produce feeds whose identifiers and links are not
 absolute, which feed readers cannot resolve, so it is rejected with a
@@ -107,7 +107,8 @@ into staging with `exclusive: true` and publish the site only if the entire buil
 The index page provides feed metadata via standard HTML elements
 and lists articles via elements with a `data-published-at` attribute.
 For each outermost nonempty date, the generator uses the first `a` with a
-nonempty `href` on or inside that element. It skips entries without a link
+nonempty `href` on or inside that element. An SVG `xlink:href` alone does
+not count as an entry link and stays unchanged in article content. It skips entries without a link
 and ignores nested dates. If a card has several links, put the date directly
 on the article link so a byline cannot become the entry.
 
@@ -224,8 +225,8 @@ Use absolute URLs for other elements, such as `track` or an SVG `image`.
 Fragment-only, already-absolute, protocol-relative, and explicit-scheme values
 are left unchanged.
 `srcset` candidate tokenization preserves comma-bearing data URLs and paths,
-empty candidates, descriptors, and spacing; only relative URL tokens are
-rewritten according to the same relative-URL policy.
+empty candidates, descriptors, and spacing. Form feeds become ordinary spaces
+because XML cannot represent them. The same URL policy applies to each candidate.
 
 ```html
 <!DOCTYPE html>
@@ -283,8 +284,11 @@ The top-level options (siblings of `feeds`) are:
 the directory they were read from unless a separate destination is given; feed
 filenames (`atom`/`rss`) are resolved against it.
 
-The complete option object is validated before any input is read or output is
-created, including when `feeds.enabled` is `false`. `outputDirectory` is a
+Option types, filenames, selector and build date are validated before any
+input is read, even when `feeds.enabled` is `false`. Validation of the feed
+home URL and required metadata occurs after reading the index for enabled
+feeds. Text consisting only of whitespace and characters unavailable in XML
+counts as blank. `outputDirectory` is a
 required non-empty string; `writeDirectory` must be a non-empty string when
 provided; `extensionless` must be a boolean; `feeds` must be an object;
 `enabled` must be a boolean; and every

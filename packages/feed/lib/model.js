@@ -1,10 +1,11 @@
 const feedError = require('./error');
+const {stripIllegalXml} = require('./xml');
 
 // Date represents the UTC millisecond. Keep the remaining authored digits
 // as decimal text so neither output nor ordering depends on floating point.
 function fractionTail(value) {
   if (typeof value !== 'string') return '';
-  return /\.(?:\d{3})(\d+)/.exec(value)?.[1] ?? '';
+  return /\.\d{3}(\d+)/.exec(value)?.[1] ?? '';
 }
 
 function comparePublishedDesc(a, b) {
@@ -28,7 +29,7 @@ function atomInstant(epoch, source) {
 }
 
 function isNonemptyText(value) {
-  return typeof value === 'string' && value.trim() !== '';
+  return typeof value === 'string' && stripIllegalXml(value).trim() !== '';
 }
 
 // The generator owns these records. Both formats consume the same validated feed.

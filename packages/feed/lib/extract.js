@@ -1,4 +1,5 @@
 const fs = require('fs');
+const {stripIllegalXml} = require('./xml');
 const {comparePublishedDesc} = require('./model');
 const parse5 = require('parse5');
 const {parseAuthoredDate} = require('pugneum-filesystem/feed-config');
@@ -139,7 +140,7 @@ function extractKeywords(raw) {
   if (!raw) {
     return [];
   }
-  return raw
+  return stripIllegalXml(raw)
     .split(',')
     .map((k) => k.trim())
     .filter((k) => k !== '');

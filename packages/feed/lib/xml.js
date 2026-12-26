@@ -22,6 +22,8 @@ function stripIllegalXml(str) {
   return String(str).replace(ILLEGAL_XML, '').replace(LONE_SURROGATE, '');
 }
 
+exports.stripIllegalXml = stripIllegalXml;
+
 exports.escapeXml = function escapeXml(str) {
   return stripIllegalXml(str)
     .replace(/&/g, '&amp;')

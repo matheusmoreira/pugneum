@@ -70,8 +70,9 @@ function resolveDocumentBase(baseHref, articleUrl) {
 // Follow srcset's URL-token and descriptor-state boundaries rather than treating
 // every comma as a separator. URL tokens may contain commas (notably data URLs),
 // while a descriptor-list comma separates candidates unless it is parenthesized.
-// Preserve every byte outside a relative URL token.
+// Form feed separates candidates and descriptors in HTML but cannot survive XML.
 function resolveSrcset(value, baseUrl) {
+  value = value.replace(/\f/g, ' ');
   const output = [];
   let position = 0;
 

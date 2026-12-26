@@ -221,6 +221,13 @@ describe('rewriteRelativeUrls', () => {
     );
   });
 
+  test('srcset retains a separator when the HTML uses form feed', () => {
+    assertResolution(
+      '<img srcset="/a.png&#12;1x, b.png 2x">',
+      '<img srcset="https://example.com/a.png 1x, https://example.com/b.png 2x">',
+    );
+  });
+
   test('srcset data URL commas remain inside their candidate', () => {
     assertResolution(
       '<img srcset="data:image/png;base64,AAAA 1x, /fallback.png 2x">',
@@ -357,6 +364,7 @@ describe('end-to-end feed generation', () => {
     for (const [title, expected] of [
       ['', 'Post'],
       ['<title></title>', 'Post'],
+      ['<title>\x01\ufffe </title>', 'Post'],
       ['<title> \n\t&nbsp; </title>', 'Post'],
       ['<title>Document title</title>', 'Document title'],
     ]) {

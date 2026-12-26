@@ -1560,7 +1560,7 @@ also receive extra own enumerable settings.
 | `basedir` | Entry file directory for relative paths | Explicit confinement root for absolute and relative filesystem includes/extends; required for absolute paths |
 | `allowUncontainedPathsForTrustedInput` | `false` | Explicitly disable the inferred entry-directory boundary for trusted templates and resolver results; cannot be combined with `basedir` |
 | `filters` | | Object mapping filter names to filter objects `{type, filter}`, where `type` is `text` or `html` and `filter(input, attrs, context)` returns a string |
-| `filterOptions` | | Per-filter options object, keyed by filter name. A malformed options map or per-filter options object raises `PUGNEUM:INVALID_FILTER_OPTIONS` when the filter runs. Filters report invalid option values with their own codes |
+| `filterOptions` | | Per-filter options object, keyed by filter name. A malformed options map or per-filter options object raises `PUGNEUM:INVALID_FILTER_OPTIONS` when the filter runs |
 | `resolve` | Default filesystem/package resolver | Synchronous hook `(requestedPath, includingFilename, options) => resolvedPath` for dependency resolution |
 | `read` | `fs.readFileSync` | Synchronous hook `(resolvedPath, options) => Buffer \| Uint8Array \| string` for dependency reads |
 | `canonicalize` | Real path or resolved virtual name | Hook `(resolvedPath, options) => identity` that gives aliases a stable identity for cycle detection |
@@ -1570,6 +1570,11 @@ also receive extra own enumerable settings.
 | `compilationLimits` | Generous local-build defaults | Exact non-negative safe-integer overrides for source/dependency/AST/materialization/filter/mixin/diagnostic/feed/output resources |
 | `compilationContext` | New context per call | Shared cumulative context returned by `createCompilationContext()`; cannot be combined with `compilationLimits` |
 | `warnings` | Automatic stderr emission | Mutable array to collect non-fatal diagnostics. If supplied, the caller owns emission and Pugneum does not write warnings to stderr |
+
+Each filter validates its own option values. If a filter callback throws
+an error with a code beginning with `PUGNEUM:`, the compiler preserves
+that error. Other callback failures raise `PUGNEUM:FILTER_ERROR` with
+the original failure in `cause`.
 
 The loader also checks a 512-edge structural depth limit across files.
 Nested markup and template dependencies count together, so a deeply wrapped

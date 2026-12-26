@@ -208,7 +208,10 @@ function collectWarnings(options, run) {
 
 // Each document owns one map of physical filenames to original text.
 // Look up text only when a diagnostic needs its frame.
+const unknownDependency = Symbol.for('pugneum.unknownDependency');
 function location(node, options = {}) {
+  // An unstamped dependency cannot borrow the entry's source frame.
+  if (node?.[unknownDependency]) return {line: node.line, column: node.column};
   const filename = node?.filename || options.filename;
   return {
     filename,

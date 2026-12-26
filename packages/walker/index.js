@@ -3,6 +3,7 @@ const activeParentSeeds = new WeakMap();
 const collectValidatedObjects = Symbol('collectValidatedObjects');
 const validateDependencyASTs = Symbol('validateDependencyASTs');
 const locatedDependency = Symbol('located dependency root');
+const unknownDependency = Symbol.for('pugneum.unknownDependency');
 // Count structural edges, including block containers and text leaves.
 const MAX_AST_DEPTH = 512;
 const tagNamePattern = /^[A-Za-z][^\0\p{White_Space}\u200B\u2060\uFEFF/>]*$/u;
@@ -665,6 +666,13 @@ function validateAST(ast, options) {
           } else coordinates.filename = entry.parent?.filename;
         }
         entry.filename = coordinates.filename;
+        if (
+          !entry.filename &&
+          (entry.dependencyFile || entry.parent?.[unknownDependency])
+        ) {
+          entry[unknownDependency] = true;
+          coordinates[unknownDependency] = true;
+        }
         location = locate
           ? locate(node, coordinates, entry.parent?.node)
           : coordinates;
@@ -782,7 +790,8 @@ function validateAST(ast, options) {
   } catch (failure) {
     if (failure instanceof ASTValidationError && !failure[locatedDependency]) {
       const locations = [];
-      let filename;
+      let filename,
+        inDependency = false;
       for (let frame = entry; frame; frame = frame.parent) {
         locations.push(errorLocation(frame.node, validationState, frame));
         if (frame.definition)
@@ -794,6 +803,7 @@ function validateAST(ast, options) {
             ),
           );
         if (frame.dependencyFile) {
+          inDependency = true;
           try {
             const path = frame.dependencyFile.fullPath;
             if (typeof path === 'string') filename = path;
@@ -812,6 +822,7 @@ function validateAST(ast, options) {
         else if (filename) location.filename = filename;
       }
       for (const location of locations) failure.inheritLocation(location);
+      if (inDependency && !failure.filename) failure[unknownDependency] = true;
     }
     throw failure;
   }
@@ -1003,7 +1014,10 @@ function validateNodeShape(node, type, path, state) {
             'a Block node',
             located ? location : undefined,
           );
-          if (located) failure[locatedDependency] = true;
+          if (located) {
+            failure[locatedDependency] = true;
+            if (!location.filename) failure[unknownDependency] = true;
+          }
           throw failure;
         }
         if (state.validateDependencyASTs) {

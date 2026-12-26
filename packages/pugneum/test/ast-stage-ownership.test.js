@@ -420,9 +420,9 @@ test('validation budgets use a loaded dependency path for unstamped descendants'
 test('invalid descendants use the nearest definition record and effective physical file', () => {
   const filename = 'entry.pg',
     child = 'child.pg',
-    source = 'include child.pg';
+    source = 'include child.pg\n\n\n\n\n\n\np unrelated';
   const sources = {[child]: '\n\n\n\n\n\n\n  broken'};
-  for (const mode of ['own', 'inherited', 'getter', 'throwing']) {
+  for (const mode of ['own', 'inherited', 'getter', 'throwing', 'missing']) {
     const ast = parse(lex(source, {filename}), {filename});
     const file = ast.nodes[0].file;
     const note = {
@@ -451,7 +451,10 @@ test('invalid descendants use the nearest definition record and effective physic
       code: 'PUGNEUM:INVALID_AST',
       line: 8,
       column: 3,
-      filename: mode === 'throwing' ? filename : child,
+      filename: ['throwing', 'missing'].includes(mode) ? undefined : child,
+      source: ['throwing', 'missing'].includes(mode)
+        ? undefined
+        : sources[child],
     });
   }
 });

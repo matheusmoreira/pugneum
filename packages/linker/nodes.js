@@ -218,7 +218,12 @@ function copySyntax(root, compilation, location, detail, defer) {
       if (value.type === 'BlockComment' && !value.buffer) expanding = false;
       for (const key of Object.keys(value)) {
         if (syntaxFields.has(key)) out[key] = value[key];
-        else if (
+        else if (key === 'attrs' && value.type === 'Mixin' && value.call) {
+          // Calls reject attributes during expansion. Retain the offending
+          // field without traversing an unsupported payload.
+          const attrs = value[key];
+          if (attrs?.length) out[key] = attrs;
+        } else if (
           childTypes.get(key)?.has(value.type) ||
           (noteDefinition && key === 'block')
         )
@@ -229,10 +234,6 @@ function copySyntax(root, compilation, location, detail, defer) {
             value.type === 'Footnotes' && key === 'definitions',
           );
       }
-      // Calls reject attributes during expansion, including after yields or
-      // inheritance. Preserve their presence without traversing invalid data.
-      if (value.type === 'Mixin' && value.call && value.attrs?.length)
-        out.attrs = value.attrs;
       if (value.type === 'FileReference') {
         if (value.raw) {
           compilation.charge(

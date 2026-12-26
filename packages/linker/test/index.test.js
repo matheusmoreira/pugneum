@@ -2240,6 +2240,24 @@ describe('public boundary, depth, and ownership contracts', () => {
     });
   });
 
+  test('copying a call ignores hidden and inherited attribute metadata', () => {
+    for (const inherited of [false, true]) {
+      const ast = parse(lex('mixin box\n  p Hi\ninclude wrapper.pg\n  +box'));
+      const include = ast.nodes[1];
+      include.file.ast = parse(lex('yield'));
+      const call = include.block.nodes[0];
+      const target = inherited ? {} : call;
+      if (inherited) Object.setPrototypeOf(call, target);
+      Object.defineProperty(target, 'attrs', {
+        enumerable: inherited,
+        get() {
+          assert.fail('hidden attributes are not syntax');
+        },
+      });
+      assert.doesNotThrow(() => link(ast));
+    }
+  });
+
   test('fresh copies of a dependency have independent yields', () => {
     function includeWith(text, line) {
       const child = block(

@@ -279,8 +279,15 @@ class Parser {
     let block;
     if (this.peek().type === 'text') {
       block = this.createBlock(this.peek().loc.start.line);
+      const {start, end} = this.peek().loc;
       const text = this.parseInlineNode();
-      if (text) block.nodes.push(text);
+      if (text) {
+        if (end && end.line !== start.line)
+          Object.defineProperty(text, Symbol.for('pugneum.foldedFilterText'), {
+            value: true,
+          });
+        block.nodes.push(text);
+      }
     } else if (this.peek().type === 'filter') {
       block = this.createBlock(tok.loc.start.line, [this.parseExpr()]);
     } else {

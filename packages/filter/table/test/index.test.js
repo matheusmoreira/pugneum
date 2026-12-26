@@ -17,6 +17,13 @@ test('emits literal HTML cells with a literal caption', () => {
   );
 });
 
+test('captions decode cell escapes after deciding whether a line is a row', () => {
+  assert.equal(
+    render('caption \\| A \\\\ B \\│ \\║ | \\x\nA|B'),
+    '<table><caption>| A \\ B │ ║ | \\x</caption><tbody><tr><td>A</td><td>B</td></tr></tbody></table>',
+  );
+});
+
 test('only ASCII spaces pad cells, rows and captions', () => {
   for (const value of ['\u00a0', '\t', '\u3000', 'a\u2028b', '\t你好\u00a0']) {
     const expected =

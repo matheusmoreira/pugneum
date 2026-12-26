@@ -119,15 +119,23 @@ module.exports = function applyFilters(ast, filters = {}, input = {}) {
     const resolved = descriptor(node);
     const input = parts.map((part) => valueFor(part, resolved.type)).join('');
     let body;
+    let emptyBlock = children.length === 0;
     if (parts.length && parts.every((part) => part.type === null)) {
       const first = children.find(
         (child) => child.line && child.column && /[^\r\n]/.test(child.val),
       );
-      if (first) body = Object.freeze(nodeLocation(first, options));
-    } else if (parts.length === 1 && input === parts[0].value)
+      if (first && !first[Symbol.for('pugneum.foldedFilterText')])
+        body = Object.freeze(nodeLocation(first, options));
+    } else if (parts.length === 1 && input === parts[0].value) {
       body = parts[0].origin;
-    if (!body && children.length) body = generatedBody(node, input);
-    return invoke(node, resolved, input, body);
+      emptyBlock = parts[0].emptyBlock;
+    }
+    if (!body && !emptyBlock) body = generatedBody(node, input);
+    const result = invoke(node, resolved, input, body);
+    // An unchanged empty block has no first line. Let the next filter use
+    // its own invocation, keeping generated empty strings distinct.
+    result.emptyBlock = emptyBlock && result.value === '';
+    return result;
   }
 
   function apply(node, replace) {

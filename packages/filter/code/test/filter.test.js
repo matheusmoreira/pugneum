@@ -376,20 +376,34 @@ describe('complete code examples', () => {
     fs.writeFileSync(included, '');
     const prefix = 'p Intro\ndiv\n  ';
     for (const name of [undefined, filename]) {
-      assert.throws(
-        () =>
-          pg.render(prefix + ':code(region=demo)', {
-            filename: name,
-            filters: {code},
-          }),
-        (err) =>
-          err.code === 'PUGNEUM:INVALID_CODE_REGION' &&
-          err.filename === name &&
-          err.line === 3 &&
-          err.column === 3 &&
-          err.message.includes('3|   :code(region=demo)'),
-      );
+      for (const chain of ['', ':text', ':text:text'])
+        assert.throws(
+          () =>
+            pg.render(prefix + ':code(region=demo)' + chain, {
+              filename: name,
+              filters: {code},
+            }),
+          (err) =>
+            err.code === 'PUGNEUM:INVALID_CODE_REGION' &&
+            err.filename === name &&
+            err.line === 3 &&
+            err.column === 3 &&
+            err.message.includes('3|   :code(region=demo)'),
+        );
     }
+    assert.throws(
+      () =>
+        pg.render(prefix + ':code(region=demo):discard remove', {
+          filename,
+          filters: {code, discard: {type: 'text', filter: () => ''}},
+        }),
+      {
+        code: 'PUGNEUM:INVALID_CODE_REGION',
+        filename: '<filter code input from ' + filename + ':3:3>',
+        line: 1,
+        column: 1,
+      },
+    );
     assert.throws(
       () =>
         pg.render(prefix + 'include:code(region=demo) empty.js', {
@@ -428,18 +442,23 @@ describe('complete code examples', () => {
     );
   });
 
-  test('resource bounds fail before highlighting', () => {
-    assert.throws(
-      () => code.filter('x'.repeat(4 * 1024 * 1024 + 1)),
-      /exceeds 4 MiB/,
+  test('resource bounds fail before highlighting', (t) => {
+    const spy = t.mock.method(
+      require('pugneum-filter-prismjs'),
+      'filter',
+      () => 'x',
     );
-    assert.throws(
-      () => code.filter('x\n'.repeat(100001)),
-      /exceeds 100000 lines/,
-    );
-    assert.throws(
-      () => code.filter('x', {lines: '1,'.repeat(2049)}),
-      /4096 characters/,
-    );
+    for (const [input, options, message] of [
+      ['x'.repeat(4 * 1024 * 1024 + 1), {}, /exceeds 4 MiB/],
+      ['x\n'.repeat(100001), {}, /exceeds 100000 lines/],
+      ['x', {lines: '1,'.repeat(2049)}, /4096 characters/],
+    ])
+      assert.throws(() => code.filter(input, {language: 'js', ...options}), {
+        code: 'PUGNEUM:INVALID_CODE_OPTION',
+        message,
+      });
+    assert.equal(spy.mock.callCount(), 0);
+    code.filter('x', {language: 'js'});
+    assert.equal(spy.mock.callCount(), 1);
   });
 });

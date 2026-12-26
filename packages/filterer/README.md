@@ -65,8 +65,9 @@ filter and installed `pugneum-filter-<name>` packages.
 sets `attrs.filename` to the input file. The read-only `context.invocation`
 points to the filter in the template. `context.body`, when available,
 locates the input to a block filter or the generated text passed along an
-include chain. When an earlier filter changes the input, use the generated
-filename, source and coordinates in `context.body`. The chain starts from
+include chain. When an earlier filter changes the input or an inline filter
+spans multiple folded lines, use the generated filename, source and coordinates
+in `context.body`. An unchanged empty block has only its invocation location. The chain starts from
 the attachment's current contents at `attrs.filename`.
 
 Chained includes such as `include:outer:inner example.txt` run from right

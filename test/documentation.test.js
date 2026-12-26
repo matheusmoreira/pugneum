@@ -26,9 +26,12 @@ test('the complete highlighter introduction examples render stylesheet and token
         `<link rel="stylesheet" href="/styles/${theme}-theme.css">`,
       ),
     );
-    assert.match(
-      html,
-      /<pre(?: class="language-scheme")?><code class="(?:hljs )?language-scheme">/,
+    assert.ok(
+      html.includes(
+        name === 'prismjs'
+          ? '<pre class="language-scheme"><code class="language-scheme">'
+          : '<pre><code class="hljs language-scheme">',
+      ),
     );
     assert.ok(html.includes('<span class="' + tokenClass));
     assert.ok(html.endsWith('</code></pre>'));

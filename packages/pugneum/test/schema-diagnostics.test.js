@@ -11,6 +11,25 @@ const filter = require('pugneum-filterer');
 const link = require('pugneum-linker');
 const pg = require('../');
 
+test('folded inline filters report columns in the actual joined input', () => {
+  const filename = 'page.pg';
+  assert.throws(() => pg.render('div.\n  #(:table A\n  B|||C)', {filename}), {
+    code: 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT',
+    filename: '<filter table input from page.pg:2:5>',
+    source: 'A B|||C',
+    line: 1,
+    column: 4,
+  });
+  const source = 'div.\n  #(:table A B|||C)';
+  assert.throws(() => pg.render(source, {filename}), {
+    code: 'PUGNEUM:INVALID_TABLE_DELIMITER_CONTEXT',
+    filename,
+    source,
+    line: 2,
+    column: 15,
+  });
+});
+
 test('chained include diagnostics identify the actual filter input', () => {
   const filename = '/virtual/page.pg';
   const read = () => 'A & B ||| C';

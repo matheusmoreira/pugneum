@@ -187,6 +187,7 @@ const mixinArgumentInterpolation = Symbol.for(
   'pugneum.mixinArgumentInterpolation',
 );
 const annotations = [
+  Symbol.for('pugneum.foldedFilterText'),
   attributeInterpolationSource,
   attributeInterpolationValue,
   mixinArgumentInterpolation,

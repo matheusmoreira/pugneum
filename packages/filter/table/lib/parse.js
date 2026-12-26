@@ -102,7 +102,7 @@ module.exports = function parseTable(text, body, invocation) {
     if (first && line.startsWith('caption ')) {
       const title = trimSpaces(line.slice(8));
       if (!title.startsWith('|')) {
-        caption = title;
+        caption = title.replace(/\\([|\\│║])/g, '$1');
         continue;
       }
     }

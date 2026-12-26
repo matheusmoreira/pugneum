@@ -1943,6 +1943,20 @@ describe('public boundary, depth, and ownership contracts', () => {
     };
   }
 
+  test('reserved TOC attributes fail even on hand-built empty navigation', () => {
+    for (const name of ['ROLE', 'Aria-Label']) {
+      for (const source of ['toc', 'toc\nh2#a A']) {
+        const ast = parse(lex(source));
+        ast.nodes[0].attrs = [{name, val: 'override', line: 1, column: 5}];
+        assert.throws(() => link.resolve(ast), {
+          code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+          line: 1,
+          column: 5,
+        });
+      }
+    }
+  });
+
   test('each public linker entry checks its input once', () => {
     for (const stage of [link, link.assemble, link.resolve]) {
       let reads = 0;

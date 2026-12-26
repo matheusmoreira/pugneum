@@ -177,6 +177,11 @@ literal dots, Unicode and trailing hyphens. Whitespace, NUL, `/` and `>`
 are forbidden. The token span includes both quotes, and the value contains
 only the decoded name. These rules also apply inside `#(...)`.
 
+A filter attached to `toc`, `footnotes`, `references`, `yield` or anonymous
+`block` raises `PUGNEUM:FILTER_ON_DIRECTIVE`. Quote a literal tag such as
+`"toc:text"`. The `toc` token may be followed by an attribute list.
+`include:code` and other include filters retain their filter syntax.
+
 ### Source coordinates
 
 Token columns count one-based UTF-16 source units. A leading document BOM is

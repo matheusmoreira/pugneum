@@ -70,7 +70,7 @@ Uses Node.js native test runner (`node:test`) with `node:assert/strict`. No exte
 
 ## Code Style
 
-Prettier with: `singleQuote: true`, `bracketSpacing: false`, `trailingComma: 'all'`. Node.js >=22, CommonJS (`require`/`exports`).
+Prettier with: `singleQuote: true`, `bracketSpacing: false`, `trailingComma: 'all'`. Repository tools use Node.js >=22.13.0 and npm 10.9.9. CommonJS (`require`/`exports`).
 
 ## Template Syntax (unique to pugneum)
 
@@ -102,7 +102,7 @@ Self-contained shorthands (`sigil(content)`):
 Reference shorthands (`sigil[name content]`):
 - `@[ref text]` — reference link (URL defined in `references` block)
 - `![ref alt]` — reference image (URL defined in `references` block); supports extra attributes via `![ref alt](attrs)`
-- `^[name]` — footnote reference (content defined in `footnotes` block); generates numbered markers with bidirectional anchors and DPUB-ARIA roles
+- `^[name]` — footnote reference (content defined in `footnotes` block); generates numbered markers with DPUB-ARIA roles. Backlinks require a live marker in the same scope as the list
 
 Substitution:
 - `#{var}` — variable interpolation in text and attributes (mixin arguments only); names match `[a-zA-Z_?-]`
@@ -113,4 +113,4 @@ Shorthands nest: `*(strongly _(emphasized `(code)))` works. Balanced parentheses
 - `mixin name(first second?)` — `?` is part of the name, referenced as `#{second?}`. Trailing arguments can be omitted.
 - Named mixin blocks — `block name` inside a mixin defines a named slot; callers fill slots with `block name`, `append name`, or `prepend name`; a mixin may combine an unnamed `block` with named blocks, in which case caller content not inside a named block fills the unnamed slot
 - `given name` — inside a mixin, renders its subtree only if the caller names the block `name` (presence; an empty `block name` still fires it, yielding an empty wrapper); enables structural conditional rendering without expressions (wrapper elements absent when the slot is never named)
-- `toc` — table of contents generated from headings with IDs; placed where the `toc` keyword appears; only headings with explicit `id` attributes are included
+- `toc` — generates navigation for eligible headings with IDs. Labels include the displayed footnote numbers. `toc(class=wide)` adds attributes to the generated navigation, with `role` and `aria-label` reserved

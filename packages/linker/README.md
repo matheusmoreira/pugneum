@@ -164,7 +164,9 @@ The linker also resolves:
   always use the allocated IDs. `DUPLICATE_ID` still reports duplicate author
   IDs; generating a footnote does not create a collision with an existing ID.
 - **Table of contents** — `toc` nodes are replaced with a
-  `<nav role="doc-toc">` containing nested `<ol>` lists. Headings without
+  `<nav role="doc-toc">` containing nested `<ol>` lists. Optional `Toc.attrs`
+  are applied to the navigation. The generated `role` and `aria-label` are
+  reserved. Headings without
   an `id` are omitted. With `toc`, each participating heading's `id` must
   be a nonempty string using the reference-name alphabet of Unicode letters
   with combining marks, decimal digits and `-`, `_`, `.`, `/` or `+`.

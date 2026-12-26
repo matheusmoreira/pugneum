@@ -360,8 +360,9 @@ The CLI uses these exit statuses:
 An optional `exclude` array selects files and directories that should not become
 pages. Patterns are relative to `inputDirectory`, use `/` separators, and support
 `*` and `?` within a name and `**` as a whole path segment. Each `?` matches
-one Unicode code point, so `?.pg` excludes both `a.pg` and `🌱.pg`. A directory match also
-excludes its descendants. For example, `"exclude": ["partials/", "drafts/**",
+one Unicode code point, so `?.pg` excludes both `a.pg` and `🌱.pg`. A trailing
+slash selects only directories. For example, `*/` keeps pages in the root
+and skips all subdirectories. Matching a directory excludes its descendants. For example, `"exclude": ["partials/", "drafts/**",
 "**/_*"]` keeps fragments and drafts out of the page inventory. Explicit includes
 and extends can still load excluded templates. Defaults retain every `.pg` entry;
 underscores have no implicit meaning.
@@ -377,6 +378,11 @@ paths. Feed paths accept native directory separators.
 Directory mappings preserve their descendant paths; `to: "."` for a file uses
 its basename. Configured directory roots may be symlinks, but nested symlinks are
 skipped. Copied file bytes are preserved, including binary assets.
+
+Each of `exclude`, `assets`, `watchTargets` and a `warningsAsErrors` code list
+accepts at most 1,024 entries. Each exclusion pattern can contain up to
+1,024 UTF-16 code units. All asset mappings together can copy up to one
+million files. These limits are fixed.
 
 Copied files count toward the shared compilation limits. Deleted source assets
 disappear from the next successful build. Destination collisions between current
@@ -398,7 +404,9 @@ and document checks run after all pages compile successfully.
 Document checks cover local `href`, `src`, `poster`, and image/source `srcset`
 URLs, HTML fragment targets, explicit form labels, `aria-labelledby`, and
 `aria-describedby`. The checker reads the complete output, including HTML from
-filters and copied HTML files. Only the staged pages, feeds, and declared assets are available as
+filters and copied HTML files. Document and fragment checks apply to filenames
+ending in `.htm` or `.html`, ignoring case. Other files can satisfy links
+without having their contents checked. Only staged pages, feeds and declared assets are available as
 link targets; old or hand-added output files cannot satisfy links. Directory URLs
 resolve to `index.html`; custom host rewrites are not inferred. Remote URLs are never fetched,
 and CSS/JavaScript contents are not crawled. The checker and feed reader use
@@ -407,10 +415,12 @@ and MathML namespaces. Inert HTML `template` contents are skipped.
 SVG link checks cover `href` or its `xlink:href` fallback on `a`, `use`,
 `image`, `feImage`, `script`, `textPath`, `mpath`, `linearGradient`,
 `radialGradient`, `pattern`, `animate`, `animateMotion`, `animateTransform` and
-`set`.
+`set`. SVG element references require an ID. Navigation links can also use
+named anchors and `#top`.
 Both readers use parse5's default scripting mode. They treat `noscript`
 fallback markup in the body as text. The generated TOC skips those headings
-so its links work with scripting enabled.
+so its links work with scripting enabled. The compiler still reports missing
+image alternatives and duplicate IDs in fallback markup.
 
 An HTML `base` element also affects generated fragment links. On a nested
 page, `base(href="/")` sends TOC and footnote links to the site root.
@@ -494,6 +504,8 @@ dependency in a package is still watched. Use `watchTargets` for additional
 files or directories, such as custom filter inputs. If a package export points
 to a file that does not exist yet, watch its directory to rebuild when the file
 appears. For example, set `"watchTargets": ["node_modules/theme/parts"]`.
+Restart watch after retargeting an installed package export or its symlink.
+Node can keep resolving the previous path until the process restarts.
 Paths resolve from the command's working directory.
 
 A failed build leaves the last successfully published pages at their previous
@@ -1193,8 +1205,10 @@ keep the attribute and substitute an empty string.
 
 Inside a mixin, variables can be used in both text content and
 attribute values with the `#{name}` syntax; the names refer to the
-mixin's arguments. Outside a mixin there is no variable scope, so
-`#{name}` is an error. Escape with `\#{` for literal output.
+mixin's arguments. In ordinary text and tag attributes, `#{name}` outside
+a mixin is an error. Escape it as `\#{name}` for literal output.
+Top-level mixin calls have no enclosing parameter bindings. In a call such
+as `+label(#{name})` at the top level, the argument is literally `#{name}`.
 
 Each invocation has only its own parameter bindings: a callee does not
 implicitly capture variables from its caller. Forward a value explicitly by
@@ -1387,6 +1401,7 @@ Add a `feeds` key to `pugneum.json`:
   "outputDirectory": "site",
   "feeds": {
     "url": "https://example.com",
+    "description": "News and articles from the site",
     "atom": "feeds/site.atom.xml",
     "rss": "feeds/site.rss.xml"
   }
@@ -1398,11 +1413,15 @@ come from the first link with a nonempty `href` on or inside each outermost
 element with a nonempty `data-published-at` on the index page. Put the date
 on the article link itself if a card has several links.
 Feed title, author, and description are extracted from standard HTML
-metadata. Feed and entry titles must be non-empty; Atom entries need either an
-article author or the feed-level fallback. Configured `atom` and `rss` names
+metadata. The feed and each entry need a nonblank title. A blank article
+title falls back to the index headline. Atom entries need an article author
+or the feed-level fallback. RSS requires a nonblank index description or
+`feeds.description`. Configured `atom` and `rss` names
 control both their output paths and public self links. An optional ISO-8601
 `buildDate` pins the RSS build time and invalid-publication fallbacks; otherwise
-one build-start instant is shared by both formats.
+one build-start instant is shared by both formats. Both feeds sort by the
+full publication instant. Atom retains fractions beyond milliseconds and
+RSS displays whole seconds.
 
 See the `pugneum-feed` package for full configuration.
 
@@ -1436,9 +1455,9 @@ Escape a literal closing delimiter separately. In a link label,
 `*(\@[\)])` displays `@[)]`. The same opener escapes work in reference
 image alternative text. Formatting remains literal in that field.
 
-The `\#{` escape is also recognized in attribute values and literal code
-shorthand. In those contexts it suppresses variable interpolation and outputs
-`#{` without the backslash.
+In attribute values, `\#{name}` escapes a complete variable with a valid
+name. Invalid markers such as `\#{user2}` retain the backslash in attributes.
+In literal code shorthand, `\#{` outputs `#{` without the backslash.
 
 Filter bodies are literal input to the selected filter, rather than Pugneum
 text. The lexer passes `\#{` through unchanged there; any further handling is
@@ -1462,8 +1481,9 @@ return an HTML string. `renderFile` decodes the entry file as fatal UTF-8 and
 supplies its absolute filename to the compiler. Text sources reject malformed
 UTF-8 and ASCII controls other than tab, LF, and CR; invalid input cannot be
 silently replaced with U+FFFD or preserve NUL into HTML. Compiler failures use
-coded Pugneum errors, invalid public argument types use `TypeError`, and an
-entry-file read retains its Node.js filesystem error.
+coded Pugneum errors. The public entry points use `TypeError` for invalid
+argument types they check directly. Filters validate their options at the
+point of use. An entry-file read retains its Node.js filesystem error.
 
 ### Compiler stages
 
@@ -1539,7 +1559,7 @@ also receive extra own enumerable settings.
 | `basedir` | Entry file directory for relative paths | Explicit confinement root for absolute and relative filesystem includes/extends; required for absolute paths |
 | `allowUncontainedPathsForTrustedInput` | `false` | Explicitly disable the inferred entry-directory boundary for trusted templates and resolver results; cannot be combined with `basedir` |
 | `filters` | | Object mapping filter names to filter objects `{type, filter}`, where `type` is `text` or `html` and `filter(input, attrs, context)` returns a string |
-| `filterOptions` | | Per-filter options object, keyed by filter name |
+| `filterOptions` | | Per-filter options object, keyed by filter name. Invalid options raise `PUGNEUM:INVALID_FILTER_OPTIONS` when the filter runs |
 | `resolve` | Default filesystem/package resolver | Synchronous hook `(requestedPath, includingFilename, options) => resolvedPath` for dependency resolution |
 | `read` | `fs.readFileSync` | Synchronous hook `(resolvedPath, options) => Buffer \| Uint8Array \| string` for dependency reads |
 | `canonicalize` | Real path or resolved virtual name | Hook `(resolvedPath, options) => identity` that gives aliases a stable identity for cycle detection |
@@ -1593,8 +1613,8 @@ messages, and location. Compilation-limit errors also retain
 `details: {resource, attempted, limit}` in direct serialization, build/check
 results, watch events, and CLI JSON. Other diagnostics omit `details`.
 JSON omits raw source unless trusted code explicitly calls
-`toJSON({includeSource: true})`. Public boundary violations instead use
-`TypeError`, and direct entry-file I/O retains standard Node.js error codes.
+`toJSON({includeSource: true})`. Argument checks at the entry point use `TypeError`. Direct entry-file I/O
+retains standard Node.js error codes.
 
 Each stage reports its warnings in order, including those collected before a
 fatal error. The first fatal error stops that page. Each included file is lexed

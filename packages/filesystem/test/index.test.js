@@ -192,6 +192,60 @@ describe('rooted regular-file reads', () => {
     assert.deepStrictEqual(files.readFile('index.html'), Buffer.from('hello'));
   });
 
+  test('Windows compares path and handle identities separately on older libuv', (t) => {
+    const root = temporaryRoot(t);
+    fs.writeFileSync(path.join(root, 'page'), 'hello');
+    const files = createRootedFilesystem(root);
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    const uv = Object.getOwnPropertyDescriptor(process.versions, 'uv');
+    t.after(() => {
+      Object.defineProperty(process, 'platform', platform);
+      Object.defineProperty(process.versions, 'uv', uv);
+    });
+    Object.defineProperty(process, 'platform', {...platform, value: 'win32'});
+    Object.defineProperty(process.versions, 'uv', {...uv, value: '1.49.2'});
+
+    let handles = 0;
+    let changed;
+    for (const name of ['lstatSync', 'statSync', 'fstatSync']) {
+      const original = fs[name];
+      t.mock.method(fs, name, (...args) => {
+        const stat = original(...args);
+        if (stat.isFile()) {
+          stat.ino = changed === 'missing file ID' ? 0 : 101;
+          if (name === 'fstatSync') {
+            handles++;
+            stat.dev = changed === 'volume' && handles === 2 ? 9 : 7;
+            if (changed === 'file') stat.ino = 102;
+            if (changed === 'second file' && handles === 2) stat.ino = 103;
+          } else stat.dev = changed === 'path' && handles ? 8 : 0;
+        }
+        return stat;
+      });
+    }
+    assert.equal(
+      files.readFile('page', {encoding: 'utf8', maxBytes: 5}),
+      'hello',
+    );
+    assert.equal(handles, 2);
+    assert.equal(files.statFile('page').size, 5);
+    for (changed of [
+      'file',
+      'second file',
+      'missing file ID',
+      'volume',
+      'path',
+    ]) {
+      handles = 0;
+      assertPathEscape(() => files.readFile('page'));
+    }
+    changed = undefined;
+    handles = 0;
+    Object.defineProperty(process.versions, 'uv', {...uv, value: '1.51.0'});
+    assertPathEscape(() => files.readFile('page'));
+    assert.equal(handles, 1);
+  });
+
   test('rejects an oversized regular file before allocating its contents', (t) => {
     const root = temporaryRoot(t);
     fs.writeFileSync(path.join(root, 'large.txt'), '12345');

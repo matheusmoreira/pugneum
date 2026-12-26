@@ -51,7 +51,13 @@ automatically.
 reads from that descriptor. Nonblocking open prevents a regular file swapped
 to a FIFO from hanging before the descriptor type check. On systems exposing
 descriptors through `/proc/self/fd` or `/dev/fd`, the opened object's canonical
-location must still be inside the root. `ensureDirectory` creates descendant
+location must still be inside the root. On Windows with libuv 1.49 or 1.50,
+a path and a handle can report different volume IDs for the same file. If
+they differ, the file IDs must still match. The reader compares the path
+identity before and after opening and verifies the handle against a second
+handle to the resolved file. It reads only from the first handle.
+
+`ensureDirectory` creates descendant
 directories one component at a time through the same checked parent boundary.
 When `maxBytes` is present, the already-verified regular-file size is checked
 before reading. The descriptor is then read in bounded chunks, with one extra

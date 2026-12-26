@@ -299,9 +299,18 @@ module.exports = function createRootedFilesystem(root) {
     if (!openedStat.isFile()) {
       throw notRegularFile(resolved.requestedPath);
     }
-    if (!sameIdentity(openedStat, expected.expectedStat)) {
+    // libuv 1.49 and 1.50 on Windows can report a different volume ID
+    // by path than by handle (libuv #4696 and #4698). In that case
+    // compare like with like below, still requiring matching file IDs.
+    const checkSecondHandle = !sameIdentity(openedStat, expected.expectedStat);
+    if (
+      checkSecondHandle &&
+      (process.platform !== 'win32' ||
+        !/^1\.(49|50)\./.test(process.versions.uv) ||
+        !openedStat.ino ||
+        openedStat.ino !== expected.expectedStat.ino)
+    )
       throw pathEscaped(resolved.requestedPath);
-    }
 
     const descriptor = descriptorPath(fd);
     if (descriptor) {
@@ -327,9 +336,19 @@ module.exports = function createRootedFilesystem(root) {
     }
     if (
       !isWithinRoot(currentRealpath, rootHandle.realpath) ||
-      !sameIdentity(openedStat, currentStat)
+      !sameIdentity(expected.expectedStat, currentStat)
     ) {
       throw pathEscaped(resolved.requestedPath);
+    }
+    if (checkSecondHandle) {
+      const checkFd = fs.openSync(currentRealpath, 'r');
+      try {
+        const checkedStat = fs.fstatSync(checkFd);
+        if (!checkedStat.isFile() || !sameIdentity(openedStat, checkedStat))
+          throw pathEscaped(resolved.requestedPath);
+      } finally {
+        fs.closeSync(checkFd);
+      }
     }
     return openedStat;
   }

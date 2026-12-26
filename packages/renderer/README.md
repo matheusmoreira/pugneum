@@ -2,7 +2,7 @@
 
 Renders pugneum abstract syntax trees into HTML.
 
-Pugneum packages require Node.js 22 or newer.
+The renderer requires Node.js 22 or newer.
 
 ## Installation
 

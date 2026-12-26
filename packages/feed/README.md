@@ -13,6 +13,8 @@ It operates on HTML files, not `.pg` templates.
 
     npm install pugneum-feed
 
+The feed generator requires Node.js 22.13 or newer.
+
 ## Configuration
 
 Add a `feeds` key to `pugneum.json`:

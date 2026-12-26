@@ -366,7 +366,7 @@ function cohortResolutions() {
 function exactExternalDependencies() {
   return {
     'highlight.js': '11.8.0',
-    parse5: '7.3.0',
+    parse5: '8.1.1',
     'prism-minmaxed': '1.0.0',
   };
 }
@@ -549,7 +549,7 @@ function scenarios(tarballs) {
       smoke: 'feed',
       absent: ['htmlparser2'],
       dependencies: {
-        parse5: '7.3.0',
+        parse5: '8.1.1',
         ...localDependencies(tarballs, [
           'pugneum-error',
           'pugneum-feed',
@@ -557,7 +557,7 @@ function scenarios(tarballs) {
         ]),
       },
       resolutions: [
-        resolution('pugneum-feed', 'parse5', '7.3.0'),
+        resolution('pugneum-feed', 'parse5', '8.1.1'),
         localResolution('pugneum-feed', 'pugneum-error'),
         localResolution('pugneum-feed', 'pugneum-filesystem'),
       ],
@@ -595,8 +595,8 @@ function scenarios(tarballs) {
         ...cohortResolutions(),
         resolution('pugneum-filter-highlight.js', 'highlight.js', '11.8.0'),
         resolution('pugneum-filter-prismjs', 'prism-minmaxed', '1.0.0'),
-        resolution('pugneum', 'parse5', '7.3.0'),
-        resolution('pugneum-feed', 'parse5', '7.3.0'),
+        resolution('pugneum', 'parse5', '8.1.1'),
+        resolution('pugneum-feed', 'parse5', '8.1.1'),
       ],
     },
     {

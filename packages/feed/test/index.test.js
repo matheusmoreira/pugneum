@@ -207,12 +207,10 @@ describe('rewriteRelativeUrls', () => {
   });
 
   test('href is resolved even when an earlier attribute value contains >', () => {
-    // The old regex stopped at the first '>' in an attribute value and never
-    // reached href; the DOM rewrite is immune. (A bare '>' is valid in an
-    // attribute value, so the serializer leaves it literal.)
+    // The old regex stopped at the first '>' and missed the href.
     assertResolution(
       '<a title="a > b" href="/x.html">z</a>',
-      '<a title="a > b" href="https://example.com/x.html">z</a>',
+      '<a title="a &gt; b" href="https://example.com/x.html">z</a>',
     );
   });
 
@@ -685,12 +683,7 @@ describe('feed generation work bounds', () => {
 
   test('shares fragment content while preserving entry IDs and query/base distinctions', (t) => {
     var fixture = boundaryFixture(t);
-    var originalParse = parse5.parse;
-    var parses = 0;
-    t.mock.method(parse5, 'parse', function (...args) {
-      parses++;
-      return originalParse(...args);
-    });
+    const parse = t.mock.method(parse5.Parser, 'parse');
     var hrefs = [
       'articles/post.html?first#one',
       'articles/post.html?first#two',
@@ -720,10 +713,10 @@ describe('feed generation work bounds', () => {
           path.join(fixture.input, 'articles', name),
           body.replace('<head>', '<head>' + base),
         );
-      parses = 0;
+      parse.mock.resetCalls();
       fixture.generate({buildDate: '2026-01-02T00:00:00Z'});
       assert.strictEqual(
-        parses,
+        parse.mock.callCount(),
         4,
         'index plus three path/query content identities',
       );
@@ -767,7 +760,7 @@ describe('feed generation work bounds', () => {
 
   test('parses the index and each selected article only once', (t) => {
     var fixture = boundaryFixture(t);
-    const parse = t.mock.method(parse5, 'parse');
+    const parse = t.mock.method(parse5.Parser, 'parse');
 
     fixture.generate();
 
@@ -919,7 +912,7 @@ describe('feed generation work bounds', () => {
         '<div data-published-at="2026-01-02"><a href="articles/post.html">Post again</a></div></body>',
       ),
     );
-    const parse = t.mock.method(parse5, 'parse');
+    const parse = t.mock.method(parse5.Parser, 'parse');
 
     fixture.generate();
 

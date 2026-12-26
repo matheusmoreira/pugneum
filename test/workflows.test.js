@@ -62,6 +62,6 @@ describe('GitHub workflow policy', () => {
     );
     assert.match(source, /^  format:\n(?:.|\n)*?^  test:/m);
     assert.match(source, /os: \[ubuntu-latest, windows-latest\]/);
-    assert.match(source, /node-version: \['22\.5\.0', '24', '26'\]/);
+    assert.match(source, /node-version: \['22\.13\.0', '24', '26'\]/);
   });
 });

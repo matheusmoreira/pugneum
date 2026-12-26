@@ -133,6 +133,7 @@ const expectedReleaseManifests = Object.freeze({
   },
   'packages/pugneum': {
     name: 'pugneum',
+    engines: {node: '>=22.13.0'},
     version: '3.0.0',
     files: ['index.js', 'cli.js', 'lib/'],
     dependencies: {
@@ -144,7 +145,7 @@ const expectedReleaseManifests = Object.freeze({
       'pugneum-loader': '^3.0.0',
       'pugneum-parser': '^2.0.0',
       'pugneum-renderer': '^2.0.0',
-      parse5: '7.3.0',
+      parse5: '8.1.1',
     },
     devDependencies: {
       htmlparser2: '9.1.0',
@@ -223,10 +224,11 @@ const expectedReleaseManifests = Object.freeze({
   },
   'packages/feed': {
     name: 'pugneum-feed',
+    engines: {node: '>=22.13.0'},
     version: '2.0.0',
     files: ['index.js', 'lib/'],
     dependencies: {
-      parse5: '7.3.0',
+      parse5: '8.1.1',
       'pugneum-error': '^3.0.0',
       'pugneum-filesystem': '^2.0.0',
     },
@@ -294,7 +296,7 @@ describe('release metadata', () => {
   test('declares the exact 16-package release cohort', () => {
     assert.strictEqual(rootManifest.packageManager, 'npm@10.9.9');
     assert.deepStrictEqual(rootManifest.engines, {
-      node: '>=22.5.0',
+      node: '>=22.13.0',
       npm: '10.9.9',
     });
     assert.deepStrictEqual(rootManifest.workspaces, expectedWorkspaces);
@@ -318,7 +320,7 @@ describe('release metadata', () => {
       }
       assert.deepStrictEqual(
         manifest.engines,
-        {node: '>=22'},
+        expected.engines || {node: '>=22'},
         `${workspace} engines`,
       );
       assert.strictEqual(manifest.license, 'MIT');

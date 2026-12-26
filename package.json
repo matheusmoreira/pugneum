@@ -39,7 +39,7 @@
     "packages/mixins"
   ],
   "engines": {
-    "node": ">=22.5.0",
+    "node": ">=22.13.0",
     "npm": "10.9.9"
   },
   "license": "MIT",

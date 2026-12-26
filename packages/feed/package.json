@@ -22,12 +22,12 @@
     "directory": "packages/feed"
   },
   "dependencies": {
-    "parse5": "7.3.0",
+    "parse5": "8.1.1",
     "pugneum-error": "^3.0.0",
     "pugneum-filesystem": "^2.0.0"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13.0"
   },
   "funding": "https://github.com/sponsors/matheusmoreira",
   "devDependencies": {

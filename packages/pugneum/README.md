@@ -6,8 +6,8 @@ Clean HTML templates for static sites.
 
     npm install pugneum
 
-Pugneum requires Node.js 22 or newer. Contributors running this repository's
-test and release tooling need Node.js 22.5 or newer and npm 10.9.9.
+Pugneum requires Node.js 22.13 or newer. Contributors also need npm 10.9.9
+to run this repository's tests and release checks.
 
 ## Syntax
 

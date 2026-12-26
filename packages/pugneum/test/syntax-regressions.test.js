@@ -11,6 +11,71 @@ function expandedTokens(source, options) {
   return parse.expandInline(lex(source, options), {...options, source});
 }
 
+test('directives reject attached filters and quoted names remain tags', () => {
+  for (const head of [
+    'toc',
+    'yield',
+    'block',
+    'references',
+    'footnotes',
+    'toc(class=wide)',
+  ]) {
+    for (const suffix of [':text Help', ':"text" Help', ":'text' Help"]) {
+      for (const prefix of ['', 'p #(']) {
+        const source = prefix + head + suffix + (prefix ? ')' : '');
+        assert.throws(() => pg.render(source), {
+          code: 'PUGNEUM:FILTER_ON_DIRECTIVE',
+          line: 1,
+          column: prefix.length + head.length + 1,
+        });
+      }
+    }
+    if (!head.includes('(')) {
+      assert.equal(
+        pg.render('"' + head + ':text" Help'),
+        '<' + head + ':text>Help</' + head + ':text>',
+      );
+      assert.equal(
+        pg.render('p #(\\' + head + ':text Help)'),
+        '<p><' + head + ':text>Help</' + head + ':text></p>',
+      );
+    }
+  }
+  assert.equal(
+    pg.render('include:text demo.txt', {
+      filename: 'page.pg',
+      read: () => '<b>',
+    }),
+    '&lt;b&gt;',
+  );
+});
+
+test('toc attributes decorate the generated nav and reserve its accessible name and role', () => {
+  const page =
+    'mixin contents(style)\n  toc(CLASS="#{style}" class=striped id=contents data-x="A&B")\n+contents(wide)\nh2#a A';
+  assert.equal(
+    pg.render(page),
+    '<nav class="wide striped" role="doc-toc" aria-label="Table of contents" id="contents" data-x="A&amp;B"><ol><li><a href="#a">A</a></li></ol></nav><h2 id="a">A</h2>',
+  );
+  for (const name of ['role', 'ROLE', 'aria-label', 'Aria-LABEL'])
+    assert.throws(() => pg.render('toc(' + name + '=override)'), {
+      code: 'PUGNEUM:DUPLICATE_ATTRIBUTE',
+      line: 1,
+      column: 5,
+    });
+  assert.throws(() => pg.render('toc(class=a) Text'), {
+    code: 'PUGNEUM:INVALID_TOKEN',
+  });
+  assert.equal(pg.render('"toc"(class=wide)'), '<toc class="wide"></toc>');
+  const warnings = [];
+  assert.equal(pg.render('toc(id=unused)', {warnings}), '');
+  assert.equal(warnings[0].code, 'PUGNEUM:EMPTY_TOC');
+  assert.match(
+    pg.render('template\n  toc(class=local)\n  h2#a A'),
+    /<template><nav class="local"/,
+  );
+});
+
 test('authored Unicode spaces are not discarded as void-tag formatting', () => {
   for (const space of ['\u00a0', '\u2003', '\u202f']) {
     assert.throws(

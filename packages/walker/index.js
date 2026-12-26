@@ -862,6 +862,7 @@ function validationArrayWork(node, type) {
     case 'IncludeFilter':
     case 'ReferenceLink':
     case 'ReferenceImage':
+    case 'Toc':
     case 'Tag':
       entries = node.attrs;
       break;
@@ -1016,9 +1017,12 @@ function validateNodeShape(node, type, path, state) {
       }
       break;
     }
+    case 'Toc':
+      if (node.attrs !== undefined)
+        validateAttributes(node, 'attrs', path, state);
+      break;
     case 'Doctype':
     case 'MixinBlock':
-    case 'Toc':
     case 'YieldBlock':
       break;
   }

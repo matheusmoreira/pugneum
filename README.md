@@ -175,6 +175,10 @@ inserted with `#(+mixin(args))`. Escape `#(` as `\#(` for literal output.
 
 Tag names start with an ASCII letter. In an unquoted name, use ASCII letters,
 digits and underscores, with hyphens and colons allowed internally.
+Attaching a filter to `toc`, `footnotes`, `references`, `yield` or anonymous
+`block` raises `PUGNEUM:FILTER_ON_DIRECTIVE`. For a literal tag, quote
+the full name, as in `"yield:text" Help`. Includes still accept filters
+such as `include:code`.
 
 Quote the name with single or double quotes to use a literal dot, Unicode
 characters, a trailing hyphen, or a keyword. Quotes work on block and inline
@@ -908,6 +912,11 @@ h2#design Design
   </ol>
 </nav>
 ```
+
+Use `toc(class=wide id=contents)` to set attributes on the generated
+`nav`. Pugneum supplies `role="doc-toc"` and `aria-label="Table of contents"`.
+Both names are reserved, including other capitalizations. For a literal
+`toc` element with attributes, write `"toc"(class=wide)`.
 
 The TOC appears where you place `toc`. Headings without an `id` stay
 unlisted. Each listed heading must supply a valid target.

@@ -163,7 +163,7 @@ class MixinExpander {
         return this.expandVariable(node);
     }
     if (
-      ['Tag', 'ReferenceLink', 'ReferenceImage', 'Filter'].includes(
+      ['Tag', 'Toc', 'ReferenceLink', 'ReferenceImage', 'Filter'].includes(
         node.type,
       ) &&
       node.attrs?.length

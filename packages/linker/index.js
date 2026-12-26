@@ -82,7 +82,7 @@ function walkDocumentContent(ast, before, inheritedContext = htmlContext) {
   );
 }
 
-function appendReferenceAttributes(target, attrs, reserved, sources) {
+function appendGeneratedAttributes(target, attrs, reserved, sources) {
   if (!attrs) return;
   for (const attr of attrs) {
     const name = asciiLowerCase(attr.name);
@@ -98,6 +98,7 @@ function appendReferenceAttributes(target, attrs, reserved, sources) {
   }
 }
 
+const TOC_RESERVED_ATTRIBUTES = new Set(['role', 'aria-label']);
 const LINK_RESERVED_ATTRIBUTES = new Set(['href']);
 const IMAGE_RESERVED_ATTRIBUTES = new Set(['src', 'alt']);
 
@@ -365,7 +366,7 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
       }
 
       if (url !== null) attrs.push(nodes.attribute(node, 'href', url));
-      appendReferenceAttributes(
+      appendGeneratedAttributes(
         attrs,
         node.attrs,
         LINK_RESERVED_ATTRIBUTES,
@@ -380,7 +381,7 @@ function resolveReferences(ast, sources, reachableFootnotes, pendingLabels) {
           : def.defaultText ?? '';
         attrs.push(nodes.attribute(node, 'alt', alt));
       }
-      appendReferenceAttributes(
+      appendGeneratedAttributes(
         attrs,
         node.attrs,
         IMAGE_RESERVED_ATTRIBUTES,
@@ -614,6 +615,16 @@ function resolveToc(ast, sources, features, pendingLabels) {
   const replacements = new Map();
   for (const node of tocNodes) {
     const {headings} = scopeFor.get(node);
+    const attrs = [
+      nodes.attribute(node, 'role', 'doc-toc'),
+      nodes.attribute(node, 'aria-label', 'Table of contents'),
+    ];
+    appendGeneratedAttributes(
+      attrs,
+      node.attrs,
+      TOC_RESERVED_ATTRIBUTES,
+      sources,
+    );
     if (headings.length === 0) {
       warn(
         'EMPTY_TOC',
@@ -623,7 +634,7 @@ function resolveToc(ast, sources, features, pendingLabels) {
       );
       replacements.set(node, []);
     } else {
-      replacements.set(node, buildTocNav(headings, node));
+      replacements.set(node, buildTocNav(headings, node, attrs));
     }
   }
 
@@ -723,7 +734,7 @@ function extractText(body, heading, sources, scopeFor) {
   return chunks.join('');
 }
 
-function buildTocNav(headings, tocNode) {
+function buildTocNav(headings, tocNode, attrs) {
   const items = buildTocItems(headings, 0, headings.length, tocNode);
 
   const ol = nodes.tag(tocNode, {
@@ -733,10 +744,7 @@ function buildTocNav(headings, tocNode) {
 
   return nodes.tag(tocNode, {
     name: 'nav',
-    attrs: [
-      nodes.attribute(tocNode, 'role', 'doc-toc'),
-      nodes.attribute(tocNode, 'aria-label', 'Table of contents'),
-    ],
+    attrs,
     nodes: [ol],
   });
 }

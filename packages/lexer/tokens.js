@@ -604,9 +604,18 @@ class Lexer {
   lineToken(spelling, type = spelling) {
     if (!this.input.startsWith(spelling)) return;
     const rest = this.input.slice(spelling.length);
-    if (rest[0] !== ':' && !linePaddingRe.test(rest)) return;
+    const tocAttributes = type === 'toc' && rest[0] === '(';
+    if (!tocAttributes && rest[0] !== ':' && !linePaddingRe.test(rest)) return;
     this.input = rest;
     this.emitToken(type, spelling.length);
+    if (tocAttributes) this.attrs();
+    if (type !== 'dot' && type !== 'bang' && /^:[\w'"-]/.test(this.input))
+      this.error(
+        'FILTER_ON_DIRECTIVE',
+        'Cannot attach a filter to ' +
+          spelling +
+          '. Quote the full name for a literal tag.',
+      );
     this.consumeEndOfLinePadding();
     return true;
   }

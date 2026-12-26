@@ -215,7 +215,7 @@ row says otherwise. A field is always present unless marked optional.
 | `ReferenceImage` | `name: string`, `block: Block`, `attrs: Attribute[]` |
 | `FootnoteRef` | `name: string` |
 | `Footnotes` | `definitions: FootnoteDefinition[]` |
-| `Toc` | Location fields only. |
+| `Toc` | Optional `attrs` for the generated navigation. `role` and `aria-label` are reserved. |
 | `Mixin` | Discriminated definition/call fields described below. |
 
 `Text.val` is nonempty in parser output. Zero-length lexer boundary fragments

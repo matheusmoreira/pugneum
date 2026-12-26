@@ -165,6 +165,7 @@ const childTypes = new Map([
     'attrs',
     new Set([
       'Tag',
+      'Toc',
       'Filter',
       'IncludeFilter',
       'ReferenceLink',

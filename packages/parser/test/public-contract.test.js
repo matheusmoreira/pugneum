@@ -34,6 +34,12 @@ test('inline expansion rejects unsafe spans before shifting positions', () => {
   }
 });
 
+test('a TOC retains an optional nav attribute list', () => {
+  const [toc] = parse(lex('toc(class=wide)')).nodes;
+  assert.equal(toc.type, 'Toc');
+  assert.equal(toc.attrs[0].val, 'wide');
+});
+
 test('scanner treats unmatched quoted filter names as unclosed fields', () => {
   for (const group of ['#(:"text)', "*(#(:'text))"])
     assert.equal(parse.scanInlineGroup(group, 0), -1);
@@ -80,7 +86,7 @@ var nodeShapes = {
     'column,filename,line,type,val',
     'column,filename,isFootnoteSeparator,line,type,val',
   ],
-  Toc: ['column,filename,line,type'],
+  Toc: ['column,filename,line,type', 'attrs,column,filename,line,type'],
   Variable: ['column,filename,line,name,type'],
   YieldBlock: ['column,filename,line,type'],
 };

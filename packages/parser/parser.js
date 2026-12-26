@@ -448,7 +448,27 @@ class Parser {
 
   parseToc() {
     const tok = this.advance();
-    return this.node('Toc', tok);
+    const toc = this.node('Toc', tok);
+    if (this.peek().type === 'start-attributes') {
+      toc.attrs = this.parseAttributes({
+        names: new Set(['role', 'aria-label']),
+      });
+      if (
+        ![
+          'newline',
+          'outdent',
+          'end-interpolation',
+          'end-pipeless-text',
+          'eos',
+        ].includes(this.peek().type)
+      )
+        this.error(
+          'INVALID_TOKEN',
+          'A table of contents cannot have a body.',
+          this.peek(),
+        );
+    }
+    return toc;
   }
 
   parseFootnotes() {
